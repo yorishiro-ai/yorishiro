@@ -442,15 +442,13 @@ pub(crate) async fn create_workspace_in_context(
         create_workspace_with_quota(&txn, actor.tenant_id, name, max_entities, quota.workspaces)
             .await?;
     crate::models::api_events::record(
-        &txn,
         actor,
         crate::models::iam::policy::Action::CreateWorkspace,
-        serde_json::json!({"target": Resource::Workspace {
+        &serde_json::json!({"target": Resource::Workspace {
             tenant_id: actor.tenant_id,
             workspace_id: workspace.id,
         }.yrn()}),
-    )
-    .await?;
+    )?;
     txn.commit().await.internal()?;
     Ok(workspace)
 }
@@ -480,15 +478,13 @@ pub async fn delete_workspace_as(
     .await?;
     crate::models::workspace_workspaces::delete_workspace(&txn, workspace_id).await?;
     crate::models::api_events::record(
-        &txn,
         actor,
         crate::models::iam::policy::Action::DeleteWorkspace,
-        serde_json::json!({"target": Resource::Workspace {
+        &serde_json::json!({"target": Resource::Workspace {
             tenant_id: actor.tenant_id,
             workspace_id,
         }.yrn()}),
-    )
-    .await?;
+    )?;
     txn.commit().await.internal()?;
     Ok(())
 }

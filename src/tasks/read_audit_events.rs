@@ -1,8 +1,6 @@
 use loco_rs::prelude::*;
 use loco_rs::task::Vars;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-
-use crate::models::_entities::api_events::Column;
+use sea_orm::DatabaseConnection;
 
 pub struct ReadAuditEvents;
 
@@ -11,7 +9,7 @@ impl Task for ReadAuditEvents {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "read_audit_events".into(),
-            detail: "Print API trail rows as JSON lines: tenant_id=<uuid|none> [limit=<n>]; reads rows of retired tenants and rows no tenant owns".into(),
+            detail: "Print API trail rows as JSON lines: tenant_id:<uuid|none> [limit:<n>]; reads rows of retired tenants and rows no tenant owns".into(),
         }
     }
 
@@ -40,20 +38,16 @@ pub async fn rows(
     scope: &str,
     limit: u64,
 ) -> Result<Vec<crate::models::api_events::Model>> {
-    let mut query = crate::models::api_events::Entity::find();
-    query = if scope == "none" {
-        query.filter(Column::TenantId.is_null())
+    let tenant_id = if scope == "none" {
+        None
     } else {
-        let tenant_id = scope
-            .parse::<Uuid>()
-            .map_err(|_| Error::Message("tenant_id is a UUID or none".into()))?;
-        query.filter(Column::TenantId.eq(tenant_id))
+        Some(
+            scope
+                .parse::<Uuid>()
+                .map_err(|_| Error::Message("tenant_id is a UUID or none".into()))?,
+        )
     };
-    query
-        .order_by_desc(Column::CreatedAt)
-        .order_by_desc(Column::Id)
-        .limit(limit)
-        .all(db)
+    crate::models::api_events::Model::list_for_operator(db, tenant_id, limit)
         .await
         .map_err(Error::wrap)
 }

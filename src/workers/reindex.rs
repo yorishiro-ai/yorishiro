@@ -308,17 +308,14 @@ async fn record_failed_entities(
     let Some(lifecycle_id) = args.lifecycle_id else {
         return;
     };
-    let request_id = crate::models::queue_job_lifecycles::Entity::request_id(&ctx.db, lifecycle_id)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| "req-id-none".to_owned());
+    let request_id = crate::controllers::middleware::access_log::current_request_id()
+        .unwrap_or_else(|| lifecycle_id.to_string());
     let failed: Vec<_> = outcome
         .failures
         .iter()
         .map(|failure| {
             serde_json::json!({
-                "entity_id": failure.entity_id,
+                "detail": {"entity_id": failure.entity_id},
                 "error_code": failure.error.code().map_or("internal", |code| code.as_str()),
             })
         })
@@ -329,8 +326,9 @@ async fn record_failed_entities(
         format!("{}.entities", args.job_name()),
         Some(args.workspace_id),
         Some("failed"),
-        0,
+        None,
     )
+    .with_invoker(crate::controllers::middleware::access_log::current_invoker())
     .with_resources(serde_json::Value::Array(failed));
     if let Err(error) = row.append(&ctx.db).await {
         tracing::error!(%lifecycle_id, %error, "the failed entities could not be recorded in the trail");

@@ -6,6 +6,7 @@
 use std::future::Future;
 
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker};
+use sea_orm::EntityTrait;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -37,6 +38,11 @@ where
     let Some(id) = lifecycle_id else {
         return work().await;
     };
+    let job = Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await
+        .map_err(|error| message(&error))?
+        .ok_or_else(|| loco_rs::Error::Message("the job row is missing".into()))?;
     let attempt = match Entity::start(&ctx.db, id)
         .await
         .map_err(|error| message(&error))?
@@ -71,14 +77,13 @@ where
         worker_class = class.as_db_str(),
     );
     let work = tracing::Instrument::instrument(work(), span);
-    // Jobs this attempt enqueues keep the request ID of the request that started it.
-    let request_id = Entity::request_id(&ctx.db, id)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| "req-id-none".to_owned());
-    let (result, resources) =
-        crate::controllers::middleware::access_log::within_request(request_id, work).await;
+    let request_id = job.request_id.unwrap_or_else(|| id.to_string());
+    let (result, resources) = crate::controllers::middleware::access_log::within_request(
+        request_id,
+        job.invoked_by,
+        work,
+    )
+    .await;
     heartbeat.abort();
     match result {
         Ok(()) => {

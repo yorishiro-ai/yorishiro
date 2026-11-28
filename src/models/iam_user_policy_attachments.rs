@@ -84,12 +84,10 @@ impl Model {
         }
         Self::add(&txn, actor.tenant_id, user_id, policy_id).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             crate::models::iam::policy::Action::AttachUserPolicy,
-            serde_json::json!({"user_id": user_id, "policy_id": policy_id, "policy_name": policy.name}),
-        )
-        .await?;
+            &serde_json::json!({"user_id": user_id, "policy_id": policy_id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }
@@ -111,7 +109,7 @@ impl Model {
             },
         )
         .await?;
-        let policy = crate::models::iam_policies::Model::find(&txn, actor.tenant_id, policy_id)
+        crate::models::iam_policies::Model::find(&txn, actor.tenant_id, policy_id)
             .await?
             .or_not_found("user policy attachment was not found")?;
         if !Self::remove(&txn, actor.tenant_id, user_id, policy_id).await? {
@@ -120,12 +118,10 @@ impl Model {
             ));
         }
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::DetachUserPolicy,
-            serde_json::json!({"user_id": user_id, "policy_id": policy_id, "policy_name": policy.name}),
-        )
-        .await?;
+            &serde_json::json!({"user_id": user_id, "policy_id": policy_id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }

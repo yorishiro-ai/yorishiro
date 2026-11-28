@@ -137,12 +137,10 @@ impl Model {
         }
         Self::add(&txn, actor.tenant_id, group_id, user_id).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::AddUserToGroup,
-            serde_json::json!({"group_id": group_id, "user_id": user_id}),
-        )
-        .await?;
+            &serde_json::json!({"group_id": group_id, "user_id": user_id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }
@@ -176,12 +174,10 @@ impl Model {
             return Err(YorishiroError::not_found("group association was not found"));
         }
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::RemoveUserFromGroup,
-            serde_json::json!({"group_id": group_id, "user_id": user_id}),
-        )
-        .await?;
+            &serde_json::json!({"group_id": group_id, "user_id": user_id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }

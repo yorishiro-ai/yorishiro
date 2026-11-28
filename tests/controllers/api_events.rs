@@ -253,6 +253,15 @@ async fn the_trail_is_listed_by_policy_and_only_for_the_callers_tenant() {
 async fn a_background_job_is_followed_from_its_request_to_its_end() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        request
+            .get("/api/workspaces")
+            .add_header(
+                "Authorization",
+                format!("Bearer {}", root_key(&ctx, &tenant).await),
+            )
+            .add_header("x-request-id", "trail-job")
+            .await
+            .assert_status_ok();
         let accepted = request
             .post("/api/import-jobs")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
@@ -276,7 +285,7 @@ async fn a_background_job_is_followed_from_its_request_to_its_end() {
         let rows = events_of(&ctx, "trail-job").await;
         let job: Vec<_> = rows
             .iter()
-            .filter(|row| row.transport == "job" && row.phase == "completed")
+            .filter(|row| row.event_name == "import" && row.phase == "completed")
             .collect();
         assert_eq!(
             job.len(),
@@ -285,9 +294,10 @@ async fn a_background_job_is_followed_from_its_request_to_its_end() {
         );
         let caller = rows
             .iter()
-            .find(|row| row.transport == "rest")
+            .find(|row| row.event_name == "POST /api/import-jobs")
             .and_then(|row| row.caller.clone());
         assert!(caller.is_some());
+        assert_ne!(rows[0].caller, caller);
         assert!(
             rows.iter()
                 .filter(|row| row.transport == "job")
@@ -305,6 +315,9 @@ async fn a_background_job_is_followed_from_its_request_to_its_end() {
         assert_eq!(job[0].tenant_id, Some(tenant.tenant_id));
         assert_eq!(job[0].workspace_id, Some(tenant.workspace_id));
         assert_eq!(job[0].outcome.as_deref(), Some("success"));
+        assert!(rows.iter().any(|row| row.event_name == "dispatch.publish"
+            && row.job_id == Some(id)
+            && row.outcome.as_deref() == Some("success")));
         assert!(
             rows.iter()
                 .any(|row| row.transport == "rest" && row.phase == "completed")
@@ -338,19 +351,103 @@ async fn the_trail_can_be_filtered_by_a_resource_and_a_correlation() {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0]["request_id"], "trail-group");
         assert_eq!(rows[0]["correlation_id"], "trail-group");
-        let other = request
-            .get(&format!(
-                "/api/api-events?resource={}",
-                uuid::Uuid::new_v4()
-            ))
-            .add_header("Authorization", &bearer)
-            .await;
-        assert_eq!(other.json::<Vec<Value>>(), Vec::<Value>::new());
+        for resource in [&group_id[..8], "filtered", "iam:CreateGroup", "%25"] {
+            let other = request
+                .get(&format!("/api/api-events?resource={resource}"))
+                .add_header("Authorization", &bearer)
+                .await;
+            other.assert_status_ok();
+            assert_eq!(other.json::<Vec<Value>>(), Vec::<Value>::new());
+        }
         let by_correlation = request
             .get("/api/api-events?correlation_id=trail-group")
             .add_header("Authorization", &bearer)
             .await;
         assert_ne!(by_correlation.json::<Vec<Value>>(), Vec::<Value>::new());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn iam_writes_keep_ids_without_names_or_policy_documents() {
+    use yorishiro::models::_entities::api_events::Column;
+
+    use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
+    use crate::requests::fixtures::policy_document;
+
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = root_key(&ctx, &tenant).await;
+        let bearer = format!("Bearer {key}");
+        let document = policy_document("Allow", &["iam:ListGroups"], &["*".to_owned()]);
+        let group = request
+            .post("/api/groups")
+            .add_header("Authorization", &bearer)
+            .json(&json!({"name": "private-group-initial"}))
+            .await;
+        group.assert_status(StatusCode::CREATED);
+        let group_id = group.json::<Value>()["group_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .patch(&format!("/api/groups/{group_id}"))
+            .add_header("Authorization", &bearer)
+            .json(&json!({"name": "private-rest-group"}))
+            .await
+            .assert_status_ok();
+        request
+            .post("/api/policies")
+            .add_header("Authorization", &bearer)
+            .json(&json!({"name": "private-rest-policy", "document": document}))
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        let session = initialize(&request).await;
+        tool_result_json(
+            &call_tool(
+                &request,
+                &session,
+                &key,
+                "update_group",
+                json!({"group_id": group_id, "name": "private-mcp-group"}),
+            )
+            .await,
+        );
+        tool_result_json(
+            &call_tool(
+                &request,
+                &session,
+                &key,
+                "create_policy",
+                json!({"name": "private-mcp-policy", "document": document}),
+            )
+            .await,
+        );
+
+        let rows = Entity::find()
+            .filter(Column::Phase.eq("completed"))
+            .filter(Column::EventName.is_in([
+                "POST /api/policies",
+                concat!("PATCH /api/groups/", "{", "group_id", "}"),
+                "update_group",
+                "create_policy",
+            ]))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        for row in rows {
+            let trail = serde_json::to_string(&row).unwrap();
+            for forbidden in ["private-", "iam:ListGroups", "2012-10-17"] {
+                assert!(!trail.contains(forbidden), "{trail}");
+            }
+            let detail = row.resources[0]["detail"].as_object().unwrap();
+            assert_eq!(detail.len(), 1);
+            let (field, id) = detail.iter().next().unwrap();
+            assert!(matches!(field.as_str(), "policy_id" | "group_id"));
+            id.as_str().unwrap().parse::<uuid::Uuid>().unwrap();
+        }
     })
     .await;
 }
@@ -480,7 +577,7 @@ async fn a_failed_import_names_its_error_code_in_the_job_row() {
         let rows = events_of(&ctx, "trail-bad-import").await;
         let end = rows
             .iter()
-            .find(|row| row.transport == "job" && row.phase == "completed")
+            .find(|row| row.event_name == "import" && row.phase == "completed")
             .expect("the job's end row");
         assert_eq!(end.outcome.as_deref(), Some("failed"));
         assert_eq!(end.error_code.as_deref(), Some("validation_failed"));

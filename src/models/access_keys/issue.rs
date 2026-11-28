@@ -144,12 +144,10 @@ impl Entity {
         .internal()?;
         let grant = inserted.grant_metadata();
         crate::models::api_events::record(
-            &txn,
             issuer,
             crate::models::iam::policy::Action::CreateAccessKey,
-            serde_json::json!({"access_key_id": inserted.id}),
-        )
-        .await?;
+            &serde_json::json!({"access_key_id": inserted.id}),
+        )?;
         txn.commit().await.internal()?;
 
         Ok(CreatedAccessKey {

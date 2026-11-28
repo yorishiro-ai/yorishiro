@@ -54,6 +54,7 @@ async fn up_queue_job_lifecycles(manager: &SchemaManager<'_>) -> Result<(), DbEr
                     .col(ColumnDef::new(Alias::new("concurrency_limit")).integer())
                     .col(ColumnDef::new(Alias::new("error")).text())
                     .col(ColumnDef::new(Alias::new("request_id")).text())
+                    .col(ColumnDef::new(Alias::new("invoked_by")).text())
                     .col(created_at)
                     .col(updated_at)
                     .check(Expr::cust("status IN ('queued', 'running', 'retrying', 'completed', 'failed', 'cancelled', 'unavailable')"))
@@ -271,6 +272,7 @@ async fn up_import_staging(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("import_staging"))
+                .col(helpers::uuid_col(manager, Alias::new("lifecycle_id")).not_null())
                 .col(helpers::uuidv7_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())

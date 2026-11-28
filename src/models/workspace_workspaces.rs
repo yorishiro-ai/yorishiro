@@ -489,15 +489,13 @@ pub(crate) async fn update_as(
         YorishiroError::conflict_on_unique(error, "a workspace with this name already exists")
     })?;
     crate::models::api_events::record(
-        &txn,
         actor,
         crate::models::iam::policy::Action::UpdateWorkspace,
-        serde_json::json!({"target": crate::models::iam::policy::Resource::Workspace {
+        &serde_json::json!({"target": crate::models::iam::policy::Resource::Workspace {
             tenant_id: actor.tenant_id,
             workspace_id: id,
         }.yrn()}),
-    )
-    .await?;
+    )?;
     txn.commit().await.internal()?;
     WorkspaceRecord::try_from(saved)
 }

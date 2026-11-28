@@ -91,12 +91,10 @@ impl Entity {
         Self::management_target(&txn, actor, access_key_id).await?;
         Self::delete_for_tenant(&txn, actor.tenant_id, access_key_id).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             crate::models::iam::policy::Action::DeleteAccessKey,
-            serde_json::json!({"access_key_id": access_key_id}),
-        )
-        .await?;
+            &serde_json::json!({"access_key_id": access_key_id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }
@@ -161,12 +159,10 @@ impl Entity {
         })?;
         let grant = updated.grant_metadata();
         crate::models::api_events::record(
-            &txn,
             actor,
             crate::models::iam::policy::Action::UpdateAccessKey,
-            serde_json::json!({"access_key_id": access_key_id}),
-        )
-        .await?;
+            &serde_json::json!({"access_key_id": access_key_id}),
+        )?;
         txn.commit().await.internal()?;
         Ok((updated, grant))
     }

@@ -80,14 +80,12 @@ pub(crate) async fn update_as(
         .await
         .map_err(|error| YorishiroError::not_found_on_missing(error, "tenant was not found"))?;
     crate::models::api_events::record(
-        &txn,
         actor,
         crate::models::iam::policy::Action::UpdateTenant,
-        serde_json::json!({"target": crate::models::iam::policy::Resource::Tenant {
+        &serde_json::json!({"target": crate::models::iam::policy::Resource::Tenant {
             tenant_id: actor.tenant_id,
         }.yrn()}),
-    )
-    .await?;
+    )?;
     txn.commit().await.internal()?;
     Ok(updated)
 }

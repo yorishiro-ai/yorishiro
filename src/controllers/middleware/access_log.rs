@@ -23,6 +23,7 @@ struct Operation {
     pending: Option<(DatabaseConnection, api_events::Call)>,
     request_id: String,
     caller: Option<AuthContext>,
+    invoked_by: Option<String>,
     permissions: Vec<(Action, Resource)>,
     /// What the call changed, noted by the model that changed it.
     resources: Vec<serde_json::Value>,
@@ -62,16 +63,32 @@ pub(crate) fn current_request_id() -> Option<String> {
         .filter(|id| !id.is_empty())
 }
 
-/// Runs background work under the request that started it, so jobs it enqueues keep that request's ID.
+pub(crate) fn current_invoker() -> Option<String> {
+    OPERATION
+        .try_with(|operation| {
+            let operation = operation.borrow();
+            operation
+                .caller
+                .as_ref()
+                .map(AuthContext::yrn)
+                .or_else(|| operation.invoked_by.clone())
+        })
+        .ok()
+        .flatten()
+}
+
+/// Runs background work under the request and caller that started it, so jobs it enqueues inherit both.
 /// Returns what the work noted alongside its result.
 pub(crate) async fn within_request<T>(
     request_id: String,
+    invoked_by: Option<String>,
     work: impl Future<Output = T>,
 ) -> (T, Vec<serde_json::Value>) {
     OPERATION
         .scope(
             RefCell::new(Operation {
                 request_id,
+                invoked_by,
                 ..Operation::default()
             }),
             async {

@@ -61,13 +61,6 @@ pub(crate) async fn ensure_available(
     if super::workspace_workspaces::embedding_reindexing(db, workspace_id).await? {
         return Err(search_generation_changed());
     }
-    // The trail keeps which published index the search ran against, never the query or the hits.
-    let embedding_revision =
-        super::workspace_workspaces::embedding_revision(db, workspace_id).await?;
-    crate::controllers::middleware::access_log::noted(
-        crate::models::iam::policy::Action::SearchEntities,
-        &serde_json::json!({"workspace_id": workspace_id, "embedding_revision": embedding_revision}),
-    );
     Ok(())
 }
 
@@ -83,7 +76,7 @@ async fn search_text(
     text: &str,
     query: SearchQuery,
     deployment_vector: &mut Option<Vec<f32>>,
-) -> Result<Vec<SearchHit>, YorishiroError> {
+) -> Result<(Vec<SearchHit>, i64), YorishiroError> {
     let tenant_id = actor.tenant_id;
     let workspace_id = actor.require_workspace()?;
     let revision = super::workspace_workspaces::embedding_revision(&ctx.db, workspace_id).await?;
@@ -113,7 +106,11 @@ async fn search_text(
     if uses_deployment_provider && deployment_vector.is_none() {
         *deployment_vector = Some(vector.clone());
     }
-    search_by_vector(&txn, workspace_id, vector, query).await
+    let hits = search_by_vector(&txn, workspace_id, vector, query).await?;
+    if super::workspace_workspaces::embedding_revision(&txn, workspace_id).await? != revision {
+        return Err(search_generation_changed());
+    }
+    Ok((hits, revision))
 }
 
 pub(crate) async fn search_for_actor(
@@ -147,20 +144,24 @@ pub(crate) async fn search_for_actor(
         text,
     )?;
     let mut ranked = Vec::new();
+    let mut revisions = Vec::with_capacity(workspaces.len());
     let mut deployment_vector = None;
     for workspace_id in workspaces {
         let mut selected = actor.clone();
         selected.workspace_id = Some(workspace_id);
-        for (rank, hit) in search_text(ctx, &selected, text, query.clone(), &mut deployment_vector)
-            .await?
-            .into_iter()
-            .enumerate()
-        {
-            ranked.push((rank, hit));
-        }
+        let (hits, revision) =
+            search_text(ctx, &selected, text, query.clone(), &mut deployment_vector).await?;
+        revisions.push((workspace_id, revision));
+        ranked.extend(hits.into_iter().enumerate());
     }
     // Local ranks are comparable across providers; cosine distances from different models are not.
     ranked.sort_by_key(|(rank, hit)| (*rank, hit.entity.id));
+    for (workspace_id, revision) in revisions {
+        crate::controllers::middleware::access_log::noted(
+            crate::models::iam::policy::Action::SearchEntities,
+            &serde_json::json!({"workspace_id": workspace_id, "embedding_revision": revision}),
+        );
+    }
     Ok(ranked
         .into_iter()
         .take(usize::try_from(query.limit.clamp(MIN_SEARCH_LIMIT, MAX_SEARCH_LIMIT)).internal()?)

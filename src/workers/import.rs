@@ -158,8 +158,7 @@ pub(crate) async fn enqueue(
     let worker_class =
         crate::workers::target::resolve_worker_class(ctx, auth.require_workspace()?).await?;
     let workspace_id = auth.require_workspace()?;
-    let staging_id =
-        crate::models::import_staging::stage(txn, auth.tenant_id, workspace_id, jsonl).await?;
+    let staging_id = Uuid::now_v7();
     let args = ImportArgs {
         lifecycle_id: None,
         tenant_id: auth.tenant_id,
@@ -183,8 +182,11 @@ pub(crate) async fn enqueue(
     )
     .await
     .internal()?;
+    let id = id.parse().internal()?;
+    crate::models::import_staging::stage(txn, staging_id, id, auth.tenant_id, workspace_id, jsonl)
+        .await?;
     if let Some(authorization) = authorization {
         authorization.commit().await.internal()?;
     }
-    id.parse().internal()
+    Ok(id)
 }

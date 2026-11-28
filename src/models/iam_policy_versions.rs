@@ -197,22 +197,16 @@ impl Model {
             },
         )
         .await?;
-        let policy = Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
+        Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
         let version = Self::add(&txn, actor.tenant_id, policy_id, document, set_as_default).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::CreatePolicyVersion,
-            serde_json::json!({
+            &serde_json::json!({
                 "policy_id": policy_id,
-                "policy_name": policy.name,
                 "version_id": version.id,
-                "version_number": version.version_number,
-                "set_as_default": set_as_default,
-                "document": version.document,
             }),
-        )
-        .await?;
+        )?;
         txn.commit().await.internal()?;
         Ok(version.into())
     }
@@ -301,7 +295,7 @@ impl Model {
             },
         )
         .await?;
-        let policy = Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
+        Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
         Self::find(&txn, actor.tenant_id, policy_id, version_id)
             .await?
             .or_not_found("IAM policy version was not found")?;
@@ -317,17 +311,13 @@ impl Model {
             .await?
             .or_not_found("IAM policy version was not found")?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::SetDefaultPolicyVersion,
-            serde_json::json!({
+            &serde_json::json!({
                 "policy_id": policy_id,
-                "policy_name": policy.name,
                 "version_id": version_id,
-                "version_number": version.version_number,
             }),
-        )
-        .await?;
+        )?;
         txn.commit().await.internal()?;
         Ok(version.into())
     }
@@ -348,7 +338,7 @@ impl Model {
             },
         )
         .await?;
-        let policy = Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
+        Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
         let version = Self::find(&txn, actor.tenant_id, policy_id, version_id)
             .await?
             .or_not_found("IAM policy version was not found")?;
@@ -362,17 +352,13 @@ impl Model {
             .await
             .internal()?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::DeletePolicyVersion,
-            serde_json::json!({
+            &serde_json::json!({
                 "policy_id": policy_id,
-                "policy_name": policy.name,
                 "version_id": version_id,
-                "version_number": version.version_number,
             }),
-        )
-        .await?;
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }

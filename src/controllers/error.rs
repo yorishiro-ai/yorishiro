@@ -1,5 +1,5 @@
-use axum::Json;
 use axum::response::{IntoResponse, Response};
+use axum::{Json, http::StatusCode};
 
 use crate::error::YorishiroError;
 
@@ -38,13 +38,13 @@ impl aide::OperationOutput for ApiError {
 
 /// A JSON body with a fixed success status, in the response and in the `OpenAPI` document.
 macro_rules! json_with_status {
-    ($(#[$doc:meta])* $name:ident, $status:ident, $code:literal) => {
+    ($(#[$doc:meta])* $name:ident, $status:ident) => {
         $(#[$doc])*
         pub struct $name<T>(pub T);
 
         impl<T: serde::Serialize> IntoResponse for $name<T> {
             fn into_response(self) -> Response {
-                (axum::http::StatusCode::$status, Json(self.0)).into_response()
+                (StatusCode::$status, Json(self.0)).into_response()
             }
         }
 
@@ -57,7 +57,7 @@ macro_rules! json_with_status {
             ) -> Vec<(Option<aide::openapi::StatusCode>, aide::openapi::Response)> {
                 <Json<T> as aide::OperationOutput>::operation_response(ctx, operation)
                     .into_iter()
-                    .map(|response| (Some(aide::openapi::StatusCode::Code($code)), response))
+                    .map(|response| (Some(aide::openapi::StatusCode::Code(StatusCode::$status.as_u16())), response))
                     .collect()
             }
         }
@@ -67,12 +67,10 @@ macro_rules! json_with_status {
 json_with_status!(
     /// `201 Created` with a JSON body.
     Created,
-    CREATED,
-    201
+    CREATED
 );
 json_with_status!(
     /// `202 Accepted` with a JSON body.
     Accepted,
-    ACCEPTED,
-    202
+    ACCEPTED
 );

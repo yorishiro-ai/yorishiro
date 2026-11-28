@@ -130,12 +130,10 @@ impl Model {
         }
         Self::add(&txn, actor.tenant_id, group_id, policy_id).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::AttachGroupPolicy,
-            serde_json::json!({"group_id": group_id, "policy_id": policy_id, "policy_name": policy.name}),
-        )
-        .await?;
+            &serde_json::json!({"group_id": group_id, "policy_id": policy_id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }
@@ -157,19 +155,17 @@ impl Model {
             },
         )
         .await?;
-        let policy = crate::models::iam_policies::Model::find(&txn, actor.tenant_id, policy_id)
+        crate::models::iam_policies::Model::find(&txn, actor.tenant_id, policy_id)
             .await?
             .or_not_found("IAM policy was not found")?;
         if !Self::remove(&txn, actor.tenant_id, group_id, policy_id).await? {
             return Err(YorishiroError::not_found("group association was not found"));
         }
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::DetachGroupPolicy,
-            serde_json::json!({"group_id": group_id, "policy_id": policy_id, "policy_name": policy.name}),
-        )
-        .await?;
+            &serde_json::json!({"group_id": group_id, "policy_id": policy_id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }

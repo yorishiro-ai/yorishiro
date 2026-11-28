@@ -180,6 +180,7 @@ impl Entity {
             concurrency_limit: Set(enqueue.concurrency_limit),
             error: Set(None),
             request_id: Set(crate::controllers::middleware::access_log::current_request_id()),
+            invoked_by: Set(crate::controllers::middleware::access_log::current_invoker()),
             ..Default::default()
         }
         .insert(db)
@@ -489,28 +490,18 @@ impl Entity {
         Ok(())
     }
 
-    /// The request that enqueued the job, when it was enqueued by one.
-    ///
-    /// # Errors
-    /// Returns an error if the lookup fails.
-    pub async fn request_id(db: &impl ConnectionTrait, id: Uuid) -> Result<Option<String>, DbErr> {
-        Ok(Self::find_by_id(id)
-            .one(db)
-            .await?
-            .and_then(|job| job.request_id))
-    }
-
     /// Appends a row that marks one attempt starting, so retries and reclaimed leases show in the trail.
     async fn record_attempt(db: &impl ConnectionTrait, id: Uuid, attempt: i32) {
         let recorded = match Self::find_by_id(id).one(db).await {
             Ok(Some(job)) => crate::models::api_events::Call::job(
-                job.request_id.unwrap_or_else(|| "req-id-none".to_owned()),
+                job.request_id.unwrap_or_else(|| id.to_string()),
                 id,
                 job.job_name,
                 job.workspace_id,
                 None,
-                attempt,
+                Some(attempt),
             )
+            .with_invoker(job.invoked_by)
             .append(db)
             .await
             .map_err(|error| error.to_string()),
@@ -531,7 +522,7 @@ impl Entity {
     ) {
         let outcome = match Self::find_by_id(id).one(db).await {
             Ok(Some(job)) => crate::models::api_events::Call::job(
-                job.request_id.unwrap_or_else(|| "req-id-none".to_owned()),
+                job.request_id.unwrap_or_else(|| id.to_string()),
                 id,
                 job.job_name,
                 job.workspace_id,
@@ -541,8 +532,9 @@ impl Entity {
                     LifecycleStatus::Unavailable => "unavailable",
                     _ => "failed",
                 }),
-                job.attempt,
+                Some(job.attempt),
             )
+            .with_invoker(job.invoked_by)
             .with_resources(serde_json::Value::Array(note.resources))
             .with_error(note.error)
             .append(db)

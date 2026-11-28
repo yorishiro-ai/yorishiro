@@ -368,7 +368,7 @@ async fn a_failed_reindex_names_every_entity_it_could_not_prepare_in_the_trail()
         assert_eq!(row.job_id, Some(id));
         let failed = row.resources.as_array().unwrap();
         assert_eq!(failed.len(), 1, "{failed:?}");
-        assert_eq!(failed[0]["entity_id"], entities[1].1);
+        assert_eq!(failed[0]["detail"]["entity_id"], entities[1].1);
         assert!(failed[0]["error_code"].is_string());
     }).await;
 }

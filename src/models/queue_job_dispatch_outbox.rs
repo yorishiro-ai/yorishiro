@@ -255,7 +255,7 @@ pub async fn record_lifecycle_payload(
     Ok(())
 }
 
-/// Dispatches whose lifecycle is waiting for the queue and whose retry cooldown has passed.
+/// Dispatches ready for the relay to publish or expire after the retry cooldown.
 ///
 /// # Errors
 /// Returns an error if the query fails or a stored row cannot be decoded.
@@ -327,10 +327,7 @@ pub async fn due(db: &impl ConnectionTrait) -> Result<Vec<PendingDispatch>, Yori
                         .add(lifecycle::Column::Id.is_null())
                         .add(outbox::Column::WorkspaceId.is_not_null())
                         .add(outbox::Column::WorkerName.eq("QueryEmbeddingWorker"))
-                        .add(
-                            Expr::col((outbox::Entity, outbox::Column::DeadlineAt))
-                                .gt(Expr::val(crate::data::time::now())),
-                        ),
+                        .add(outbox::Column::DeadlineAt.is_not_null()),
                 ),
         )
         .filter(
@@ -391,12 +388,11 @@ pub async fn acknowledge_dispatch(
     provider_job_id: &str,
 ) -> Result<bool, DbErr> {
     let txn = crate::db::begin_write(db).await?;
-    let lifecycle_id = outbox::Entity::find_by_id(id)
-        .one(&txn)
-        .await?
-        .and_then(|row| row.lifecycle_id);
+    let Some(row) = outbox::Entity::find_by_id(id).one(&txn).await? else {
+        return Ok(false);
+    };
     // Retry writers lock the lifecycle before the outbox row, so acknowledgement does too.
-    let lifecycle = if let Some(lifecycle_id) = lifecycle_id {
+    let lifecycle = if let Some(lifecycle_id) = row.lifecycle_id {
         lifecycle::Entity::find_by_id(lifecycle_id)
             .lock_exclusive()
             .one(&txn)
@@ -425,7 +421,7 @@ pub async fn acknowledge_dispatch(
         return Ok(false);
     }
     // A fast consumer may start or finish before the provider's enqueue acknowledgement.
-    if let Some(lifecycle) = lifecycle {
+    if let Some(lifecycle) = &lifecycle {
         crate::models::queue_job_lifecycles::Entity::mark_dispatched(
             &txn,
             lifecycle.id,
@@ -433,6 +429,14 @@ pub async fn acknowledge_dispatch(
         )
         .await?;
     }
+    record_dispatch(
+        &txn,
+        &row,
+        lifecycle.as_ref(),
+        "dispatch.publish",
+        "success",
+    )
+    .await?;
     txn.commit().await?;
     Ok(true)
 }
@@ -441,7 +445,52 @@ pub async fn acknowledge_dispatch(
 ///
 /// # Errors
 /// Returns an error if the database operation fails.
-pub(crate) async fn expire(db: &impl ConnectionTrait, id: Uuid) -> Result<(), DbErr> {
-    outbox::Entity::delete_by_id(id).exec(db).await?;
-    Ok(())
+pub(crate) async fn expire(
+    db: &DatabaseConnection,
+    id: Uuid,
+    claim_token: Uuid,
+) -> Result<(), DbErr> {
+    let txn = crate::db::begin_write(db).await?;
+    let Some(row) = outbox::Entity::find_by_id(id).one(&txn).await? else {
+        return Ok(());
+    };
+    let now = crate::data::time::now();
+    let deleted = outbox::Entity::delete_many()
+        .filter(outbox::Column::Id.eq(id))
+        .filter(outbox::Column::ClaimToken.eq(claim_token.to_string()))
+        .filter(outbox::Column::ClaimUntil.gt(now))
+        .filter(outbox::Column::PublishedAt.is_null())
+        .filter(outbox::Column::DeadlineAt.lte(now))
+        .exec(&txn)
+        .await?;
+    if deleted.rows_affected == 1 {
+        record_dispatch(&txn, &row, None, "dispatch.expire", "cancelled").await?;
+    }
+    txn.commit().await
+}
+
+async fn record_dispatch(
+    db: &impl ConnectionTrait,
+    row: &Model,
+    job: Option<&lifecycle::Model>,
+    event: &str,
+    outcome: &'static str,
+) -> Result<(), DbErr> {
+    let request_id = job
+        .and_then(|job| job.request_id.clone())
+        .unwrap_or_else(|| row.id.to_string());
+    crate::models::api_events::Call::job(
+        request_id,
+        row.lifecycle_id.unwrap_or(row.id),
+        event.to_owned(),
+        row.workspace_id
+            .or_else(|| job.and_then(|job| job.workspace_id)),
+        Some(outcome),
+        None,
+    )
+    .with_invoker(job.and_then(|job| job.invoked_by.clone()))
+    .with_resources(serde_json::json!([{"detail": {"dispatch_id": row.id}}]))
+    .append(db)
+    .await
+    .map_err(|error| DbErr::Custom(error.to_string()))
 }

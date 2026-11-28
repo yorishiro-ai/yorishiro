@@ -228,12 +228,10 @@ impl Model {
         }
         Self::delete(&txn, actor.tenant_id, id).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::DeletePolicy,
-            serde_json::json!({"policy_id": id, "name": policy.name}),
-        )
-        .await?;
+            &serde_json::json!({"policy_id": id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }
@@ -264,14 +262,12 @@ impl Model {
                 message: "this policy name is reserved for a managed policy".into(),
             });
         }
-        let policy = Self::create(&txn, actor.tenant_id, name, document.clone()).await?;
+        let policy = Self::create(&txn, actor.tenant_id, name, document).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::CreatePolicy,
-            serde_json::json!({"policy_id": policy.id, "name": policy.name, "document": document}),
-        )
-        .await?;
+            &serde_json::json!({"policy_id": policy.id}),
+        )?;
         let view = Self::views(&txn, actor.tenant_id, vec![policy])
             .await?
             .remove(0);

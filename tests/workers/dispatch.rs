@@ -11,6 +11,52 @@ use yorishiro::workers::query_embedding::{QueryEmbeddingArgs, QueryEmbeddingWork
 use yorishiro::workers::target::WorkerTarget;
 
 #[tokio::test]
+async fn the_relay_records_an_expired_query_dispatch_once() {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    use yorishiro::models::{_entities::api_events::Column, api_events, queue_job_dispatch_outbox};
+
+    use crate::requests::fixtures::{TenantArgs, TestTenant};
+
+    crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let id = Uuid::now_v7();
+        queue_job_dispatch_outbox::record_query_in_transaction(
+            &ctx.db,
+            id,
+            (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset(),
+            serde_json::to_value(QueryEmbeddingArgs {
+                request_id: id,
+                workspace_id: tenant.workspace_id,
+            })
+            .unwrap(),
+            QueryEmbeddingWorker::class_name(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        for _ in 0..2 {
+            yorishiro::workers::dispatch::recover_pending(&ctx).await;
+        }
+        let rows = api_events::Entity::find()
+            .filter(Column::EventName.eq("dispatch.expire"))
+            .filter(Column::JobId.eq(id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].tenant_id, Some(tenant.tenant_id));
+        assert_eq!(rows[0].outcome.as_deref(), Some("cancelled"));
+        assert_eq!(
+            rows[0].resources[0]["detail"]["dispatch_id"],
+            id.to_string()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_target_drains_its_own_jobs_behind_a_backlog_of_another_target() {
     crate::requests::boot_request::<App, _, _>(|_request, ctx| async move {
         let loco_rs::config::QueueConfig::Redis(config) = ctx.config.queue.as_ref().unwrap() else {

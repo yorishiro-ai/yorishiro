@@ -8,7 +8,7 @@
 
 pub use crate::models::_entities::api_events::{ActiveModel, Entity, Model};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, ExprTrait, QueryFilter,
+    ActiveValue::Set, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, entity::prelude::*,
 };
 
@@ -147,7 +147,7 @@ impl Call {
         job_name: String,
         workspace_id: Option<Uuid>,
         outcome: Option<&'static str>,
-        attempt: i32,
+        attempt: Option<i32>,
     ) -> JobEnd {
         JobEnd {
             request_id,
@@ -156,6 +156,7 @@ impl Call {
             workspace_id,
             outcome,
             attempt,
+            invoked_by: None,
             resources: serde_json::json!([]),
             error: None,
         }
@@ -170,12 +171,18 @@ pub(crate) struct JobEnd {
     workspace_id: Option<Uuid>,
     /// `None` for the row that marks an attempt starting.
     outcome: Option<&'static str>,
-    attempt: i32,
+    attempt: Option<i32>,
+    invoked_by: Option<String>,
     resources: serde_json::Value,
     error: Option<(String, String)>,
 }
 
 impl JobEnd {
+    pub(crate) fn with_invoker(mut self, invoked_by: Option<String>) -> Self {
+        self.invoked_by = invoked_by;
+        self
+    }
+
     /// The code and fixed description of the error the attempt ended with.
     pub(crate) fn with_error(mut self, error: Option<(String, String)>) -> Self {
         self.error = error;
@@ -190,14 +197,17 @@ impl JobEnd {
 
     pub(crate) async fn append(self, db: &impl ConnectionTrait) -> Result<(), YorishiroError> {
         let tenant_id = match self.workspace_id {
-            Some(workspace_id) => Some(
-                crate::models::workspace_workspaces::get_workspace_tenant(db, workspace_id).await?,
-            ),
+            Some(workspace_id) => {
+                crate::models::workspace_workspaces::Entity::find_by_id(workspace_id)
+                    .one(db)
+                    .await
+                    .internal()?
+                    .map(|workspace| workspace.tenant_id)
+            }
             None => None,
         };
-        let invoked_by = invoking_caller(db, &self.request_id).await;
         ActiveModel {
-            invoked_by: Set(invoked_by),
+            invoked_by: Set(self.invoked_by),
             correlation_id: Set(self.request_id.clone()),
             request_id: Set(self.request_id),
             phase: Set(if self.outcome.is_some() {
@@ -210,7 +220,7 @@ impl JobEnd {
             caller: Set(Some(format!("yrn:yorishiro:service/{}", self.job_name))),
             resources: Set(self.resources),
             request_parameters: Set(serde_json::json!({})),
-            attempt: Set(Some(self.attempt)),
+            attempt: Set(self.attempt),
             error_code: Set(self
                 .error
                 .as_ref()
@@ -240,6 +250,28 @@ impl JobEnd {
 }
 
 impl Model {
+    /// Lists the newest rows for an operator, including rows whose tenant no longer exists.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub async fn list_for_operator(
+        db: &DatabaseConnection,
+        tenant_id: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Self>, DbErr> {
+        use crate::models::_entities::api_events::Column;
+
+        let scope =
+            tenant_id.map_or_else(|| Column::TenantId.is_null(), |id| Column::TenantId.eq(id));
+        Entity::find()
+            .filter(scope)
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(db)
+            .await
+    }
+
     /// The tenant's trail, most recent first, optionally narrowed to one request.
     ///
     /// # Errors
@@ -273,12 +305,16 @@ impl Model {
             query = query.filter(Column::CorrelationId.eq(correlation_id));
         }
         if let Some(resource) = filter.resource {
-            // The resources column holds identifiers only, so a substring match finds the one that is named.
-            query = query.filter(
-                Expr::col(Column::Resources)
-                    .cast_as(sea_orm::sea_query::Alias::new("text"))
-                    .like(format!("%{}%", resource.replace(['%', '_'], ""))),
-            );
+            // SeaQuery does not express the backend JSON traversal with bound variables.
+            let predicate = match txn.get_database_backend() {
+                DbBackend::Postgres => {
+                    "jsonb_path_exists(resources, '$[*].detail.* ? (@.type() == \"string\" && @ == $id)', jsonb_build_object('id', CAST($1 AS text)))"
+                }
+                _ => {
+                    "EXISTS (SELECT 1 FROM json_each(resources) AS resource, json_each(resource.value, '$.detail') AS detail WHERE detail.type = 'text' AND detail.atom = ?)"
+                }
+            };
+            query = query.filter(Expr::cust_with_values(format!("({predicate})"), [resource]));
         }
         let events = query
             .order_by_desc(Column::CreatedAt)
@@ -297,18 +333,13 @@ impl Model {
 ///
 /// # Errors
 /// Rejects a caller that is not a user, because a change must be attributable to one.
-#[expect(
-    clippy::unused_async,
-    reason = "call sites keep the transaction-bound shape the audit table had"
-)]
-pub(crate) async fn record(
-    _txn: &sea_orm::DatabaseTransaction,
+pub(crate) fn record(
     actor: &AuthContext,
     action: crate::models::iam::policy::Action,
-    detail: serde_json::Value,
+    detail: &serde_json::Value,
 ) -> Result<(), YorishiroError> {
     actor.user_id.ok_or(YorishiroError::Unauthenticated)?;
-    crate::controllers::middleware::access_log::noted(action, &detail);
+    crate::controllers::middleware::access_log::noted(action, detail);
     Ok(())
 }
 
@@ -390,23 +421,4 @@ pub(crate) fn identifiers<'a>(
         .map(|(key, value)| (key.to_owned(), value.clone()))
         .collect::<serde_json::Map<_, _>>();
     serde_json::Value::Object(kept)
-}
-
-/// Who started the request a job belongs to: the caller on that request's first row that has one.
-/// A job a scheduler or another job started has no such request, so its `invoked_by` stays empty.
-async fn invoking_caller(db: &impl ConnectionTrait, request_id: &str) -> Option<String> {
-    use crate::models::_entities::api_events::Column;
-    Entity::find()
-        .select_only()
-        .column(Column::Caller)
-        .filter(Column::RequestId.eq(request_id))
-        .filter(Column::Transport.ne("job"))
-        .filter(Column::Caller.is_not_null())
-        .order_by_asc(Column::CreatedAt)
-        .order_by_asc(Column::Id)
-        .into_tuple::<String>()
-        .one(db)
-        .await
-        .ok()
-        .flatten()
 }

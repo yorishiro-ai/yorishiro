@@ -105,17 +105,12 @@ impl Model {
         )
         .await?;
         names::validate_name("group", &name, names::MAX_GROUP_NAME_CHARS)?;
-        let before = Self::find(&txn, actor.tenant_id, id)
-            .await?
-            .or_not_found("IAM group was not found")?;
-        Self::rename(&txn, actor.tenant_id, id, name.clone()).await?;
+        Self::rename(&txn, actor.tenant_id, id, name).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::UpdateGroup,
-            serde_json::json!({"group_id": id, "before": before.name, "after": name}),
-        )
-        .await?;
+            &serde_json::json!({"group_id": id}),
+        )?;
         let group = Self::find(&txn, actor.tenant_id, id)
             .await?
             .or_not_found("IAM group was not found")?;
@@ -139,7 +134,7 @@ impl Model {
             },
         )
         .await?;
-        let group = Self::find(&txn, actor.tenant_id, id)
+        Self::find(&txn, actor.tenant_id, id)
             .await?
             .or_not_found("IAM group was not found")?;
         crate::db::lock_for_update(&txn, &format!("tenant-membership:{}", actor.tenant_id))
@@ -159,12 +154,10 @@ impl Model {
         }
         Self::delete(&txn, actor.tenant_id, id).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::DeleteGroup,
-            serde_json::json!({"group_id": id, "name": group.name}),
-        )
-        .await?;
+            &serde_json::json!({"group_id": id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(())
     }
@@ -187,12 +180,10 @@ impl Model {
         names::validate_name("group", &name, names::MAX_GROUP_NAME_CHARS)?;
         let group = Self::create(&txn, actor.tenant_id, name).await?;
         crate::models::api_events::record(
-            &txn,
             actor,
             Action::CreateGroup,
-            serde_json::json!({"group_id": group.id, "name": group.name}),
-        )
-        .await?;
+            &serde_json::json!({"group_id": group.id}),
+        )?;
         txn.commit().await.internal()?;
         Ok(group)
     }

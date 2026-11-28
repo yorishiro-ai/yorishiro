@@ -82,12 +82,10 @@ pub(crate) async fn create_as(
     )
     .await?;
     crate::models::api_events::record(
-        &txn,
         actor,
         Action::CreateUser,
-        serde_json::json!({"user_id": user.id, "user_name": user.user_name}),
-    )
-    .await?;
+        &serde_json::json!({"user_id": user.id}),
+    )?;
     txn.commit().await.internal()?;
     Ok(user)
 }
@@ -113,12 +111,10 @@ pub(crate) async fn update_as(
     let user =
         user_users::update_display_name(&txn, actor.tenant_id, user_id, display_name).await?;
     crate::models::api_events::record(
-        &txn,
         actor,
         Action::UpdateUser,
-        serde_json::json!({"user_id": user_id}),
-    )
-    .await?;
+        &serde_json::json!({"user_id": user_id}),
+    )?;
     txn.commit().await.internal()?;
     Ok(user)
 }
@@ -140,16 +136,14 @@ pub(crate) async fn delete_as(
         tenant_resource(actor),
     )
     .await?;
-    let user = user_users::find_in_tenant(&txn, actor.tenant_id, user_id).await?;
+    user_users::find_in_tenant(&txn, actor.tenant_id, user_id).await?;
     crate::models::tenant_memberships::remove_member_in_transaction(&txn, actor.tenant_id, user_id)
         .await?;
     crate::models::api_events::record(
-        &txn,
         actor,
         Action::DeleteUser,
-        serde_json::json!({"user_id": user_id, "user_name": user.user_name}),
-    )
-    .await?;
+        &serde_json::json!({"user_id": user_id}),
+    )?;
     txn.commit().await.internal()?;
     Ok(())
 }
@@ -179,12 +173,10 @@ pub(crate) async fn update_login_profile_as(
     }
     user_users::reset_tenant_password(&txn, actor.tenant_id, user_id, password).await?;
     crate::models::api_events::record(
-        &txn,
         actor,
         Action::UpdateLoginProfile,
-        serde_json::json!({"user_id": user_id}),
-    )
-    .await?;
+        &serde_json::json!({"user_id": user_id}),
+    )?;
     txn.commit().await.internal()?;
     Ok(())
 }
