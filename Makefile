@@ -1,20 +1,26 @@
 # Run from the repository root or use `make -C <repo> <target>` so Loco can find `config/`.
 
+# CE and EE share the build directory and executable, so run Make targets serially.
+.NOTPARALLEL:
+
 # Set DATABASE_URL to use a different PostgreSQL database for tests or local tasks.
 DATABASE_URL ?= postgres://yorishiro:yorishiro@localhost:15432/yorishiro
 TEST_COMPOSE := docker compose -f docker-compose.test.yaml
 # Select the edition for the test targets.
 EDITION ?= ee
 TEST_FEATURES = $(if $(filter ce,$(EDITION)),--no-default-features --features community,--features enterprise)
-TEST_RUN = $(if $(TEST_BINARY),$(TEST_BINARY),cargo test --locked --workspace $(TEST_FEATURES))
+# Override BUILD_TOOL to compare standalone builds and tests with another Cargo-compatible tool.
+BUILD_TOOL ?= cargo
+TEST_RUN = $(if $(TEST_BINARY),$(TEST_BINARY),$(BUILD_TOOL) test --locked --workspace $(TEST_FEATURES))
 TEST_SEPARATOR = $(if $(TEST_BINARY),,--)
-CARGO_TARGET_DIR ?= $(abspath target)
+export CARGO_TARGET_DIR ?= $(abspath target)
+LOCO_CLI = $(CARGO_TARGET_DIR)/debug/yorishiro
 
 test-postgres task doctor migrate entities: export DATABASE_URL := $(DATABASE_URL)
 task doctor migrate entities: export LOCO_ENV = test
 test-postgres test-sqlite test-licence test-valkey: export RUST_BACKTRACE ?= 1
 
-.PHONY: check check-ce check-ee clippy clippy-ce clippy-ee fmt fmt-check python-lint edition-boundary-check test-location-check test-postgres test-sqlite test-licence test-valkey build build-ce build-ee task doctor migrate entities check-all check-all-ee package-docker-check patch-check
+.PHONY: check check-ce check-ee clippy clippy-ce clippy-ee fmt fmt-check python-lint shell-lint edition-boundary-check test-location-check test-postgres test-sqlite test-licence test-valkey build build-ce build-ee build-loco-cli task doctor migrate entities check-all check-all-ee package-docker-check patch-check
 
 check: check-ce
 
@@ -40,7 +46,10 @@ fmt-check: patch-check
 
 python-lint:
 	uv run ruff check scripts patches/loco-rs/verify.py
-	@for script in scripts/generate_entities.sh .github/packaging/test-artifacts.sh .github/packaging/test-artifacts-self.sh .github/packaging/test-package-lifecycle.sh; do bash -n "$$script" || exit; done
+
+shell-lint:
+	@for script in scripts/*.sh .github/packaging/test-*.sh; do bash -n "$$script" || exit; done
+	@for script in .github/packaging/preinstall.sh .github/packaging/postinstall.sh; do sh -n "$$script" || exit; done
 
 edition-boundary-check:
 	uv run scripts/check_edition_boundary.py
@@ -74,32 +83,31 @@ test-valkey: $(if $(TEST_BINARY),,patch-check)
 
 build: build-ce
 
-build-ce: patch-check
-	cargo build --locked --no-default-features --features community --workspace
+# Loco commands below run the executable at Cargo's target path.
+build-loco-cli: private override BUILD_TOOL = cargo
+build-ce build-loco-cli: patch-check
+	$(BUILD_TOOL) build --locked --no-default-features --features community --workspace
 
 build-ee: patch-check
-	cargo build --locked --features enterprise --workspace
+	$(BUILD_TOOL) build --locked --features enterprise --workspace
 
 # Pass task arguments with NAME=<task> and ARGS="key:value".
-task: build
-	./target/debug/yorishiro task $(NAME) $(ARGS)
+task: build-loco-cli
+	"$(LOCO_CLI)" task $(NAME) $(ARGS)
 
-# make doctor DATABASE_URL=postgres://...
-doctor: build
-ifndef DATABASE_URL
-	$(error DATABASE_URL is required for doctor: set it explicitly)
-endif
-	./target/debug/yorishiro doctor
+# Override DATABASE_URL to check a different PostgreSQL database.
+doctor: build-loco-cli
+	"$(LOCO_CLI)" doctor
 
-migrate: build
+migrate: build-loco-cli
 	@if [ "$(DATABASE_URL)" = "postgres://yorishiro:yorishiro@localhost:15432/yorishiro" ]; then \
 		$(TEST_COMPOSE) up -d --wait testdb; \
 	fi
-	./target/debug/yorishiro db migrate
+	"$(LOCO_CLI)" db migrate
 
 # Generate SeaORM entity structs from the current schema.
 # Uses an isolated disposable PostgreSQL container without touching development databases.
-entities: build
+entities: build-loco-cli
 	@expected=$$(awk '/^name = "sea-orm-cli"$$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock); \
 	actual=$$(sea-orm-cli --version | awk '{print $$2}'); \
 	if [ "$$actual" != "$$expected" ]; then \
@@ -111,9 +119,9 @@ patch-check:
 	python3 patches/loco-rs/verify.py --prepare
 
 # CI also checks the enterprise overlay separately.
-check-all: patch-check fmt-check python-lint edition-boundary-check test-location-check check-ce clippy-ce
+check-all: patch-check fmt-check python-lint shell-lint edition-boundary-check test-location-check check-ce clippy-ce
 
-check-all-ee: patch-check fmt-check python-lint edition-boundary-check test-location-check check-ee clippy-ee
+check-all-ee: patch-check fmt-check python-lint shell-lint edition-boundary-check test-location-check check-ee clippy-ee
 
 package-docker-check:
 	@test -n "$(IMAGE)" || { echo 'IMAGE is required' >&2; exit 2; }

@@ -57,6 +57,8 @@ The connection role must be allowed to assume `yorishiro_app`; the benchmark app
 
 Linux builds use the repository `.cargo/config.toml`, which requires `mold`.
 Install it, and `uv` for the Python checks, before running Cargo locally.
+Run CE and EE builds and tests one at a time when they share a checkout.
+Use one Make invocation for multiple build targets, or wait for each invocation to finish before starting the next.
 
 ```console
 $ make check-all

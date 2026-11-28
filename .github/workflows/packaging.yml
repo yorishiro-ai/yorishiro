@@ -18,6 +18,8 @@ on:
       - .github/workflows/packaging.yml
       - Cargo.toml
       - Cargo.lock
+      - .cargo/config.toml
+      - Makefile
       - Dockerfile
       - docker-compose.yaml
       - docker-compose.test.yaml

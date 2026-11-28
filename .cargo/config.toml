@@ -1,6 +1,5 @@
 [alias]
 loco = "run --"
-loco-tool = "run --"
 
 [net]
 git-fetch-with-cli = true

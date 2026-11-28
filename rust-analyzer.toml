@@ -20,5 +20,5 @@ prefix = "crate"
 granularity.enforce = true
 
 [diagnostics]
-# Report rust-analyzer's own style lints alongside Clippy.
+# Report rust-analyzer's own style lints in the editor.
 styleLints.enable = true

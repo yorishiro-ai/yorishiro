@@ -43,7 +43,8 @@ export QUEUE_URL="$DATABASE_URL"
 export YORISHIRO_EMBEDDING_PROVIDER=none
 export LOCO_ENV=test
 
-./target/debug/yorishiro db migrate
+cli="${CARGO_TARGET_DIR:-target}/debug/yorishiro"
+"$cli" db migrate
 rm -f src/models/_entities/*.rs
-./target/debug/yorishiro db entities
+"$cli" db entities
 python3 scripts/harden_generated_entities.py

@@ -135,7 +135,7 @@ jobs:
           done
 
       - name: Check doc links
-        run: cargo doc --no-deps --workspace --features enterprise
+        run: cargo doc --locked --no-deps --workspace --features enterprise
         env:
           RUSTDOCFLAGS: >-
             -D rustdoc::broken_intra_doc_links

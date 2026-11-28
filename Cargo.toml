@@ -6,7 +6,7 @@ exclude = ["patches/loco-rs/source"]
 rust-version = "1.100.0"
 
 # Rust lints also run in ordinary builds.
-# The strict Clippy targets and rust-analyzer's save checks use `-D warnings`.
+# The strict Clippy targets use `-D warnings`.
 [workspace.lints.rust]
 unused_qualifications = "warn"
 unreachable_pub = "warn"
