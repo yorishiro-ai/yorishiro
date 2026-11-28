@@ -8,10 +8,9 @@ extraArgs = ["--locked"]
 allTargets = true
 
 [check]
-# Run Clippy on save instead of `cargo check`.
-command = "clippy"
-# Inherit Cargo targets and features and treat warnings as errors.
-extraArgs = ["--", "-D", "warnings"]
+# Run `cargo check` on save: rustc errors and warnings appear as you type.
+# Clippy runs in `make check-all`, `make check-all-ee` and CI.
+command = "check"
 
 [imports]
 # Group auto-imports by module and use `crate::` for local paths.

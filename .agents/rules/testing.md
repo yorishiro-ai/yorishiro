@@ -107,8 +107,8 @@ A module that needs `ee/` is declared with `#[cfg(feature = "enterprise")]`, and
 `Cargo.toml` (`[workspace.lints]`) sets the lint levels for the Rust compiler and Clippy.
 Clippy enables `all`, `pedantic`, and `nursery`, plus selected restriction lints, with its settings and banned APIs in `clippy.toml`.
 The generated SeaORM entities are exempt at their module declaration.
-`rust-analyzer.toml` runs Clippy on every target with the `enterprise` feature; `make clippy-ce` checks the community-only build separately.
-CI and `make clippy-ce` / `make clippy-ee` add `-D warnings`, so a warning in the editor is an error in CI.
+`rust-analyzer.toml` runs `cargo check` on every target with the `enterprise` feature, so the editor shows rustc errors and warnings; Clippy lints appear in `make clippy-ce` and `make clippy-ee`.
+CI and those targets add `-D warnings`, so a warning in the editor is an error in CI.
 Do not dismiss an editor diagnostic because a narrower command omits its target.
 
 - Suppress a lint with `#[expect(lint, reason = "...")]`, never a bare `#[allow]`: a stale `expect` is reported.

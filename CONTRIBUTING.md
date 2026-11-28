@@ -55,8 +55,8 @@ The connection role must be allowed to assume `yorishiro_app`; the benchmark app
 
 ## Before you push
 
-Linux builds use the repository `.cargo/config.toml`, which requires `mold` and `sccache`.
-Install both tools, and `uv` for the Python checks, before running Cargo locally.
+Linux builds use the repository `.cargo/config.toml`, which requires `mold`.
+Install it, and `uv` for the Python checks, before running Cargo locally.
 
 ```console
 $ make check-all

@@ -1,4 +1,5 @@
-//! The one environment key read outside Loco's YAML renderer.
+//! The environment keys the application reads directly: the config folder and the operator named in the trail.
+//! Every other setting comes from Loco's YAML renderer.
 #![expect(
     clippy::disallowed_methods,
     reason = "the single place the application reads the environment directly"
