@@ -270,6 +270,16 @@ pub async fn embed_query(
     )
     .await;
     if let Some(message) = failure {
+        // A submission that outlasts the caller's own deadline is a slow queue, which the caller can retry.
+        if outcome == "timeout" && Instant::now() >= deadline {
+            return Err(YorishiroError::ProviderBusy {
+                message: format!(
+                    "the query embedding could not be queued within {} ms",
+                    settings.timeout_ms
+                ),
+                retry_after: RETRY_AFTER,
+            });
+        }
         return Err(YorishiroError::BackendUnavailable { message });
     }
 
