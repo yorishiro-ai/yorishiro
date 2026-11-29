@@ -4,11 +4,6 @@ use crate::error::YorishiroError;
 
 /// The `page`/`page_size` query-string pair every list endpoint accepts.
 /// `#[serde(flatten)]` this into a request's own `Params` struct alongside its filters.
-///
-/// Wraps Loco's `query::PaginationQuery` (1-based page + `page_size`).  Loco's own
-/// query-string deserializer maps `?page=&page_size=` into the struct fields, so
-/// all existing API callers work without changes.  The `TryFrom` impl converts to the
-/// internal 0-based offset/limit representation that every list function expects.
 #[derive(Default, serde::Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 #[schemars(inline)]
@@ -90,8 +85,8 @@ pub struct GroupIdUserIdPath<T0, T1> {
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct IdPath<T0> {
-    pub id: T0,
+pub struct EntityIdPath<T> {
+    pub entity_id: T,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -100,25 +95,49 @@ pub struct PolicyIdPath<T> {
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct IdUserIdPath<T0, T1> {
-    pub id: T0,
-    pub user_id: T1,
+pub struct RelationIdPath<T> {
+    pub relation_id: T,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct JobIdPath<T0> {
-    pub job_id: T0,
+pub struct TemplateIdPath<T> {
+    pub template_id: T,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct NameEntityTypePath<T0, T1> {
-    pub name: T0,
-    pub entity_type: T1,
+pub struct WorkspaceIdPath<T> {
+    pub workspace_id: T,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct NamePath<T0> {
-    pub name: T0,
+pub struct InferenceJobIdPath {
+    pub inference_job_id: String,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct ConfirmationJobIdPath {
+    pub confirmation_job_id: uuid::Uuid,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct ImportJobIdPath {
+    pub import_job_id: uuid::Uuid,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct MigrationJobIdPath<T = uuid::Uuid> {
+    pub migration_job_id: T,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct SchemaNameEntityTypePath {
+    pub schema_name: String,
+    pub entity_type: String,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct SchemaNamePath {
+    pub schema_name: String,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]

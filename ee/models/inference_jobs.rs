@@ -1,5 +1,6 @@
 //! Durable state for asynchronous infer-fill jobs.
 
+use crate::error::OptionExt;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::inference_jobs::{ActiveModel, Column, Entity, Model};
 use sea_orm::sea_query::Expr;
@@ -21,13 +22,13 @@ crate::models::db_enum::db_enum! {
 
 pub(crate) async fn get_as(
     db: &sea_orm::DatabaseConnection,
-    actor: &crate::models::api_keys::AuthContext,
+    actor: &crate::models::access_keys::AuthContext,
     job_id: Uuid,
 ) -> Result<InferenceJobRecord, YorishiroError> {
     let txn = super::iam::access::workspace_transaction(
         db,
         actor,
-        crate::models::iam::policy::Action::InferenceJobGet,
+        crate::models::iam::policy::Action::GetInferenceJob,
     )
     .await?;
     workspace_job(&txn, actor.require_workspace()?, job_id).await
@@ -40,9 +41,9 @@ pub(crate) async fn workspace_job(
 ) -> Result<InferenceJobRecord, YorishiroError> {
     let job = get(conn, job_id)
         .await?
-        .ok_or_else(|| YorishiroError::not_found("infer-fill job not found"))?;
+        .or_not_found("infer-fill job not found")?;
     if job.workspace_id != workspace_id {
-        return Err(YorishiroError::ScopeInsufficient {
+        return Err(YorishiroError::AccessDenied {
             message: "cannot access infer-fill jobs for another workspace".into(),
             hint: "verify the job belongs to your workspace".into(),
         });
@@ -52,13 +53,13 @@ pub(crate) async fn workspace_job(
 
 pub(crate) async fn confirmation_status_as(
     db: &sea_orm::DatabaseConnection,
-    actor: &crate::models::api_keys::AuthContext,
+    actor: &crate::models::access_keys::AuthContext,
     job_id: Uuid,
 ) -> Result<crate::models::queue_job_lifecycles::BulkJobStatus, YorishiroError> {
     let txn = super::iam::access::workspace_transaction(
         db,
         actor,
-        crate::models::iam::policy::Action::InferenceConfirmationGet,
+        crate::models::iam::policy::Action::GetInferenceConfirmation,
     )
     .await?;
     crate::models::queue_job_lifecycles::bulk_job_status(
@@ -108,9 +109,6 @@ impl TryFrom<Model> for InferenceJobRecord {
     }
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn create(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -132,9 +130,6 @@ pub async fn create(
     Ok(())
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn get(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -161,9 +156,6 @@ pub fn is_workspace_busy(error: &YorishiroError) -> bool {
 
 /// Claims a queued job exactly once.
 /// A running job is never reclaimed because its worker may still be executing an inference.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed, or the workspace-busy conflict ([`is_workspace_busy`]) when another job of the workspace is running.
 pub async fn claim(conn: &impl ConnectionTrait, id: Uuid) -> Result<bool, YorishiroError> {
     claim_attempt(conn, id, None).await
 }
@@ -193,8 +185,7 @@ pub(crate) async fn claim_attempt(
         return Ok(true);
     }
 
-    // A no-op claim may be a missing or stale job, but an invalid persisted status must still
-    // follow the model boundary's internal-error path.
+    // A no-op claim may be a missing or stale job, but an invalid stored status is still an internal error.
     if let Some(row) = Entity::find_by_id(id).one(conn).await.internal()? {
         InferenceJobRecord::try_from(row)?;
     }
@@ -203,9 +194,6 @@ pub(crate) async fn claim_attempt(
 
 /// Repairs the inference row after lifecycle admission committed before the worker claimed it.
 /// The target attempt is the lifecycle attempt, so repeated deliveries and recovery are idempotent.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn reconcile_attempt(
     conn: &sea_orm::DatabaseConnection,
     id: Uuid,
@@ -270,9 +258,6 @@ pub async fn reconcile_attempt(
 }
 
 /// Completes a proposal-producing job without claiming that entity data was applied.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn complete_proposals_attempt(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -301,9 +286,6 @@ pub async fn complete_proposals_attempt(
     Ok(result.rows_affected == 1)
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn fail_attempt(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -326,6 +308,29 @@ pub async fn fail_attempt(
     if result.rows_affected == 0 {
         validate_existing_status(conn, id).await?;
     }
+    Ok(result.rows_affected == 1)
+}
+
+/// Fails a job still marked `running` after its lifecycle ended without a worker result.
+///
+/// The partial unique index allows one running job per workspace, so a row left running would block every later job.
+pub async fn fail_abandoned(
+    conn: &impl ConnectionTrait,
+    id: Uuid,
+    message: &str,
+) -> Result<bool, YorishiroError> {
+    let result = Entity::update_many()
+        .col_expr(
+            Column::Status,
+            Expr::value(InferenceJobStatus::Failed.as_db_str()),
+        )
+        .col_expr(Column::Error, Expr::value(message))
+        .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
+        .filter(Column::Id.eq(id))
+        .filter(Column::Status.eq(InferenceJobStatus::Running.as_db_str()))
+        .exec(conn)
+        .await
+        .internal()?;
     Ok(result.rows_affected == 1)
 }
 

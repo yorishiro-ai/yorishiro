@@ -14,5 +14,5 @@ path = "src/lib.rs"
 
 [dependencies]
 sea-orm-migration = { workspace = true }
-serde_json = { workspace = true }
-uuid = { workspace = true }
+# The migration crate does not forward the PostgreSQL vector feature.
+sea-orm = { workspace = true }

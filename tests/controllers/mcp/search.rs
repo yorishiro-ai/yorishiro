@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use yorishiro::models::{entity_entities, schema_schemas};
 
-use crate::requests::fixtures::{TenantArgs, TestTenant, issue_api_key};
+use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 
 use super::*;
 
@@ -60,7 +60,6 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
         .await
         .unwrap();
         let mut embeddings = Vec::new();
-        // Exceed the former candidate cap to protect against reintroducing candidate loss.
         for i in 0..2000 {
             let document = entity_entities::create(
                 &ctx.db,
@@ -78,8 +77,6 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
                 workspace_id: Set(setup.workspace_id),
                 entity_id: Set(document.id),
                 tenant_id: Set(setup.tenant_id),
-                // Distinct zero-mean decoys: a corpus of identical vectors saturates every HNSW
-                // neighbour list with zero-distance links, which no approximate index can traverse.
                 embedding: Set(Some(sea_orm::entity::prelude::PgVector::from(
                     (0..4000_usize)
                         .map(|axis| {
@@ -124,13 +121,12 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
                 "tools/call",
                 json!({"name":"search_entities","arguments":{"query_text":"beta","limit":10}}),
             );
-            // Concurrent transports share preparation but retain independent authorization and ranking.
             let (rest, mcp) = tokio::join!(async { rest.await }, mcp);
             rest.assert_status(StatusCode::OK);
             let hits = rest.json::<Value>();
-            assert_eq!(hits.as_array().unwrap().len(), 10);
+            assert_eq!(hits["hits"].as_array().unwrap().len(), 10);
             assert_eq!(
-                hits[0]["entity"]["id"],
+                hits["hits"][0]["entity"]["entity_id"],
                 nearest.id.to_string(),
                 "phase {phase}: {hits}"
             );
@@ -164,7 +160,7 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
             owner_id,
             ..
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let read_key = issue_api_key(&ctx, workspace_id, owner_id, false).await;
+        let read_key = issue_access_key(&ctx, workspace_id, owner_id).await;
         let definition = serde_json::from_value(json!({
             "name": "note",
             "entity_types": { "note": { "fields": {
@@ -213,7 +209,7 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
         assert_eq!(found["result"]["isError"], false, "MCP call: {found}");
         let hits = tool_result_json(&found);
         assert_eq!(
-            hits[0]["entity"]["data"]["title"], "beta plan",
+            hits["hits"][0]["entity"]["data"]["title"], "beta plan",
             "nearest entity first: {hits}"
         );
         let rest = request
@@ -246,28 +242,19 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
             .add_query_param("limit", "1")
             .add_header("Authorization", format!("Bearer {read_key}"))
             .await;
-        if ctx.db.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
-            assert_eq!(filtered["result"]["isError"], true, "{filtered}");
-            assert!(
-                filtered["result"]["content"][0]["text"]
-                    .as_str()
-                    .unwrap()
-                    .contains("content filtering is not supported on SQLite")
-            );
-            rest.assert_status(StatusCode::NOT_IMPLEMENTED);
-            assert_eq!(rest.json::<Value>()["error"]["code"], "backend_unsupported");
-        } else {
-            assert_eq!(filtered["result"]["isError"], false, "{filtered}");
-            let filtered_hits = tool_result_json(&filtered);
-            assert_eq!(filtered_hits.as_array().unwrap().len(), 1);
-            assert_eq!(filtered_hits[0]["entity"]["id"], candidates[0].to_string());
-            rest.assert_status(StatusCode::OK);
-            assert_eq!(
-                rest.json::<Value>(),
-                filtered_hits,
-                "filters agree across transports"
-            );
-        }
+        assert_eq!(filtered["result"]["isError"], false, "{filtered}");
+        let filtered_hits = tool_result_json(&filtered);
+        assert_eq!(filtered_hits["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            filtered_hits["hits"][0]["entity"]["entity_id"],
+            candidates[0].to_string()
+        );
+        rest.assert_status(StatusCode::OK);
+        assert_eq!(
+            rest.json::<Value>(),
+            filtered_hits,
+            "filters agree across transports"
+        );
         let calls = inputs.lock().unwrap().len();
         let (failed_provider, _failed_server) = unavailable_provider().await;
         let reindex =
@@ -289,7 +276,7 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
             unavailable["result"]["content"][0]["text"]
                 .as_str()
                 .unwrap()
-                .contains("reindexed")
+                .contains("workspace embeddings are changing")
         );
         let rest = request
             .get("/api/search?query_text=beta")
@@ -303,7 +290,6 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
                 .await
                 .expect("recover reindex");
         assert!(recovered.failures.is_empty());
-        // The worker's provider is replaced by one that fails: the tool reports the worker's diagnostic.
         ctx.shared_store.insert(failed_provider);
         let failed = mcp_call(
             &request,

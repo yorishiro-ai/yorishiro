@@ -10,10 +10,8 @@
 use loco_rs::app::AppContext;
 use sea_orm::TransactionTrait;
 
-/// The advisory lock key every replica contends on.
 const SCAN_LOCK: &str = "startup-reindex-scan";
 
-/// Runs the scan once.
 /// A failure is logged and never stops the worker from starting: a missed scan is repaired by the next start or by an explicit reindex.
 pub async fn run(ctx: &AppContext) {
     // Held to the end of this function, so the lock covers the whole scan and is released by the commit or by dropping the transaction.
@@ -41,9 +39,6 @@ pub async fn run(ctx: &AppContext) {
     }
 }
 
-/// Detects and enqueues startup reindex for any workspace
-/// whose stored vectors were embedded with a model that differs from the current provider.
-///
 /// Awaiting the finite scan avoids a process-local task while the actual reindex remains non-blocking and retryable through the configured queue provider.
 async fn detect_startup_reindex(ctx: &AppContext) {
     let workspaces = match crate::models::workspace_workspaces::stamped_for_reindex(&ctx.db).await {
@@ -105,10 +100,6 @@ async fn detect_startup_reindex(ctx: &AppContext) {
     }
 }
 
-/// Scans persisted stamps using provider metadata without constructing providers.
-///
-/// # Errors
-/// Returns an error if workspace enumeration or metadata resolution fails.
 pub async fn run_metadata_scan(ctx: &AppContext) -> loco_rs::Result<()> {
     let settings = crate::data::settings::configured(ctx)?;
     let workspaces = crate::models::workspace_workspaces::stamped_for_reindex(&ctx.db)
@@ -162,7 +153,7 @@ async fn enqueue_metadata_reindex(
     ctx: &AppContext,
     workspace_id: uuid::Uuid,
 ) -> loco_rs::Result<()> {
-    if active_reindex_exists(ctx, workspace_id).await? {
+    if scan_should_skip(ctx, workspace_id).await? {
         return Ok(());
     }
     let worker_class = crate::workers::target::resolve_worker_class(ctx, workspace_id)
@@ -181,18 +172,26 @@ async fn enqueue_metadata_reindex(
         .map_err(|error| loco_rs::Error::Message(format!("workspace {workspace_id}: {error}")))
 }
 
-async fn active_reindex_exists(
-    ctx: &AppContext,
-    workspace_id: uuid::Uuid,
-) -> loco_rs::Result<bool> {
+async fn scan_should_skip(ctx: &AppContext, workspace_id: uuid::Uuid) -> loco_rs::Result<bool> {
     let tenant = crate::models::workspace_workspaces::get_workspace_tenant(&ctx.db, workspace_id)
         .await
         .map_err(|error| loco_rs::Error::Message(format!("workspace {workspace_id}: {error}")))?;
     let txn = crate::db::begin_workspace(ctx, tenant, workspace_id)
         .await
         .map_err(|error| loco_rs::Error::Message(format!("workspace {workspace_id}: {error}")))?;
+    // A scan that failed an hour ago would fail the same way again, so the scan waits; an explicit request and a provider change do not.
+    let since = (crate::data::time::now() - chrono::Duration::hours(1)).fixed_offset();
     let exists =
         crate::models::queue_job_lifecycles::Entity::has_active_reindex(&txn, workspace_id)
+            .await
+            .map_err(|error| {
+                loco_rs::Error::Message(format!("workspace {workspace_id}: {error}"))
+            })?
+            || crate::models::queue_job_lifecycles::Entity::startup_reindex_failed_since(
+                &txn,
+                workspace_id,
+                since,
+            )
             .await
             .map_err(|error| {
                 loco_rs::Error::Message(format!("workspace {workspace_id}: {error}"))

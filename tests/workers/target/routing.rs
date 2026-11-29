@@ -100,6 +100,8 @@ async fn injected_deliveries_are_consumed_only_by_their_target() {
                         serde_json::to_value(QueryEmbeddingArgs {
                             request_id: Uuid::now_v7(),
                             workspace_id: Uuid::now_v7(),
+                            correlation_id: None,
+                            invoked_by: None,
                         })
                         .unwrap(),
                         Some(vec![target.tag()]),
@@ -119,6 +121,8 @@ async fn injected_deliveries_are_consumed_only_by_their_target() {
                     serde_json::to_value(QueryEmbeddingArgs {
                         request_id: Uuid::now_v7(),
                         workspace_id: Uuid::now_v7(),
+                        correlation_id: None,
+                        invoked_by: None,
                     })
                     .unwrap(),
                     Some(vec!["worker-class:shared".into()]),

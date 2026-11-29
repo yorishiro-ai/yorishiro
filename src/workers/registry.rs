@@ -35,20 +35,17 @@ where
     Box::pin(async move { queue.register(W::build(ctx)).await })
 }
 
-/// One worker type, by the class name Loco keys its handler under.
 struct WorkerRegistration {
     class_name: String,
     connect: ConnectFn,
 }
 
-/// Every worker type this process registers, in registration order.
 #[derive(Default)]
 pub struct WorkerRegistry {
     registrations: Vec<WorkerRegistration>,
 }
 
 impl WorkerRegistry {
-    /// The workers the base application owns, including durable migration operations.
     #[must_use]
     pub fn community() -> Self {
         Self::default()
@@ -60,8 +57,6 @@ impl WorkerRegistry {
             .register::<super::import::ImportArgs, super::import::ImportWorker>()
     }
 
-    /// Adds worker type `W`.
-    ///
     /// # Panics
     /// Panics if `W` is already registered, since Loco keys handlers by class name and a second registration would silently replace the first.
     #[must_use]
@@ -84,10 +79,6 @@ impl WorkerRegistry {
         self
     }
 
-    /// Registers only this process role's handlers, in registration order.
-    ///
-    /// # Errors
-    /// Returns the first registration error Loco reports.
     pub(crate) async fn connect(&self, ctx: &AppContext, queue: &Queue) -> Result<()> {
         let role = crate::data::settings::configured(ctx)?.consumer_role;
         for registration in &self.registrations {

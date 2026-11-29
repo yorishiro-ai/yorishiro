@@ -6,15 +6,25 @@ TEST_COMPOSE := docker compose -f docker-compose.test.yaml
 # Select the edition for the test targets.
 EDITION ?= ee
 TEST_FEATURES = $(if $(filter ce,$(EDITION)),--no-default-features --features community,--features enterprise)
-CARGO_TARGET_DIR ?= $(abspath target)
+# Override BUILD_TOOL to compare standalone builds and tests with another Cargo-compatible tool.
+BUILD_TOOL ?= cargo
+TEST_RUN = $(if $(TEST_BINARY),$(TEST_BINARY),CARGO_TARGET_DIR="$(TEST_TARGET_DIR)" $(BUILD_TOOL) test --locked --workspace $(TEST_FEATURES))
+TEST_SEPARATOR = $(if $(TEST_BINARY),,--)
+export CARGO_TARGET_DIR ?= $(abspath target)
+ifndef CARGO_EE_TARGET_DIR
+CARGO_EE_TARGET_DIR := $(CARGO_TARGET_DIR)/ee
+endif
+TEST_TARGET_DIR = $(if $(filter ce,$(EDITION)),$(CARGO_TARGET_DIR),$(CARGO_EE_TARGET_DIR))
+LOCO_CLI = $(CARGO_TARGET_DIR)/debug/yorishiro
+
+# Each edition owns its Cargo lock and executable.
+check-ee clippy-ee build-ee: private override export CARGO_TARGET_DIR := $(CARGO_EE_TARGET_DIR)
 
 test-postgres task doctor migrate entities: export DATABASE_URL := $(DATABASE_URL)
 task doctor migrate entities: export LOCO_ENV = test
-test-postgres migrate entities: export DB_MAX_CONNECTIONS ?= 100
-test-postgres migrate entities: export DB_CONNECT_TIMEOUT ?= 5000
 test-postgres test-sqlite test-licence test-valkey: export RUST_BACKTRACE ?= 1
 
-.PHONY: check check-ce check-ee clippy clippy-ce clippy-ee fmt fmt-check python-lint edition-boundary-check test-location-check test-postgres test-sqlite test-licence test-valkey build build-ce build-ee task doctor migrate entities check-all check-all-ee package-docker-check patch-check test-python test-contract
+.PHONY: check check-ce check-ee analyzer clippy clippy-ce clippy-ee fmt fmt-check python-lint shell-lint edition-boundary-check test-location-check test-postgres test-sqlite test-licence test-valkey build build-ce build-ee build-loco-cli task doctor migrate entities check-all check-all-ee docker-image docker-release package-docker-check patch-check
 
 check: check-ce
 
@@ -23,6 +33,9 @@ check-ce: patch-check
 
 check-ee: patch-check
 	cargo check --locked --features enterprise --workspace
+
+analyzer: patch-check
+	rustup run "$$(rustup show active-toolchain | cut -d ' ' -f 1)" rust-analyzer diagnostics . --severity warning
 
 clippy: clippy-ce
 
@@ -38,24 +51,14 @@ fmt: patch-check
 fmt-check: patch-check
 	cargo fmt --all -- --check
 
-python-lint: test-python
-	uv run ruff check scripts tests/contract tests/ci patches/loco-rs/verify.py
-	@for script in scripts/generate_entities.sh .github/packaging/test-artifacts.sh .github/packaging/test-artifacts-self.sh .github/packaging/test-package-lifecycle.sh; do bash -n "$$script" || exit; done
+python-lint:
+	uv run ruff check scripts patches/loco-rs/verify.py
 
-test-python:
-	uv run scripts/test_env_config.py
-	uv run scripts/test_harden_generated_entities.py
-	uv run python -m unittest discover -s tests/contract -p 'test_*.py'
-	uv run python -m unittest discover -s tests/ci -p 'test_*.py'
-
-BINARY ?= $(CARGO_TARGET_DIR)/debug/yorishiro
-SUITE ?= mcp
-ARTIFACTS ?= $(CARGO_TARGET_DIR)/contracts/$(EDITION)-$(SUITE)
-test-contract:
-	python3 tests/contract/run.py --binary "$(BINARY)" --suite "$(SUITE)" --edition "$(EDITION)" --artifacts "$(ARTIFACTS)"
+shell-lint:
+	@for script in scripts/*.sh .github/packaging/test-*.sh; do bash -n "$$script" || exit; done
+	@for script in .github/packaging/preinstall.sh .github/packaging/postinstall.sh; do sh -n "$$script" || exit; done
 
 edition-boundary-check:
-	uv run scripts/test_edition_boundary.py
 	uv run scripts/check_edition_boundary.py
 
 test-location-check:
@@ -63,55 +66,55 @@ test-location-check:
 		echo 'ERROR: tests and test-only code belong in tests/' >&2; exit 1; \
 	fi
 
-# Request tests create disposable databases from template1, which must already contain vector and pg_trgm.
-test-postgres: patch-check
+# Request tests create disposable databases from template1, which must already contain vector.
+test-postgres: $(if $(TEST_BINARY),,patch-check)
 	@if [ "$(DATABASE_URL)" = "postgres://yorishiro:yorishiro@localhost:15432/yorishiro" ]; then \
 		$(TEST_COMPOSE) up -d --wait testdb; \
 	fi
-	QUEUE_URL='$(DATABASE_URL)' cargo test --locked --workspace $(TEST_FEATURES)
+	QUEUE_URL='$(DATABASE_URL)' $(TEST_RUN)
 
-test-sqlite: patch-check
-	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' cargo test --locked --workspace $(TEST_FEATURES)
+test-sqlite: $(if $(TEST_BINARY),,patch-check)
+	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' $(TEST_RUN)
 
 # Verify that a signed `YORISHIRO_LICENSE_KEY` activates the enterprise edition at boot.
-test-licence: patch-check
+test-licence: override EDITION = ee
+test-licence: $(if $(TEST_BINARY),,patch-check)
 	@test -n "$$YORISHIRO_LICENSE_KEY" || { echo 'YORISHIRO_LICENSE_KEY is required' >&2; exit 1; }
-	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' cargo test --locked --features enterprise -- --exact ee::controllers::middleware::edition::a_signed_licence_key_activates_enterprise_at_boot
+	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' $(TEST_RUN) $(TEST_SEPARATOR) --exact ee::controllers::middleware::edition::a_signed_licence_key_activates_enterprise_at_boot
 
 # Run queue-provider tests against Valkey with SQLite for application data.
 VALKEY_URL ?= redis://localhost:6379
-test-valkey: patch-check
+test-valkey: $(if $(TEST_BINARY),,patch-check)
 	@if [ "$(VALKEY_URL)" = "redis://localhost:6379" ]; then $(TEST_COMPOSE) up -d --wait redis; fi
-	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' YORISHIRO_QUEUE_KIND=Redis QUEUE_URL='$(VALKEY_URL)' cargo test --locked --workspace $(TEST_FEATURES) -- workers::dispatch workers::queue::upstream_fixes ee::workers::queue::configured_queue_orders_competing_jobs_by_priority
+	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' YORISHIRO_QUEUE_KIND=Redis QUEUE_URL='$(VALKEY_URL)' $(TEST_RUN) $(TEST_SEPARATOR) workers::dispatch workers::query_embedding workers::queue::upstream_fixes ee::workers::queue::configured_queue_orders_competing_jobs_by_priority
 
 build: build-ce
 
-build-ce: patch-check
-	cargo build --locked --no-default-features --features community --workspace
+# Loco commands below run the executable at Cargo's target path.
+build-loco-cli: private override BUILD_TOOL = cargo
+build-ce build-loco-cli: patch-check
+	$(BUILD_TOOL) build --locked --no-default-features --features community --workspace
 
 build-ee: patch-check
-	cargo build --locked --features enterprise --workspace
+	$(BUILD_TOOL) build --locked --features enterprise --workspace
 
 # Pass task arguments with NAME=<task> and ARGS="key:value".
-task: build
-	./target/debug/yorishiro task $(NAME) $(ARGS)
+task: build-loco-cli
+	"$(LOCO_CLI)" task $(NAME) $(ARGS)
 
-# make doctor DATABASE_URL=postgres://...
-doctor: build
-ifndef DATABASE_URL
-	$(error DATABASE_URL is required for doctor: set it explicitly)
-endif
-	./target/debug/yorishiro doctor
+# Override DATABASE_URL to check a different PostgreSQL database.
+doctor: build-loco-cli
+	"$(LOCO_CLI)" doctor
 
-migrate: build
+migrate: build-loco-cli
 	@if [ "$(DATABASE_URL)" = "postgres://yorishiro:yorishiro@localhost:15432/yorishiro" ]; then \
 		$(TEST_COMPOSE) up -d --wait testdb; \
 	fi
-	./target/debug/yorishiro db migrate
+	"$(LOCO_CLI)" db migrate
 
 # Generate SeaORM entity structs from the current schema.
 # Uses an isolated disposable PostgreSQL container without touching development databases.
-entities: build
+entities: build-loco-cli
 	@expected=$$(awk '/^name = "sea-orm-cli"$$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock); \
 	actual=$$(sea-orm-cli --version | awk '{print $$2}'); \
 	if [ "$$actual" != "$$expected" ]; then \
@@ -123,10 +126,19 @@ patch-check:
 	python3 patches/loco-rs/verify.py --prepare
 
 # CI also checks the enterprise overlay separately.
-check-all: patch-check fmt-check python-lint edition-boundary-check test-location-check check-ce clippy-ce
+check-all: patch-check fmt-check python-lint shell-lint edition-boundary-check test-location-check check-ce clippy-ce
 
-check-all-ee: patch-check fmt-check python-lint edition-boundary-check test-location-check check-ee clippy-ee
+check-all-ee: patch-check fmt-check python-lint shell-lint edition-boundary-check test-location-check check-ee clippy-ee
 
 package-docker-check:
 	@test -n "$(IMAGE)" || { echo 'IMAGE is required' >&2; exit 2; }
 	./.github/packaging/test-docker.sh "$(IMAGE)"
+
+# Local images reuse the release Bake file; the GitHub Actions cache only exists in CI.
+BAKE = docker buildx bake -f .github/docker/docker-bake.hcl
+docker-image:
+	IMAGE=$(or $(IMAGE),yorishiro) TAG=$(or $(TAG),local) EDITION=$(EDITION) $(BAKE) --load app
+
+# Builds both editions concurrently for one architecture, e.g. `make docker-release ARCH=arm64`.
+docker-release:
+	$(BAKE) release --set '*.cache-from=' --set '*.cache-to='

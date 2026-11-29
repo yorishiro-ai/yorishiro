@@ -6,19 +6,12 @@ use crate::error::YorishiroError;
 use crate::models::entity_entities;
 use crate::workers::embedding_sync::{self, EmbeddingSyncArgs};
 
-/// `cargo loco task resync_embeddings workspace_id:<uuid>`
-///
 /// Queues an embedding job for every entity that has no row in an embedding table: an operational recovery command for entities that fell out of search because no sync ever completed for them.
-///
-/// This recovers entities whose sync never completed or whose data was written outside the normal enqueue path.
-/// REST and MCP imports already enqueue their embedding jobs transactionally.
 ///
 /// The command only enqueues.
 /// It holds no embedding provider, because only a worker process loads a model, so the worker's own guarded write path embeds each entity and the command's output counts queued jobs, not stored vectors.
 /// That path refuses a vector from a model the workspace is not stamped for, which is correct, not a bug to route around: filling NULLs with vectors from another model would create the silent model mix that check exists to prevent.
 /// `POST /api/migration-jobs/reindex` changes a workspace's model; this task does not, and must not be adapted into one.
-///
-/// Uses a LEFT JOIN anti-join against the embedding tables so the query works on both PostgreSQL and SQLite.
 pub(crate) struct ResyncEmbeddings;
 
 #[async_trait]

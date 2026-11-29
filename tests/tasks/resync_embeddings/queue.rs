@@ -81,7 +81,6 @@ async fn workspace_with_notes(
 async fn resync_queues_a_job_for_each_entity_without_an_embedding() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (workspace, ids) = workspace_with_notes(&request, &ctx, 3).await;
-        // One entity already has its vector, so only the other two are missing.
         let record = entity_entities::get(&ctx.db, workspace, ids[0])
             .await
             .unwrap();
@@ -139,7 +138,7 @@ async fn reindex_queues_one_job_for_the_workspace() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let workspace = tenant.workspace_id;
         let key =
-            crate::requests::fixtures::issue_api_key(&ctx, workspace, tenant.owner_id, false).await;
+            crate::requests::fixtures::issue_access_key(&ctx, workspace, tenant.owner_id).await;
         request
             .post("/api/migration-jobs/reindex")
             .add_header("Authorization", format!("Bearer {key}"))

@@ -58,9 +58,6 @@ pub fn default_queue_policy() -> Arc<dyn QueuePolicy> {
 }
 
 /// The concurrency policy `class` is admitted under for `workspace_id`, from whichever [`QueuePolicy`] is installed.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn concurrency_for(
     ctx: &AppContext,
     workspace_id: Uuid,

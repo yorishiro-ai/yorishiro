@@ -95,10 +95,7 @@ async fn a_request_moves_from_pending_to_ready_and_is_consumed_once() {
             .expect("find")
             .expect("pending row");
         assert_eq!(row.query_text, "quarterly roadmap");
-        assert_eq!(
-            Entity::take(&ctx.db, ws, id).await.unwrap(),
-            Some(QueryOutcome::Pending)
-        );
+        assert_eq!(Entity::take(&ctx.db, ws, id).await.unwrap(), None);
 
         let vector = vec![0.25_f32, -1.5, 3.0e-3, 1.0e7];
         assert!(
@@ -275,7 +272,6 @@ async fn a_malformed_stored_result_is_an_internal_error_and_is_consumed() {
                     .await
                     .unwrap()
             );
-            // Corrupt only the stored vector; the second case disagrees with the persisted width.
             Entity::update_many()
                 .col_expr(Column::ResultVector, Expr::value(stored))
                 .filter(Column::Id.eq(id))
@@ -327,9 +323,11 @@ async fn expired_rows_are_purged_and_live_rows_are_kept() {
 
         assert_eq!(Entity::purge_expired(&ctx.db).await.unwrap(), 1);
         assert_eq!(Entity::take(&ctx.db, ws, stale).await.unwrap(), None);
-        assert_eq!(
-            Entity::take(&ctx.db, ws, live).await.unwrap(),
-            Some(QueryOutcome::Pending)
+        assert!(
+            Entity::find_pending(&ctx.db, ws, live)
+                .await
+                .unwrap()
+                .is_some()
         );
         assert!(
             Entity::find_pending(&ctx.db, ws, stale)
@@ -376,9 +374,11 @@ async fn a_request_is_invisible_to_another_workspace() {
         );
         assert!(!Entity::expire(&ctx.db, theirs, id).await.unwrap());
         assert_eq!(Entity::take(&ctx.db, theirs, id).await.unwrap(), None);
-        assert_eq!(
-            Entity::take(&ctx.db, mine, id).await.unwrap(),
-            Some(QueryOutcome::Pending)
+        assert!(
+            Entity::find_pending(&ctx.db, mine, id)
+                .await
+                .unwrap()
+                .is_some()
         );
     })
     .await;
@@ -417,7 +417,7 @@ async fn the_database_accepts_every_status_the_enum_defines_and_rejects_others()
     .await;
 }
 
-/// PostgreSQL scopes the table by `app.current_workspace`, so the tenant-scoped role sees and changes only its own workspace's rows.
+/// PostgreSQL scopes the table by `app.current_workspace`, so the application role sees and changes only its own workspace's rows.
 #[tokio::test]
 #[cfg(feature = "enterprise")]
 async fn postgres_row_level_security_scopes_requests_to_the_current_workspace() {
@@ -425,8 +425,7 @@ async fn postgres_row_level_security_scopes_requests_to_the_current_workspace() 
     if !crate::require_postgres_backend() {
         return;
     }
-    boot_request::<App, _, _>(|request, ctx| async move {
-        crate::requests::require_licence(&ctx);
+    crate::requests::boot_multitenant_request(|request, ctx| async move {
         let db = ctx
             .shared_store
             .get::<yorishiro::db::DbHandle>()

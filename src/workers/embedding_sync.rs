@@ -22,8 +22,6 @@ use crate::models::entity_embeddings;
 use crate::models::entity_entities;
 
 db_enum! {
-    /// What kind of compute a queued job is meant for.
-    ///
     /// The class is recorded on the job's lifecycle row and decides its priority band and concurrency limit.
     /// It does not choose the worker: that is the job's [`crate::workers::target::WorkerTarget`], which a `TenantPrivate` job derives from the tenant that owns its workspace.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,8 +35,6 @@ db_enum! {
     }
 }
 
-/// Identifies the entity to re-read when the embedding job runs.
-///
 /// Re-reading the entity and provider in `perform` preserves updates that race ahead of a queued job.
 ///
 /// A deleted entity is not found on that re-read, and the job is a no-op.
@@ -52,7 +48,6 @@ pub struct EmbeddingSyncArgs {
 }
 
 impl EmbeddingSyncArgs {
-    /// The name this job is recorded under in the queue lifecycle.
     pub(crate) const JOB_NAME: &'static str = "embedding_sync";
 }
 
@@ -62,7 +57,6 @@ enum EmbeddingSyncOutcome {
     Superseded,
 }
 
-/// Keeps embedding-specific terminal outcomes in one place.
 fn classify_embedding_error(error: YorishiroError) -> Result<EmbeddingSyncOutcome, YorishiroError> {
     match error {
         YorishiroError::Conflict { .. } => Ok(EmbeddingSyncOutcome::Superseded),
@@ -70,7 +64,6 @@ fn classify_embedding_error(error: YorishiroError) -> Result<EmbeddingSyncOutcom
     }
 }
 
-/// Runs one embedding attempt. It never re-enqueues itself.
 async fn perform_embedding_sync(
     ctx: &AppContext,
     args: &EmbeddingSyncArgs,
@@ -90,12 +83,7 @@ async fn perform_embedding_sync(
         ));
     }
 
-    // Uses `ctx.db` (the identity pool) rather than `TenantDb::begin_for_workspace()`:
-    // `entity_entities`, `entity_embeddings_*`, and `schema_schemas` have no row-level
-    // security policies; every query scopes by `workspace_id` in its own WHERE clause,
-    // which enforces the boundary regardless of the connection pool used. Switching to
-    // `TenantDb` here would require resolving `tenant_id` from `workspace_id` first and
-    // adds transaction-scoping overhead for zero additional isolation.
+    // Uses `ctx.db` (the identity pool): the worker has no tenant context, and every query scopes by `workspace_id` in its own WHERE clause.
     let record = match entity_entities::get_with_token(&ctx.db, args.workspace_id, args.entity_id)
         .await
     {
@@ -159,7 +147,10 @@ async fn perform_embedding_with_lifecycle(
             unreachable!("capacity is non-authoritative for embedding workers")
         }
     };
+    let heartbeat =
+        crate::models::queue_job_lifecycles::Entity::heartbeat(ctx.db.clone(), id, attempt);
     let result = perform_embedding_sync(ctx, args).await;
+    heartbeat.abort();
     let (status, diagnostic, error, superseded) = match result {
         Ok(EmbeddingSyncOutcome::Persisted) => (
             crate::models::queue_job_lifecycles::LifecycleStatus::Completed,
@@ -203,8 +194,6 @@ async fn perform_embedding_with_lifecycle(
     error.map_or(Ok(()), |error| Err(error.into()))
 }
 
-/// The worker that embeds one entity.
-///
 /// It declares no tags and no queue: the durable dispatcher records a job's resolved target, and a worker process chooses which targets to serve when it starts.
 pub struct EmbeddingSyncWorker {
     ctx: AppContext,
@@ -221,10 +210,6 @@ impl BackgroundWorker<EmbeddingSyncArgs> for EmbeddingSyncWorker {
     }
 }
 
-/// Enqueues embedding work through the durable outbox.
-///
-/// # Errors
-/// Returns an error if the durable enqueue fails.
 pub async fn enqueue_for_class(ctx: &AppContext, args: EmbeddingSyncArgs) -> loco_rs::Result<()> {
     crate::workers::dispatch::dispatch_embedding(ctx, args, None)
         .await

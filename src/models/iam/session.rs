@@ -4,7 +4,7 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction};
 
 use crate::error::ResultExt;
 use crate::error::YorishiroError;
-use crate::models::api_keys::AuthContext;
+use crate::models::access_keys::AuthContext;
 use crate::models::iam::access::{
     WorkspaceTarget, authorize_workspace_action, hide_inferred_resource,
 };
@@ -26,9 +26,6 @@ pub struct WorkspaceSession {
 
 impl WorkspaceSession {
     /// Opens the workspace transaction an authenticated caller already named.
-    ///
-    /// # Errors
-    /// Returns an error if the caller has no workspace or the transaction cannot begin.
     pub async fn begin(
         app: &loco_rs::app::AppContext,
         ctx: AuthContext,
@@ -36,7 +33,7 @@ impl WorkspaceSession {
     ) -> Result<Self, YorishiroError> {
         let workspace_id = ctx.require_workspace()?;
         // Touch independently: read handlers roll their workspace transaction back on drop.
-        crate::models::api_keys::Entity::touch_authenticated(app, &ctx).await?;
+        crate::models::access_keys::Entity::touch_authenticated(app, &ctx).await?;
         let txn = if write {
             crate::db::begin_workspace_write(app, ctx.tenant_id, workspace_id).await?
         } else {
@@ -52,9 +49,6 @@ impl WorkspaceSession {
     }
 
     /// Resolves the target workspace and opens a write or read transaction.
-    ///
-    /// # Errors
-    /// Returns the target-resolution or transaction error.
     pub(crate) async fn open(
         app: &loco_rs::app::AppContext,
         mut actor: AuthContext,
@@ -76,9 +70,6 @@ impl WorkspaceSession {
     /// Opens a session for `target`, optionally checks `action`, runs a writing `op` and commits.
     ///
     /// This is the whole lifecycle of an ordinary write, so REST handlers and MCP tools call one model function each.
-    ///
-    /// # Errors
-    /// Returns the session, authorization, operation or commit error.
     pub(crate) async fn run<T>(
         app: &loco_rs::app::AppContext,
         actor: AuthContext,
@@ -96,9 +87,6 @@ impl WorkspaceSession {
     }
 
     /// Like [`Self::run`] for a read: nothing is committed, so the transaction rolls back on drop.
-    ///
-    /// # Errors
-    /// Returns the session, authorization or operation error.
     pub(crate) async fn read<T>(
         app: &loco_rs::app::AppContext,
         actor: AuthContext,
@@ -111,10 +99,6 @@ impl WorkspaceSession {
         op(&session).await
     }
 
-    /// The workspace the session is bound to.
-    ///
-    /// # Errors
-    /// Returns an error if the caller has no workspace, which `open` rules out.
     pub fn workspace_id(&self) -> Result<uuid::Uuid, YorishiroError> {
         self.ctx.require_workspace()
     }
@@ -125,9 +109,6 @@ impl WorkspaceSession {
     }
 
     /// Checks the IAM action inside the session; the authorization transaction commits with it.
-    ///
-    /// # Errors
-    /// Returns the authorization error, hiding an inferred resource.
     pub async fn require_action(&mut self, action: Action) -> Result<(), YorishiroError> {
         self.authorization =
             authorize_workspace_action(&self.txn, &self.identity, &self.ctx, action)
@@ -137,9 +118,6 @@ impl WorkspaceSession {
     }
 
     /// Commits the workspace transaction and then the authorization one.
-    ///
-    /// # Errors
-    /// Returns an internal error if either commit fails.
     pub async fn commit(self) -> Result<(), YorishiroError> {
         self.txn.commit().await.internal()?;
         if let Some(authorization) = self.authorization {

@@ -41,9 +41,8 @@ pub fn redirect_policy() -> reqwest::redirect::Policy {
 // The OAuth flow has no application context at this layer, so it uses the documented default deadline.
 fn http_client() -> Client {
     Client::builder()
-        .timeout(crate::data::http_timeouts::deadline_for(
-            crate::data::http_timeouts::HttpTimeout::OidcDiscovery,
-            crate::data::settings::HttpTimeouts::default(),
+        .timeout(std::time::Duration::from_secs(
+            crate::data::settings::HttpTimeouts::default().oauth_discovery_seconds,
         ))
         .redirect(redirect_policy())
         .build()
@@ -112,8 +111,6 @@ impl ReqwestOAuthHttp {
 }
 
 impl ReqwestOAuthHttp {
-    /// # Errors
-    /// Returns an error if the provider URL, response, or transport is invalid.
     pub async fn fetch_discovery_document(
         &self,
         issuer_url: &str,
@@ -127,8 +124,6 @@ impl ReqwestOAuthHttp {
         Ok(document)
     }
 
-    /// # Errors
-    /// Returns an error if the provider rejects the code or the response or transport is invalid.
     pub async fn exchange_code_for_tokens(
         &self,
         token_endpoint: &str,
@@ -166,8 +161,6 @@ impl ReqwestOAuthHttp {
         response_body(response, token_endpoint, Some(client_secret)).await
     }
 
-    /// # Errors
-    /// Returns an error if the provider URL, response, or transport is invalid.
     pub async fn fetch_jwks(&self, jwks_uri: &str) -> Result<JwkSet, YorishiroError> {
         self.get_json(jwks_uri).await
     }

@@ -40,14 +40,12 @@ impl HttpStub {
                 .write_all(response.as_bytes())
                 .await
                 .expect("write partial HTTP response");
-            // Keep the connection open until the stub is dropped, not just until the write finishes.
             std::future::pending::<()>().await;
             drop(socket);
         });
         Self { url, task }
     }
 
-    // Protocol-error tests need bytes that an HTTP framework would repair or reject.
     pub(crate) async fn raw(response: String) -> Self {
         Self::raw_with_request(response).await.0
     }
@@ -107,6 +105,17 @@ impl Drop for HttpStub {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn llm_provider() -> HttpStub {
+    HttpStub::start(Router::new().route(
+        "/chat/completions",
+        axum::routing::post(|| async {
+            axum::Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}))
+        }),
+    ))
+    .await
 }
 
 pub(crate) async fn keyword_provider(

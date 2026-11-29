@@ -6,7 +6,7 @@ exclude = ["patches/loco-rs/source"]
 rust-version = "1.100.0"
 
 # Rust lints also run in ordinary builds.
-# The strict Clippy targets and rust-analyzer's save checks use `-D warnings`.
+# The strict Clippy targets use `-D warnings`.
 [workspace.lints.rust]
 unused_qualifications = "warn"
 unreachable_pub = "warn"
@@ -47,8 +47,8 @@ unnecessary_safety_comment = "warn"
 unnecessary_safety_doc = "warn"
 unnecessary_self_imports = "warn"
 unused_result_ok = "warn"
-# Document public error and panic conditions.
-missing_errors_doc = "warn"
+# Result signatures state the error type; only panics need prose.
+missing_errors_doc = "allow"
 missing_panics_doc = "warn"
 # Consistent, readable style that `cargo clippy --fix` applies mechanically.
 uninlined_format_args = "warn"
@@ -125,13 +125,15 @@ sea-orm = { version = "2.0.4", features = [
   "postgres-vector",
 ] }
 uuid = { version = "1.29.0", features = ["v4", "v7", "serde"] }
-redis = { version = "1.8.2", features = ["aio", "tokio-comp"] }
+redis = { version = "1.8.3", features = ["aio", "tokio-comp"] }
 
 [dependencies]
 loco-rs = { workspace = true }
 migration = { path = "migration" }
 serde.workspace = true
 serde_json.workspace = true
+thiserror = "2"
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "time", "macros", "sync", "fs", "io-util"] }
 futures = "0.3.34"
 hex = "0.4.3"
@@ -143,8 +145,9 @@ chrono-tz.workspace = true
 uuid.workspace = true
 aws-lc-rs = "1.19.0"
 ipnet = { version = "2.12.2", features = ["serde"] }
-jsonschema = { version = "0.61.2" }
-rmcp = { version = "3.9.0", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
+# The application builds schemas locally and does not resolve external references.
+jsonschema = { version = "0.63.2", default-features = false, features = ["idna"] }
+rmcp = { version = "3.12.0", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3", features = ["uuid1", "chrono04"] }
 # OpenAI-compatible embedding and inference clients use HTTP.
 reqwest.workspace = true
@@ -152,7 +155,7 @@ reqwest.workspace = true
 candle-core = { version = "0.11.1" }
 candle-nn = { version = "0.11.1" }
 candle-transformers = { version = "0.11.1" }
-tokenizers = { version = "0.23.2", features = ["onig"] }
+tokenizers = { version = "0.23.2", default-features = false, features = ["onig"] }
 sqlite-vec = "=0.1.9"
 # Register sqlite-vec with the same SQLite library SQLx uses.
 libsqlite3-sys = "0.40.0"
@@ -179,7 +182,7 @@ loco-rs = { workspace = true, features = ["testing"] }
 serial_test.workspace = true
 redis.workspace = true
 # Property-based testing (issue #358).
-proptest = "=1.12.0"
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
 [profile.release]
 strip = "symbols"

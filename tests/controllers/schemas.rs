@@ -23,7 +23,7 @@ async fn create_schema_version(
         .json(definition)
         .await;
     response.assert_status(StatusCode::CREATED);
-    response.json::<serde_json::Value>()["schema"]["id"]
+    response.json::<serde_json::Value>()["schema"]["schema_id"]
         .as_str()
         .unwrap()
         .to_owned()
@@ -50,7 +50,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
                 }
             }
         });
-        // The workspace binds to the first version it activates and keeps that binding.
         let v1_id = create_schema_version(&request, &key, &definition).await;
         let v2_id = create_schema_version(&request, &key, &definition).await;
         let v3_id = create_schema_version(&request, &key, &definition).await;
@@ -59,11 +58,10 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .delete(&format!("/api/schemas/{v2_id}"))
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
-        let read_key = crate::requests::fixtures::issue_api_key(
+        let read_key = crate::requests::fixtures::issue_access_key(
             &ctx,
             workspace_id,
             crate::requests::fixtures::create_iam_reader(&ctx, tenant_id).await,
-            false,
         )
         .await;
         request
@@ -72,7 +70,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .await
             .assert_status(StatusCode::FORBIDDEN);
 
-        // An active version cannot be deleted.
         request
             .delete(&format!("/api/schemas/{v3_id}"))
             .add_header("Authorization", format!("Bearer {key}"))
@@ -91,7 +88,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             bound.text()
         );
 
-        // v2 is archived and unbound, so it is deleted.
         let barrier = tokio::sync::Barrier::new(2);
         let delete = async || {
             barrier.wait().await;
@@ -127,7 +123,7 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             }))
             .await;
         entity.assert_status(StatusCode::CREATED);
-        let entity_id = entity.json::<serde_json::Value>()["id"]
+        let entity_id = entity.json::<serde_json::Value>()["entity_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -148,7 +144,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .await
             .assert_status_ok();
 
-        // An unknown id is a 404, not a conflict.
         request
             .delete(&format!("/api/schemas/{}", uuid::Uuid::new_v4()))
             .add_header("Authorization", format!("Bearer {key}"))
@@ -210,8 +205,16 @@ async fn create_schema_rejects_an_unknown_template_id() {
 #[tokio::test]
 async fn list_templates_and_get_template_over_rest() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let TestTenant { api_key: key, .. } =
-            TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+
+        request
+            .get("/api/templates")
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
 
         let response = request
             .get("/api/templates")
@@ -223,7 +226,7 @@ async fn list_templates_and_get_template_over_rest() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|t| t["id"].as_str().unwrap())
+            .map(|t| t["template_id"].as_str().unwrap())
             .collect();
         assert_eq!(
             ids,
@@ -287,7 +290,7 @@ async fn create_schema_from_a_library_template_links_the_origin() {
             }))
             .await;
         assert_eq!(response.status_code(), StatusCode::CREATED);
-        let template_id = response.json::<serde_json::Value>()["id"]
+        let template_id = response.json::<serde_json::Value>()["template_id"]
             .as_str()
             .expect("created template ID")
             .to_owned();
@@ -340,7 +343,7 @@ async fn a_second_version_with_no_origin_inherits_the_first_versions_link() {
             }))
             .await;
         assert_eq!(response.status_code(), StatusCode::CREATED);
-        let template_id = response.json::<serde_json::Value>()["id"]
+        let template_id = response.json::<serde_json::Value>()["template_id"]
             .as_str()
             .expect("created template ID")
             .to_owned();
@@ -357,7 +360,6 @@ async fn a_second_version_with_no_origin_inherits_the_first_versions_link() {
             response.text()
         );
 
-        // A second version, posted as an inline definition (no template_id at all): the REST body shape has no way to say "same origin as before", so this is exactly the case an operator hits editing a linked schema by hand.
         let response = request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {key}"))

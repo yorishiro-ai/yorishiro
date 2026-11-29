@@ -4,7 +4,7 @@ use crate::error::{ValidationDetail, ValidationErrorCode, YorishiroError};
 
 use super::types::{ArrayItemType, FieldDef, FieldTypeName, MetaSchemaDefinition};
 
-/// Maximum nesting depth for object-type fields, to prevent unbounded recursion from malformed or adversarial schema definitions.
+/// Maximum nesting depth for object-type fields, which bounds recursion on adversarial definitions.
 #[doc(hidden)]
 pub const MAX_OBJECT_DEPTH: usize = 5;
 
@@ -14,9 +14,6 @@ pub const MAX_OBJECT_DEPTH: usize = 5;
 /// - array-type fields only allow items.type == "string" or "object" (with properties for the latter)
 /// - object-type fields require non-empty properties, nested up to `MAX_OBJECT_DEPTH` levels
 /// - format is only valid for string fields; minimum/maximum are only valid for number/integer fields and require minimum <= maximum
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub fn validate_definition(def: &MetaSchemaDefinition) -> Result<(), YorishiroError> {
     let mut details = Vec::new();
 

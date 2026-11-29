@@ -102,12 +102,18 @@ async fn recover_pending_on_while(
             && row.worker_name
                 != crate::workers::query_embedding::QueryEmbeddingWorker::class_name()
         {
+            tracing::warn!(
+                dispatch_id = %row.id,
+                worker = %row.worker_name,
+                job_name = %row.job_name,
+                "dispatch outbox: skipped a row that names no lifecycle"
+            );
             return;
         }
         if let Some(deadline) = row.deadline_at
             && deadline <= crate::data::time::now().fixed_offset()
         {
-            if let Err(error) = crate::models::queue_job_dispatch_outbox::expire(db, row.id).await {
+            if let Err(error) = crate::models::queue_job_dispatch_outbox::expire(db, row.id, claim).await {
                 tracing::warn!(dispatch_id = %row.id, error = %error, "could not expire deadline-bound dispatch");
             }
             return;
@@ -169,8 +175,8 @@ async fn enqueue_pending(
                 .or_else(|| Some(crate::workers::queue::priority(row.worker_class))),
         )
         .await
-        .map(|id| id.unwrap_or_else(|| Uuid::now_v7().to_string()))
-        .map_err(loco_rs::Error::wrap)
+        .map_err(loco_rs::Error::wrap)?
+        .ok_or(loco_rs::Error::QueueProviderMissing)
 }
 
 /// What identifies one job to the queue policy, independent of its argument type.

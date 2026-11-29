@@ -12,6 +12,7 @@ use crate::error::{ResultExt, YorishiroError};
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(5);
 const MAX_RETRY_AFTER_SECONDS: u64 = 60;
 
+#[derive(Clone)]
 pub struct OpenAiCompatibleConfig {
     /// Example: `http://localhost:11434`
     pub base_url: String,
@@ -36,30 +37,19 @@ pub struct OpenAiCompatibleProvider {
 }
 
 impl OpenAiCompatibleProvider {
-    ///
     /// Builds the provider around its own HTTP client with the documented default deadlines,
     /// for callers without deployment settings (tests, tools).
-    ///
-    /// # Panics
-    /// Panics if the reqwest client cannot be built from the static configuration.
     #[must_use]
     pub fn new(config: OpenAiCompatibleConfig) -> Self {
         Self::with_timeouts(config, crate::data::settings::HttpTimeouts::default())
     }
 
-    /// Builds the provider with the deployment's outbound deadlines.
-    ///
-    /// # Panics
-    /// Panics if the reqwest client cannot be built from the static configuration.
     pub(crate) fn with_timeouts(
         config: OpenAiCompatibleConfig,
         timeouts: crate::data::settings::HttpTimeouts,
     ) -> Self {
         let client = reqwest::Client::builder()
-            .timeout(crate::data::http_timeouts::deadline_for(
-                crate::data::http_timeouts::HttpTimeout::EmbeddingRequest,
-                timeouts,
-            ))
+            .timeout((timeouts).embedding_request())
             .build()
             .expect("reqwest client configuration is static and always valid");
 
@@ -138,13 +128,17 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
             })
             .send()
             .await
-            .map_err(|err| YorishiroError::ProviderUnreachable {
-                url: self.base_url.clone(),
-                message: redact(&err.to_string(), &self.api_key),
+            .map_err(|err| {
+                tracing::warn!(provider_host = self.host(), model = %self.model, "embedding provider is unreachable");
+                YorishiroError::ProviderUnreachable {
+                    url: self.base_url.clone(),
+                    message: redact(&err.to_string(), &self.api_key),
+                }
             })?;
 
         let status = response.status();
         if !status.is_success() {
+            tracing::warn!(provider_host = self.host(), model = %self.model, status = status.as_u16(), "embedding provider rejected a request");
             // A provider saying "too many requests" or "temporarily unavailable" is saying to come back, different from a request it will never accept.
             // Told apart here so the caller can wait instead of dropping the work.
             if let Some(after) = retry_after(status.as_u16(), response.headers()) {
@@ -206,6 +200,15 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
     }
 }
 
+impl OpenAiCompatibleProvider {
+    fn host(&self) -> String {
+        reqwest::Url::parse(&self.base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+
 pub(crate) fn redact(message: &str, secret: &str) -> String {
     if secret.is_empty() {
         message.to_owned()
@@ -214,8 +217,6 @@ pub(crate) fn redact(message: &str, secret: &str) -> String {
     }
 }
 
-/// How long to wait before retrying, or `None` when the response is not a reason to retry.
-///
 /// 429 and 503 are the two the providers use for "later"; everything else is a request that will fail again the same way.
 /// `Retry-After` is honoured when the provider sends it; a default stands in when it does not.
 pub(crate) fn retry_after(status: u16, headers: &reqwest::header::HeaderMap) -> Option<Duration> {

@@ -156,7 +156,6 @@ async fn a_duplicate_event_id_is_not_reapplied() {
             .and_then(|r| r.plan);
         assert_eq!(after_first.as_deref(), Some("pro"));
 
-        // Downgrade directly, bypassing the webhook, so a re-application of the duplicate delivery below would be observable as a plan flip back to `pro`.
         tenant_billing::set_plan(&ctx.db, tenant_id, "free")
             .await
             .unwrap();
@@ -202,7 +201,6 @@ async fn a_cancellation_returns_the_tenant_to_free() {
                 .unwrap();
             crate::requests::fixtures::set_workspace_cap(&ctx, tenant_id, 17).await;
 
-            // Land on Pro first, so the downgrade has somewhere to fall from.
             let up_body = subscription_updated_body("evt_up", 1_000, "cus_cancel");
             let now = Utc::now().timestamp();
             let up_sig = sign(WEBHOOK_SECRET, now, &up_body);
@@ -499,6 +497,33 @@ async fn checkout_completion_links_the_stripe_customer() {
                 .and_then(|record| record.plan),
             Some("pro".into())
         );
+    })
+    .await;
+}
+
+/// A webhook the server refuses still leaves a row in the API trail, with no tenant to own it.
+#[tokio::test]
+async fn a_refused_webhook_leaves_a_tenantless_trail_row() {
+    boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
+        crate::requests::fixtures::install_licence(&ctx, "pro");
+        let body = subscription_updated_body("evt_bad", Utc::now().timestamp(), "cus_none");
+        let response = request
+            .post("/api/stripe/webhook")
+            .add_header("x-request-id", "stripe-bad")
+            .add_header("stripe-signature", "t=1,v1=00")
+            .bytes(body.into())
+            .await;
+        assert!(response.status_code().is_client_error());
+        let rows = yorishiro::tasks::read_audit_events::rows(&ctx.db, "none", 20)
+            .await
+            .unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row.request_id == "stripe-bad" && row.phase == "completed")
+            .expect("the refused webhook is in the trail");
+        assert_eq!(row.event_name, "POST /api/stripe/webhook");
+        assert!(matches!(row.outcome.as_deref(), Some("denied" | "failed")));
+        assert!(row.tenant_id.is_none());
     })
     .await;
 }

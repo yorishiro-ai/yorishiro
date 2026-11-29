@@ -1,8 +1,4 @@
 //! Measures PostgreSQL vector search against an existing workspace in a read-only transaction.
-//!
-//! ```sh
-//! cargo bench --bench postgres_search -- DATABASE_URL TENANT_UUID WORKSPACE_UUID QUERY_VECTOR_FILE
-//! ```
 
 use std::time::Instant;
 
@@ -45,7 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         };
         let started = Instant::now();
-        let hits = search_by_vector(&txn, workspace, vector.clone(), "", query).await?;
+        let hits = search_by_vector(&txn, workspace, vector.clone(), query).await?;
         let elapsed = started.elapsed().as_secs_f64() * 1000.0;
         if hits.is_empty() {
             return Err(

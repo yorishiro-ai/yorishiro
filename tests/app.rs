@@ -8,7 +8,6 @@ async fn shutdown_hook_keeps_database_available_until_loco_drains_workers() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
         let db = ctx.shared_store.get::<yorishiro::db::DbHandle>().unwrap();
         yorishiro::App::on_shutdown(&ctx).await;
-        // Loco signals and awaits its queue runner only after this hook returns.
         assert!(!db.identity.is_closed());
         assert!(!db.tenant.pool().is_closed());
         ctx.db.ping().await.unwrap();

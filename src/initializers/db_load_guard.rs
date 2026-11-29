@@ -18,8 +18,6 @@ use crate::db::{self, DbHandle};
 use crate::error::YorishiroError;
 use crate::models::system_maintenance::{self, AUTO_REASON, MaintenanceMode, MaintenanceState};
 
-/// Starts the load monitor in every process that serves HTTP.
-///
 /// `after_routes` runs only for start modes that build a router, so queue workers never run it.
 /// Settings enable the monitor, and the shutdown hook stops it before application resources close.
 pub(crate) struct LoadGuard;
@@ -41,10 +39,8 @@ impl Initializer for LoadGuard {
     }
 }
 
-/// The running monitor, kept in `shared_store` so shutdown can stop it and wait for it.
 struct Monitor(JoinHandle<()>);
 
-/// Stops the monitor, if one was started, and waits for it to finish.
 pub(crate) async fn shutdown(ctx: &AppContext) {
     if let Some(Monitor(task)) = ctx.shared_store.remove::<Monitor>() {
         task.abort();
@@ -52,7 +48,6 @@ pub(crate) async fn shutdown(ctx: &AppContext) {
     }
 }
 
-/// Runtime settings for the load guard.
 pub(crate) struct LoadGuardConfig {
     /// Active connections at or above which the database counts as busy.
     threshold: i64,
@@ -63,8 +58,6 @@ pub(crate) struct LoadGuardConfig {
 }
 
 impl LoadGuardConfig {
-    /// Reads the opt-in guard settings.
-    ///
     /// A zero `settings.db_load_guard.threshold` disables the guard.
     pub(crate) const fn from_settings(
         settings: &crate::data::settings::DbLoadGuard,
@@ -81,7 +74,6 @@ impl LoadGuardConfig {
     }
 }
 
-/// Returns the maintenance transition allowed by the current load history.
 #[must_use]
 pub fn decide(
     current: &MaintenanceState,
@@ -177,7 +169,6 @@ async fn poll(ctx: &AppContext) -> Result<i64, YorishiroError> {
     Ok(active)
 }
 
-/// Runs the opt-in guard until the process exits.
 pub(crate) async fn run(ctx: AppContext, config: LoadGuardConfig) {
     let mut ticker = interval(config.poll);
     let mut history = LoadHistory::default();
@@ -245,7 +236,6 @@ pub(crate) async fn run(ctx: AppContext, config: LoadGuardConfig) {
     }
 }
 
-/// Performs one diagnostic task invocation without changing maintenance mode.
 pub(crate) async fn check_once(ctx: &AppContext) -> Result<()> {
     let settings = crate::data::settings::configured(ctx)?;
     let Some(config) = LoadGuardConfig::from_settings(&settings.db_load_guard) else {

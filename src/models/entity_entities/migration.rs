@@ -13,9 +13,6 @@ use crate::error::{ResultExt, YorishiroError};
 use crate::models::schema_schemas::metaschema;
 
 /// Reports how `entity_id` stands against the active version of its schema.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn drift(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -51,9 +48,6 @@ pub async fn drift(
 /// Reads only.
 ///
 /// Reads stored data in bounded pages because entities on the same schema version can have different missing values.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn migration_dry_run(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -172,18 +166,8 @@ fn missing_fields_in_value(
     missing
 }
 
-/// Fills absent required fields in entities that fall behind a schema version.
-///
-/// For each entity behind the active version:
-/// 1. Takes a snapshot (so the batch can be undone via `undo_job`).
-/// 2. Reads the entity's current data and the active version's field definitions.
-/// 3. For every required field the active version defines but the entity lacks, fills it with the
-///    field's `default` value, or a type-appropriate empty value if no default is set.
-/// 4. Writes the updated data back.
-///
-/// Returns a report counting entities updated and total fields filled.
-///
-/// `updated_by` is the acting user's ID, or `None` for an unattributed API key.
+/// Fills absent required fields in entities behind a schema version, snapshotting each first so `undo_job` can reverse the batch.
+/// `updated_by` is the acting user's ID, or `None` for an unattributed access key.
 pub(crate) async fn fill_defaults(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -196,7 +180,6 @@ pub(crate) async fn fill_defaults(
     let active =
         crate::models::schema_schemas::get_active_schema(conn, workspace_id, schema_name).await?;
 
-    // Fetch all entities behind the active version.
     let rows: Vec<EntityRecord> = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
         .join(
@@ -225,13 +208,11 @@ pub(crate) async fn fill_defaults(
     for record in rows {
         let entity_type = &record.entity_type;
 
-        // Find the active version's entity type definition.
         let Some(active_entity) = active.definition.entity_types.get(entity_type.as_str()) else {
-            // Entity type dropped in active version; nothing to fill.
+            // The active version dropped this entity type.
             continue;
         };
 
-        // Take a snapshot before modifying.
         if let Err(error) = super::snapshots::snapshot(conn, workspace_id, record.id, job_id).await
         {
             if matches!(error, YorishiroError::NotFound { .. }) {
@@ -269,8 +250,6 @@ pub(crate) async fn fill_defaults(
 }
 
 /// Recursively fill missing required fields in a JSON value.
-///
-/// Returns the count of fields filled (including nested objects).
 fn fill_fields_in_value(
     data: &mut Value,
     fields: &std::collections::BTreeMap<String, metaschema::FieldDef>,
@@ -283,14 +262,12 @@ fn fill_fields_in_value(
 
     for (name, prop_def) in fields {
         if obj.contains_key(name) {
-            // Field exists; recurse into nested objects.
             if let Some(child) = obj.get_mut(name)
                 && let Some(ref_properties) = &prop_def.properties
             {
                 count += fill_fields_in_value(child, ref_properties);
             }
         } else if prop_def.required {
-            // Missing required field — fill it.
             if let Some(ref_val) = &prop_def.default {
                 obj.insert(name.clone(), ref_val.clone());
             } else {
@@ -304,7 +281,6 @@ fn fill_fields_in_value(
     count
 }
 
-/// Returns a type-appropriate empty value for a field type.
 fn empty_value_for_type(type_name: metaschema::FieldTypeName) -> Value {
     match type_name {
         metaschema::FieldTypeName::Boolean => Value::Bool(false),
@@ -318,12 +294,9 @@ fn empty_value_for_type(type_name: metaschema::FieldTypeName) -> Value {
 }
 
 /// Opens the caller's read session and reports an entity's drift from the active schema.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn drift_for_actor(
     ctx: &loco_rs::app::AppContext,
-    actor: crate::models::api_keys::AuthContext,
+    actor: crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<EntityDrift, YorishiroError> {
     let target = crate::models::iam::access::WorkspaceTarget::Workspace(
@@ -333,28 +306,25 @@ pub(crate) async fn drift_for_actor(
         ctx,
         actor,
         target,
-        crate::models::iam::policy::Action::EntityDriftGet,
+        crate::models::iam::policy::Action::GetEntityDrift,
         async |session| drift(session.txn(), session.workspace_id()?, id).await,
     )
     .await
 }
 
 /// Opens the caller's read session and counts what migrating a schema's entities would face.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn migration_dry_run_for_actor(
     ctx: &loco_rs::app::AppContext,
-    actor: crate::models::api_keys::AuthContext,
+    actor: crate::models::access_keys::AuthContext,
     name: &str,
 ) -> Result<MigrationDryRun, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
         actor,
         crate::models::iam::access::WorkspaceTarget::Permission(
-            crate::models::iam::policy::Action::MigrationDryRun,
+            crate::models::iam::policy::Action::PreviewMigration,
         ),
-        crate::models::iam::policy::Action::MigrationDryRun,
+        crate::models::iam::policy::Action::PreviewMigration,
         async |session| migration_dry_run(session.txn(), session.workspace_id()?, name).await,
     )
     .await

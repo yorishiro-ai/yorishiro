@@ -1,9 +1,5 @@
 //! A booted app with a real queue worker, for tests that need the server to ask a worker to embed a search query.
-//!
-//! The server under test holds no embedding model, so every semantic search needs a worker serving the shared target, where `query-embedding` jobs go.
-//! The worker runs against the booted app's own queue provider, the one the HTTP handlers enqueue to.
 //! On SQLite the worker uses the same queue file that request boot creates for the test.
-//! Callers that override query embedding settings still take `serial(process_environment)`.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -16,7 +12,7 @@ use yorishiro::App;
 use yorishiro::services::embedding::EmbeddingProvider;
 use yorishiro::workers::target::WorkerTarget;
 
-use crate::requests::{boot_request, jobs::shared_target_queue};
+use crate::requests::{Override, boot_request_with, jobs::shared_target_queue};
 
 /// Boots the app, installs `provider` as the worker's deployment default, and runs a query embedding worker against the app's queue until `callback` returns.
 #[expect(
@@ -30,7 +26,7 @@ pub(crate) async fn boot_with_query_worker<F, Fut>(
     F: FnOnce(TestServer, AppContext) -> Fut,
     Fut: Future<Output = ()>,
 {
-    boot_with_query_worker_and_drain(provider, callback, |_| async {}).await;
+    boot_with_query_worker_and_drain(provider, &[], callback, |_| async {}).await;
 }
 
 #[expect(
@@ -39,6 +35,7 @@ pub(crate) async fn boot_with_query_worker<F, Fut>(
 )]
 pub(crate) async fn boot_with_query_worker_and_drain<F, Fut, D, Done>(
     provider: Arc<dyn EmbeddingProvider>,
+    overrides: &[Override],
     callback: F,
     after_drain: D,
 ) where
@@ -74,5 +71,5 @@ pub(crate) async fn boot_with_query_worker_and_drain<F, Fut, D, Done>(
         close_result.expect("close query worker queue");
         after_drain(ctx).await;
     };
-    boot_request::<App, _, _>(run).await;
+    boot_request_with::<App, _, _>(overrides, run).await;
 }

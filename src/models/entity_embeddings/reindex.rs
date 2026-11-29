@@ -9,13 +9,11 @@ use crate::services::embedding::{EmbedKind, EmbeddingProvider};
 
 use super::persistence::{VectorWriteInput, embed_and_write};
 
-/// One entity that failed during a [`reindex_workspace`] run.
 pub struct ReindexFailure {
     pub entity_id: Uuid,
     pub error: YorishiroError,
 }
 
-/// Outcome of a full [`reindex_workspace`] run.
 #[derive(Default)]
 pub struct ReindexOutcome {
     pub total: usize,
@@ -58,9 +56,6 @@ async fn reindex_embedding_for_record(
 
 /// Prepares every workspace vector without holding a transaction, then publishes all vectors and the stamp atomically.
 /// Provider failures publish nothing and leave search gated until a successful retry.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn reindex_workspace(
     conn: &DatabaseConnection,
     workspace_id: Uuid,
@@ -72,13 +67,13 @@ pub async fn reindex_workspace(
 async fn authorize_reindex(
     txn: &sea_orm::DatabaseTransaction,
     workspace_id: Uuid,
-    actor: Option<&crate::models::api_keys::AuthContext>,
+    actor: Option<&crate::models::access_keys::AuthContext>,
 ) -> Result<(), YorishiroError> {
     if let Some(actor) = actor {
         crate::models::iam::access::require_iam_action(
             txn,
             actor,
-            crate::models::iam::policy::Action::WorkspaceReindex,
+            crate::models::iam::policy::Action::ReindexWorkspace,
             crate::models::iam::policy::Resource::Workspace {
                 tenant_id: actor.tenant_id,
                 workspace_id,
@@ -93,7 +88,7 @@ async fn begin_reindex(
     conn: &DatabaseConnection,
     workspace_id: Uuid,
     provider: &dyn EmbeddingProvider,
-    actor: Option<&crate::models::api_keys::AuthContext>,
+    actor: Option<&crate::models::access_keys::AuthContext>,
     startup: bool,
 ) -> Result<Option<(i64, i64)>, YorishiroError> {
     use crate::models::_entities::workspace_workspaces::Column;
@@ -155,7 +150,7 @@ pub(crate) async fn reindex_workspace_as(
     conn: &DatabaseConnection,
     workspace_id: Uuid,
     provider: &dyn EmbeddingProvider,
-    actor: Option<&crate::models::api_keys::AuthContext>,
+    actor: Option<&crate::models::access_keys::AuthContext>,
     startup: bool,
 ) -> Result<ReindexOutcome, YorishiroError> {
     use crate::models::workspace_workspaces;
@@ -204,7 +199,7 @@ pub(crate) async fn reindex_workspace_as(
     }
 
     if failures.is_empty() {
-        // Mutation triggers take this same row lock before changing entities or provider settings.
+        // Entity and provider writes take this same row lock before changing entities or provider settings.
         let txn = crate::db::begin_write(conn).await.internal()?;
         authorize_reindex(&txn, workspace_id, actor).await?;
         workspace_workspaces::fence_embedding(&txn, workspace_id, revision).await?;

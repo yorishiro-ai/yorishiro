@@ -1,5 +1,4 @@
 //! Covers what is reachable without a live identity provider: the unconfigured/configured `status` shape, the `authorize`/`callback` unconfigured `404`, an unreachable issuer failing loudly rather than redirecting, `callback`'s rejection paths (provider error, missing `code`/`state`, a badly-signed `state`, an expired `state`), and `find_or_create`'s provisioning rules called directly against `ctx.db` (the tenant cap, matching how `tests/ee/controllers/stripe.rs` calls `tenant_billing::` functions directly alongside HTTP requests).
-//! The redirect `authorize` builds on a reachable issuer, the CSRF cookie it sets, and a full authorization-code round trip through `callback` all need a real or mocked `IdP` and are not covered here.
 
 use crate::requests::boot_request;
 use crate::requests::boot_request_with;
@@ -10,7 +9,6 @@ use yorishiro::App;
 use yorishiro::models::_entities::{tenant_memberships, workspace_workspaces};
 
 /// A loopback address nothing listens on, so `authorize`'s discovery fetch fails fast with a connection refusal rather than depending on real DNS/network reachability in CI.
-/// Loopback, not a public hostname, so `discovery::require_https_or_loopback`'s `http://` exemption applies without needing a TLS-terminating stub server.
 const ISSUER_URL: &str = "http://127.0.0.1:1";
 const CLIENT_ID: &str = "test-client";
 const CLIENT_SECRET: &str = "test-client-secret";
@@ -28,7 +26,6 @@ fn oauth_overrides() -> [crate::requests::Override; 3] {
 }
 
 /// `GET /auth/oauth/status` answers 200 in both states this test sets, unconfigured and fully configured, reporting the difference in `enabled` rather than in the status code: a client deciding whether to show the "Sign in with SSO" button has no other way to tell "not configured" apart from "not present".
-/// The third state, an issuer set with no `client_id`/`client_secret`, answers 500 instead and belongs to `status_errors_loudly_when_partially_configured` below.
 #[tokio::test]
 async fn status_reports_disabled_when_unconfigured_and_enabled_when_configured() {
     let overrides = [
@@ -112,7 +109,6 @@ async fn authorize_and_callback_404_when_unconfigured() {
 }
 
 /// `authorize` reaches the identity provider to fetch its discovery document before it can redirect anywhere, so a configured but unreachable issuer fails loudly with an internal error rather than a redirect to nowhere.
-/// Exercising the redirect itself, and the CSRF cookie it sets, needs a live `IdP` and is out of scope here (see the module doc comment).
 #[tokio::test]
 async fn authorize_fails_loudly_against_an_unreachable_issuer() {
     boot_request_with::<App, _, _>(&oauth_overrides(), |request, ctx| async move {
@@ -227,9 +223,7 @@ async fn callback_rejects_an_expired_state() {
 }
 
 /// `find_or_create` must not be a backdoor around `YORISHIRO_MAX_TENANTS`: with the cap already met, a brand-new identity (one `find_by_oauth_identity` finds nothing for) is refused rather than silently given a fresh tenant.
-/// The migration's `user_users_oauth_identity_idx` is partial (`oauth_provider` IS NOT NULL).
 /// Fresh generation with the lockfile-pinned CLI omits this partial index entirely; no application/test path uses `Schema::create_table_from_entity` or other entity-based schema creation, so the migration is its only owner.
-/// Called directly against `ctx.db` rather than through `callback`, since driving this via HTTP would need a live `IdP`.
 #[tokio::test]
 async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -255,8 +249,6 @@ async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
                 max_tenants,
             )
             .await;
-            // The call is expected to be refused; make the rollback explicit so a
-            // future implementation that retains the transaction cannot leak it.
             txn.rollback().await.expect("rollback refused provisioning");
             match result {
                 Err(yorishiro::YorishiroError::Conflict { message }) => {
@@ -348,7 +340,6 @@ async fn oauth_provisioning_policy_controls_new_caps() {
 }
 
 /// The rate limit reaches the OAuth entry points by the paths the edition names when it mounts them, not by anything the limiter itself knows.
-/// `status` is mounted beside them and deliberately left out, so polling it never exhausts a client's budget.
 #[tokio::test]
 async fn oauth_entry_points_are_rate_limited_and_status_is_not() {
     boot_request::<App, _, _>(|request, ctx| async move {

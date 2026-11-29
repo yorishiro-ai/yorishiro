@@ -1,8 +1,4 @@
 //! Which process roles build the embedding provider.
-//!
-//! The provider can hold a model of a gigabyte or more, so only a process that consumes the queue builds it.
-//! The API and MCP server, the scheduler, and every CLI command run without one.
-//! These tests boot with the real `Hooks` and a configuration that would make provider construction fail loudly, so a role that built one would fail instead of passing.
 
 use std::sync::Arc;
 

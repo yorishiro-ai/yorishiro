@@ -1,11 +1,7 @@
 //! The durable request and result of one semantic-search query embedding.
 //!
-//! The API and MCP server holds no embedding model, so it cannot turn query text into a vector itself.
-//! It opens a `pending` row here and enqueues a job that names the row.
-//! A worker reads the text, embeds it as a query, and completes the row with the vector, or fails it with a diagnostic.
-//! The server polls the row and consumes it, which deletes it.
-//!
-//! Every transition is fenced on the row's current status, so a late worker cannot overwrite a request the server already expired or consumed, and two consumers cannot both take one result.
+//! The server opens a `pending` row and enqueues a job naming it, a worker completes it with the vector, and the server consumes the finished row.
+//! Every transition is fenced on the current status, so a late worker cannot overwrite an expired or consumed request.
 
 use chrono::Duration;
 use sea_orm::ActiveValue::Set;
@@ -20,7 +16,6 @@ use crate::error::YorishiroError;
 use crate::models::db_enum::db_enum;
 
 db_enum! {
-    /// Where a query embedding request stands.
     /// Matches `status`'s CHECK constraint string-for-string.
     #[derive(Clone, Copy, PartialEq, Eq)]
     pub enum QueryEmbeddingStatus {
@@ -31,19 +26,15 @@ db_enum! {
     }
 }
 
-/// What reading a request found.
 #[derive(Debug, Clone, PartialEq)]
 pub enum QueryOutcome {
-    /// No worker has answered yet.
     Pending,
-    /// The worker stored a vector.
-    /// The row was deleted by the read that returned this.
-    Ready { vector: Vec<f32>, model: String },
-    /// The worker could not embed the query.
-    /// The row was deleted by the read that returned this.
+    /// The row was deleted by the read that returned this, as for `Failed` and `Expired`.
+    Ready {
+        vector: Vec<f32>,
+        model: String,
+    },
     Failed(String),
-    /// The server gave up waiting.
-    /// The row was deleted by the read that returned this.
     Expired,
 }
 
@@ -54,7 +45,9 @@ impl ActiveModelBehavior for ActiveModel {
         C: ConnectionTrait,
     {
         let mut this = self;
-        this.updated_at = crate::db::stamped_updated_at(insert, this.updated_at);
+        this.id = crate::db::generated_id(this.id);
+        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
+        this.updated_at = crate::db::stamped_updated_at(this.updated_at);
         Ok(this)
     }
 }
@@ -62,9 +55,6 @@ impl ActiveModelBehavior for ActiveModel {
 impl Entity {
     /// Opens a `pending` request for `query_text` and returns its id.
     /// The row expires `retention_seconds` from now, whether or not anyone reads it.
-    ///
-    /// # Errors
-    /// Returns an error if the row cannot be inserted.
     pub async fn open(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -91,9 +81,6 @@ impl Entity {
     }
 
     /// The request `id` of `workspace_id` if it is still waiting for a worker and has not passed its expiry.
-    ///
-    /// # Errors
-    /// Returns an error if the read fails.
     pub async fn find_pending(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -110,9 +97,6 @@ impl Entity {
 
     /// Stores `vector` for a request that is still `pending`.
     /// Returns `false` when the request was already expired, consumed or purged, so a late result is discarded rather than resurrected.
-    ///
-    /// # Errors
-    /// Returns an error if the update fails.
     pub async fn complete(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -156,9 +140,6 @@ impl Entity {
 
     /// Records why a `pending` request could not be answered.
     /// Returns `false` when it was no longer pending.
-    ///
-    /// # Errors
-    /// Returns an error if the update fails.
     pub async fn fail(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -184,9 +165,6 @@ impl Entity {
 
     /// Marks a request nobody answered in time as `expired`.
     /// Returns `false` when a worker finished it first, in which case the caller reads the result instead.
-    ///
-    /// # Errors
-    /// Returns an error if the update fails.
     pub async fn expire(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -206,13 +184,26 @@ impl Entity {
         Ok(result.rows_affected == 1)
     }
 
-    /// Reads a request, consuming it once it is finished.
-    ///
-    /// A finished row (succeeded, failed or expired) is deleted by the same statement that returns it, so of two concurrent consumers exactly one gets the outcome and the other gets `None`.
-    /// `None` also means the row never existed or was already purged.
+    pub(crate) async fn is_pending(
+        db: &impl ConnectionTrait,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<bool>, DbErr> {
+        Self::find_by_id(id)
+            .filter(Column::WorkspaceId.eq(workspace_id))
+            .select_only()
+            .column(Column::Status)
+            .into_tuple::<String>()
+            .one(db)
+            .await
+            .map(|status| status.map(|status| status == QueryEmbeddingStatus::Pending.as_db_str()))
+    }
+
+    /// Consumes a finished request.
+    /// The delete and read run in one statement, so at most one consumer gets the outcome.
     ///
     /// # Errors
-    /// Returns `Internal` when the read fails or the stored vector is malformed.
+    /// Returns `Internal` when the delete fails or the stored vector is malformed.
     pub async fn take(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -225,21 +216,22 @@ impl Entity {
             .exec_with_returning(db)
             .await
             .internal()?;
-        if let Some(row) = finished.into_iter().next() {
-            return Ok(Some(outcome(row)?));
-        }
-        let waiting = Self::find_by_id(id)
+        finished.into_iter().next().map(outcome).transpose()
+    }
+
+    pub(crate) async fn discard(
+        db: &impl ConnectionTrait,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<(), DbErr> {
+        Self::delete_by_id(id)
             .filter(Column::WorkspaceId.eq(workspace_id))
-            .one(db)
-            .await
-            .internal()?;
-        Ok(waiting.map(|_| QueryOutcome::Pending))
+            .exec(db)
+            .await?;
+        Ok(())
     }
 
     /// Deletes every request past its expiry, whatever its status, and returns how many.
-    ///
-    /// # Errors
-    /// Returns an error if the delete fails.
     pub async fn purge_expired(db: &impl ConnectionTrait) -> Result<u64, DbErr> {
         let result = Self::delete_many()
             .filter(Column::ExpiresAt.lt(crate::data::time::now()))

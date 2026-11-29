@@ -50,9 +50,7 @@ fn sqlite_queue_cleanup_removes_database_and_journal_siblings() {
 
 /// SQLite variant of `close_app_pools`.
 /// On SQLite `after_context` builds no `DbHandle` (no RLS, no second tenant),
-/// so there is only `ctx.db` to close.
 /// The configured queue provider is shut down before SQLite files are removed.
-/// When a queue provider is configured, shutdown cancels its workers before file cleanup.
 pub(crate) async fn close_app_pools_sqlite(ctx: &loco_rs::app::AppContext, db_path: &str) {
     yorishiro::App::on_shutdown(ctx).await;
     if let Some(queue) = &ctx.queue_provider {
@@ -94,10 +92,7 @@ where
 }
 
 /// SQLite variant of loco's `request_with_create_db`.
-///
 /// Instead of `CREATE DATABASE` (which SQLite has no equivalent for), this generates a
-/// unique temp file path, overrides the database URI to the generated file, then boots via
-/// `H::boot(StartMode::ServerOnly, ...)`.
 async fn request_with_create_sqlite<H: Hooks, F, Fut>(
     db_path: String,
     overrides: &[Override],
@@ -106,7 +101,6 @@ async fn request_with_create_sqlite<H: Hooks, F, Fut>(
     F: FnOnce(TestServer, loco_rs::app::AppContext) -> Fut,
     Fut: Future<Output = ()>,
 {
-    // Load the configured test app, then override only its isolated database and queue files.
     let mut config = H::load_config(&loco_rs::environment::Environment::Test)
         .await
         .map(|config| apply_config_overrides(config, overrides))

@@ -21,7 +21,6 @@ use uuid::Uuid;
 use crate::error::YorishiroError;
 use crate::workers::embedding_sync::WorkerClass;
 
-/// What every worker tag begins with.
 const TAG_PREFIX: &str = "worker-target:";
 
 /// The one place a job can run, as a worker process names it at start.
@@ -36,7 +35,6 @@ pub enum WorkerTarget {
     Tenant(Uuid),
 }
 
-/// A worker tag that names no target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidWorkerTarget {
     tag: String,
@@ -61,7 +59,6 @@ impl fmt::Display for InvalidWorkerTarget {
 impl std::error::Error for InvalidWorkerTarget {}
 
 impl WorkerTarget {
-    /// The class a job for this target is recorded under.
     #[must_use]
     pub const fn class(self) -> WorkerClass {
         match self {
@@ -71,7 +68,6 @@ impl WorkerTarget {
         }
     }
 
-    /// The target's name without the tag prefix: `shared`, `official`, or `tenant:<tenant-id>`.
     #[must_use]
     pub(crate) fn name(self) -> String {
         match self {
@@ -81,7 +77,6 @@ impl WorkerTarget {
         }
     }
 
-    /// The tag a job for this target carries and a worker for it is started with.
     #[must_use]
     pub fn tag(self) -> String {
         format!("{TAG_PREFIX}{}", self.name())
@@ -95,16 +90,11 @@ impl WorkerTarget {
         self.tag()
     }
 
-    /// Routing tag for durable non-embedding jobs on separate Loco consumers.
     #[must_use]
     pub fn job_tag(self) -> String {
         format!("job-target:{}", self.name())
     }
 
-    /// Parses a non-embedding execution target with the same tenant validation.
-    ///
-    /// # Errors
-    /// Returns an error for an unknown target or noncanonical tenant ID.
     pub fn parse_job_tag(tag: &str) -> Result<Self, InvalidWorkerTarget> {
         let name = tag
             .strip_prefix("job-target:")
@@ -115,7 +105,6 @@ impl WorkerTarget {
         Self::parse_tag(&format!("worker-target:{name}"))
     }
 
-    /// The key the concurrency limit counts running jobs under.
     #[must_use]
     pub fn concurrency_key(self) -> String {
         format!("{}:{}", self.class().as_db_str(), self.name())
@@ -125,9 +114,6 @@ impl WorkerTarget {
     ///
     /// The tenant id must already be in the form `Uuid::hyphenated` prints (lowercase, with hyphens).
     /// SQLite compares tags with `LIKE`, which ignores case, so two spellings of one id would be one target there and two on the other providers.
-    ///
-    /// # Errors
-    /// Returns an error when `tag` does not start with `worker-target:`, names an unknown target, or carries a tenant id that is not in canonical form.
     pub fn parse_tag(tag: &str) -> Result<Self, InvalidWorkerTarget> {
         let invalid = |reason| InvalidWorkerTarget {
             tag: tag.to_owned(),
@@ -153,12 +139,7 @@ impl WorkerTarget {
         }
     }
 
-    /// The target a job of `class` for `workspace_id` is delivered to.
-    ///
     /// Only a tenant's own compute needs the workspace: it names the tenant that owns it.
-    ///
-    /// # Errors
-    /// Returns an error when a `TenantPrivate` job's workspace no longer exists or cannot be read.
     pub(crate) async fn for_job(
         conn: &impl ConnectionTrait,
         class: WorkerClass,
@@ -175,14 +156,10 @@ impl WorkerTarget {
     }
 }
 
-/// Checks the tags of a worker start request and returns the targets they name.
-///
 /// A start has to name its targets.
+///
 /// A worker that names none would take only untagged jobs, and Yorishiro tags every job it enqueues, so it would sit idle; a start that says so is refused rather than quietly serving a default.
 /// Tags are returned in the order given, each once.
-///
-/// # Errors
-/// Returns an error when no tag is given, or for the first tag that names no target.
 pub fn targets_for_start(tags: &[String]) -> Result<Vec<WorkerTarget>, InvalidWorkerTarget> {
     if tags.is_empty() {
         return Err(InvalidWorkerTarget {
@@ -200,7 +177,6 @@ pub fn targets_for_start(tags: &[String]) -> Result<Vec<WorkerTarget>, InvalidWo
     Ok(targets)
 }
 
-/// Resolves the workspace assignment, using shared compute when none is stored.
 pub(crate) async fn resolve_worker_class(
     ctx: &loco_rs::app::AppContext,
     workspace_id: Uuid,

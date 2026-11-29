@@ -143,7 +143,6 @@ async fn deployment_document_prefix_change_queues_and_restamps_after_publication
             .unwrap();
         assert_eq!(before.embedding_document_prefix, "old: ");
 
-        // Replacing the process provider models a worker restart with new deployment settings.
         ctx.shared_store
             .insert(Arc::new(OpenAiCompatibleProvider::new(config(
                 "old: ",
@@ -186,7 +185,6 @@ async fn deployment_document_prefix_change_queues_and_restamps_after_publication
         assert!(published.embedding_revision > before.embedding_revision);
         assert!(!published.embedding_reindexing);
 
-        // A manual reindex can publish before an already queued startup repair is delivered.
         let startup = Lifecycles::find()
             .filter(yorishiro::models::queue_job_lifecycles::Column::WorkspaceId.eq(workspace))
             .one(&ctx.db)
@@ -377,7 +375,6 @@ async fn postgres_replicas_take_the_scan_lock_one_at_a_time() {
 }
 
 /// The SQLite write lock is not a process lock, so duplicate prevention must be
-/// exercised at the lifecycle admission boundary rather than by a process-local mutex.
 #[tokio::test]
 async fn concurrent_sqlite_scans_admit_only_one_reindex() {
     if !crate::require_sqlite_backend() {

@@ -82,9 +82,6 @@ impl OAuthConfig {
 }
 
 /// Validates a required OAuth credential without exposing its value.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub fn require_non_empty(key: &str, raw: Option<&str>) -> Result<String, YorishiroError> {
     raw.filter(|value| !value.is_empty())
         .map(str::to_owned)

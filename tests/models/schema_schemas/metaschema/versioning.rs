@@ -311,10 +311,7 @@ fn diff_field(old_attrs: serde_json::Value, new_attrs: serde_json::Value) -> Ver
 }
 
 /// Every constraint that can invalidate data which was valid a moment ago.
-/// A schema author who tightens one of these and is told the change is compatible will overwrite the live version in place, and existing records stop validating with no new version to roll back to.
-///
 /// `maximum`/`maxLength`/`maxItems` are here for a reason that the "raised its minimum" cases do not share: those three compare `new < old`, and `Option`'s ordering puts `None` *below* every `Some`, so `Some(10) < None` is false.
-/// A naive comparison therefore misses a ceiling added where there was none, which is exactly what this asserts against.
 #[test]
 fn tightening_a_constraint_is_breaking() {
     for (label, old_attrs, new_attrs) in [

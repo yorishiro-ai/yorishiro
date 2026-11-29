@@ -221,7 +221,6 @@ async fn reindex_workspace_restamps_only_after_every_entity_succeeds() {
 }
 
 /// An entity modified between `reindex_workspace`'s batch fetch and its write landing must be reported as a failure, not silently counted as reindexed, or the workspace would restamp while that row still holds a vector from before the concurrent modification: the exact stamp/data mismatch the write-time model check exists to catch, this time caused by the migration tool racing an ordinary write instead of a misconfigured deployment.
-/// A workspace stamped with an old model and two entities, returning the workspace and the first entity.
 #[expect(
     clippy::future_not_send,
     reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"

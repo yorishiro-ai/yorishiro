@@ -134,6 +134,8 @@ async fn redis_claim_refreshes_age_and_fences_reaped_completion_and_failure() {
                     QueryEmbeddingArgs {
                         request_id,
                         workspace_id: fixture.workspace_id,
+                        correlation_id: None,
+                        invoked_by: None,
                     },
                     Some(vec![WorkerTarget::Shared.tag()]),
                     None,
@@ -200,7 +202,6 @@ async fn redis_claim_refreshes_age_and_fences_reaped_completion_and_failure() {
                 .await;
                 first.shutdown().unwrap();
                 release[0].add_permits(1);
-                // The new attempt may wait for the real provider semaphore until the old call returns.
                 assert_eq!(
                     tokio::time::timeout(Duration::from_secs(10), starts.recv())
                         .await

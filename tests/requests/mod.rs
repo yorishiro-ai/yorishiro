@@ -14,10 +14,6 @@ fn licence_active(ctx: &loco_rs::app::AppContext) -> bool {
 }
 
 /// Makes the booted app licensed for a test that needs more than the unlicensed one-tenant deployment cap.
-///
-/// A deployment with a valid `YORISHIRO_LICENSE_KEY` already is.
-/// Without a key the helper installs a test licence, so these tests run in every environment instead of only on the licensed CI job.
-/// Call it after boot, before the test creates its tenants.
 #[cfg(feature = "enterprise")]
 pub(crate) fn require_licence(ctx: &loco_rs::app::AppContext) {
     if licence_active(ctx) {
@@ -54,6 +50,24 @@ pub(crate) type Override = (&'static str, serde_json::Value);
 /// Caps the tenants a booted app accepts.
 pub(crate) fn max_tenants(limit: i32) -> Override {
     ("settings.max_tenants", limit.into())
+}
+
+/// Boots a licensed deployment that can create more than one tenant.
+#[cfg(feature = "enterprise")]
+#[expect(
+    clippy::future_not_send,
+    reason = "matches the request harness callback"
+)]
+pub(crate) async fn boot_multitenant_request<F, Fut>(callback: F)
+where
+    F: FnOnce(TestServer, loco_rs::app::AppContext) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    boot_request_with::<yorishiro::App, _, _>(&[max_tenants(0)], move |request, ctx| {
+        require_licence(&ctx);
+        callback(request, ctx)
+    })
+    .await;
 }
 
 /// Boots the app without a licence key, whatever the ambient environment holds.
@@ -95,12 +109,6 @@ use loco_rs::app::Hooks;
 use std::net::SocketAddr;
 
 /// Close every connection pool this app opens on a PostgreSQL test database.
-///
-/// `after_context` adds a tenant pool and shares the application pool with identity operations.
-/// Leaving a pool open means a session survives on the throwaway test database,
-/// and `request_with_create_db`'s teardown does `DROP DATABASE`, which fails on any surviving session.
-/// `ctx.db` also needs closing: `config/test.yaml`'s `min_connections: 1` keeps one connection open from boot.
-/// Every request test that runs through `request_with_create_db` must call this before its closure returns.
 pub(crate) async fn close_app_pools(ctx: &loco_rs::app::AppContext) {
     yorishiro::App::on_shutdown(ctx).await;
     if let Some(queue) = &ctx.queue_provider {
@@ -117,19 +125,14 @@ pub(crate) async fn close_app_pools(ctx: &loco_rs::app::AppContext) {
 }
 
 /// Whether `DATABASE_URL` names a SQLite backend (file or in-memory).
-///
-/// Used by `boot_request` to dispatch to the correct boot path so the same
-/// test code runs against either backend.
 fn is_sqlite_backend() -> bool {
     let url = std::env::var("DATABASE_URL").unwrap_or_default();
     url.starts_with("sqlite:")
 }
 
 /// Entry point for request tests on either backend.
-///
 /// SQLite boots on its own database file per test.
 /// PostgreSQL gets a throwaway database created from `template1` per test, so tests never share tenants or state.
-/// The callback is wrapped in `catch_unwind` so pools are closed and the database dropped even if it panics.
 /// Its future is boxed: nested boots (two contexts in one test) would otherwise keep every callback state machine on the test thread's small stack.
 #[expect(
     clippy::future_not_send,
@@ -190,7 +193,6 @@ where
 }
 
 /// Boots an isolated request app with its configured timezone overridden.
-/// Timezone tests may mutate the database-wide timezone and maintenance state.
 #[expect(
     clippy::future_not_send,
     reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
@@ -211,7 +213,6 @@ async fn serve<H: Hooks>(
 ) -> (TestServer, loco_rs::app::AppContext) {
     static NEXT_DATABASE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     if let Some(loco_rs::config::QueueConfig::Redis(queue)) = config.queue.as_mut() {
-        // Each app gets its own logical Redis database on the configured server.
         let database = NEXT_DATABASE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert!(database < 65536, "matrix Redis logical databases exhausted");
         let uri = queue.uri.trim_end_matches('/');

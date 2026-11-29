@@ -1,6 +1,5 @@
 use super::helpers;
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::sea_orm::DbBackend;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -31,9 +30,8 @@ impl MigrationTrait for Migration {
     reason = "ordered migration DDL keeps table definitions, constraints, and grants together"
 )]
 async fn up_entity_relations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("entity_relations"))
-        .if_not_exists()
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
         .col(helpers::uuid_col(manager, Alias::new("source_id")).not_null())
@@ -87,16 +85,16 @@ async fn up_entity_relations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        "entity_relations",
-        table,
-        &[(
-            "content_relations_status_check",
-            "status IN ('active', 'deprecated', 'archived')",
-        )],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("content_relations_status_check"),
+                    Expr::cust("status IN ('active', 'deprecated', 'archived')"),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     manager
         .create_index(
@@ -158,7 +156,6 @@ async fn up_entity_snapshots(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("entity_snapshots"))
-                .if_not_exists()
                 .col(helpers::uuidv7_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("job_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
@@ -239,20 +236,18 @@ async fn down_entity_snapshots(manager: &SchemaManager<'_>) -> Result<(), DbErr>
 
 async fn up_entity_column_preferences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let [created_at, updated_at] = helpers::timestamps(manager);
-    let sqlite = manager.get_database_backend() == DbBackend::Sqlite;
 
     let columns_col = helpers::json_col(manager, Alias::new("columns"))
         .not_null()
-        .default(if sqlite {
-            Expr::cust("'[]'")
-        } else {
-            Expr::cust("'[]'::jsonb")
-        })
+        .default(Expr::cust(helpers::by_backend(
+            manager,
+            "'[]'::jsonb",
+            "'[]'",
+        )))
         .to_owned();
 
     let table = Table::create()
         .table(Alias::new("entity_column_preferences"))
-        .if_not_exists()
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
         .col(ColumnDef::new(Alias::new("entity_type")).text().not_null())
@@ -278,20 +273,7 @@ async fn up_entity_column_preferences(manager: &SchemaManager<'_>) -> Result<(),
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        "entity_column_preferences",
-        table,
-        &[(
-            "entity_column_preferences_columns_is_array",
-            if sqlite {
-                "json_type(columns) = 'array'"
-            } else {
-                "jsonb_typeof(columns) = 'array'"
-            },
-        )],
-    )
-    .await?;
+    manager.create_table(table).await?;
 
     helpers::enable_rls_with_policy(
         manager,

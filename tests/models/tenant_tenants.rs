@@ -2,7 +2,6 @@ use crate::requests::boot_request_with;
 use yorishiro::App;
 
 /// This test is PostgreSQL-only: `lock_for_update` is a no-op on SQLite,
-/// so the serialisation guarantee does not hold.
 #[tokio::test]
 async fn create_tenant_serializes_on_its_advisory_lock() {
     if !crate::require_postgres_backend() {

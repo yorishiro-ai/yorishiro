@@ -8,8 +8,7 @@ RUN dnf install -y gcc gcc-c++ openssl-devel pkgconf-pkg-config git binutils \
     && dnf clean all
 ENV PATH=/usr/local/cargo/bin:$PATH
 ENV RUSTUP_HOME=/usr/local/rustup
-# CI mounts its toolchain; bfd is available here without the host's mold or sccache.
-ENV RUSTC_WRAPPER=""
+# CI mounts its toolchain; bfd is available here without the host's mold.
 ENV RUSTFLAGS="-C link-arg=-fuse-ld=bfd"
 
 FROM ${DEBIAN_IMAGE} AS builder
@@ -45,11 +44,11 @@ COPY patches/loco-rs/ patches/loco-rs/
 RUN python3 patches/loco-rs/verify.py --prepare
 ARG EDITION=ee
 ARG BUILD_SHA=dev
+ARG TARGETPLATFORM
 ENV BUILD_SHA=${BUILD_SHA}
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/build/target,sharing=locked \
-    export RUSTC_WRAPPER= \
-    && (case "$EDITION" in \
+RUN --mount=type=cache,id=cargo-registry-${EDITION}-${TARGETPLATFORM},target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=cargo-target-${EDITION}-${TARGETPLATFORM},target=/build/target,sharing=locked \
+    (case "$EDITION" in \
       ce) cargo build --locked --no-default-features --features community --release --bin yorishiro ;; \
       ee) cargo build --locked --features enterprise --release --bin yorishiro ;; \
       *) echo "unknown EDITION=$EDITION" >&2; exit 1 ;; \

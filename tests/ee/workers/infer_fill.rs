@@ -39,9 +39,10 @@ async fn relay_dispatches_infer_fill_using_the_registered_worker_class() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let fixture =
             crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
-        request.put("/api/workspace/llm-key")
+        let provider = crate::http_stub::llm_provider().await;
+        request.put("/api/workspace/llm-provider")
             .add_header("Authorization", format!("Bearer {}", fixture.api_key))
-            .json(&serde_json::json!({"base_url":"http://127.0.0.1:1", "model":"test-model", "api_key":"sk-test"}))
+            .json(&serde_json::json!({"base_url":provider.url, "model":"test-model", "api_key":"sk-test"}))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         define_schema(&request, &fixture.api_key, "note").await;
         let db = ctx.db.clone();
@@ -134,9 +135,10 @@ async fn stalled_provider_enqueue_does_not_block_new_dispatch_records() {
         };
         let fixture =
             crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
-        request.put("/api/workspace/llm-key")
+        let provider = crate::http_stub::llm_provider().await;
+        request.put("/api/workspace/llm-provider")
             .add_header("Authorization", format!("Bearer {}", fixture.api_key))
-            .json(&serde_json::json!({"base_url":"http://127.0.0.1:1", "model":"test-model", "api_key":"sk-test"}))
+            .json(&serde_json::json!({"base_url":provider.url, "model":"test-model", "api_key":"sk-test"}))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         define_schema(&request, &fixture.api_key, "note").await;
         define_schema(&request, &fixture.api_key, "next-note").await;
@@ -285,10 +287,13 @@ async fn controlled_llm() -> (
     let release = Arc::new(tokio::sync::Semaphore::new(0));
     let (task_entered, task_release) = (entered.clone(), release.clone());
     let (task_flight, task_peak) = (in_flight.clone(), peak.clone());
-    let router = Router::new().route("/chat/completions", post(move || {
+    let router = Router::new().route("/chat/completions", post(move |Json(body): Json<serde_json::Value>| {
             let (flight, peak) = (task_flight.clone(), task_peak.clone());
             let (entered, release) = (task_entered.clone(), task_release.clone());
         async move {
+            if body["messages"][0]["content"].as_str().is_some_and(|text| text.contains("provider check")) {
+                return Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}));
+            }
             let now = flight.fetch_add(1, Ordering::SeqCst) + 1;
             peak.fetch_max(now, Ordering::SeqCst);
                 entered.notify_one();
@@ -317,9 +322,12 @@ async fn gated_llm() -> (
     let release = Arc::new(tokio::sync::Semaphore::new(0));
     let task_entered = entered.clone();
     let task_release = release.clone();
-    let router = Router::new().route("/chat/completions", post(move || {
+    let router = Router::new().route("/chat/completions", post(move |Json(body): Json<serde_json::Value>| {
         let (entered, release) = (task_entered.clone(), task_release.clone());
         async move {
+            if body["messages"][0]["content"].as_str().is_some_and(|text| text.contains("provider check")) {
+                return Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}));
+            }
             entered.notify_one();
             release.acquire().await.expect("release gated LLM").forget();
             Json(serde_json::json!({"choices":[{"message":{"content":"{\"summary\":\"old-schema-proposal\"}"}}]}))
@@ -364,7 +372,7 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
             .await;
         assert_eq!(first_update.status_code(), 201, "{}", first_update.text());
         let llm_key = request
-            .put("/api/workspace/llm-key")
+            .put("/api/workspace/llm-provider")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .json(&serde_json::json!({
                 "base_url": base_url,
@@ -379,17 +387,19 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
             .unwrap()
             .parse::<Uuid>()
             .unwrap();
-        let lifecycle_id = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find()
+        let dispatch = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find()
             .all(&ctx.db)
             .await
             .unwrap()
             .into_iter()
             .find(|row| row.payload["job_id"] == job_id.to_string())
-            .unwrap()
-            .id;
-        let delivery_ctx = ctx.clone();
+            .unwrap();
+        let lifecycle_id = dispatch.id;
+        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
+        let first_args = args.clone();
+        let worker = InferFillWorker::build(&ctx);
         let run = tokio::spawn(async move {
-            deliver_lifecycle(&delivery_ctx, lifecycle_id).await;
+            worker.perform(first_args).await
         });
 
         if tokio::time::timeout(Duration::from_secs(5), entered.notified()).await.is_err() {
@@ -421,6 +431,7 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
         tokio::time::timeout(Duration::from_secs(5), run)
             .await
             .expect("worker finishes after the LLM reply")
+            .unwrap()
             .expect("schema-change retry is durably deferred by the real worker");
 
         let proposals = inference_proposals::for_job(&ctx.db, setup.workspace_id, job_id)
@@ -435,6 +446,20 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
             .expect("read inference job")
             .expect("inference job exists");
         assert_eq!(job.status, inference_jobs::InferenceJobStatus::Queued);
+        assert_eq!(job.attempt, 1);
+
+        let worker = InferFillWorker::build(&ctx);
+        let release_retry = async {
+            tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                .await
+                .expect("the retry reaches the provider");
+            release.add_permits(1);
+        };
+        let (retry, ()) = tokio::join!(worker.perform(args), release_retry);
+        retry.unwrap();
+        let job = inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap();
+        assert_eq!(job.status, inference_jobs::InferenceJobStatus::Completed);
+        assert_eq!(job.attempt, 2);
 
         // A reclaimed inference attempt must not accept the first attempt's late LLM answer.
         let entity = request
@@ -447,7 +472,7 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
             }))
             .await;
         assert_eq!(entity.status_code(), 201, "{}", entity.text());
-        let _entity_id: Uuid = entity.json::<serde_json::Value>()["id"]
+        let _entity_id: Uuid = entity.json::<serde_json::Value>()["entity_id"]
             .as_str()
             .expect("entity id")
             .parse()
@@ -510,8 +535,154 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
     .await;
 }
 
+#[tokio::test]
+async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
+    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+    use yorishiro::edition::ee::models::inference_jobs::{self, InferenceJobStatus};
+    use yorishiro::models::_entities::queue_job_dispatch_outbox::Entity as Outbox;
+    use yorishiro::models::queue_job_lifecycles::{Entity as Lifecycle, MAX_ATTEMPTS};
+
+    let server = crate::http_stub::HttpStub::start(Router::new().route(
+        "/chat/completions",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            if body["messages"][0]["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("provider check"))
+            {
+                return Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}))
+                    .into_response();
+            }
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }),
+    ))
+    .await;
+    let base_url = server.url.clone();
+    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        use crate::requests::fixtures::{TenantArgs, TestTenant, rest_create_entity};
+
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        rest_create_entity(&request, &setup).await;
+        request.post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"name": "note", "entity_types": { "note": { "fields": {
+                "title": { "type": "string", "required": true },
+                "summary": { "type": "string" }
+            } } }}))
+            .await.assert_status(StatusCode::CREATED);
+        request.put("/api/workspace/llm-provider")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"base_url": base_url, "model": "test-model", "api_key": "sk-test"}))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+            .await.unwrap().parse::<Uuid>().unwrap();
+        let dispatch = Outbox::find().all(&ctx.db).await.unwrap()
+            .into_iter().find(|row| row.payload["job_id"] == job_id.to_string()).unwrap();
+        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
+        let worker = InferFillWorker::build(&ctx);
+        for attempt in 1..=MAX_ATTEMPTS {
+            let result = worker.perform(args.clone()).await;
+            let job = inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap();
+            let lifecycle = Lifecycle::find_by_id(dispatch.id).one(&ctx.db).await.unwrap().unwrap();
+            assert_eq!((job.attempt, lifecycle.attempt), (attempt, attempt));
+            if attempt == MAX_ATTEMPTS {
+                assert!(result.is_err());
+                assert_eq!(job.status, InferenceJobStatus::Failed);
+                assert_eq!(lifecycle.status, "failed");
+                assert!(lifecycle.lease_until.is_none());
+            } else {
+                result.unwrap();
+                assert_eq!(job.status, InferenceJobStatus::Queued);
+                assert_eq!(lifecycle.status, "queued");
+            }
+        }
+        worker.perform(args).await.unwrap();
+        assert_eq!(inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap().attempt, MAX_ATTEMPTS);
+    }).await;
+}
+
+/// A worker that dies during the last attempt leaves its row running; the redelivery that finds the lifecycle exhausted must fail the row, because the one-running-job index would otherwise block the workspace.
+#[tokio::test]
+async fn exhausted_lifecycle_fails_the_abandoned_running_job() {
+    use axum::routing::post;
+    use sea_orm::sea_query::Expr;
+    use yorishiro::edition::ee::models::inference_jobs::{self, InferenceJobStatus};
+    use yorishiro::models::_entities::{
+        inference_jobs as job_rows, queue_job_dispatch_outbox::Entity as Outbox,
+        queue_job_lifecycles as lifecycle_rows,
+    };
+    use yorishiro::models::queue_job_lifecycles::MAX_ATTEMPTS;
+
+    let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
+        "/chat/completions",
+        post(|| async {
+            axum::Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}))
+        }),
+    ))
+    .await;
+    let base_url = server.url.clone();
+    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        use crate::requests::fixtures::{TenantArgs, TestTenant, rest_create_entity};
+
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        rest_create_entity(&request, &setup).await;
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(
+                &serde_json::json!({"name": "note", "entity_types": { "note": { "fields": {
+                "title": { "type": "string", "required": true },
+                "summary": { "type": "string" }
+            } } }}),
+            )
+            .await
+            .assert_status(axum::http::StatusCode::CREATED);
+        request
+            .put("/api/workspace/llm-provider")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"base_url": base_url, "model": "test-model", "api_key": "sk-test"}))
+            .await
+            .assert_status(axum::http::StatusCode::NO_CONTENT);
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+            .await
+            .unwrap()
+            .parse::<Uuid>()
+            .unwrap();
+        let dispatch = Outbox::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.payload["job_id"] == job_id.to_string())
+            .unwrap();
+        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
+        job_rows::Entity::update_many()
+            .col_expr(job_rows::Column::Status, Expr::value("running"))
+            .col_expr(job_rows::Column::Attempt, Expr::value(MAX_ATTEMPTS))
+            .filter(job_rows::Column::Id.eq(job_id))
+            .exec(&ctx.db)
+            .await
+            .unwrap();
+        lifecycle_rows::Entity::update_many()
+            .col_expr(lifecycle_rows::Column::Status, Expr::value("running"))
+            .col_expr(lifecycle_rows::Column::Attempt, Expr::value(MAX_ATTEMPTS))
+            .col_expr(
+                lifecycle_rows::Column::LeaseUntil,
+                Expr::value(chrono::Utc::now() - chrono::Duration::minutes(5)),
+            )
+            .filter(lifecycle_rows::Column::Id.eq(dispatch.id))
+            .exec(&ctx.db)
+            .await
+            .unwrap();
+
+        InferFillWorker::build(&ctx).perform(args).await.unwrap();
+
+        let job = inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap();
+        assert_eq!(job.status, InferenceJobStatus::Failed);
+    })
+    .await;
+}
+
 /// Two jobs for one workspace never run together, whichever backend: PostgreSQL holds an advisory lock, and SQLite, whose lock is a no-op, relies on the one-running-job-per-workspace index.
-/// The job refused while the other runs makes no LLM call and succeeds once redelivered.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -537,7 +708,6 @@ async fn two_jobs_for_one_workspace_never_run_together() {
             )
             .await;
             crate::requests::fixtures::rest_create_entity(&request, &setup).await;
-            // A second version leaves the entity on an outdated schema, which is what infer-fill walks.
             let next = request
                 .post("/api/schemas")
                 .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -552,7 +722,7 @@ async fn two_jobs_for_one_workspace_never_run_together() {
                 .await;
             assert_eq!(next.status_code(), 201, "{:?}", next.text());
             let key = request
-                .put("/api/workspace/llm-key")
+                .put("/api/workspace/llm-provider")
                 .add_header("Authorization", format!("Bearer {}", setup.api_key))
                 .json(&serde_json::json!({
                     "base_url": base_url,
@@ -573,7 +743,6 @@ async fn two_jobs_for_one_workspace_never_run_together() {
                 );
             }
             let jobs = [jobs[0], jobs[1]];
-            // Two real consumers must contend while the first external call is held.
             let mut worker_ctx = ctx.clone();
             let queue =
                 crate::requests::jobs::job_target_queue(&mut worker_ctx, WorkerTarget::Shared)
@@ -657,6 +826,7 @@ async fn two_jobs_for_one_workspace_never_run_together() {
                     .expect("read job")
                     .expect("job exists");
                 assert_eq!(job.status, InferenceJobStatus::Completed, "{job:?}");
+                assert_eq!(job.attempt, 1, "waiting for a workspace spends no attempt");
                 let proposals = inference_proposals::for_job(&ctx.db, setup.workspace_id, job_id)
                     .await
                     .expect("read proposals");
@@ -672,30 +842,30 @@ async fn revoked_infer_fill_actor_fails_without_retrying_or_calling_the_provider
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let fixture =
             crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
-        request.put("/api/workspace/llm-key")
+        let provider = crate::http_stub::llm_provider().await;
+        request.put("/api/workspace/llm-provider")
             .add_header("Authorization", format!("Bearer {}", fixture.api_key))
-            .json(&serde_json::json!({"base_url":"http://127.0.0.1:1", "model":"test-model", "api_key":"sk-test"}))
+            .json(&serde_json::json!({"base_url":provider.url, "model":"test-model", "api_key":"sk-test"}))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, fixture.tenant_id, fixture.owner_id).await;
         let txn = ctx.db.begin().await.unwrap();
-        // A policy-free member: an admin carries the built-in wildcard policy and would survive the detachment.
         let member = yorishiro::models::tenancy::register_member(&txn, fixture.tenant_id,
             &crate::requests::fixtures::unique_email("infer-iam"), "hunter2-hunter2", None).await.unwrap();
         txn.commit().await.unwrap();
         for mode in ["revoke", "detach", "deny"] {
-        let document = serde_json::json!({"statements":[{"effect":"allow","actions":["inference_create"],
-            "resources":[{"type":"workspace","tenant_id":fixture.tenant_id,"workspace_id":fixture.workspace_id}]}]});
-        let policy = request.post("/api/iam/policies")
+        let document = serde_json::json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["inference:CreateInferenceJob"],
+            "Resource":[format!("yrn:workspace:{}:{}", fixture.tenant_id, fixture.workspace_id)]}]});
+        let policy = request.post("/api/policies")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
             .json(&serde_json::json!({"name":mode,"document":document})).await;
         policy.assert_status(axum::http::StatusCode::CREATED);
-        let policy_id = policy.json::<serde_json::Value>()["id"].as_str().unwrap().to_owned();
-        let attachment = format!("/api/iam/users/{}/policies/{policy_id}", member.id);
+        let policy_id = policy.json::<serde_json::Value>()["policy_id"].as_str().unwrap().to_owned();
+        let attachment = format!("/api/users/{}/policies/{policy_id}", member.id);
         request.put(&attachment).add_header("Authorization", format!("Bearer {tenant_key}"))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
-        let key = yorishiro::models::api_keys::Entity::create_api_key(
+        let key = crate::requests::fixtures::create_key(
             &ctx.db, fixture.workspace_id,
-            Some(member.id), false).await.unwrap();
+            Some(member.id)).await.unwrap();
         define_schema(&request, &tenant_key, "note").await;
         let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await, "note".into())
             .await
@@ -711,15 +881,13 @@ async fn revoked_infer_fill_actor_fails_without_retrying_or_calling_the_provider
             .unwrap()
             .id;
         match mode {
-            "revoke" => yorishiro::models::api_keys::Entity::revoke(&ctx.db, key.id).await.unwrap(),
+            "revoke" => yorishiro::models::access_keys::Entity::revoke(&ctx.db, key.id).await.unwrap(),
             "detach" => { request.delete(&attachment).add_header("Authorization", format!("Bearer {tenant_key}"))
                 .await.assert_status(axum::http::StatusCode::NO_CONTENT); },
             _ => {
                 let mut deny = document;
-                deny["statements"][0]["effect"] = serde_json::json!("deny");
-                request.put(&format!("/api/iam/policies/{policy_id}"))
-                    .add_header("Authorization", format!("Bearer {tenant_key}"))
-                    .json(&serde_json::json!({"name":mode,"document":deny})).await.assert_status_ok();
+                deny["Statement"][0]["Effect"] = serde_json::json!("Deny");
+                crate::requests::fixtures::replace_policy_document(&request, &format!("Bearer {tenant_key}"), &policy_id, &deny).await;
             }
         }
         crate::requests::jobs::finish_job(&ctx, lifecycle, "failed", None).await;
@@ -742,7 +910,7 @@ async fn revoked_infer_fill_actor_fails_without_retrying_or_calling_the_provider
          if mode != "revoke" {
              let error = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await, "note".into())
                  .await.expect_err("denied IAM permission must reject enqueue");
-             assert!(matches!(error, yorishiro::YorishiroError::ScopeInsufficient { .. }));
+             assert!(matches!(error, yorishiro::YorishiroError::AccessDenied { .. }));
          }
          if mode != "detach" {
             request.delete(&attachment).add_header("Authorization", format!("Bearer {tenant_key}"))
@@ -793,29 +961,28 @@ async fn permission_change_during_llm_call(change: PermissionChange) {
                 "title":{"type":"string","required":true}, "summary":{"type":"string"}, "extra":{"type":"string"}
             }}}})).await;
         assert_eq!(response.status_code(), 201, "{}", response.text());
-        let response = request.put("/api/workspace/llm-key")
+        let response = request.put("/api/workspace/llm-provider")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .json(&serde_json::json!({"base_url":llm.url,"model":"test-model","api_key":"sk-test"})).await;
         assert_eq!(response.status_code(), 204, "{}", response.text());
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
         let txn = ctx.db.begin().await.unwrap();
-        // A policy-free member: an admin carries the built-in wildcard policy and would accept the late proposal.
         let user = yorishiro::models::tenancy::register_member(
             &txn, setup.tenant_id, &crate::requests::fixtures::unique_email("inflight-member"),
             "hunter2-hunter2", None).await.unwrap();
         txn.commit().await.unwrap();
-        let document = serde_json::json!({"statements":[{"effect":"allow","actions":["inference_create"],
-            "resources":[{"type":"workspace","tenant_id":setup.tenant_id,"workspace_id":setup.workspace_id}]}]});
-        let policy = request.post("/api/iam/policies")
+        let document = serde_json::json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["inference:CreateInferenceJob"],
+            "Resource":[format!("yrn:workspace:{}:{}", setup.tenant_id, setup.workspace_id)]}]});
+        let policy = request.post("/api/policies")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
             .json(&serde_json::json!({"name":"inflight-inference","document":document})).await;
         policy.assert_status(axum::http::StatusCode::CREATED);
-        let policy_id = policy.json::<serde_json::Value>()["id"].as_str().unwrap().to_owned();
-        let attachment = format!("/api/iam/users/{}/policies/{policy_id}", user.id);
+        let policy_id = policy.json::<serde_json::Value>()["policy_id"].as_str().unwrap().to_owned();
+        let attachment = format!("/api/users/{}/policies/{policy_id}", user.id);
         request.put(&attachment).add_header("Authorization", format!("Bearer {tenant_key}"))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
-        let key = yorishiro::models::api_keys::Entity::create_api_key(
-            &ctx.db, setup.workspace_id, Some(user.id), false,
+        let key = crate::requests::fixtures::create_key(
+            &ctx.db, setup.workspace_id, Some(user.id),
         ).await.unwrap();
         let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await, "note".into())
             .await.unwrap().parse::<Uuid>().unwrap();
@@ -828,7 +995,7 @@ async fn permission_change_during_llm_call(change: PermissionChange) {
             let changed = tokio::time::timeout(Duration::from_secs(5), async {
                 match change {
                     PermissionChange::RevokeKey => {
-                        yorishiro::models::api_keys::Entity::revoke(&ctx.db, key.id).await.unwrap();
+                        yorishiro::models::access_keys::Entity::revoke(&ctx.db, key.id).await.unwrap();
                     }
                     PermissionChange::DetachPolicy => {
                         request.delete(&attachment).add_header("Authorization", format!("Bearer {tenant_key}"))
@@ -836,10 +1003,8 @@ async fn permission_change_during_llm_call(change: PermissionChange) {
                     }
                     PermissionChange::DenyPolicy => {
                         let mut deny = document;
-                        deny["statements"][0]["effect"] = serde_json::json!("deny");
-                        request.put(&format!("/api/iam/policies/{policy_id}"))
-                            .add_header("Authorization", format!("Bearer {tenant_key}"))
-                            .json(&serde_json::json!({"name":"inflight-inference","document":deny})).await.assert_status_ok();
+                        deny["Statement"][0]["Effect"] = serde_json::json!("Deny");
+                        crate::requests::fixtures::replace_policy_document(&request, &format!("Bearer {tenant_key}"), &policy_id, &deny).await;
                     }
                 }
             }).await;
@@ -875,8 +1040,8 @@ async fn define_schema(request: &loco_rs::TestServer, key: &str, name: &str) {
         .assert_status(axum::http::StatusCode::CREATED);
 }
 
-async fn actor(ctx: &AppContext, key: &str) -> yorishiro::models::api_keys::AuthContext {
-    use yorishiro::models::api_keys::Entity;
+async fn actor(ctx: &AppContext, key: &str) -> yorishiro::models::access_keys::AuthContext {
+    use yorishiro::models::access_keys::Entity;
     if let Some(db) = ctx.shared_store.get::<yorishiro::db::DbHandle>() {
         Entity::authenticate(&db, key, None).await.unwrap()
     } else {

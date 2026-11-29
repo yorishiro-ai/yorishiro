@@ -1,7 +1,7 @@
 //! Deployment-wide maintenance state.
 //!
 //! One row, read on every request that could be refused and written only by an operator.
-//! The request role has SELECT only on this table (`migration/src/m20260829_000000_initial_schema.rs`), so `set` runs on `ctx.db` (the migration-role connection), never the RLS-scoped tenant transaction.
+//! The request role has SELECT only on this table, so `set` runs on `ctx.db` (the migration-role connection), never the RLS-scoped tenant transaction.
 
 pub use crate::models::_entities::system_maintenance::{ActiveModel, Column, Entity, Model};
 use sea_orm::entity::prelude::*;
@@ -12,13 +12,12 @@ use crate::models::db_enum::db_enum;
 
 #[loco_rs::prelude::async_trait]
 impl ActiveModelBehavior for ActiveModel {
-    /// Stamps `updated_at` on every update whose caller didn't already set it explicitly.
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
+    async fn before_save<C>(self, _db: &C, _insert: bool) -> Result<Self, DbErr>
     where
         C: ConnectionTrait,
     {
         let mut this = self;
-        this.updated_at = crate::db::stamped_updated_at(insert, this.updated_at);
+        this.updated_at = crate::db::stamped_updated_at(this.updated_at);
         Ok(this)
     }
 }
@@ -28,8 +27,6 @@ impl ActiveModelBehavior for ActiveModel {
 pub const AUTO_REASON: &str = "database load (automatic)";
 
 db_enum! {
-    /// What the deployment is currently refusing.
-    ///
     /// Unknown stored values are rejected rather than treated as `Off`: reading a row this crate does not understand and concluding "serve everything" would turn a corrupt row into an outage of the protection itself.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum MaintenanceMode {
@@ -77,18 +74,12 @@ impl MaintenanceState {
     }
 }
 
-/// Reads the current state.
 /// Runs on the request connection, so the row is readable by the application role.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn get(conn: &impl ConnectionTrait) -> Result<MaintenanceState, YorishiroError> {
-    // Primary key is a boolean singleton (CHECK constraint enforces exactly TRUE).
+    // The primary key is a boolean singleton.
     let row = Entity::find_by_id(true).one(conn).await.internal()?;
 
-    // A missing row means off, advertised with the built-in retry hint because no settings reach this reader.
-    // A missing row means off.
-    // Not expected once the migration's seed row exists, but a missing row should be a survivable "off", not a panic.
+    // A missing row means off, with the built-in retry hint because no settings reach this reader.
     let Some(row) = row else {
         return Ok(MaintenanceState {
             mode: MaintenanceMode::Off,
@@ -114,11 +105,7 @@ pub async fn get(conn: &impl ConnectionTrait) -> Result<MaintenanceState, Yorish
     })
 }
 
-/// Sets the state.
 /// Takes the migration-role connection (`ctx.db`): the request role has SELECT only, since entering maintenance is an operator action.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn set(
     conn: &impl ConnectionTrait,
     mode: MaintenanceMode,
@@ -147,9 +134,6 @@ pub async fn set(
 ///
 /// This is reserved for automatic transitions, whose read and write are otherwise separate pool operations.
 /// A zero-row update means an operator or another guard changed the state first.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn set_if_current(
     conn: &impl ConnectionTrait,
     expected: &MaintenanceState,
@@ -166,7 +150,7 @@ pub async fn set_if_current(
             Expr::value(i32::try_from(retry_after.max(1)).unwrap_or(i32::MAX)),
         )
         .col_expr(Column::Reason, Expr::value(reason))
-        .col_expr(Column::UpdatedAt, Expr::current_timestamp())
+        .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
         .filter(Column::Id.eq(true))
         .filter(Column::Mode.eq(expected.mode.as_db_str()))
         .filter(Column::RetryAfter.eq(i32::try_from(expected.retry_after).unwrap_or(i32::MAX)));

@@ -1,12 +1,4 @@
 //! Benchmarks SQLite full-scan vector search and compares it against vec0 if available.
-//!
-//! The database is opened read-only.
-//!
-//! # Usage
-//!
-//! ```sh
-//! cargo bench --bench sqlite_ann -- sqlite:///path/to/database.sqlite3 WORKSPACE_UUID
-//! ```
 
 use loco_rs::prelude::{Error, Result};
 use sea_orm::FromQueryResult;
@@ -287,9 +279,6 @@ fn make_full_scan_query(vector: &[f32], workspace_id: Uuid) -> Statement {
 }
 
 /// SQL query for vec0 KNN search (uses the vec0 virtual table).
-///
-/// The optional `entity_embeddings_vec0` table uses canonical UUID TEXT `entity_id`
-/// as its primary key, a TEXT `workspace_id` partition key, and cosine `embedding` vectors.
 fn make_vec0_query(vector: &[f32], workspace_id: Uuid) -> Statement {
     use sea_orm::sea_query::{Func, Order, extension::sqlite::SqliteBinOper};
     let knn = Query::select()

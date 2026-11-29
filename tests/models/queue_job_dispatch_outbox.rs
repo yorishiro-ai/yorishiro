@@ -1,8 +1,5 @@
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
-    TransactionTrait,
-};
+use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set, TransactionTrait};
 use uuid::Uuid;
 use yorishiro::models::queue_job_dispatch_outbox::{due, record};
 use yorishiro::models::queue_job_lifecycles::{Enqueue, Entity as Lifecycles, LifecycleStatus};
@@ -269,10 +266,9 @@ async fn recovery_eligibility_uses_lifecycle_status_and_retry_at() {
                     .unwrap()
                     .unwrap()
                     .into_active_model();
-                lifecycle.provider_job_id = sea_orm::ActiveValue::Set(
-                    provider_job_id.map(|provider_job_id| format!("{provider_job_id}-{id}")),
-                );
-                lifecycle.retry_at = sea_orm::ActiveValue::Set(retry_at);
+                lifecycle.provider_job_id =
+                    Set(provider_job_id.map(|provider_job_id| format!("{provider_job_id}-{id}")));
+                lifecycle.retry_at = Set(retry_at);
                 lifecycle.update(&db).await.unwrap();
                 if eligible {
                     expected.push(id);
@@ -363,7 +359,7 @@ async fn ordinary_retry_eligibility_uses_retry_at_not_provider_job_id() {
             .unwrap()
             .into_active_model();
         // Inject only the future retry clock and prior publication state under test.
-        late.retry_at = sea_orm::ActiveValue::Set(Some(now + chrono::Duration::seconds(60)));
+        late.retry_at = Set(Some(now + chrono::Duration::seconds(60)));
         late.update(&db).await.unwrap();
         let mut late_outbox =
             yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(late_id)
@@ -372,7 +368,7 @@ async fn ordinary_retry_eligibility_uses_retry_at_not_provider_job_id() {
                 .unwrap()
                 .unwrap()
                 .into_active_model();
-        late_outbox.published_at = sea_orm::ActiveValue::Set(Some(now));
+        late_outbox.published_at = Set(Some(now));
         late_outbox.update(&db).await.unwrap();
         let due_ids: Vec<_> = due(&db)
             .await
@@ -387,6 +383,9 @@ async fn ordinary_retry_eligibility_uses_retry_at_not_provider_job_id() {
 
 #[tokio::test]
 async fn requeue_updates_the_existing_outbox_and_clears_provider_ack() {
+    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+    use yorishiro::models::queue_job_dispatch_outbox::{acknowledge_dispatch, claim_dispatch};
+
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
         let db = ctx.db.clone();
         let id = Uuid::now_v7();
@@ -409,6 +408,21 @@ async fn requeue_updates_the_existing_outbox_and_clears_provider_ack() {
         )
         .await
         .unwrap();
+        let mut dispatch = outbox::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        dispatch.priority = Set(Some(250));
+        dispatch.update(&db).await.unwrap();
+        let claim = Uuid::now_v7();
+        assert!(claim_dispatch(&db, id, claim, 60).await.unwrap());
+        assert!(
+            acknowledge_dispatch(&db, id, claim, &id.to_string())
+                .await
+                .unwrap()
+        );
         for expected_attempt in 1..=3 {
             let admission = Lifecycles::start_at(&db, id, Utc::now().fixed_offset())
                 .await
@@ -423,39 +437,41 @@ async fn requeue_updates_the_existing_outbox_and_clears_provider_ack() {
                 .unwrap();
         }
         let txn = db.begin().await.unwrap();
-        yorishiro::models::queue_job_dispatch_outbox::record_lifecycle_payload(
-            &txn,
-            id,
-            serde_json::json!({
-                "workspace_id": workspace_id.to_string(),
-                "attempt": 2
-            }),
-            "TestWorker".into(),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        yorishiro::models::queue_job_dispatch_outbox::rearm(&txn, id, "job-target:shared".into())
+            .await
+            .unwrap();
         txn.commit().await.unwrap();
-        let row = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(id)
+        assert!(
+            !acknowledge_dispatch(&db, id, claim, &id.to_string())
+                .await
+                .unwrap()
+        );
+        let row = outbox::Entity::find_by_id(id)
             .one(&db)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(row.payload["attempt"], 2);
+        assert_eq!(row.payload["attempt"], 1);
+        assert_eq!(row.worker_name, "TestWorker");
+        assert_eq!(row.queue_name.as_deref(), Some("job-target:shared"));
+        assert_eq!(row.tags, Some(serde_json::json!(["job-target:shared"])));
+        assert_eq!(row.priority, Some(250));
         assert_eq!(row.published_at, None);
         let lifecycle = Lifecycles::find_by_id(id).one(&db).await.unwrap().unwrap();
         assert_eq!(lifecycle.status, "queued");
-        assert_eq!(lifecycle.attempt, 0);
-        assert_eq!(lifecycle.provider_job_id, None);
-        assert_eq!(
-            yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find()
-                .filter(yorishiro::models::_entities::queue_job_dispatch_outbox::Column::Id.eq(id))
-                .count(&db)
+        assert_eq!(lifecycle.attempt, 3);
+        assert!(matches!(
+            Lifecycles::start_at(&db, id, Utc::now().fixed_offset())
                 .await
                 .unwrap(),
-            1
+            yorishiro::models::queue_job_lifecycles::Admission::Started { attempt: 4 }
+        ));
+        assert!(
+            Lifecycles::finish(&db, id, Some(3), LifecycleStatus::Completed, None)
+                .await
+                .is_err()
         );
+        assert_eq!(lifecycle.provider_job_id, None);
     })
     .await;
 }

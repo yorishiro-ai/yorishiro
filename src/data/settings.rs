@@ -1,8 +1,8 @@
 //! The application's typed `settings` section and the operator-tunable defaults nested in it.
 
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
-/// Selects the handlers and resources a queue consumer owns.
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConsumerRole {
@@ -69,23 +69,24 @@ impl Default for Dispatch {
 }
 
 /// Operator-tunable deployment limits.
-/// Every field has a default so a configuration file written before this section existed keeps loading.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Limits {
     /// `Retry-After` advertised while maintenance is on, when the caller does not name one.
     pub(crate) maintenance_retry_after_seconds: u32,
+    /// How long the API trail keeps a row before the scheduler deletes it.
+    pub(crate) audit_retention_days: u32,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             maintenance_retry_after_seconds: 300,
+            audit_retention_days: 365,
         }
     }
 }
 
-/// Deadlines for outbound calls, in seconds.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 #[expect(
@@ -108,6 +109,28 @@ pub(crate) struct HttpTimeouts {
     pub(crate) oauth_discovery_seconds: u64,
 }
 
+impl HttpTimeouts {
+    #[must_use]
+    pub(crate) const fn embedding_request(self) -> Duration {
+        Duration::from_secs(self.embedding_request_seconds)
+    }
+
+    #[must_use]
+    pub(crate) const fn local_embedding(self) -> Duration {
+        Duration::from_secs(self.local_embedding_seconds)
+    }
+
+    #[must_use]
+    pub(crate) const fn model_fetch_connect(self) -> Duration {
+        Duration::from_secs(self.model_fetch_connect_seconds)
+    }
+
+    #[must_use]
+    pub(crate) const fn model_fetch_read(self) -> Duration {
+        Duration::from_secs(self.model_fetch_read_seconds)
+    }
+}
+
 impl Default for HttpTimeouts {
     fn default() -> Self {
         Self {
@@ -126,7 +149,7 @@ fn default_timezone() -> String {
 }
 
 const fn default_max_tenants() -> i32 {
-    1
+    super::tenant_policy::DEFAULT_TENANT_CAP
 }
 
 #[derive(Clone, Deserialize, Default)]
@@ -136,10 +159,8 @@ pub(crate) struct Mcp {
     pub(crate) allowed_hosts: Option<String>,
 }
 
-/// How the API and MCP server waits for a worker to embed a search query.
-///
 /// The server holds no embedding model: it enqueues a request and polls for the result, so these three values bound that wait.
-/// The section is optional so a configuration file written before it existed keeps loading with the defaults.
+/// The section is optional and falls back to the defaults.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct QueryEmbedding {
@@ -147,7 +168,8 @@ pub struct QueryEmbedding {
     pub timeout_ms: u64,
     /// The pause between two reads of the result row, in milliseconds.
     pub poll_interval_ms: u64,
-    /// How long an unconsumed request or result row is kept before it is purged, in seconds.
+    /// The age at which an unconsumed request or result becomes eligible for removal, in seconds.
+    /// The scheduler removes expired rows once a minute.
     pub retention_seconds: u64,
 }
 
@@ -235,13 +257,8 @@ impl Default for DbLoadGuard {
     }
 }
 
-/// The deployment settings of this application context.
-///
 /// The context's config stays the source of truth: a context whose config was replaced after
 /// boot (a second application in one process, a reconfigured test context) reads its own values.
-///
-/// # Errors
-/// Returns an error when the config carries no valid `settings` block.
 pub(crate) fn configured(ctx: &loco_rs::app::AppContext) -> loco_rs::Result<Settings> {
     ctx.config.settings::<Settings>()
 }

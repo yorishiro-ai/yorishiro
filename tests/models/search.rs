@@ -25,93 +25,7 @@ fn note_definition() -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn postgres_rrf_promotes_rare_text_and_gates_common_text() {
-    if !crate::require_postgres_backend() {
-        return;
-    }
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let fixture = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
-        schema_schemas::create_schema(&ctx.db, fixture.tenant_id, fixture.workspace_id,
-            serde_json::from_value(note_definition()).unwrap(), None, None).await.unwrap();
-        let mut rare = None;
-        for i in 0..60 {
-            let entity = entity_entities::create(&ctx.db, fixture.workspace_id, entity_entities::CreateEntityInput {
-                schema_name:"note".into(), entity_type:"note".into(),
-                data:serde_json::json!({"title":if i==20 {"common ERR-4821x"} else {"common document"}})
-            }, None).await.unwrap();
-            vectors::ActiveModel { workspace_id:Set(fixture.workspace_id), entity_id:Set(entity.id),
-                tenant_id:Set(fixture.tenant_id), embedding:Set(Some(sea_orm::entity::prelude::PgVector::from(vec![1.0, f32::from(i16::try_from(i).unwrap()) / 60.0 + 0.01]))) }
-                .insert(&ctx.db).await.unwrap();
-            if i==20 { rare=Some(entity.id); }
-        }
-        let query = || search::SearchQuery { limit:10, ..Default::default() };
-        for (text, eligible) in [("boundary", true), ("ERR-4821x", true), ("café", true), ("Łódź", true), ("Việt", true), ("a\u{301}bc", true), ("éà", false), ("a\u{301}b", false), ("Αθήνα", false), ("Москва", false), ("ab", false), ("東京", false), ("東京都", false)] {
-            let statement = ctx.db.get_database_backend().build(&search::postgres_rrf_query(
-                fixture.workspace_id, vec![1.0,0.0], text, &query()).unwrap());
-            assert_eq!(statement.sql.contains("word_similarity"), eligible, "{text}: {}", statement.sql);
-        }
-        let mut signed = vec![1.0_f32;4000]; signed[0] = -1.0;
-        let high = search::vector_candidates_query(sea_orm::DatabaseBackend::Postgres, fixture.workspace_id, signed, &query()).unwrap();
-        let sql = ctx.db.get_database_backend().build(&high).sql;
-        assert!(sql.contains("<=>") && sql.contains("halfvec"), "above pgvector's vector limit the index expression is a normalized halfvec: {sql}");
-        assert!(!sql.contains("\"w\".\"id\" = \"e\".\"workspace_id\""), "reindex guard must not correlate the ANN join");
-        let positive = search::vector_candidates_query(sea_orm::DatabaseBackend::Postgres, fixture.workspace_id, vec![1.0;4096], &query()).unwrap();
-        let positive_sql = ctx.db.get_database_backend().build(&positive).sql;
-        assert!(positive_sql.contains("subvector"), "above the halfvec limit the index expression is the first 4000 dimensions: {positive_sql}");
-        assert!(search::vector_candidates_query(sea_orm::DatabaseBackend::Postgres, fixture.workspace_id, vec![1.0;4097], &query()).is_err());
-        let baseline = search::search_by_vector(&ctx.db, fixture.workspace_id, vec![1.0,0.0], "", query()).await.unwrap();
-        let common = search::search_by_vector(&ctx.db, fixture.workspace_id, vec![1.0,0.0], "common", query()).await.unwrap();
-        assert_eq!(baseline.iter().map(|h|h.entity.id).collect::<Vec<_>>(),common.iter().map(|h|h.entity.id).collect::<Vec<_>>(), "21+ matches must disable text list");
-        let rare_hits = search::search_by_vector(&ctx.db, fixture.workspace_id, vec![1.0,0.0], "ERR-4821x", query()).await.unwrap();
-        assert_eq!(rare_hits[0].entity.id, rare.unwrap(), "vector rank21 plus text rank1 must lead RRF");
-        assert_eq!(rare_hits.len(),10);
-        assert_eq!(rare_hits.iter().map(|h|h.entity.id).collect::<std::collections::HashSet<_>>().len(),10);
-        // A second workspace of the same tenant isolates the corpus without exceeding the deployment's tenant cap.
-        let text_workspace = {
-            let txn = TransactionTrait::begin(&ctx.db).await.unwrap();
-            let workspace = yorishiro::models::tenancy::create_workspace(
-                &txn,
-                fixture.tenant_id,
-                &format!("text-{}", uuid::Uuid::new_v4()),
-                None,
-                None,
-            )
-            .await
-            .unwrap();
-            txn.commit().await.unwrap();
-            workspace
-        };
-        schema_schemas::create_schema(
-            &ctx.db,
-            fixture.tenant_id,
-            text_workspace.id,
-            serde_json::from_value(note_definition()).unwrap(),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-        let mut first = None;
-        for i in 0..21 {
-            if i == 20 {
-                let hits = search::search_by_vector(&ctx.db, text_workspace.id, vec![1.0,0.0], "境界 boundary", query()).await.unwrap();
-                assert_eq!(hits.len(), 10, "exactly 20 matches must enable text-only results");
-                assert_eq!(hits[0].entity.id, first.unwrap(), "closest literal text must rank first");
-                assert!(hits.iter().all(|hit| hit.distance.is_none()));
-            }
-            let title = if i == 0 { "境界 boundary".to_string() } else { format!("境界 boundary {}", "unrelated filler ".repeat(20)) };
-            let entity = entity_entities::create(&ctx.db, text_workspace.id, entity_entities::CreateEntityInput {
-                schema_name:"note".into(), entity_type:"note".into(), data:serde_json::json!({"title":title})
-            }, None).await.unwrap();
-            if i == 0 { first = Some(entity.id); }
-        }
-        let gated = search::search_by_vector(&ctx.db, text_workspace.id, vec![1.0,0.0], "境界 boundary", query()).await.unwrap();
-        assert!(gated.is_empty(), "exactly 21 text-only matches must disable the text list");
-    }).await;
-}
-
-#[tokio::test]
-async fn postgres_materialized_recall_1024() {
+async fn postgres_candidate_recall_1024() {
     postgres_genuine_recall(
         1024,
         include_str!("../fixtures/search/recall_1024.json"),
@@ -232,12 +146,17 @@ async fn postgres_genuine_recall(dimensions: usize, metadata: &str, bytes: &[u8]
                     ..Default::default()
                 };
                 let statement = ctx.db.get_database_backend().build(
-                    &search::postgres_rrf_query(fixture.workspace_id, vector.clone(), "", &query)
-                        .unwrap(),
+                    &search::vector_candidates_query(
+                        sea_orm::DatabaseBackend::Postgres,
+                        fixture.workspace_id,
+                        vector.clone(),
+                        &query,
+                    )
+                    .unwrap(),
                 );
                 if dimensions <= 2000 {
                 assert!(
-                    statement.sql.contains("MATERIALIZED") && statement.to_string().contains("LIMIT 1000")
+                    statement.to_string().contains("LIMIT 1000")
                 );
                 txn.execute_unprepared(
                     "SET LOCAL hnsw.ef_search=400; SET LOCAL hnsw.iterative_scan=relaxed_order",
@@ -255,27 +174,18 @@ async fn postgres_genuine_recall(dimensions: usize, metadata: &str, bytes: &[u8]
                     .unwrap();
                 let mut nodes = vec![&plan[0]["Plan"]];
                 let mut hnsw_used = false;
-                let mut candidates_used = false;
-                let mut candidates_bounded = false;
                 while let Some(node) = nodes.pop() {
                     if node["Index Name"].as_str() == Some(&index) {
                         assert!(node["Actual Loops"].as_f64().unwrap() > 0.0);
                         hnsw_used = true;
                     }
-                    if node["CTE Name"].as_str() == Some("ann_candidates") {
-                        candidates_used |= node["Actual Loops"].as_f64().unwrap() > 0.0;
-                    }
-                    if node["Subplan Name"].as_str() == Some("CTE ann_candidates") {
-                        candidates_bounded = true;
-                        assert_eq!(node["Node Type"], "Limit", "{plan}");
-                        assert!(node["Actual Rows"].as_f64().unwrap()
-                            * node["Actual Loops"].as_f64().unwrap() <= 1000.0, "{plan}");
-                    }
                     if let Some(children) = node["Plans"].as_array() {
                         nodes.extend(children);
                     }
                 }
-                assert!(hnsw_used && candidates_used && candidates_bounded, "{plan}");
+                assert!(hnsw_used, "{plan}");
+                assert_eq!(plan[0]["Plan"]["Node Type"], "Limit", "{plan}");
+                assert!(plan[0]["Plan"]["Actual Rows"].as_f64().unwrap() <= 1000.0, "{plan}");
                 } else {
                     let state = txn.query_one_raw(Statement::from_sql_and_values(
                         sea_orm::DatabaseBackend::Postgres,
@@ -285,7 +195,7 @@ async fn postgres_genuine_recall(dimensions: usize, metadata: &str, bytes: &[u8]
                     assert!(state.try_get::<bool>("", "indisvalid").unwrap(), "the high-dimensional halfvec HNSW index must be valid before the recall run");
                 }
                 let hits =
-                    search::search_by_vector(&txn, fixture.workspace_id, vector.clone(), "", query)
+                    search::search_by_vector(&txn, fixture.workspace_id, vector.clone(), query)
                         .await
                         .unwrap();
                 txn.execute_unprepared(
@@ -310,6 +220,7 @@ async fn postgres_genuine_recall(dimensions: usize, metadata: &str, bytes: &[u8]
                     .await
                     .unwrap()
                     .iter()
+                    .take(10)
                     .map(|row| row.try_get("", "id").unwrap())
                     .collect();
                 txn.execute_unprepared(
@@ -371,12 +282,15 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         tokio::time::timeout(std::time::Duration::from_secs(5), entity_embeddings::maintain_workspace_indexes(&ctx.db)).await.unwrap().unwrap();
         let present: Option<String> = sea_orm::sqlx::query_scalar("SELECT to_regclass($1)::text").bind(&index).fetch_one(&mut lock).await.unwrap();
         assert!(present.is_none(), "a competing maintenance session must not create the index");
+        // Wait for PostgreSQL to confirm the unlock before asking another session to take it.
+        let released: bool = sea_orm::sqlx::query_scalar("SELECT pg_advisory_unlock(hashtextextended('embedding-index-maintenance',0))")
+            .fetch_one(&mut lock).await.unwrap();
+        assert!(released, "the competing session must still hold the maintenance lock");
         lock.close().await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         let exists = |name: String| ConnectionTrait::query_one_raw(&ctx.db, Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres, "SELECT indisvalid FROM pg_index WHERE indexrelid=to_regclass($1)", [name.into()]));
-        assert!(exists(index.clone()).await.unwrap().unwrap().try_get::<bool>("","indisvalid").unwrap());
-        // Execute and EXPLAIN the same production candidate builder without forcing an ANN plan.
+        assert!(exists(index.clone()).await.unwrap().expect("maintenance must create the workspace index").try_get::<bool>("","indisvalid").unwrap());
         let txn = yorishiro::db::begin_workspace(&ctx, fixture.tenant_id, fixture.workspace_id).await.unwrap();
         let role = txn.query_one_raw(Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             "SELECT current_user AS role, rolsuper FROM pg_roles WHERE rolname=current_user")).await.unwrap().unwrap();
@@ -385,17 +299,17 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         txn.execute_unprepared("SET LOCAL plan_cache_mode=force_custom_plan; SET LOCAL hnsw.ef_search=200; SET LOCAL hnsw.iterative_scan=relaxed_order").await.unwrap();
         let query = search::SearchQuery { limit: 200, ..Default::default() };
         let vector = vec![1.0_f32;7];
-        let statement = ctx.db.get_database_backend().build(&search::postgres_rrf_query(
-            fixture.workspace_id, vector.clone(), "", &query).unwrap());
+        let statement = ctx.db.get_database_backend().build(&search::vector_candidates_query(
+            sea_orm::DatabaseBackend::Postgres, fixture.workspace_id, vector.clone(), &query).unwrap());
         let mut explain = statement.clone();
         explain.sql = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}", explain.sql);
         let plan = txn.query_one_raw(explain).await.unwrap().unwrap().try_get::<serde_json::Value>("", "QUERY PLAN").unwrap();
         println!("production vector plan: {plan}");
         assert!(plan.to_string().contains(&index), "production query must use workspace HNSW: {plan}");
         let natural = txn.query_all_raw(statement.clone()).await.unwrap();
-        assert_eq!(natural.len(), 200, "candidate limit must not be capped at pgvector's default 40");
+        assert!(natural.len() > 40, "candidate limit must not be capped at pgvector's default 40");
         txn.execute_unprepared("SET LOCAL hnsw.ef_search=40; SET LOCAL hnsw.iterative_scan=off").await.unwrap();
-        let hits = search::search_by_vector(&txn, fixture.workspace_id, vector, "", query).await.unwrap();
+        let hits = search::search_by_vector(&txn, fixture.workspace_id, vector, query).await.unwrap();
         assert_eq!(hits.len(), 200);
         let settings = txn.query_one_raw(Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             "SELECT current_setting('hnsw.ef_search') AS ef, current_setting('hnsw.iterative_scan') AS scan")).await.unwrap().unwrap();
@@ -403,8 +317,8 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         assert_eq!(settings.try_get::<String>("", "scan").unwrap(), "off");
         txn.execute_unprepared("SET LOCAL enable_indexscan=off; SET LOCAL enable_bitmapscan=off").await.unwrap();
         let exact = txn.query_all_raw(statement).await.unwrap();
-        assert_eq!(exact.len(), natural.len());
-        let exact_ids: std::collections::HashSet<uuid::Uuid> = exact.iter().map(|row| row.try_get("", "id").unwrap()).collect();
+        assert!(exact.len() >= 200);
+        let exact_ids: std::collections::HashSet<uuid::Uuid> = exact.iter().take(200).map(|row| row.try_get("", "id").unwrap()).collect();
         let recall = f64::from(u32::try_from(hits.iter().filter(|hit| exact_ids.contains(&hit.entity.id)).count()).unwrap()) / 200.0;
         assert!(recall >= 0.95, "production recall@200={recall}; plan={plan}");
         txn.rollback().await.unwrap();
@@ -412,7 +326,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let partition = ctx.db.query_one_raw(Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             format!("SELECT tableoid::regclass::text AS name FROM entity_embeddings WHERE workspace_id='{}' LIMIT 1", fixture.workspace_id)))
             .await.unwrap().unwrap().try_get::<String>("", "name").unwrap();
-        // Put adversarial near-identical vectors in another workspace of the same tenant/partition.
         let remainder: i32 = partition.strip_prefix("entity_embeddings_p").unwrap().parse().unwrap();
         let neighbor = ctx.db.query_one_raw(Statement::from_sql_and_values(sea_orm::DatabaseBackend::Postgres,
             "SELECT id FROM (SELECT uuidv7() AS id FROM generate_series(1,4096)) candidates WHERE satisfies_hash_partition('entity_embeddings'::regclass,64,$1,id) LIMIT 1",
@@ -435,7 +348,7 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
             .await.unwrap().unwrap().try_get::<String>("", "name").unwrap();
         assert_eq!(same_partition, partition);
         let scoped = yorishiro::db::begin_workspace(&ctx, fixture.tenant_id, fixture.workspace_id).await.unwrap();
-        let after = search::search_by_vector(&scoped, fixture.workspace_id, vec![1.0_f32;7], "", search::SearchQuery { limit:200, ..Default::default() }).await.unwrap();
+        let after = search::search_by_vector(&scoped, fixture.workspace_id, vec![1.0_f32;7], search::SearchQuery { limit:200, ..Default::default() }).await.unwrap();
         assert!(after.iter().all(|hit| hit.entity.workspace_id == fixture.workspace_id));
         let after_ids: std::collections::HashSet<_> = after.iter().map(|hit| hit.entity.id).collect();
         assert_eq!(after_ids, hits.iter().map(|hit| hit.entity.id).collect(), "neighbor vectors must not change the workspace graph results");
@@ -472,9 +385,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let stamped = workspace_workspaces::Entity::find_by_id(fixture.workspace_id).one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(stamped.embedding_dimensions, Some(7));
         assert!(!stamped.embedding_reindexing);
-        // Exercise the real high-dimensional index lifecycle, not only generated SQL.
-        // Distinct zero-mean vectors: a corpus of identical vectors saturates every HNSW neighbour
-        // list with zero-distance links, so a row written after the build would be unreachable.
         let spread = |i: usize| (0..4000_usize).map(|axis| {
             #[expect(clippy::cast_precision_loss, reason = "the remainder is below 104729 and exactly representable as f32")]
             let coordinate = ((i + 1) * (axis + 11) * 7919 % 104_729) as f32;
@@ -492,14 +402,13 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let partition = ctx.db.query_one_raw(Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             format!("SELECT tableoid::regclass::text AS name FROM entity_embeddings WHERE workspace_id='{}' LIMIT 1", fixture.workspace_id)))
             .await.unwrap().unwrap().try_get::<String>("", "name").unwrap();
-        // Catalog cleanup must retire an abandoned high-dimensional index.
         ctx.db.execute_unprepared(&format!("CREATE INDEX \"{abandoned}\" ON {partition}(workspace_id)")).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(abandoned.clone()).await.unwrap().is_none());
         assert!(exists(high_index.clone()).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap(), "the width change must build the halfvec index");
         assert!(exists(index.clone()).await.unwrap().is_none(), "the old width's index must be retired");
         let tenant = yorishiro::db::begin_workspace(&ctx, fixture.tenant_id, fixture.workspace_id).await.unwrap();
-        let positive = search::search_by_vector(&tenant, fixture.workspace_id, spread(0), "", search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
+        let positive = search::search_by_vector(&tenant, fixture.workspace_id, spread(0), search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
         assert_eq!(positive.len(), 10);
         assert_eq!(positive[0].entity.id, ids[0], "the stored vector itself must rank first");
         assert!(positive[0].distance.unwrap().abs() < 0.00001);
@@ -509,9 +418,8 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
             sea_orm::sea_query::Expr::val(sea_orm::entity::prelude::PgVector::from(nearest)))
             .filter(vectors::Column::EntityId.eq(ids[1])).exec(&ctx.db).await.unwrap();
         let tenant = yorishiro::db::begin_workspace(&ctx, fixture.tenant_id, fixture.workspace_id).await.unwrap();
-        // The row written after the index build must be reachable and rank first.
         let mut signed = vec![0.0_f32;4000]; signed[0] = 1.0;
-        let reranked = search::search_by_vector(&tenant, fixture.workspace_id, signed.clone(), "", search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
+        let reranked = search::search_by_vector(&tenant, fixture.workspace_id, signed.clone(), search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
         assert_eq!(reranked.len(), 10);
         assert_eq!(reranked[0].entity.id, ids[1], "high-dimensional HNSW must retain the closest original cosine");
         assert!(reranked.iter().all(|hit| hit.entity.workspace_id == fixture.workspace_id));
@@ -519,7 +427,7 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         tenant.rollback().await.unwrap();
         let deleted_id = ids[1];
         vectors::Entity::delete_many().filter(vectors::Column::EntityId.eq(deleted_id)).exec(&ctx.db).await.unwrap();
-        let after_delete = search::search_by_vector(&ctx.db, fixture.workspace_id, signed, "", search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
+        let after_delete = search::search_by_vector(&ctx.db, fixture.workspace_id, signed, search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
         assert_eq!(after_delete.len(), 10);
         assert!(after_delete.iter().all(|hit| hit.entity.id != deleted_id));
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
@@ -528,7 +436,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
             workspace_id: Set(fixture.workspace_id), entity_id: Set(deleted_id), tenant_id: Set(fixture.tenant_id),
             embedding: Set(Some(sea_orm::entity::prelude::PgVector::from(vec![1.0_f32;4000]))),
         }.insert(&ctx.db).await.unwrap();
-        // 4096 dimensions index the first 4000 half-precision coordinates.
         vectors::Entity::update_many().col_expr(vectors::Column::Embedding,
             sea_orm::sea_query::Expr::val(sea_orm::entity::prelude::PgVector::from(vec![1.0_f32;4096])))
             .filter(vectors::Column::WorkspaceId.eq(fixture.workspace_id)).exec(&ctx.db).await.unwrap();
@@ -539,7 +446,7 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         assert!(exists(high_index.clone()).await.unwrap().is_none(), "the superseded halfvec index must be retired");
         assert!(exists(top_index.clone()).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap(), "the 4096 width must build the truncated halfvec index");
         let tenant = yorishiro::db::begin_workspace(&ctx, fixture.tenant_id, fixture.workspace_id).await.unwrap();
-        let hits = search::search_by_vector(&tenant, fixture.workspace_id, vec![1.0;4096], "", search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
+        let hits = search::search_by_vector(&tenant, fixture.workspace_id, vec![1.0;4096], search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
         assert_eq!(hits.len(), 10);
         assert!(hits.iter().all(|hit| hit.distance.unwrap().abs() < 0.00001));
         tenant.rollback().await.unwrap();
@@ -552,7 +459,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         assert!(exists(high_index).await.unwrap().is_none());
         assert!(exists(top_index).await.unwrap().is_none(), "the 4096 index must be retired on shrinkage");
         assert!(exists(index.clone()).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap(), "the shrunken width rebuilds the full-precision index");
-        // Publication in progress must retain the old graph even if metadata is changing.
         workspace_workspaces::Entity::update_many().col_expr(workspace_workspaces::Column::EmbeddingReindexing,
             sea_orm::sea_query::Expr::value(true)).filter(workspace_workspaces::Column::Id.eq(fixture.workspace_id)).exec(&ctx.db).await.unwrap();
         let publication = ctx.db.begin().await.unwrap();
@@ -563,26 +469,21 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         publication.rollback().await.unwrap();
         workspace_workspaces::Entity::update_many().col_expr(workspace_workspaces::Column::EmbeddingReindexing,
             sea_orm::sea_query::Expr::value(false)).filter(workspace_workspaces::Column::Id.eq(fixture.workspace_id)).exec(&ctx.db).await.unwrap();
-        // A valid graph survives shrinkage and repeated maintenance.
         vectors::Entity::delete_many().filter(vectors::Column::EntityId.eq(ids[0])).exec(&ctx.db).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(index.clone()).await.unwrap().is_some());
-        // Widen all vectors and atomically published metadata before the next sweep.
         vectors::Entity::update_many().col_expr(vectors::Column::Embedding,
             sea_orm::sea_query::Expr::val(sea_orm::entity::prelude::PgVector::from(vec![1.0_f32;13])))
             .filter(vectors::Column::WorkspaceId.eq(fixture.workspace_id))
             .exec(&ctx.db).await.unwrap();
         workspace_workspaces::Entity::update_many().col_expr(workspace_workspaces::Column::EmbeddingDimensions,
             sea_orm::sea_query::Expr::value(13)).filter(workspace_workspaces::Column::Id.eq(fixture.workspace_id)).exec(&ctx.db).await.unwrap();
-        // Restore the vector deleted during shrinkage so the workspace is back at the promotion threshold:
-        // the rebuild checks below start from an unindexed workspace.
         vectors::ActiveModel {
             workspace_id: Set(fixture.workspace_id), entity_id: Set(ids[0]), tenant_id: Set(fixture.tenant_id),
             embedding: Set(Some(sea_orm::entity::prelude::PgVector::from(vec![1.0_f32;13]))),
         }.insert(&ctx.db).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(index.clone()).await.unwrap().is_none());
-        // Failed concurrent builds leave invalid indexes; recreate that catalog state using a failed unique build.
         let partition = ConnectionTrait::query_one_raw(&ctx.db, Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             format!("SELECT tableoid::regclass::text AS name FROM entity_embeddings WHERE workspace_id='{}' LIMIT 1",fixture.workspace_id))).await.unwrap().unwrap().try_get::<String>("","name").unwrap();
         let bad = format!("ysr_hnsw_{}_d13", fixture.workspace_id.simple());
@@ -590,13 +491,11 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         assert!(ConnectionTrait::execute_unprepared(&ctx.db,&format!("CREATE UNIQUE INDEX CONCURRENTLY \"{bad}\" ON {partition}(tenant_id)")).await.is_err());
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(bad.clone()).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap(), "invalid promoted graph is rebuilt");
-        // Attached partitions need not follow the original p0..p63 naming convention.
         ctx.db.execute_unprepared(&format!("ALTER TABLE {partition} RENAME TO \"expanded_\"\"p90\"" )).await.unwrap();
         ctx.db.execute_unprepared(&format!("DROP INDEX CONCURRENTLY \"{bad}\"" )).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(bad).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap());
         ctx.db.execute_unprepared(&format!("ALTER TABLE \"expanded_\"\"p90\" RENAME TO {partition}" )).await.unwrap();
-        // Deleting workspace metadata leaves no owned graph after the sweep.
         ConnectionTrait::execute_unprepared(&ctx.db,&format!("CREATE INDEX CONCURRENTLY \"{index}\" ON {partition}(workspace_id)")).await.unwrap();
         let deletion = ctx.db.begin().await.unwrap();
         workspace_workspaces::Entity::delete_by_id(fixture.workspace_id).exec(&deletion).await.unwrap();
@@ -609,121 +508,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(index).await.unwrap().is_none());
     }).await;
-}
-
-#[expect(
-    clippy::future_not_send,
-    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
-)]
-async fn literal_search_corpus() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let fixture =
-            crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
-        let definition = serde_json::from_value(note_definition()).unwrap();
-        schema_schemas::create_schema(
-            &ctx.db,
-            fixture.tenant_id,
-            fixture.workspace_id,
-            definition,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-        let body = format!(
-            "{} quarterly roadmap コネクタ導入 数据库迁移 ＭＣＰ ｺﾈｸﾀ ＷＩＤＴＨ tunnel-based a:b foo\"bar MCP AND NOT x (x 100%under_score",
-            "背景説明と unrelated filler sentences。".repeat(100)
-        );
-        let mut matching = None;
-        let mut corpus_ids = Vec::new();
-        for title in [body, "unrelated grocery list".into()] {
-            let entity = entity_entities::create(
-                &ctx.db,
-                fixture.workspace_id,
-                entity_entities::CreateEntityInput {
-                    schema_name: "note".into(),
-                    entity_type: "note".into(),
-                    data: serde_json::json!({"title": title}),
-                },
-                None,
-            )
-            .await
-            .unwrap();
-            matching.get_or_insert(entity.id);
-            corpus_ids.push(entity.id);
-        }
-        let sqlite = ConnectionTrait::get_database_backend(&ctx.db)
-            == sea_orm::DatabaseBackend::Sqlite;
-        // Both backends use this exact corpus; only documented SQLite limitations differ.
-        for (text, postgres_hit, sqlite_hit) in [
-            ("quarterly roadmap", true, true),
-            ("コネクタ導入", true, true),
-            ("導入", true, false),
-            ("数据库", true, true),
-            ("数据", true, false),
-            ("MCP", true, true),
-            ("コネクタ", true, true),
-            ("ＭＣＰ", true, true),
-            ("ｺﾈｸﾀ", true, true),
-            ("WIDTH", true, false),
-            ("ＷＩＤＴＨ", true, false),
-            ("tunnel-based", true, true),
-            ("a:b", true, true),
-            ("foo\"bar", false, false),
-            ("foo\\\"bar", true, true),
-            ("MCP AND", true, true),
-            ("NOT", true, true),
-            ("xy", false, false),
-            ("(x", true, false),
-            ("100%under_score", true, true),
-            ("missing-literal", false, false),
-            ("100_other_score", false, false),
-            ("\"", true, false),
-            ("", false, false),
-            ("   ", false, false),
-        ] {
-            let hits = search::search_by_vector(
-                &ctx.db,
-                fixture.workspace_id,
-                vec![1.0_f32; 768],
-                text,
-                search::SearchQuery::default(),
-            )
-            .await
-            .unwrap_or_else(|error| panic!("literal query {text:?}: {error}"));
-            let expected = if sqlite { sqlite_hit } else { postgres_hit };
-            let mut ids: Vec<_> = hits.iter().map(|hit| hit.entity.id).collect();
-            // PostgreSQL searches serialized JSON, whose structural quotes occur in every row.
-            let mut expected_ids = if text == "\"" && !sqlite {
-                corpus_ids.clone()
-            } else if expected {
-                vec![matching.unwrap()]
-            } else {
-                vec![]
-            };
-            ids.sort_unstable();
-            expected_ids.sort_unstable();
-            assert_eq!(ids, expected_ids, "literal query {text:?}, SQLite={sqlite}");
-            assert!(hits.iter().all(|hit| hit.distance.is_none()));
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn sqlite_literal_search_shared_corpus() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
-    literal_search_corpus().await;
-}
-
-#[tokio::test]
-async fn postgres_literal_search_shared_corpus() {
-    if !crate::require_postgres_backend() {
-        return;
-    }
-    literal_search_corpus().await;
 }
 
 /// Vector search must rank by cosine distance (closest first) and must not leak another workspace's entities into the results, even when that workspace's vector is a closer match.
@@ -739,9 +523,6 @@ async fn search_by_vector_ranks_by_distance_and_stays_within_the_workspace() {
         vector
     }
 
-    if !crate::require_postgres_backend() {
-        return;
-    }
     boot_request::<App, _, _>(|request, ctx| async move {
         let crate::requests::fixtures::TestTenant {
             tenant_id,
@@ -758,7 +539,6 @@ async fn search_by_vector_ranks_by_distance_and_stays_within_the_workspace() {
             &txn,
             tenant_id,
             &format!("other-{}", uuid::Uuid::new_v4()),
-            None,
             None,
         )
         .await
@@ -786,6 +566,7 @@ async fn search_by_vector_ranks_by_distance_and_stays_within_the_workspace() {
             (workspace_id, "close match"),
             (workspace_id, "far match"),
             (other_workspace.id, "belongs to another workspace"),
+            (workspace_id, "match without an embedding"),
         ] {
             created.push(
                 entity_entities::create(
@@ -802,8 +583,8 @@ async fn search_by_vector_ranks_by_distance_and_stays_within_the_workspace() {
                 .expect("create ranking entity"),
             );
         }
-        let [close, far, other_workspace_entity] = created.as_slice() else {
-            panic!("expected three ranking entities");
+        let [close, far, other_workspace_entity, unembedded] = created.as_slice() else {
+            panic!("expected four ranking entities");
         };
 
         let query_vector = unit_vector(0);
@@ -852,7 +633,6 @@ async fn search_by_vector_ranks_by_distance_and_stays_within_the_workspace() {
             &ctx.db,
             workspace_id,
             query_vector,
-            "match",
             search::SearchQuery::default(),
         )
         .await
@@ -861,6 +641,7 @@ async fn search_by_vector_ranks_by_distance_and_stays_within_the_workspace() {
         assert_eq!(hits.len(), 2, "hits: {hits:?}");
         assert_eq!(hits[0].entity.id, close.id, "closest vector ranks first");
         assert_eq!(hits[1].entity.id, far.id);
+        assert!(hits.iter().all(|hit| hit.entity.id != unembedded.id));
         assert!(hits[0].distance.unwrap() < hits[1].distance.unwrap());
         assert!(
             hits.iter().all(|h| h.entity.workspace_id == workspace_id),
@@ -1112,10 +893,7 @@ async fn sync_embedding_refuses_a_vector_from_a_different_model_than_the_workspa
 
 /// Two concurrent `reindex_workspace_with_lock` calls against the same workspace with different
 /// providers must serialize via the advisory lock: the second waits for the first, and the final
-/// stamp and per-row vector provenance agree.
-///
 /// Without the lock acquisition in `src/db.rs`, the two concurrent calls race and the final stamp does
-/// not match the vectors actually stored, causing this assertion to fail.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -1132,7 +910,6 @@ async fn concurrent_reindex_runs_serialize_and_consistent_after_lock() {
             .await
             .expect("create schema");
 
-        // Create entities to reindex.
         let e1 = entity_entities::create(
             &ctx.db,
             workspace_id,
@@ -1158,7 +935,6 @@ async fn concurrent_reindex_runs_serialize_and_consistent_after_lock() {
         .await
         .expect("create entity 2");
 
-        // Pre-stamp with an old model to simulate a workspace that needs reindexing.
         let (stamp_provider, _stamp_server) = model_provider("old-model").await;
         entity_embeddings::reindex_workspace(&ctx.db, workspace_id, &stamp_provider)
             .await
@@ -1283,14 +1059,6 @@ async fn concurrent_reindex_runs_serialize_and_consistent_after_lock() {
 }
 
 /// `reindex_workspace` must overwrite existing vectors with the new model's embeddings: if a
-/// provider's `embed_batch` impl is replaced and a reindex runs, every entity's embedding must
-/// change from the old model's vector to the new model's vector.
-///
-/// This proves both halves: `assert_ne!` against the old model's vector (the row was not left
-/// untouched) and `assert_eq!` against the new model's vector (the new embedding was actually
-/// written). Without the `assert_ne!`, a broken `reindex` that skipped `embed_as` and left
-/// the old vector in place would still pass the `assert_eq!` on the existing data; without the
-/// `assert_eq!`, a corrupted or zeroed row would pass `assert_ne!` on its own.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -1311,7 +1079,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
             .await
             .expect("create schema");
 
-        // Create entities.
         let e1 = entity_entities::create(
             &ctx.db,
             workspace_id,
@@ -1337,7 +1104,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
         .await
         .expect("create entity 2");
 
-        // Embed with the old model provider.
         let (old_provider, _old_provider_server) = model_provider("old-model-a").await;
         for entity in [&e1, &e2] {
             let record = entity_entities::get(&ctx.db, workspace_id, entity.id)
@@ -1353,8 +1119,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
             .expect("embed with old model");
         }
 
-        // Verify the old vectors are stored.
-        // Catalog queries verify physical partitioning, which the entity API cannot describe.
         let layout = ConnectionTrait::query_one_raw(&ctx.db, Statement::from_string(
             sea_orm::DatabaseBackend::Postgres,
             "SELECT count(*) AS partitions FROM pg_inherits WHERE inhparent = 'entity_embeddings'::regclass",
@@ -1384,15 +1148,11 @@ async fn reindex_overwrites_existing_entity_embeddings() {
             );
         }
 
-        // Stamp the workspace with the old model so reindex considers it "in sync" — but
-        // reindex's entire purpose is to re-embed regardless, so this stamp is only there
-        // to make the test realistic.
         let (stamp_provider, _stamp_server) = model_provider("old-model-a").await;
         entity_embeddings::reindex_workspace(&ctx.db, workspace_id, &stamp_provider)
             .await
             .expect("stamp workspace through reindex");
 
-        // Reindex with the new model provider.
         let (new_provider, _new_provider_server) = model_provider("new-model-b").await;
         let outcome = entity_embeddings::reindex_workspace(
             &ctx.db,
@@ -1405,7 +1165,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
         assert!(outcome.failures.is_empty(), "reindex had {} failure(s)", outcome.failures.len());
         assert_eq!(outcome.reindexed, 2, "both entities must be reindexed");
 
-        // Stamp and vectors must now agree on the new model.
         let final_model = workspace_workspaces::Entity::find_by_id(workspace_id)
             .one(&ctx.db)
             .await
@@ -1432,205 +1191,7 @@ async fn reindex_overwrites_existing_entity_embeddings() {
     .await;
 }
 
-/// Gated PostgreSQL literal text search includes an unembedded entity when its data contains `query_text`; a nonmatching entity must not appear.
-#[tokio::test]
-async fn search_by_vector_falls_back_to_trigram_for_unembedded_entities() {
-    if !crate::require_postgres_backend() {
-        return;
-    }
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let crate::requests::fixtures::TestTenant {
-            tenant_id,
-            workspace_id,
-            ..
-        } = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
-        let def = serde_json::from_value(note_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
-            .await
-            .expect("create schema");
-
-        let matching = entity_entities::create(
-            &ctx.db,
-            workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "quarterly roadmap review" }),
-            },
-            None,
-        )
-        .await
-        .expect("create matching entity");
-        entity_entities::create(
-            &ctx.db,
-            workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "completely unrelated grocery list" }),
-            },
-            None,
-        )
-        .await
-        .expect("create unrelated entity");
-        // Neither entity has an embedding: both rely entirely on selective literal text matches.
-
-        let hits = search::search_by_vector(
-            &ctx.db,
-            workspace_id,
-            vec![0.0_f32; 768],
-            "quarterly roadmap",
-            search::SearchQuery::default(),
-        )
-        .await
-        .expect("search_by_vector");
-
-        assert_eq!(hits.len(), 1, "hits: {hits:?}");
-        assert_eq!(hits[0].entity.id, matching.id);
-        assert!(
-            hits[0].distance.is_none(),
-            "trigram-only hit has no distance"
-        );
-    })
-    .await;
-}
-
-/// The FTS5 fallback on SQLite surfaces an entity whose `data` matches quoted FTS5 terms from `query_text`, when
-/// the entity has no embedding; an entity with neither an embedding nor a MATCH match must not
-/// appear.
-///
-/// On SQLite, the search function's trigram half (`pg_trgm` on PostgreSQL) is replaced by an
-/// FTS5 query against `entity_fts` with `tokenize='trigram'`. This test boots
-/// against a SQLite file database to confirm the FTS5 path works end to end, including schema
-/// creation, entity insertion, and trigger-driven index updates.
-#[tokio::test]
-async fn search_by_vector_falls_back_to_fts5_on_sqlite() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
-
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let crate::requests::fixtures::TestTenant {
-            tenant_id,
-            workspace_id,
-            ..
-        } = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
-        let def = serde_json::from_value(note_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
-            .await
-            .expect("create schema");
-
-        // Create an entity whose title contains the search phrase.
-        let matching = entity_entities::create(
-            &ctx.db,
-            workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "quarterly roadmap review" }),
-            },
-            None,
-        )
-        .await
-        .expect("create matching entity");
-
-        // Create an entity whose title does not match.
-        entity_entities::create(
-            &ctx.db,
-            workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "completely unrelated grocery list" }),
-            },
-            None,
-        )
-        .await
-        .expect("create unrelated entity");
-
-        // Neither entity has a stored vector, so both rely on the FTS5 fallback path.
-        let hits = search::search_by_vector(
-            &ctx.db,
-            workspace_id,
-            vec![0.0_f32; 768],
-            "quarterly roadmap",
-            search::SearchQuery::default(),
-        )
-        .await
-        .expect("search_by_vector");
-
-        assert_eq!(hits.len(), 1, "hits: {hits:?}");
-        assert_eq!(hits[0].entity.id, matching.id);
-        assert!(hits[0].distance.is_none(), "FTS5-only hit has no distance");
-
-        // Modify the entity's data so the old search phrase no longer matches, then
-        // confirm a search for the new phrase finds it.
-        entity_entities::update(
-            &ctx.db,
-            workspace_id,
-            entity_entities::UpdateEntityInput {
-                id: matching.id,
-                data: serde_json::json!({ "title": "quarterly board meeting notes" }),
-                updated_by: None,
-                expected_updated_at: None,
-            },
-        )
-        .await
-        .expect("update entity");
-
-        // Old phrase should no longer match.
-        let hits = search::search_by_vector(
-            &ctx.db,
-            workspace_id,
-            vec![0.0_f32; 768],
-            "quarterly roadmap",
-            search::SearchQuery::default(),
-        )
-        .await
-        .expect("search_by_vector after update");
-        assert_eq!(
-            hits.len(),
-            0,
-            "old phrase must not match after update: {hits:?}"
-        );
-
-        // New phrase should find it.
-        let hits = search::search_by_vector(
-            &ctx.db,
-            workspace_id,
-            vec![0.0_f32; 768],
-            "quarterly board meeting",
-            search::SearchQuery::default(),
-        )
-        .await
-        .expect("search_by_vector after update");
-        assert_eq!(hits.len(), 1, "new phrase must match: {hits:?}");
-        assert_eq!(hits[0].entity.id, matching.id);
-
-        entity_entities::delete(&ctx.db, workspace_id, matching.id)
-            .await
-            .expect("delete entity");
-
-        let after_delete = entity_entities::get(&ctx.db, workspace_id, matching.id).await;
-        assert!(after_delete.is_err(), "deleted entity must not be found");
-    })
-    .await;
-}
-
 /// SQLite end-to-end: entity create → document embed via test provider → persisted vector → vector search hit.
-///
-/// Drives the public `sync_embedding_for_record` directly, not the worker.
-/// `tests/controllers/search.rs` covers the worker and the HTTP search on both backends.
 #[tokio::test]
 async fn sqlite_document_embed_persist_and_search() {
     if !crate::require_sqlite_backend() {
@@ -1654,7 +1215,6 @@ async fn sqlite_document_embed_persist_and_search() {
             .await
             .expect("create schema");
 
-        // Create entity to embed.
         let entity = entity_entities::create(
             &ctx.db,
             workspace_id,
@@ -1668,7 +1228,6 @@ async fn sqlite_document_embed_persist_and_search() {
         .await
         .expect("create entity");
 
-        // Exercise the production HTTP provider and persistence path.
         let record = entity_entities::get(&ctx.db, workspace_id, entity.id)
             .await
             .expect("get entity record");
@@ -1677,7 +1236,6 @@ async fn sqlite_document_embed_persist_and_search() {
             .await
             .expect("embed entity");
 
-        // Verify the embedding was written to the shared table.
         let has_embedding = entity_embeddings::Entity::find()
             .filter(yorishiro::models::_entities::entity_embeddings::Column::EntityId.eq(entity.id))
             .select_only()
@@ -1698,12 +1256,10 @@ async fn sqlite_document_embed_persist_and_search() {
             "embedding must have been written"
         );
 
-        // Search by vector should find the entity.
         let hits = search::search_by_vector(
             &ctx.db,
             workspace_id,
             model_vector(&provider.model_name()),
-            "quarterly roadmap",
             search::SearchQuery::default(),
         )
         .await
@@ -1766,7 +1322,6 @@ async fn reindex_switches_between_arbitrary_widths() {
             fixture.tenant_id,
             &format!("other-width-{}", uuid::Uuid::new_v4()),
             None,
-            None,
         )
         .await
         .unwrap();
@@ -1828,7 +1383,6 @@ async fn reindex_switches_between_arbitrary_widths() {
                 &ctx.db,
                 fixture.workspace_id,
                 vec![1.0; width],
-                "arbitrary",
                 search::SearchQuery::default(),
             )
             .await

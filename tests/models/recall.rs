@@ -99,13 +99,11 @@ async fn recall_context_traverses_two_hops_and_dedupes_a_diamond() {
         let leaf = entity_entities::create(&ctx.db, fixture.workspace_id, make_node("leaf"), None)
             .await
             .expect("create leaf");
-        // Not reachable within depth 2 from root (root -> mid -> leaf -> unreached is 3 hops).
         let unreached =
             entity_entities::create(&ctx.db, fixture.workspace_id, make_node("unreached"), None)
                 .await
                 .expect("create unreached");
 
-        // The back edge reaches mid twice; unreached remains beyond the two-hop bound.
         for (source_id, target_id) in [
             (root.id, mid.id),
             (mid.id, leaf.id),

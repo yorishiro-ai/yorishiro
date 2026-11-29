@@ -1,6 +1,4 @@
 //! The real binary, run in the roles that must not load an embedding model.
-//!
-//! The environment names a local model that does not exist, so any command that built the provider would fail with "not a known local model".
 
 use std::process::{Command, Output};
 
@@ -34,12 +32,12 @@ async fn a_job_consumer_does_not_build_the_embedding_provider() {
         )
         .await;
         let accepted = request
-            .post("/api/import.jsonl")
+            .post("/api/import-jobs")
             .add_header("Authorization", format!("Bearer {}", fixture.api_key))
             .text("")
             .await;
         accepted.assert_status(axum::http::StatusCode::ACCEPTED);
-        let id = accepted.json::<serde_json::Value>()["job_id"]
+        let id = accepted.json::<serde_json::Value>()["import_job_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -218,7 +216,6 @@ fn a_worker_started_with_an_invalid_target_is_refused_before_it_builds_anything(
             "invalid worker target",
         );
     }
-    // One bad tag beside a good one still refuses the whole start.
     assert_refused(
         dir.path(),
         &[

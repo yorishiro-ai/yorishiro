@@ -80,7 +80,6 @@ fn verify_rejects_a_token_signed_by_a_different_key() {
         exp: chrono::Utc::now().timestamp() + 3600,
     };
     let token = sign(&keypair.private_key_path, &claims);
-    // The compiled-in production public key, not the test key that actually signed this token.
     let production_key = include_bytes!("../../../../../ee/keys/licence-public.pem");
     assert!(verify(&token, production_key).is_err());
 }
@@ -98,8 +97,6 @@ fn is_active_at_treats_exp_as_exclusive_of_the_expiry_instant() {
 }
 
 /// A state carrying no claims is inactive at every instant, which is what an absent or
-/// unverifiable key resolves to. The expiry boundary is covered above; this covers the other way
-/// a licence fails to be active.
 #[test]
 fn a_state_with_no_claims_is_never_active() {
     let unlicensed = LicenceState::default();

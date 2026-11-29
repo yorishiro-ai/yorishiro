@@ -15,12 +15,7 @@ use sea_orm::sqlx::sqlite::SqliteConnectOptions;
 
 use crate::error::YorishiroError;
 
-/// Loads `environment`'s configuration through Loco and validates it.
-///
 /// A production start with neither `production.yaml` nor `production.local.yaml` in the configuration folder uses the defaults embedded in the binary.
-///
-/// # Errors
-/// Returns an error when the files cannot be read or parsed, or when a setting is invalid.
 pub fn load(environment: &Environment) -> Result<Config> {
     let folder = crate::data::env::config_folder().map(PathBuf::from);
     let path = folder.as_deref().unwrap_or_else(|| Path::new("config"));
@@ -40,7 +35,6 @@ pub fn load(environment: &Environment) -> Result<Config> {
 }
 
 fn load_production_defaults(environment: &Environment) -> Result<Config> {
-    // Loco's loader takes a directory and applies its environment templating.
     let folder = tempfile::tempdir()?;
     fs::write(
         folder.path().join("production.yaml"),
@@ -49,10 +43,6 @@ fn load_production_defaults(environment: &Environment) -> Result<Config> {
     Config::from_folder(environment, folder.path())
 }
 
-/// Validates application-owned settings that are stricter than Loco's generic config.
-///
-/// # Errors
-/// Returns an error when a setting is invalid.
 pub fn validate(config: &Config) -> Result<()> {
     validate_queue_policy(config)?;
     validate_http_config(config)?;
@@ -188,9 +178,6 @@ fn validate_query_embedding(settings: &crate::data::settings::QueryEmbedding) ->
     Ok(())
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub fn validate_queue_policy(config: &Config) -> Result<()> {
     if config.workers.mode != WorkerMode::BackgroundQueue {
         return Err(Error::Message(
@@ -278,8 +265,6 @@ pub fn topology_advisories(config: &Config) -> Vec<String> {
     advisories
 }
 
-/// Makes a Redis queue poll every named queue the workers enqueue to.
-///
 /// Redis workers poll only the queues the configuration names, so a job sent to any other would sit there with nothing ever dequeuing it.
 /// The SQL providers ignore queue names and are left alone.
 pub fn serve_worker_queues(config: &mut Config, queues: &[String]) {

@@ -66,7 +66,6 @@ fn a_tag_reads_back_into_the_target_that_wrote_it() {
 }
 
 /// SQLite matches a tag with `LIKE`, which ignores case and treats `_` and `%` as wildcards.
-/// A tag with either would match tags it does not equal there and nowhere else.
 #[test]
 fn a_tag_holds_no_character_sqlite_like_would_read_as_a_pattern() {
     for target in [
@@ -85,14 +84,12 @@ fn a_tag_holds_no_character_sqlite_like_would_read_as_a_pattern() {
 #[test]
 fn a_tag_that_names_no_target_is_refused() {
     let refused = [
-        // Not a target tag at all.
         "",
         "shared",
         "query-embedding",
         "infer-fill",
         "worker-class:shared",
         "worker-class:tenant-private",
-        // A target tag with the wrong name.
         "worker-target:",
         "worker-target:other",
         "worker-target:SHARED",
@@ -102,10 +99,8 @@ fn a_tag_that_names_no_target_is_refused() {
         "worker-target:shared:extra",
         "worker-target:tenant",
         "worker-target:tenant:",
-        // A tenant id that is not a UUID.
         "worker-target:tenant:not-a-uuid",
         "worker-target:tenant:0198f3a0",
-        // A UUID that is not in the form `Uuid::hyphenated` prints.
         "worker-target:tenant:0198F3A0-0000-7000-8000-00000000000A",
         "worker-target:tenant:0198f3a0-0000-7000-8000-00000000000A",
         "worker-target:tenant:0198f3a0000070008000000000000a",
@@ -177,7 +172,6 @@ fn a_redis_worker_polls_the_queue_of_each_target_it_serves() {
     let served = [WorkerTarget::Shared, tenant(TENANT_A)];
     let queues: Vec<String> = served.iter().map(|target| target.queue()).collect();
     yorishiro::data::config::serve_worker_queues(&mut config, &queues);
-    // Serving the same targets again adds nothing.
     yorishiro::data::config::serve_worker_queues(&mut config, &queues);
 
     let Some(QueueConfig::Redis(redis)) = config.queue else {
@@ -325,7 +319,6 @@ mod concurrency {
 
                 assert!(started(start(&ctx, &first).await));
                 assert!(started(start(&ctx, &second).await));
-                // Another workspace's job is not held back by it.
                 assert!(started(start(&ctx, &other).await));
             },
         )
@@ -339,6 +332,7 @@ mod concurrency {
             return;
         }
         let overrides = [
+            crate::requests::max_tenants(0),
             ("initializers.plan_policy_enabled", "false".into()),
             ("initializers.worker_admission.tenant_private", "1".into()),
         ];
@@ -417,6 +411,7 @@ mod concurrency {
             return;
         }
         let overrides = [
+            crate::requests::max_tenants(0),
             ("initializers.plan_policy_enabled", "false".into()),
             ("initializers.worker_admission.shared", "1".into()),
             ("initializers.worker_admission.official", "1".into()),
