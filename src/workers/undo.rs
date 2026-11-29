@@ -35,12 +35,12 @@ impl BackgroundWorker<UndoArgs> for UndoWorker {
     }
 
     async fn perform(&self, args: UndoArgs) -> loco_rs::Result<()> {
-        super::lifecycle::perform_with_terminal_lifecycle::<Self, _, _, _>(
+        super::lifecycle::perform_with_terminal_lifecycle(
             &self.ctx,
             args.lifecycle_id,
             args.worker_class,
             args.workspace_id,
-            &args,
+            Self::class_name(),
             || async { self.restore(&args).await.map_err(loco_rs::Error::wrap) },
         )
         .await

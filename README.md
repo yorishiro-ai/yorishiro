@@ -45,6 +45,10 @@ Read a tenant's rows with `GET /api/api-events` (filter by `request_id`, `correl
 Read the rows of a retired tenant, or of no tenant, with `cargo loco task read_audit_events tenant_id:<uuid|none>`.
 
 Yorishiro sends the embedded text of each entity to the provider whole and does not truncate it.
+REST and MCP semantic search return `hits` and per-workspace `indexes`.
+Each index reports its `embedding_revision` and whether document embedding jobs are still pending (`indexing`).
+Results can be partial while indexing, and an idle queue does not rule out failed embeddings.
+Run the Loco scheduler to remove abandoned query requests after their retention period.
 An input above the provider's token limit fails that entity, and a reindex publishes only when every entity succeeds.
 
 ## Agent instructions

@@ -31,7 +31,7 @@ impl MigratorTrait for Migrator {
         C: IntoSchemaManagerConnection<'c>,
     {
         use sea_orm_migration::sea_orm::{
-            SqliteTransactionMode, TransactionOptions, TransactionTrait,
+            DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
         };
 
         let db = db.into_database_executor();
@@ -42,7 +42,7 @@ impl MigratorTrait for Migrator {
                 ..Default::default()
             })
             .await?;
-        if txn.get_database_backend() == sea_orm::DbBackend::Postgres {
+        if txn.get_database_backend() == DbBackend::Postgres {
             txn.execute_unprepared(
                 "SELECT pg_advisory_xact_lock(hashtextextended('yorishiro:boot-migrations', 0))",
             )

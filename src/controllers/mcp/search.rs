@@ -18,7 +18,7 @@ use crate::models::search;
 pub(crate) struct SearchEntitiesArgs {
     /// Natural-language query text.
     /// Vectorized via the embedding provider and matched against entities' `x-embed` field by cosine distance.
-    /// Entities whose embedding is not stored yet do not appear in results.
+    /// The response reports whether each workspace has document embeddings in progress.
     pub query_text: String,
     pub entity_type: Option<String>,
     /// JSON containment filter applied to the nearest candidates, matched against entity data, e.g. `{"status": "active"}`.

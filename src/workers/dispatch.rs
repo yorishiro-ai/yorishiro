@@ -175,8 +175,8 @@ async fn enqueue_pending(
                 .or_else(|| Some(crate::workers::queue::priority(row.worker_class))),
         )
         .await
-        .map(|id| id.unwrap_or_else(|| Uuid::now_v7().to_string()))
-        .map_err(loco_rs::Error::wrap)
+        .map_err(loco_rs::Error::wrap)?
+        .ok_or(loco_rs::Error::QueueProviderMissing)
 }
 
 /// What identifies one job to the queue policy, independent of its argument type.

@@ -4,7 +4,7 @@ use crate::error::OptionExt;
 use chrono::{DateTime, Utc};
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
-use sea_orm::{ActiveValue, QueryOrder, QuerySelect};
+use sea_orm::{ActiveValue, ExprTrait, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -162,67 +162,45 @@ async fn deletion_blockers(
     conn: &impl ConnectionTrait,
     schema_id: Uuid,
 ) -> Result<Vec<&'static str>, YorishiroError> {
-    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
     let mut blockers: Vec<&str> = Vec::new();
-    let entities = crate::models::_entities::entity_entities::Entity::find()
+    if crate::models::_entities::entity_entities::Entity::find()
         .filter(crate::models::_entities::entity_entities::Column::SchemaId.eq(schema_id))
-        .count(conn)
+        .exists(conn)
         .await
-        .internal()?;
-    if entities > 0 {
+        .internal()?
+    {
         blockers.push("entities");
     }
-    let snapshots = crate::models::_entities::entity_snapshots::Entity::find()
+    if crate::models::_entities::entity_snapshots::Entity::find()
         .filter(crate::models::_entities::entity_snapshots::Column::SchemaId.eq(schema_id))
-        .count(conn)
+        .exists(conn)
         .await
-        .internal()?;
-    if snapshots > 0 {
+        .internal()?
+    {
         blockers.push("entity snapshots");
     }
-    let proposals = crate::models::_entities::inference_proposals::Entity::find()
+    if crate::models::_entities::inference_proposals::Entity::find()
         .filter(crate::models::_entities::inference_proposals::Column::SchemaId.eq(schema_id))
-        .count(conn)
+        .exists(conn)
         .await
-        .internal()?;
-    if proposals > 0 {
+        .internal()?
+    {
         blockers.push("inference proposals");
     }
-    let workspaces = crate::models::_entities::workspace_workspaces::Entity::find()
+    if crate::models::_entities::workspace_workspaces::Entity::find()
         .filter(
             crate::models::_entities::workspace_workspaces::Column::SchemaId.eq(Some(schema_id)),
         )
-        .count(conn)
+        .exists(conn)
         .await
-        .internal()?;
-    if workspaces > 0 {
+        .internal()?
+    {
         blockers.push("workspaces");
     }
-    let forks = crate::models::_entities::workspace_schema_forks::Entity::find()
-        .filter(
-            sea_orm::Condition::any()
-                .add(
-                    crate::models::_entities::workspace_schema_forks::Column::SourceSchemaId
-                        .eq(schema_id),
-                )
-                .add(
-                    crate::models::_entities::workspace_schema_forks::Column::ForkSchemaId
-                        .eq(schema_id),
-                ),
-        )
-        .count(conn)
-        .await
-        .internal()?;
-    let fork_heads = crate::models::_entities::workspace_schema_fork_heads::Entity::find()
-        .filter(
-            crate::models::_entities::workspace_schema_fork_heads::Column::SchemaId.eq(schema_id),
-        )
-        .count(conn)
-        .await
-        .internal()?;
     let (forks, fork_heads) = if crate::db::is_postgres(conn) {
-        // Incoming forks can live outside the selected workspace, so ordinary RLS-scoped counts miss them.
+        // Incoming forks can live outside the selected workspace, so a scoped query misses them.
         let counts = Query::select()
             .columns([Alias::new("forks"), Alias::new("fork_heads")])
             .from_function(
@@ -238,16 +216,32 @@ async fn deletion_blockers(
                 YorishiroError::not_found(format!("schema '{schema_id}' was not found"))
             })?;
         (
-            u64::try_from(row.try_get::<i64>("", "forks").internal()?).internal()?,
-            u64::try_from(row.try_get::<i64>("", "fork_heads").internal()?).internal()?,
+            row.try_get::<i64>("", "forks").internal()? > 0,
+            row.try_get::<i64>("", "fork_heads").internal()? > 0,
         )
     } else {
+        use crate::models::_entities::{workspace_schema_fork_heads, workspace_schema_forks};
+
+        let forks = workspace_schema_forks::Entity::find()
+            .filter(
+                workspace_schema_forks::Column::SourceSchemaId
+                    .eq(schema_id)
+                    .or(workspace_schema_forks::Column::ForkSchemaId.eq(schema_id)),
+            )
+            .exists(conn)
+            .await
+            .internal()?;
+        let fork_heads = workspace_schema_fork_heads::Entity::find()
+            .filter(workspace_schema_fork_heads::Column::SchemaId.eq(schema_id))
+            .exists(conn)
+            .await
+            .internal()?;
         (forks, fork_heads)
     };
-    if forks > 0 {
+    if forks {
         blockers.push("schema forks");
     }
-    if fork_heads > 0 {
+    if fork_heads {
         blockers.push("schema fork heads");
     }
     Ok(blockers)

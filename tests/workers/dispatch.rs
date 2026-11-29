@@ -12,27 +12,28 @@ use yorishiro::workers::target::WorkerTarget;
 
 #[tokio::test]
 async fn the_relay_records_an_expired_query_dispatch_once() {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-    use yorishiro::models::{_entities::api_events::Column, api_events, queue_job_dispatch_outbox};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
+    use yorishiro::models::_entities::{api_events::Column, queue_job_dispatch_outbox};
+    use yorishiro::models::api_events;
 
     use crate::requests::fixtures::{TenantArgs, TestTenant};
 
     crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let id = Uuid::now_v7();
-        queue_job_dispatch_outbox::record_query_in_transaction(
-            &ctx.db,
-            id,
-            (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset(),
-            serde_json::to_value(QueryEmbeddingArgs {
-                request_id: id,
-                workspace_id: tenant.workspace_id,
-            })
-            .unwrap(),
-            QueryEmbeddingWorker::class_name(),
-            None,
-            None,
-        )
+        queue_job_dispatch_outbox::ActiveModel {
+            id: Set(id),
+            workspace_id: Set(Some(tenant.workspace_id)),
+            worker_name: Set(QueryEmbeddingWorker::class_name()),
+            deadline_at: Set(Some(
+                (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset(),
+            )),
+            payload: Set(
+                serde_json::json!({"request_id": id, "workspace_id": tenant.workspace_id}),
+            ),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
         .await
         .unwrap();
 
@@ -67,6 +68,8 @@ async fn a_target_drains_its_own_jobs_behind_a_backlog_of_another_target() {
         let payload = serde_json::to_value(QueryEmbeddingArgs {
             request_id: Uuid::now_v7(),
             workspace_id: Uuid::now_v7(),
+            correlation_id: None,
+            invoked_by: None,
         })
         .unwrap();
         let backlog = producer

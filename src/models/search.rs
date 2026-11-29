@@ -21,7 +21,7 @@ mod sqlite;
 
 use crate::error::OptionExt;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Query, SelectStatement};
-use sea_orm::{ConnectionTrait, FromQueryResult, TransactionTrait};
+use sea_orm::{ConnectionTrait, EntityTrait, FromQueryResult, QuerySelect, TransactionTrait};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -70,13 +70,28 @@ fn search_generation_changed() -> YorishiroError {
     }
 }
 
+async fn search_revisions(
+    db: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<(i64, i64), YorishiroError> {
+    use super::_entities::workspace_workspaces::{Column, Entity};
+    Entity::find_by_id(workspace_id)
+        .select_only()
+        .columns([Column::EmbeddingRevision, Column::EmbeddingContentRevision])
+        .into_tuple()
+        .one(db)
+        .await
+        .internal()?
+        .or_not_found(format!("workspace {workspace_id} not found"))
+}
+
 async fn search_text(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
     deployment_vector: &mut Option<Vec<f32>>,
-) -> Result<(Vec<SearchHit>, i64), YorishiroError> {
+) -> Result<(Vec<SearchHit>, SearchIndex), YorishiroError> {
     let tenant_id = actor.tenant_id;
     let workspace_id = actor.require_workspace()?;
     let revision = super::workspace_workspaces::embedding_revision(&ctx.db, workspace_id).await?;
@@ -99,18 +114,36 @@ async fn search_text(
         super::iam::policy::Action::SearchEntities,
     )
     .await?;
-    if super::workspace_workspaces::embedding_revision(&txn, workspace_id).await? != revision {
+    let revisions = search_revisions(&txn, workspace_id).await?;
+    if revisions.0 != revision {
         return Err(search_generation_changed());
     }
     let vector = embedded?;
     if uses_deployment_provider && deployment_vector.is_none() {
         *deployment_vector = Some(vector.clone());
     }
+    let indexing = super::queue_job_lifecycles::Entity::has_pending_embedding(&txn, workspace_id)
+        .await
+        .internal()?;
+    let started = std::time::Instant::now();
     let hits = search_by_vector(&txn, workspace_id, vector, query).await?;
-    if super::workspace_workspaces::embedding_revision(&txn, workspace_id).await? != revision {
+    let elapsed = started.elapsed();
+    if search_revisions(&txn, workspace_id).await? != revisions {
         return Err(search_generation_changed());
     }
-    Ok((hits, revision))
+    tracing::info!(
+        workspace_id = %workspace_id,
+        elapsed_ms = elapsed.as_millis(),
+        "database vector search finished"
+    );
+    Ok((
+        hits,
+        SearchIndex {
+            workspace_id,
+            embedding_revision: revision,
+            indexing,
+        },
+    ))
 }
 
 pub(crate) async fn search_for_actor(
@@ -119,7 +152,7 @@ pub(crate) async fn search_for_actor(
     text: &str,
     query: SearchQuery,
     limiter: &crate::controllers::middleware::rate_limit::RateLimiter,
-) -> Result<Vec<SearchHit>, YorishiroError> {
+) -> Result<SearchResponse, YorishiroError> {
     let workspaces = super::iam::access::read_workspaces(
         &ctx.db,
         actor,
@@ -144,29 +177,45 @@ pub(crate) async fn search_for_actor(
         text,
     )?;
     let mut ranked = Vec::new();
-    let mut revisions = Vec::with_capacity(workspaces.len());
+    let mut indexes = Vec::with_capacity(workspaces.len());
     let mut deployment_vector = None;
     for workspace_id in workspaces {
         let mut selected = actor.clone();
         selected.workspace_id = Some(workspace_id);
-        let (hits, revision) =
+        let (hits, index) =
             search_text(ctx, &selected, text, query.clone(), &mut deployment_vector).await?;
-        revisions.push((workspace_id, revision));
+        indexes.push(index);
         ranked.extend(hits.into_iter().enumerate());
     }
     // Local ranks are comparable across providers; cosine distances from different models are not.
     ranked.sort_by_key(|(rank, hit)| (*rank, hit.entity.id));
-    for (workspace_id, revision) in revisions {
+    for index in &indexes {
         crate::controllers::middleware::access_log::noted(
             crate::models::iam::policy::Action::SearchEntities,
-            &serde_json::json!({"workspace_id": workspace_id, "embedding_revision": revision}),
+            &serde_json::json!({"workspace_id": index.workspace_id, "embedding_revision": index.embedding_revision, "indexing": index.indexing}),
         );
     }
-    Ok(ranked
+    let hits = ranked
         .into_iter()
         .take(usize::try_from(query.limit.clamp(MIN_SEARCH_LIMIT, MAX_SEARCH_LIMIT)).internal()?)
         .map(|(_, hit)| hit)
-        .collect())
+        .collect();
+    Ok(SearchResponse { hits, indexes })
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct SearchResponse {
+    hits: Vec<SearchHit>,
+    indexes: Vec<SearchIndex>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct SearchIndex {
+    workspace_id: Uuid,
+    embedding_revision: i64,
+    /// Document embedding jobs are pending in this workspace, so results can be incomplete.
+    /// An idle queue does not certify coverage because jobs can fail.
+    indexing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
@@ -250,7 +299,7 @@ pub(crate) async fn check_query_width(
     vector_len: usize,
 ) -> Result<(), YorishiroError> {
     use super::_entities::workspace_workspaces::{Column, Entity};
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+    use sea_orm::{ColumnTrait, QueryFilter};
     let dimensions = Entity::find()
         .select_only()
         .column(Column::EmbeddingDimensions)

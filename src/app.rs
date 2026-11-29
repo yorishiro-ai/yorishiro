@@ -267,6 +267,7 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
     tasks.register(Audited::service(
         tasks::purge_audit_events::PurgeAuditEvents,
     ));
+    tasks.register(tasks::purge_query_embeddings::PurgeQueryEmbeddings);
     tasks.register(Audited::operator(tasks::read_audit_events::ReadAuditEvents).reading());
     tasks.register(Audited::operator(
         tasks::reset_root_password::ResetRootPassword,

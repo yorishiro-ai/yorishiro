@@ -177,7 +177,8 @@ pub struct QueryEmbedding {
     pub timeout_ms: u64,
     /// The pause between two reads of the result row, in milliseconds.
     pub poll_interval_ms: u64,
-    /// How long an unconsumed request or result row is kept before it is purged, in seconds.
+    /// The age at which an unconsumed request or result becomes eligible for removal, in seconds.
+    /// The scheduler removes expired rows once a minute.
     pub retention_seconds: u64,
 }
 

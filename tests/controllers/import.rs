@@ -255,17 +255,10 @@ async fn import_resolves_a_pre_existing_schema_for_every_entity_line() {
                 .await
                 .unwrap()
                 .unwrap();
-        yorishiro::models::queue_job_dispatch_outbox::record_lifecycle_payload(
+        yorishiro::models::queue_job_dispatch_outbox::rearm(
             &replay,
             id,
-            dispatch.payload,
-            dispatch.worker_name,
-            dispatch.queue_name,
-            dispatch
-                .tags
-                .map(serde_json::from_value)
-                .transpose()
-                .unwrap(),
+            dispatch.queue_name.unwrap(),
         )
         .await
         .unwrap();

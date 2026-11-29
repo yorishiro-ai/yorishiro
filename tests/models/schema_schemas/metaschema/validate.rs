@@ -358,8 +358,7 @@ fn any_schema_def() -> impl Strategy<Value = MetaSchemaDefinition> {
 proptest! {
     #[test]
     fn validate_definition_never_panics(def in any_schema_def()) {
-        let result = std::panic::catch_unwind(|| validate_definition(&def));
-        prop_assert!(result.is_ok());
+        let _ = validate_definition(&def);
     }
 
 }

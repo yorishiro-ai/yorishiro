@@ -16,11 +16,15 @@ use crate::models::_entities::{
     queue_job_lifecycles as lifecycle,
 };
 use crate::models::queue_job_lifecycles::LifecycleStatus;
-use crate::workers::embedding_sync::WorkerClass;
+use crate::workers::{
+    embedding_sync::WorkerClass,
+    query_embedding::{QueryEmbeddingArgs, QueryEmbeddingWorker},
+};
+use loco_rs::bgworker::BackgroundWorker;
+use serde::Deserialize;
 
 const RETRY_COOLDOWN_SECONDS: i64 = 60;
 const RECOVERY_BATCH_SIZE: u64 = 100;
-const QUERY_EMBEDDING_PRIORITY: i32 = 1000;
 
 impl fmt::Debug for Model {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -162,63 +166,28 @@ pub async fn record_in_transaction(
     Ok(())
 }
 
-/// Records a search-embedding dispatch that expires at `deadline_at` and has no lifecycle row.
-///
-/// # Errors
-/// Returns an error if the database operation fails.
-pub async fn record_query_in_transaction(
-    txn: &impl ConnectionTrait,
-    id: Uuid,
-    deadline_at: chrono::DateTime<chrono::FixedOffset>,
-    payload: Value,
-    worker_name: String,
-    queue_name: Option<String>,
-    tags: Option<Vec<String>>,
-) -> Result<(), DbErr> {
-    outbox::ActiveModel {
-        id: Set(id),
-        workspace_id: Set(payload_workspace_id(&payload)),
-        priority: Set(Some(QUERY_EMBEDDING_PRIORITY)),
-        payload: Set(payload),
-        worker_name: Set(worker_name),
-        queue_name: Set(queue_name),
-        tags: Set(tags_json(tags)?),
-        deadline_at: Set(Some(deadline_at)),
-        ..Default::default()
-    }
-    .insert(txn)
-    .await?;
-    Ok(())
-}
-
-/// Puts a retryable lifecycle back in the queue with a fresh payload.
+/// Routes the saved payload for a retryable lifecycle back to the queue.
 /// Both rows must change in the caller's transaction so the relay cannot observe a partial requeue.
 ///
 /// # Errors
 /// Returns an error if the lifecycle is not queued or retrying, or the database operation fails.
-pub async fn record_lifecycle_payload(
+pub async fn rearm(
     txn: &sea_orm::DatabaseTransaction,
     lifecycle_id: Uuid,
-    mut payload: Value,
-    worker_name: String,
-    queue_name: Option<String>,
-    tags: Option<Vec<String>>,
+    tag: String,
 ) -> Result<(), DbErr> {
-    if let Value::Object(fields) = &mut payload {
-        fields.insert(
-            "lifecycle_id".into(),
-            Value::String(lifecycle_id.to_string()),
-        );
-    }
     let lifecycle_update = crate::models::queue_job_lifecycles::Entity::update_many()
         .col_expr(
             lifecycle::Column::Status,
             Expr::value(LifecycleStatus::Queued.as_db_str()),
         )
-        .col_expr(lifecycle::Column::Attempt, Expr::value(0))
         .col_expr(
             lifecycle::Column::UpdatedAt,
             Expr::value(crate::data::time::now()),
+        )
+        .col_expr(
+            lifecycle::Column::ProviderJobId,
+            Expr::value(None::<String>),
         )
         .filter(lifecycle::Column::Id.eq(lifecycle_id))
         .filter(lifecycle::Column::Status.is_in([
@@ -232,12 +201,8 @@ pub async fn record_lifecycle_payload(
     }
     let result = outbox::Entity::update_many()
         .set(outbox::ActiveModel {
-            workspace_id: Set(payload_workspace_id(&payload)),
-            payload: Set(payload),
-            worker_name: Set(worker_name),
-            queue_name: Set(queue_name),
-            tags: Set(tags_json(tags)?),
-            priority: Set(None),
+            queue_name: Set(Some(tag.clone())),
+            tags: Set(Some(serde_json::json!([tag]))),
             last_attempt_at: Set(None),
             published_at: Set(None),
             claim_token: Set(None),
@@ -469,6 +434,18 @@ pub(crate) async fn expire(
     txn.commit().await
 }
 
+/// Removes old interactive dispatches after their callers have stopped waiting.
+/// Earlier builds may leave published rows behind after consuming the query result.
+pub(crate) async fn purge_legacy_queries(db: &impl ConnectionTrait) -> Result<(), DbErr> {
+    outbox::Entity::delete_many()
+        .filter(outbox::Column::LifecycleId.is_null())
+        .filter(outbox::Column::WorkerName.eq(QueryEmbeddingWorker::class_name()))
+        .filter(outbox::Column::DeadlineAt.lte(crate::data::time::now()))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 async fn record_dispatch(
     db: &impl ConnectionTrait,
     row: &Model,
@@ -476,11 +453,23 @@ async fn record_dispatch(
     event: &str,
     outcome: &'static str,
 ) -> Result<(), DbErr> {
-    let request_id = job
-        .and_then(|job| job.request_id.clone())
-        .unwrap_or_else(|| row.id.to_string());
+    let (correlation_id, invoked_by) = if let Some(job) = job {
+        (job.request_id.clone(), job.invoked_by.clone())
+    } else if row.worker_name == QueryEmbeddingWorker::class_name() {
+        let args = QueryEmbeddingArgs::deserialize(&row.payload)
+            .map_err(|error| DbErr::Custom(error.to_string()))?;
+        (
+            Some(
+                args.correlation_id
+                    .unwrap_or_else(|| args.request_id.to_string()),
+            ),
+            args.invoked_by,
+        )
+    } else {
+        (None, None)
+    };
     crate::models::api_events::Call::job(
-        request_id,
+        correlation_id.unwrap_or_else(|| row.id.to_string()),
         row.lifecycle_id.unwrap_or(row.id),
         event.to_owned(),
         row.workspace_id
@@ -488,7 +477,7 @@ async fn record_dispatch(
         Some(outcome),
         None,
     )
-    .with_invoker(job.and_then(|job| job.invoked_by.clone()))
+    .with_invoker(invoked_by)
     .with_resources(serde_json::json!([{"detail": {"dispatch_id": row.id}}]))
     .append(db)
     .await

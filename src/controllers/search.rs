@@ -6,14 +6,14 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::{Verified, search_token_limiter};
 use crate::controllers::openapi::Routes;
 use crate::dtos::search::SearchEntitiesParams;
-use crate::models::search::{self, SearchHit};
+use crate::models::search::{self, SearchResponse};
 
 pub(crate) async fn search_entities(
     State(ctx): State<AppContext>,
     // `Verified`, not `Authorized`: no connection is acquired here until after the slow embedding call below.
     verified: Verified,
     Query(params): Query<SearchEntitiesParams>,
-) -> Result<Json<Vec<SearchHit>>, ApiError> {
+) -> Result<Json<SearchResponse>, ApiError> {
     let default = search::SearchQuery::default();
     let query = search::SearchQuery {
         entity_type: params.entity_type,

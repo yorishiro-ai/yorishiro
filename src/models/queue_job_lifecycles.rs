@@ -150,6 +150,22 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Entity {
+    pub(crate) async fn has_pending_embedding(
+        db: &impl ConnectionTrait,
+        workspace_id: Uuid,
+    ) -> Result<bool, DbErr> {
+        Self::find()
+            .filter(Column::WorkspaceId.eq(workspace_id))
+            .filter(Column::JobName.eq(crate::workers::embedding_sync::EmbeddingSyncArgs::JOB_NAME))
+            .filter(Column::Status.is_in([
+                LifecycleStatus::Queued.as_db_str(),
+                LifecycleStatus::Running.as_db_str(),
+                LifecycleStatus::Retrying.as_db_str(),
+            ]))
+            .exists(db)
+            .await
+    }
+
     /// Inserts a `queued` lifecycle row for a new job.
     ///
     /// # Errors
@@ -219,7 +235,7 @@ impl Entity {
     ) -> Result<bool, DbErr> {
         use crate::workers::reindex::ReindexArgs;
 
-        Ok(Self::find()
+        Self::find()
             .filter(Column::JobName.is_in([ReindexArgs::JOB_NAME, ReindexArgs::STARTUP_JOB_NAME]))
             .filter(Column::WorkspaceId.eq(workspace_id))
             .filter(Column::Status.is_in([
@@ -227,9 +243,8 @@ impl Entity {
                 LifecycleStatus::Running.as_db_str(),
                 LifecycleStatus::Retrying.as_db_str(),
             ]))
-            .count(db)
-            .await?
-            > 0)
+            .exists(db)
+            .await
     }
 
     /// Whether a scheduled reindex of the workspace failed since `since`.
@@ -241,14 +256,13 @@ impl Entity {
         workspace_id: Uuid,
         since: DateTimeWithTimeZone,
     ) -> Result<bool, DbErr> {
-        Ok(Self::find()
+        Self::find()
             .filter(Column::JobName.eq(crate::workers::reindex::ReindexArgs::STARTUP_JOB_NAME))
             .filter(Column::WorkspaceId.eq(workspace_id))
             .filter(Column::Status.eq(LifecycleStatus::Failed.as_db_str()))
             .filter(Column::FailedAt.gt(since))
-            .count(db)
-            .await?
-            > 0)
+            .exists(db)
+            .await
     }
 
     /// Puts a queued, retrying or running attempt back to `retrying`, due now.
@@ -295,6 +309,49 @@ impl Entity {
         if result.rows_affected == 0 {
             return Err(DbErr::RecordNotFound("active queue lease".into()));
         }
+        Ok(())
+    }
+
+    /// Defers a delivery that cannot be admitted, without spending another attempt.
+    /// A previously running delivery can only be deferred after its lease lapses.
+    pub(crate) async fn defer_for_capacity(
+        txn: &DatabaseTransaction,
+        id: Uuid,
+        attempt: Option<i32>,
+        error: &str,
+    ) -> Result<(), DbErr> {
+        match attempt {
+            Some(attempt) => {
+                Self::defer_at(
+                    txn,
+                    id,
+                    attempt,
+                    error,
+                    crate::data::time::database_instant(crate::data::time::now()),
+                )
+                .await
+            }
+            None => Self::defer(txn, id, None, error).await,
+        }
+    }
+
+    /// Releases an admission when the worker could not claim the application job.
+    /// The caller rearms the outbox in the same transaction.
+    ///
+    /// # Errors
+    /// Returns an error if the attempt is no longer running or the database write fails.
+    pub async fn release_admission(
+        txn: &DatabaseTransaction,
+        id: Uuid,
+        attempt: i32,
+        error: &str,
+    ) -> Result<(), DbErr> {
+        Self::defer(txn, id, Some(attempt), error).await?;
+        Self::update_many()
+            .col_expr(Column::Attempt, Expr::value(attempt - 1))
+            .filter(Column::Id.eq(id))
+            .exec(txn)
+            .await?;
         Ok(())
     }
 

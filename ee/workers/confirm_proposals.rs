@@ -37,12 +37,12 @@ impl BackgroundWorker<ConfirmProposalsArgs> for ConfirmProposalsWorker {
     }
 
     async fn perform(&self, args: ConfirmProposalsArgs) -> loco_rs::Result<()> {
-        crate::workers::lifecycle::perform_with_terminal_lifecycle::<Self, _, _, _>(
+        crate::workers::lifecycle::perform_with_terminal_lifecycle(
             &self.ctx,
             args.lifecycle_id,
             args.worker_class,
             args.workspace_id,
-            &args,
+            Self::class_name(),
             || async { self.confirm(&args).await.map_err(loco_rs::Error::wrap) },
         )
         .await

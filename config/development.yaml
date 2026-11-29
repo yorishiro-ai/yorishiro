@@ -53,6 +53,10 @@ scheduler:
       run: "purge_audit_events"
       schedule: "0 30 3 * * *"
       run_on_start: false
+    purge_query_embeddings:
+      run: "purge_query_embeddings"
+      schedule: "0 * * * * *"
+      run_on_start: true
 
 # Run HTTP and worker processes separately. Start a worker with an explicit target, such as
 # --worker=worker-target:shared. Official and tenant workers need their own selected targets.

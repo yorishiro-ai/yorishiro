@@ -84,6 +84,8 @@ async fn deliver_stale_request(ctx: &AppContext, workspace_id: Uuid, request_id:
             serde_json::to_value(QueryEmbeddingArgs {
                 request_id,
                 workspace_id,
+                correlation_id: None,
+                invoked_by: None,
             })
             .unwrap(),
             Some(vec![WorkerTarget::Shared.tag()]),
@@ -125,6 +127,8 @@ fn the_job_payload_carries_ids_only() {
     let args = QueryEmbeddingArgs {
         request_id: Uuid::nil(),
         workspace_id: Uuid::nil(),
+        correlation_id: None,
+        invoked_by: None,
     };
     let json = serde_json::to_value(&args).unwrap();
     let mut keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
@@ -158,6 +162,8 @@ async fn tenant_disabled_while_query_waits_for_capacity_makes_no_provider_call()
         let future = worker.perform(QueryEmbeddingArgs {
             request_id,
             workspace_id: tenant.workspace_id,
+            correlation_id: None,
+            invoked_by: None,
         });
         tokio::pin!(future);
         tokio::time::timeout(Duration::from_millis(100), &mut future)
@@ -226,6 +232,114 @@ async fn the_worker_stores_a_vector_of_the_width_the_workspace_holds() {
             .unwrap();
         assert_eq!(vector.len(), 768);
         assert_eq!(vector[1], 1.0, "beta is the second axis");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn enqueue_failure_discards_the_request() {
+    boot_request::<App, _, _>(|request, mut ctx| async move {
+        use crate::requests::fixtures::{TenantArgs, TestTenant};
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        ctx.queue_provider = Some(Arc::new(loco_rs::bgworker::Queue::empty()));
+        let error = tokio::time::timeout(
+            Duration::from_secs(2),
+            yorishiro::workers::query_embedding::embed_query(
+                &ctx,
+                tenant.tenant_id,
+                tenant.workspace_id,
+                "discard after queue failure",
+            ),
+        )
+        .await
+        .expect("submission fails without waiting for a worker")
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            yorishiro::YorishiroError::BackendUnavailable { .. }
+        ));
+        assert!(Requests::find().one(&ctx.db).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn timed_out_submission_cannot_be_answered_by_a_late_delivery() {
+    use loco_rs::config::QueueConfig;
+    use sea_orm::sqlx::{Connection, sqlite::SqliteConnection};
+
+    crate::requests::boot_request_with::<App, _, _>(
+        &[("settings.dispatch.enqueue_timeout_ms", 500.into())],
+        |request, ctx| async move {
+            let Some(QueueConfig::Sqlite(queue_config)) = ctx.config.queue.as_ref() else {
+                return;
+            };
+            let tenant = crate::requests::fixtures::TestTenant::create(
+                &request, &ctx, crate::requests::fixtures::TenantArgs::default(),
+            ).await;
+            let mut blocker = SqliteConnection::connect(&queue_config.uri).await.unwrap();
+            sea_orm::sqlx::query("BEGIN IMMEDIATE").execute(&mut blocker).await.unwrap();
+            let submission = yorishiro::workers::query_embedding::embed_query(
+                &ctx, tenant.tenant_id, tenant.workspace_id, "discard after queue timeout",
+            );
+            let find_request = crate::requests::jobs::wait_until(
+                "the request commits before submitting to the blocked queue",
+                Duration::from_millis(450),
+                || async { Requests::find().one(&ctx.db).await.unwrap().map(|row| row.id) },
+            );
+            let (result, request_id) = tokio::time::timeout(
+                Duration::from_secs(2), async { tokio::join!(submission, find_request) },
+            ).await.unwrap();
+            sea_orm::sqlx::query("ROLLBACK").execute(&mut blocker).await.unwrap();
+            blocker.close().await.unwrap();
+            assert!(matches!(
+                result.unwrap_err(),
+                yorishiro::YorishiroError::BackendUnavailable { message } if message.contains("delivery is uncertain")
+            ));
+            deliver_stale_request(&ctx, tenant.workspace_id, request_id).await;
+            assert!(Requests::find_by_id(request_id).one(&ctx.db).await.unwrap().is_none());
+        },
+    ).await;
+}
+
+#[tokio::test]
+async fn the_scheduled_task_removes_expired_queries() {
+    use loco_rs::task::{Tasks, Vars};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let workspace_id = workspace(&request, &ctx).await;
+        let now = chrono::Utc::now().fixed_offset();
+        let expired = Requests::open(&ctx.db, workspace_id, "expired", 0, now)
+            .await
+            .unwrap();
+        let pending = Requests::open(
+            &ctx.db,
+            workspace_id,
+            "pending",
+            300,
+            now + chrono::Duration::seconds(60),
+        )
+        .await
+        .unwrap();
+        let mut tasks = Tasks::default();
+        App::register_tasks(&mut tasks);
+        tasks
+            .run(&ctx, "purge_query_embeddings", &Vars::default())
+            .await
+            .unwrap();
+        assert!(
+            Requests::find_by_id(expired)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            Requests::find_pending(&ctx.db, workspace_id, pending)
+                .await
+                .unwrap()
+                .is_some()
+        );
     })
     .await;
 }

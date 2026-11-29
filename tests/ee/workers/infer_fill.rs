@@ -387,17 +387,19 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
             .unwrap()
             .parse::<Uuid>()
             .unwrap();
-        let lifecycle_id = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find()
+        let dispatch = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find()
             .all(&ctx.db)
             .await
             .unwrap()
             .into_iter()
             .find(|row| row.payload["job_id"] == job_id.to_string())
-            .unwrap()
-            .id;
-        let delivery_ctx = ctx.clone();
+            .unwrap();
+        let lifecycle_id = dispatch.id;
+        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
+        let first_args = args.clone();
+        let worker = InferFillWorker::build(&ctx);
         let run = tokio::spawn(async move {
-            deliver_lifecycle(&delivery_ctx, lifecycle_id).await;
+            worker.perform(first_args).await
         });
 
         if tokio::time::timeout(Duration::from_secs(5), entered.notified()).await.is_err() {
@@ -429,6 +431,7 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
         tokio::time::timeout(Duration::from_secs(5), run)
             .await
             .expect("worker finishes after the LLM reply")
+            .unwrap()
             .expect("schema-change retry is durably deferred by the real worker");
 
         let proposals = inference_proposals::for_job(&ctx.db, setup.workspace_id, job_id)
@@ -443,6 +446,20 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
             .expect("read inference job")
             .expect("inference job exists");
         assert_eq!(job.status, inference_jobs::InferenceJobStatus::Queued);
+        assert_eq!(job.attempt, 1);
+
+        let worker = InferFillWorker::build(&ctx);
+        let release_retry = async {
+            tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                .await
+                .expect("the retry reaches the provider");
+            release.add_permits(1);
+        };
+        let (retry, ()) = tokio::join!(worker.perform(args), release_retry);
+        retry.unwrap();
+        let job = inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap();
+        assert_eq!(job.status, inference_jobs::InferenceJobStatus::Completed);
+        assert_eq!(job.attempt, 2);
 
         // A reclaimed inference attempt must not accept the first attempt's late LLM answer.
         let entity = request
@@ -516,6 +533,71 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
         assert_eq!(replacement.attempt, 2);
     })
     .await;
+}
+
+#[tokio::test]
+async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
+    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+    use yorishiro::edition::ee::models::inference_jobs::{self, InferenceJobStatus};
+    use yorishiro::models::_entities::queue_job_dispatch_outbox::Entity as Outbox;
+    use yorishiro::models::queue_job_lifecycles::{Entity as Lifecycle, MAX_ATTEMPTS};
+
+    let server = crate::http_stub::HttpStub::start(Router::new().route(
+        "/chat/completions",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            if body["messages"][0]["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("provider check"))
+            {
+                return Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}))
+                    .into_response();
+            }
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }),
+    ))
+    .await;
+    let base_url = server.url.clone();
+    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        use crate::requests::fixtures::{TenantArgs, TestTenant, rest_create_entity};
+
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        rest_create_entity(&request, &setup).await;
+        request.post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"name": "note", "entity_types": { "note": { "fields": {
+                "title": { "type": "string", "required": true },
+                "summary": { "type": "string" }
+            } } }}))
+            .await.assert_status(StatusCode::CREATED);
+        request.put("/api/workspace/llm-provider")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"base_url": base_url, "model": "test-model", "api_key": "sk-test"}))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+            .await.unwrap().parse::<Uuid>().unwrap();
+        let dispatch = Outbox::find().all(&ctx.db).await.unwrap()
+            .into_iter().find(|row| row.payload["job_id"] == job_id.to_string()).unwrap();
+        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
+        let worker = InferFillWorker::build(&ctx);
+        for attempt in 1..=MAX_ATTEMPTS {
+            let result = worker.perform(args.clone()).await;
+            let job = inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap();
+            let lifecycle = Lifecycle::find_by_id(dispatch.id).one(&ctx.db).await.unwrap().unwrap();
+            assert_eq!((job.attempt, lifecycle.attempt), (attempt, attempt));
+            if attempt == MAX_ATTEMPTS {
+                assert!(result.is_err());
+                assert_eq!(job.status, InferenceJobStatus::Failed);
+                assert_eq!(lifecycle.status, "failed");
+                assert!(lifecycle.lease_until.is_none());
+            } else {
+                result.unwrap();
+                assert_eq!(job.status, InferenceJobStatus::Queued);
+                assert_eq!(lifecycle.status, "queued");
+            }
+        }
+        worker.perform(args).await.unwrap();
+        assert_eq!(inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap().attempt, MAX_ATTEMPTS);
+    }).await;
 }
 
 /// Two jobs for one workspace never run together, whichever backend: PostgreSQL holds an advisory lock, and SQLite, whose lock is a no-op, relies on the one-running-job-per-workspace index.
@@ -665,6 +747,7 @@ async fn two_jobs_for_one_workspace_never_run_together() {
                     .expect("read job")
                     .expect("job exists");
                 assert_eq!(job.status, InferenceJobStatus::Completed, "{job:?}");
+                assert_eq!(job.attempt, 1, "waiting for a workspace spends no attempt");
                 let proposals = inference_proposals::for_job(&ctx.db, setup.workspace_id, job_id)
                     .await
                     .expect("read proposals");

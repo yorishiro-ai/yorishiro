@@ -5,9 +5,8 @@
 
 use std::future::Future;
 
-use loco_rs::{app::AppContext, bgworker::BackgroundWorker};
+use loco_rs::app::AppContext;
 use sea_orm::EntityTrait;
-use serde::Serialize;
 use uuid::Uuid;
 
 use crate::models::queue_job_lifecycles::{Admission, Entity, LifecycleStatus, TrailNote};
@@ -21,17 +20,15 @@ const SATURATED: &str = "worker capacity saturated";
 ///
 /// # Errors
 /// Returns the handler error or a lifecycle persistence error.
-pub(crate) async fn perform_with_terminal_lifecycle<W, A, F, Fut>(
+pub(crate) async fn perform_with_terminal_lifecycle<F, Fut>(
     ctx: &AppContext,
     lifecycle_id: Option<Uuid>,
     class: WorkerClass,
     workspace_id: Uuid,
-    args: &A,
+    worker_name: String,
     work: F,
 ) -> loco_rs::Result<()>
 where
-    W: BackgroundWorker<A>,
-    A: Clone + Send + Sync + Serialize + 'static,
     F: FnOnce() -> Fut,
     Fut: Future<Output = loco_rs::Result<()>>,
 {
@@ -50,21 +47,7 @@ where
         Admission::Started { attempt } | Admission::Recovered { attempt } => attempt,
         Admission::Duplicate { .. } | Admission::Terminal => return Ok(()),
         Admission::Saturated { attempt } => {
-            match attempt {
-                Some(attempt) => {
-                    Entity::defer_at(
-                        &ctx.db,
-                        id,
-                        attempt,
-                        SATURATED,
-                        crate::data::time::now().fixed_offset(),
-                    )
-                    .await
-                }
-                None => Entity::defer(&ctx.db, id, None, SATURATED).await,
-            }
-            .map_err(|error| message(&error))?;
-            return requeue::<W, A>(ctx, id, class, workspace_id, args).await;
+            return defer_and_requeue(ctx, id, attempt, class, workspace_id, &worker_name).await;
         }
     };
     let heartbeat = Entity::heartbeat(ctx.db.clone(), id, attempt);
@@ -122,49 +105,31 @@ where
     }
 }
 
-async fn requeue<W, A>(
+async fn defer_and_requeue(
     ctx: &AppContext,
     lifecycle_id: Uuid,
+    attempt: Option<i32>,
     class: WorkerClass,
     workspace_id: Uuid,
-    args: &A,
-) -> loco_rs::Result<()>
-where
-    W: BackgroundWorker<A>,
-    A: Clone + Send + Sync + Serialize + 'static,
-{
+    worker_name: &str,
+) -> loco_rs::Result<()> {
     let target = WorkerTarget::for_job(&ctx.db, class, workspace_id)
         .await
         .map_err(loco_rs::Error::wrap)?;
-    let mut payload = serde_json::to_value(args).map_err(loco_rs::Error::wrap)?;
-    if let serde_json::Value::Object(fields) = &mut payload {
-        fields.insert(
-            "lifecycle_id".into(),
-            serde_json::Value::String(lifecycle_id.to_string()),
-        );
-        fields.insert(
-            "workspace_id".into(),
-            serde_json::Value::String(workspace_id.to_string()),
-        );
-    }
     let tenant_id =
         crate::models::workspace_workspaces::get_workspace_tenant(&ctx.db, workspace_id)
             .await
             .map_err(loco_rs::Error::wrap)?;
-    let txn = crate::db::begin_workspace(ctx, tenant_id, workspace_id)
+    let txn = crate::db::begin_workspace_write(ctx, tenant_id, workspace_id)
         .await
         .map_err(loco_rs::Error::wrap)?;
-    let tag = super::registry::routing_tag(&W::class_name(), target);
-    crate::models::queue_job_dispatch_outbox::record_lifecycle_payload(
-        &txn,
-        lifecycle_id,
-        payload,
-        W::class_name(),
-        Some(tag.clone()),
-        Some(vec![tag]),
-    )
-    .await
-    .map_err(|error| message(&error))?;
+    Entity::defer_for_capacity(&txn, lifecycle_id, attempt, SATURATED)
+        .await
+        .map_err(|error| message(&error))?;
+    let tag = super::registry::routing_tag(worker_name, target);
+    crate::models::queue_job_dispatch_outbox::rearm(&txn, lifecycle_id, tag)
+        .await
+        .map_err(|error| message(&error))?;
     txn.commit().await.map_err(loco_rs::Error::wrap)?;
     Ok(())
 }

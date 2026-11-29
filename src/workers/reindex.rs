@@ -177,12 +177,12 @@ impl BackgroundWorker<ReindexArgs> for ReindexWorker {
     }
 
     async fn perform(&self, args: ReindexArgs) -> loco_rs::Result<()> {
-        crate::workers::lifecycle::perform_with_terminal_lifecycle::<Self, _, _, _>(
+        crate::workers::lifecycle::perform_with_terminal_lifecycle(
             &self.ctx,
             args.lifecycle_id,
             args.worker_class,
             args.workspace_id,
-            &args,
+            Self::class_name(),
             || perform_reindex(&self.ctx, &args),
         )
         .await

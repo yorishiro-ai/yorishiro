@@ -437,6 +437,8 @@ async fn configured_queue_orders_competing_jobs_by_priority() {
                             QueryEmbeddingArgs {
                                 request_id,
                                 workspace_id: tenant.workspace_id,
+                                correlation_id: None,
+                                invoked_by: None,
                             },
                             Some(vec![WorkerTarget::Shared.tag()]),
                             Some(priority),

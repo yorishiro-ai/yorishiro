@@ -134,6 +134,8 @@ async fn redis_claim_refreshes_age_and_fences_reaped_completion_and_failure() {
                     QueryEmbeddingArgs {
                         request_id,
                         workspace_id: fixture.workspace_id,
+                        correlation_id: None,
+                        invoked_by: None,
                     },
                     Some(vec![WorkerTarget::Shared.tag()]),
                     None,

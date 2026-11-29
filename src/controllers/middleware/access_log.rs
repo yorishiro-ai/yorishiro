@@ -1,7 +1,7 @@
 use std::{cell::RefCell, time::Instant};
 
 use axum::{
-    extract::{MatchedPath, Request},
+    extract::{MatchedPath, Query, Request},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -342,16 +342,17 @@ fn rest_parameters(uri: &axum::http::Uri) -> serde_json::Value {
         .filter(|segment| uuid::Uuid::parse_str(segment).is_ok())
         .map(serde_json::Value::from)
         .collect();
-    let query: Vec<(String, serde_json::Value)> =
-        form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
-            .map(|(key, value)| {
-                let value = value.parse::<u64>().map_or_else(
-                    |_| serde_json::Value::from(value.as_ref()),
-                    serde_json::Value::from,
-                );
-                (key.into_owned(), value)
-            })
-            .collect();
+    let query =
+        Query::<Vec<(String, String)>>::try_from_uri(uri).map_or_default(|Query(pairs)| pairs);
+    let query: Vec<_> = query
+        .into_iter()
+        .map(|(key, value)| {
+            let value = value
+                .parse::<u64>()
+                .map_or_else(|_| serde_json::Value::from(value), serde_json::Value::from);
+            (key, value)
+        })
+        .collect();
     let mut parameters =
         api_events::identifiers(query.iter().map(|(key, value)| (key.as_str(), value)));
     if !path.is_empty() {

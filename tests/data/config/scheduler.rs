@@ -17,5 +17,9 @@ fn deployed_schedulers_run_the_embedding_index_maintenance_task() {
             text.contains("run: \"delete_due_tenants\""),
             "{file} must schedule the due tenant deletion task"
         );
+        assert!(
+            text.contains("run: \"purge_query_embeddings\""),
+            "{file} must schedule query embedding cleanup"
+        );
     }
 }

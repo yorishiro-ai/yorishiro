@@ -208,13 +208,26 @@ impl Entity {
         Ok(result.rows_affected == 1)
     }
 
-    /// Reads a request, consuming it once it is finished.
-    ///
-    /// A finished row (succeeded, failed or expired) is deleted by the same statement that returns it, so of two concurrent consumers exactly one gets the outcome and the other gets `None`.
-    /// `None` also means the row never existed or was already purged.
+    pub(crate) async fn is_pending(
+        db: &impl ConnectionTrait,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<bool>, DbErr> {
+        Self::find_by_id(id)
+            .filter(Column::WorkspaceId.eq(workspace_id))
+            .select_only()
+            .column(Column::Status)
+            .into_tuple::<String>()
+            .one(db)
+            .await
+            .map(|status| status.map(|status| status == QueryEmbeddingStatus::Pending.as_db_str()))
+    }
+
+    /// Consumes a finished request.
+    /// The delete and read run in one statement, so at most one consumer gets the outcome.
     ///
     /// # Errors
-    /// Returns `Internal` when the read fails or the stored vector is malformed.
+    /// Returns `Internal` when the delete fails or the stored vector is malformed.
     pub async fn take(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -227,15 +240,19 @@ impl Entity {
             .exec_with_returning(db)
             .await
             .internal()?;
-        if let Some(row) = finished.into_iter().next() {
-            return Ok(Some(outcome(row)?));
-        }
-        let waiting = Self::find_by_id(id)
+        finished.into_iter().next().map(outcome).transpose()
+    }
+
+    pub(crate) async fn discard(
+        db: &impl ConnectionTrait,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<(), DbErr> {
+        Self::delete_by_id(id)
             .filter(Column::WorkspaceId.eq(workspace_id))
-            .one(db)
-            .await
-            .internal()?;
-        Ok(waiting.map(|_| QueryOutcome::Pending))
+            .exec(db)
+            .await?;
+        Ok(())
     }
 
     /// Deletes every request past its expiry, whatever its status, and returns how many.

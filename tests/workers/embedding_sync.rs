@@ -611,6 +611,70 @@ mod conflict {
     }
 
     #[tokio::test]
+    async fn document_embedding_renews_its_lease_while_the_provider_is_running() {
+        use std::time::Duration;
+        use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+        use yorishiro::models::queue_job_lifecycles::{Admission, lease_duration};
+
+        boot_request::<App, _, _>(|request, ctx| async move {
+            let (workspace_id, entity_id) = seed(&request, &ctx).await;
+            let (provider, _server, entered, release) = vector_provider(768, true).await;
+            ctx.shared_store.insert(provider);
+            let args = EmbeddingSyncArgs {
+                lifecycle_id: None,
+                workspace_id,
+                entity_id,
+                worker_class: WorkerClass::Shared,
+            };
+            yorishiro::workers::embedding_sync::enqueue_for_class(&ctx, args)
+                .await
+                .unwrap();
+            let delivery = outbox::Entity::find()
+                .filter(outbox::Column::WorkspaceId.eq(workspace_id))
+                .all(&ctx.db)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|row| row.payload["entity_id"] == entity_id.to_string())
+                .unwrap();
+            let id = delivery.id;
+            let args: EmbeddingSyncArgs = serde_json::from_value(delivery.payload).unwrap();
+            let worker = EmbeddingSyncWorker::build(&ctx);
+            let check_lease = async {
+                tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                    .await
+                    .unwrap();
+                let initial_expiry = wait_until(
+                    "document worker renews its lease",
+                    Duration::from_secs(5),
+                    || async {
+                        let row = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
+                        let expiry = row.start_at.unwrap() + lease_duration();
+                        (row.lease_until.unwrap() > expiry).then_some(expiry)
+                    },
+                )
+                .await;
+                assert_eq!(
+                    Entity::start_at(&ctx.db, id, initial_expiry).await.unwrap(),
+                    Admission::Duplicate { attempt: 1 }
+                );
+                release.add_permits(1);
+            };
+            let (result, ()) = tokio::join!(worker.perform(args), check_lease);
+            result.unwrap();
+            let completed = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
+            assert_eq!(completed.status, LifecycleStatus::Completed.as_db_str());
+            assert!(completed.lease_until.is_none());
+            assert!(
+                !Entity::renew_at(&ctx.db, id, 1, chrono::Utc::now().fixed_offset())
+                    .await
+                    .unwrap()
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn provider_failures_are_terminal_and_do_not_requeue() {
         use loco_rs::{app::Hooks, bgworker::JobStatus};
         for kind in [FailureKind::Busy, FailureKind::Unreachable] {

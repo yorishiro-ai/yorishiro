@@ -8,7 +8,6 @@
 //! It travels to the shared target like documents do, so any worker serving the shared target answers searches; its priority puts a waiting search ahead of document backlog on that target.
 //! A job whose row is gone or no longer pending is a late delivery and does nothing.
 
-use crate::error::OptionExt;
 use std::time::Duration;
 
 use loco_rs::app::AppContext;
@@ -17,11 +16,12 @@ use loco_rs::prelude::async_trait;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
+use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::data::settings::QueryEmbedding;
-use crate::error::ResultExt;
 use crate::error::YorishiroError;
+use crate::error::{OptionExt, ResultExt};
 use crate::models::query_embedding_requests::{Entity as Requests, QueryOutcome};
 use crate::models::search;
 use crate::services::embedding::EmbedKind;
@@ -30,6 +30,7 @@ use crate::workers::target::WorkerTarget;
 
 /// How long a client is told to wait before retrying a search no worker answered.
 const RETRY_AFTER: Duration = Duration::from_secs(1);
+const QUERY_EMBEDDING_PRIORITY: i32 = 1000;
 
 /// What a query job carries: which request to answer and whose it is.
 /// The text stays in the row, so the job payload holds no user content.
@@ -37,6 +38,10 @@ const RETRY_AFTER: Duration = Duration::from_secs(1);
 pub struct QueryEmbeddingArgs {
     pub request_id: Uuid,
     pub workspace_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invoked_by: Option<String>,
 }
 
 /// The worker type for [`QueryEmbeddingArgs`].
@@ -59,9 +64,6 @@ impl BackgroundWorker<QueryEmbeddingArgs> for QueryEmbeddingWorker {
 /// Answers one request: stores the vector, or records why it could not.
 async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), YorishiroError> {
     let workspace_id = args.workspace_id;
-    if let Err(error) = Requests::purge_expired(&ctx.db).await {
-        tracing::warn!(error = %error, "query embedding: could not purge expired requests");
-    }
     let Some(request) = Requests::find_pending(&ctx.db, workspace_id, args.request_id)
         .await
         .internal()?
@@ -70,6 +72,54 @@ async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), Yoris
         return Ok(());
     };
 
+    let correlation_id = args
+        .correlation_id
+        .clone()
+        .unwrap_or_else(|| request.id.to_string());
+    let span = tracing::info_span!("query_embedding", %correlation_id, job_id = %request.id, %workspace_id);
+    let event = |outcome| {
+        crate::models::api_events::Call::job(
+            correlation_id.clone(),
+            request.id,
+            "query_embedding".into(),
+            Some(workspace_id),
+            outcome,
+            None,
+        )
+        .with_invoker(args.invoked_by.clone())
+    };
+    let started = Instant::now();
+    record_event(ctx, event(None)).await;
+    let result = store_answer(ctx, &request).instrument(span).await;
+    let (outcome, error) = match &result {
+        Ok(true) => ("success", None),
+        Ok(false) => ("cancelled", None),
+        Err(error) => (
+            "failed",
+            Some((error.trail_code().to_owned(), error.trail_message())),
+        ),
+    };
+    record_event(
+        ctx,
+        event(Some(outcome))
+            .with_error(error)
+            .with_latency(started.elapsed()),
+    )
+    .await;
+    result.map(|_| ())
+}
+
+async fn record_event(ctx: &AppContext, event: crate::models::api_events::JobEnd) {
+    if let Err(error) = event.append(&ctx.db).await {
+        tracing::warn!(%error, "could not record query embedding audit event");
+    }
+}
+
+async fn store_answer(
+    ctx: &AppContext,
+    request: &crate::models::query_embedding_requests::Model,
+) -> Result<bool, YorishiroError> {
+    let workspace_id = request.workspace_id;
     match embed(ctx, workspace_id, &request.query_text, request.deadline_at).await {
         Ok((vector, model)) => {
             let stored = Requests::complete(&ctx.db, workspace_id, request.id, &vector, &model)
@@ -78,7 +128,7 @@ async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), Yoris
             if !stored {
                 tracing::info!(request_id = %request.id, "query embedding: the search stopped waiting, result discarded");
             }
-            Ok(())
+            Ok(stored)
         }
         Err(error) => {
             if let Err(record) =
@@ -116,7 +166,13 @@ async fn embed(
     let tenant_id =
         crate::models::workspace_workspaces::get_workspace_tenant(&ctx.db, workspace_id).await?;
     crate::models::tenant_tenants::Model::require_active(&ctx.db, tenant_id).await?;
-    let vector = provider.embed_as(EmbedKind::Query, query_text).await?;
+    let started = Instant::now();
+    let vector = provider.embed_as(EmbedKind::Query, query_text).await;
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_millis(),
+        "query embedding provider finished"
+    );
+    let vector = vector?;
     search::check_query_width(&ctx.db, workspace_id, vector.len()).await?;
     Ok((vector, provider.model_name()))
 }
@@ -137,9 +193,15 @@ pub async fn embed_query(
     workspace_id: Uuid,
     query_text: &str,
 ) -> Result<Vec<f32>, YorishiroError> {
-    let settings = crate::data::settings::configured(ctx)
-        .internal()?
-        .query_embedding;
+    let configured = crate::data::settings::configured(ctx).internal()?;
+    let settings = configured.query_embedding;
+    let queue = ctx
+        .queue_provider
+        .as_ref()
+        .ok_or_else(|| YorishiroError::BackendUnavailable {
+            message: "no queue provider is configured for query embedding".into(),
+        })?;
+    let target = WorkerTarget::for_job(&ctx.db, WorkerClass::Shared, workspace_id).await?;
     let scope = Scope {
         ctx,
         tenant_id,
@@ -156,8 +218,72 @@ pub async fn embed_query(
             deadline_at.fixed_offset(),
         )
         .await?;
+    let args = QueryEmbeddingArgs {
+        request_id,
+        workspace_id,
+        correlation_id: crate::controllers::middleware::access_log::current_request_id(),
+        invoked_by: crate::controllers::middleware::access_log::current_invoker(),
+    };
+    let dispatch_started = Instant::now();
+    let deadline = caller_started + Duration::from_millis(settings.timeout_ms);
+    let dispatch_deadline = deadline
+        .min(dispatch_started + Duration::from_millis(configured.dispatch.enqueue_timeout_ms));
+    let delivery = tokio::time::timeout_at(
+        dispatch_deadline,
+        queue.enqueue(
+            QueryEmbeddingWorker::class_name(),
+            Some(target.queue()),
+            &args,
+            Some(vec![target.tag()]),
+            Some(QUERY_EMBEDDING_PRIORITY),
+        ),
+    )
+    .await;
+    let (outcome, failure) = match delivery {
+        Ok(Ok(Some(_))) => ("success", None),
+        Ok(Ok(None)) => (
+            "failed",
+            Some("the queue provider did not accept the query embedding".to_owned()),
+        ),
+        Ok(Err(error)) => (
+            "failed",
+            Some(format!("could not enqueue the query embedding: {error}")),
+        ),
+        Err(_) => (
+            "timeout",
+            Some("query embedding submission timed out; queue delivery is uncertain".to_owned()),
+        ),
+    };
+    if failure.is_some() {
+        // The provider may still deliver the job after a timeout.
+        // Remove the request so that delivery cannot write back a result.
+        if let Err(error) = scope.discard(request_id).await {
+            tracing::warn!(%request_id, %error, "could not discard the query embedding request");
+        }
+    }
+    record_event(
+        ctx,
+        crate::models::api_events::Call::job(
+            args.correlation_id
+                .unwrap_or_else(|| request_id.to_string()),
+            request_id,
+            "dispatch.publish".into(),
+            Some(workspace_id),
+            Some(outcome),
+            None,
+        )
+        .with_invoker(args.invoked_by)
+        .with_resources(serde_json::json!([{"detail":{"dispatch_id": request_id}}]))
+        .with_latency(dispatch_started.elapsed()),
+    )
+    .await;
+    if let Some(message) = failure {
+        return Err(YorishiroError::BackendUnavailable { message });
+    }
 
-    wait(&scope, request_id, settings, caller_started).await
+    let result = wait(&scope, request_id, settings, caller_started).await;
+    tracing::info!(job_id = %request_id, %workspace_id, elapsed_ms = caller_started.elapsed().as_millis(), "query embedding wait finished");
+    result
 }
 
 /// Polls until the request finishes or `timeout_ms` has passed, then expires it.
@@ -232,9 +358,6 @@ impl Scope<'_> {
         deadline_at: chrono::DateTime<chrono::FixedOffset>,
     ) -> Result<Uuid, YorishiroError> {
         let txn = self.begin().await?;
-        if let Err(error) = Requests::purge_expired(&txn).await {
-            tracing::warn!(error = %error, "query embedding: could not purge expired requests");
-        }
         let id = Requests::open(
             &txn,
             self.workspace_id,
@@ -244,35 +367,21 @@ impl Scope<'_> {
         )
         .await
         .internal()?;
-        let dispatch_id = Uuid::now_v7();
-        let args = QueryEmbeddingArgs {
-            request_id: id,
-            workspace_id: self.workspace_id,
-        };
-        let mut payload = serde_json::to_value(&args).internal()?;
-        if let serde_json::Value::Object(fields) = &mut payload {
-            fields.insert(
-                "workspace_id".into(),
-                serde_json::Value::String(self.workspace_id.to_string()),
-            );
-        }
-        let target = WorkerTarget::for_job(&txn, WorkerClass::Shared, self.workspace_id).await?;
-        crate::models::queue_job_dispatch_outbox::record_query_in_transaction(
-            &txn,
-            dispatch_id,
-            deadline_at,
-            payload,
-            QueryEmbeddingWorker::class_name(),
-            Some(target.queue()),
-            Some(vec![target.tag()]),
-        )
-        .await
-        .internal()?;
         txn.commit().await.internal()?;
         Ok(id)
     }
 
     async fn read(&self, request_id: Uuid) -> Result<Option<QueryOutcome>, YorishiroError> {
+        let txn = self.begin().await?;
+        let pending = Requests::is_pending(&txn, self.workspace_id, request_id)
+            .await
+            .internal()?;
+        txn.commit().await.internal()?;
+        match pending {
+            Some(true) => return Ok(Some(QueryOutcome::Pending)),
+            None => return Ok(None),
+            Some(false) => {}
+        }
         let txn = self.begin().await?;
         let outcome = Requests::take(&txn, self.workspace_id, request_id).await?;
         txn.commit().await.internal()?;
@@ -286,5 +395,13 @@ impl Scope<'_> {
             .internal()?;
         txn.commit().await.internal()?;
         Ok(expired)
+    }
+
+    async fn discard(&self, request_id: Uuid) -> Result<(), YorishiroError> {
+        let txn = self.begin().await?;
+        Requests::discard(&txn, self.workspace_id, request_id)
+            .await
+            .internal()?;
+        txn.commit().await.internal()
     }
 }

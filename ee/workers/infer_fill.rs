@@ -19,6 +19,9 @@ use crate::edition::ee::models::inference_proposals;
 use crate::edition::ee::models::workspace_llm_keys;
 use crate::edition::ee::services::inference::InferenceClient;
 use crate::error::ResultExt;
+use crate::models::queue_job_lifecycles::{
+    Admission, Entity as Lifecycle, LifecycleStatus, MAX_ATTEMPTS,
+};
 use crate::models::schema_schemas;
 
 /// Arguments for an infer-fill worker job.
@@ -242,7 +245,9 @@ impl InferFillWorker {
         if args.lifecycle_id.is_none() {
             return Err(Error::Message(DIAGNOSTIC.into()));
         }
-        defer_and_enqueue(&self.ctx, args, attempt, DIAGNOSTIC, false).await?;
+        let attempt =
+            attempt.ok_or_else(|| Error::Message("infer-fill admission is missing".into()))?;
+        defer_and_enqueue(&self.ctx, args, Deferral::Unclaimed(attempt), DIAGNOSTIC).await?;
         Ok(())
     }
 
@@ -250,14 +255,11 @@ impl InferFillWorker {
         let mut already_reconciled = false;
         let has_lifecycle = args.lifecycle_id.is_some();
         let admission = if let Some(id) = args.lifecycle_id {
-            match crate::models::queue_job_lifecycles::Entity::start(&self.ctx.db, id).await {
-                Ok(
-                    admission @ (crate::models::queue_job_lifecycles::Admission::Started { .. }
-                    | crate::models::queue_job_lifecycles::Admission::Recovered {
-                        ..
-                    }),
-                ) => admission,
-                Ok(crate::models::queue_job_lifecycles::Admission::Duplicate { attempt }) => {
+            match Lifecycle::start(&self.ctx.db, id).await {
+                Ok(admission @ (Admission::Started { .. } | Admission::Recovered { .. })) => {
+                    admission
+                }
+                Ok(Admission::Duplicate { attempt }) => {
                     if !inference_jobs::reconcile_attempt(&self.ctx.db, args.job_id, attempt)
                         .await
                         .internal()?
@@ -265,16 +267,15 @@ impl InferFillWorker {
                         return Ok(());
                     }
                     already_reconciled = true;
-                    crate::models::queue_job_lifecycles::Admission::Started { attempt }
+                    Admission::Started { attempt }
                 }
-                Ok(crate::models::queue_job_lifecycles::Admission::Terminal) => return Ok(()),
-                Ok(crate::models::queue_job_lifecycles::Admission::Saturated { attempt }) => {
+                Ok(Admission::Terminal) => return Ok(()),
+                Ok(Admission::Saturated { attempt }) => {
                     defer_and_enqueue(
                         &self.ctx,
                         &args,
-                        attempt,
+                        Deferral::Capacity(attempt),
                         "worker capacity saturated",
-                        false,
                     )
                     .await?;
                     return Ok(());
@@ -282,16 +283,11 @@ impl InferFillWorker {
                 Err(error) => return Err(Error::Message(error.to_string())),
             }
         } else {
-            crate::models::queue_job_lifecycles::Admission::Started { attempt: 0 }
+            Admission::Started { attempt: 0 }
         };
         let attempt = match admission {
-            crate::models::queue_job_lifecycles::Admission::Started { attempt }
-            | crate::models::queue_job_lifecycles::Admission::Recovered { attempt } => {
-                Some(attempt)
-            }
-            crate::models::queue_job_lifecycles::Admission::Duplicate { .. }
-            | crate::models::queue_job_lifecycles::Admission::Saturated { .. }
-            | crate::models::queue_job_lifecycles::Admission::Terminal => None,
+            Admission::Started { attempt } | Admission::Recovered { attempt } => Some(attempt),
+            Admission::Duplicate { .. } | Admission::Saturated { .. } | Admission::Terminal => None,
         };
         let admitted = attempt.is_some();
         let job_id = args.job_id;
@@ -328,9 +324,9 @@ impl InferFillWorker {
             return Err(Error::Message("claimed infer-fill job disappeared".into()));
         };
 
-        let heartbeat = args.lifecycle_id.map(|id| {
-            crate::models::queue_job_lifecycles::Entity::heartbeat(self.ctx.db.clone(), id, attempt)
-        });
+        let heartbeat = args
+            .lifecycle_id
+            .map(|id| Lifecycle::heartbeat(self.ctx.db.clone(), id, attempt));
 
         match perform_infer_fill(&self.ctx, &args, job_id, attempt).await {
             Ok((proposed, skipped)) => {
@@ -370,11 +366,11 @@ impl InferFillWorker {
             && admitted
             && let Some(id) = args.lifecycle_id
         {
-            let _ = crate::models::queue_job_lifecycles::Entity::finish(
+            let _ = Lifecycle::finish(
                 &self.ctx.db,
                 id,
                 Some(attempt),
-                crate::models::queue_job_lifecycles::LifecycleStatus::Completed,
+                LifecycleStatus::Completed,
                 None,
             )
             .await;
@@ -390,31 +386,29 @@ impl InferFillWorker {
         error: Error,
     ) -> Result<()> {
         if admitted && let Some(lifecycle_id) = args.lifecycle_id {
-            if matches!(
+            let authorization_lost = matches!(
                 check_actor(&self.ctx, args).await,
                 Err(crate::YorishiroError::Unauthenticated
                     | crate::YorishiroError::AccessDenied { .. })
-            ) {
-                inference_jobs::fail_attempt(
-                    &self.ctx.db,
-                    args.job_id,
-                    attempt,
-                    &error.to_string(),
-                )
-                .await
-                .internal()?;
-                crate::models::queue_job_lifecycles::Entity::finish(
-                    &self.ctx.db,
+            );
+            let diagnostic = error.to_string();
+            if authorization_lost || attempt >= MAX_ATTEMPTS {
+                let txn = db::begin_write(&self.ctx.db).await?;
+                inference_jobs::fail_attempt(&txn, args.job_id, attempt, &diagnostic)
+                    .await
+                    .internal()?;
+                Lifecycle::finish(
+                    &txn,
                     lifecycle_id,
                     Some(attempt),
-                    crate::models::queue_job_lifecycles::LifecycleStatus::Failed,
-                    None,
+                    LifecycleStatus::Failed,
+                    Some(&diagnostic),
                 )
-                .await
-                .internal()?;
+                .await?;
+                txn.commit().await?;
                 return Err(error);
             }
-            defer_and_enqueue(&self.ctx, args, Some(attempt), &error.to_string(), true).await?;
+            defer_and_enqueue(&self.ctx, args, Deferral::Retry(attempt), &diagnostic).await?;
             return Ok(());
         }
         inference_jobs::fail_attempt(&self.ctx.db, args.job_id, attempt, &error.to_string())
@@ -424,12 +418,17 @@ impl InferFillWorker {
     }
 }
 
+enum Deferral {
+    Capacity(Option<i32>),
+    Unclaimed(i32),
+    Retry(i32),
+}
+
 async fn defer_and_enqueue(
     ctx: &AppContext,
     args: &InferFillArgs,
-    attempt: Option<i32>,
+    deferral: Deferral,
     error: &str,
-    retry_inference_job: bool,
 ) -> Result<()> {
     let lifecycle_id = args
         .lifecycle_id
@@ -438,28 +437,6 @@ async fn defer_and_enqueue(
         crate::models::workspace_workspaces::get_workspace_tenant(&ctx.db, args.workspace_id)
             .await
             .map_err(Error::wrap)?;
-    let txn = db::begin_workspace(ctx, tenant_id, args.workspace_id)
-        .await
-        .map_err(Error::wrap)?;
-    if let Some(attempt) = attempt {
-        if retry_inference_job {
-            inference_jobs::retry(&txn, args.job_id, error, attempt)
-                .await
-                .internal()?;
-        }
-        crate::models::queue_job_lifecycles::Entity::defer(
-            &txn,
-            lifecycle_id,
-            Some(attempt),
-            error,
-        )
-        .await
-        .map_err(Error::wrap)?;
-    } else {
-        crate::models::queue_job_lifecycles::Entity::defer(&txn, lifecycle_id, None, error)
-            .await
-            .map_err(Error::wrap)?;
-    }
     let target = crate::workers::target::WorkerTarget::for_job(
         &ctx.db,
         crate::workers::embedding_sync::WorkerClass::Shared,
@@ -467,23 +444,24 @@ async fn defer_and_enqueue(
     )
     .await
     .map_err(Error::wrap)?;
-    let mut payload = serde_json::to_value(args).map_err(Error::wrap)?;
-    if let serde_json::Value::Object(fields) = &mut payload {
-        fields.insert(
-            "lifecycle_id".into(),
-            serde_json::Value::String(lifecycle_id.to_string()),
-        );
+    let txn = db::begin_workspace_write(ctx, tenant_id, args.workspace_id)
+        .await
+        .map_err(Error::wrap)?;
+    match deferral {
+        Deferral::Capacity(attempt) => {
+            Lifecycle::defer_for_capacity(&txn, lifecycle_id, attempt, error).await?;
+        }
+        Deferral::Unclaimed(attempt) => {
+            Lifecycle::release_admission(&txn, lifecycle_id, attempt, error).await?;
+        }
+        Deferral::Retry(attempt) => {
+            inference_jobs::retry(&txn, args.job_id, error, attempt)
+                .await
+                .internal()?;
+            Lifecycle::defer(&txn, lifecycle_id, Some(attempt), error).await?;
+        }
     }
-    crate::models::queue_job_dispatch_outbox::record_lifecycle_payload(
-        &txn,
-        lifecycle_id,
-        payload,
-        InferFillWorker::class_name(),
-        Some(target.job_tag()),
-        Some(vec![target.job_tag()]),
-    )
-    .await
-    .map_err(Error::wrap)?;
+    crate::models::queue_job_dispatch_outbox::rearm(&txn, lifecycle_id, target.job_tag()).await?;
     txn.commit().await.map_err(Error::wrap)
 }
 

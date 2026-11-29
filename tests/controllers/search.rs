@@ -72,12 +72,130 @@ async fn rows_left(ctx: &loco_rs::app::AppContext, workspace_id: uuid::Uuid) -> 
         .expect("count requests")
 }
 
-fn titles(hits: &serde_json::Value) -> Vec<String> {
-    hits.as_array()
+fn titles(response: &serde_json::Value) -> Vec<String> {
+    response["hits"]
+        .as_array()
         .expect("search hits")
         .iter()
         .map(|hit| hit["entity"]["data"]["title"].as_str().unwrap().to_owned())
         .collect()
+}
+
+#[tokio::test]
+async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pending() {
+    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = release.clone();
+    let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
+        "/embeddings",
+        axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+            let gate = gate.clone();
+            async move {
+                if body["input"][0].as_str().unwrap().contains("pending note") {
+                    let _ = tokio::time::timeout(Duration::from_secs(10), gate.notified()).await;
+                }
+                let mut vector = vec![0.0_f32; 768];
+                vector[0] = 1.0;
+                axum::Json(serde_json::json!({"data": [{"index": 0, "embedding": vector}]}))
+            }
+        }),
+    ))
+    .await;
+    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+        base_url: server.url.clone(),
+        api_key: "test-key".into(),
+        model: "pending-note".into(),
+        dimensions: 768,
+        send_dimensions_param: false,
+        query_instruction: String::new(),
+        document_prefix: String::new(),
+    }));
+    boot_with_query_worker_and_drain(
+        provider.clone(),
+        &[
+            ("settings.embedding.provider_concurrency", 2.into()),
+            ("queue.num_workers", 2.into()),
+        ],
+        |request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            embedded_notes(&ctx, &tenant, provider.as_ref(), &["indexed note"]).await;
+            let authorization = format!("Bearer {}", tenant.api_key);
+            request
+                .post("/api/entities")
+                .add_header("Authorization", &authorization)
+                .json(&serde_json::json!({
+                    "schema_name": "note",
+                    "entity_type": "note",
+                    "data": {"title": "pending note"},
+                }))
+                .await
+                .assert_status(StatusCode::CREATED);
+            let response = request
+                .get("/api/search?query_text=note")
+                .add_header("Authorization", &authorization)
+                .await;
+            release.notify_one();
+            response.assert_status_ok();
+            let response: serde_json::Value = response.json();
+            assert_eq!(titles(&response), ["indexed note"]);
+            assert_eq!(response["indexes"][0]["indexing"], true);
+        },
+        |_| async {},
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn search_correlates_query_dispatch_and_worker_audit() {
+    use yorishiro::models::_entities::api_events::Column;
+    use yorishiro::models::api_events::{Entity, Model};
+
+    let (provider, _server, _) = keyword_provider(768).await;
+    boot_with_query_worker(provider.clone(), |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        embedded_notes(&ctx, &tenant, provider.as_ref(), &["indexed note"]).await;
+        let correlation_id = "query-audit-test";
+        request
+            .get("/api/search?query_text=private-query-text")
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .add_header("x-request-id", correlation_id)
+            .await
+            .assert_status_ok();
+        let rows =
+            crate::requests::jobs::wait_until("query audit", Duration::from_secs(5), || async {
+                let rows = Entity::find()
+                    .filter(Column::CorrelationId.eq(correlation_id))
+                    .all(&ctx.db)
+                    .await
+                    .unwrap();
+                (rows.len() == 4).then_some(rows)
+            })
+            .await;
+        let find = |name: &str, phase: &str| -> &Model {
+            rows.iter()
+                .find(|row| row.event_name == name && row.phase == phase)
+                .unwrap()
+        };
+        let search = find("GET /api/search", "completed");
+        let dispatch = find("dispatch.publish", "completed");
+        let start = find("query_embedding", "started");
+        let end = find("query_embedding", "completed");
+        assert!(dispatch.job_id.is_some() && search.caller.is_some());
+        for row in [dispatch, start, end] {
+            assert_eq!(row.job_id, dispatch.job_id);
+            assert_eq!(row.invoked_by, search.caller);
+            assert_eq!(row.workspace_id, Some(tenant.workspace_id));
+        }
+        assert_eq!(end.outcome.as_deref(), Some("success"));
+        assert!(end.latency_ms.is_some());
+        assert!(
+            !serde_json::to_string(&rows)
+                .unwrap()
+                .contains("private-query-text")
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -277,7 +395,7 @@ async fn configured_live_provider_embeds_stores_and_searches() {
             let hits = response.json::<serde_json::Value>();
             assert_eq!(titles(&hits).len(), 3);
             assert_eq!(titles(&hits)[0], expected, "live semantic ranking");
-            assert!(hits.as_array().unwrap().iter().all(|hit| hit["distance"].as_f64().unwrap().is_finite()));
+            assert!(hits["hits"].as_array().unwrap().iter().all(|hit| hit["distance"].as_f64().unwrap().is_finite()));
             #[cfg(feature = "enterprise")]
             {
                 let response = crate::ee::controllers::mcp::mcp_call(&request, &session, &setup.api_key,
@@ -287,10 +405,10 @@ async fn configured_live_provider_embeds_stores_and_searches() {
                 assert_eq!(response["result"]["isError"], false, "live MCP search failed");
                 let mcp_hits = crate::ee::controllers::mcp::tool_result_json(&response);
                 assert_eq!(titles(&mcp_hits)[0], expected, "live MCP semantic ranking");
-                let ids = |value: &serde_json::Value| value.as_array().unwrap().iter()
+                let ids = |value: &serde_json::Value| value["hits"].as_array().unwrap().iter()
                     .map(|hit| hit["entity"]["entity_id"].clone()).collect::<Vec<_>>();
                 assert_eq!(ids(&mcp_hits), ids(&hits), "live transport result IDs");
-                assert!(mcp_hits.as_array().unwrap().iter().all(|hit| hit["distance"].as_f64().unwrap().is_finite()));
+                assert!(mcp_hits["hits"].as_array().unwrap().iter().all(|hit| hit["distance"].as_f64().unwrap().is_finite()));
             }
         }
         assert_eq!(rows_left(&ctx, setup.workspace_id).await, 0);
@@ -336,7 +454,7 @@ async fn search_asks_a_worker_to_embed_the_query_and_ranks_by_the_result() {
             let hits: serde_json::Value = response.json();
             assert_eq!(titles(&hits)[0], expected, "nearest entity first: {hits}");
             assert!(
-                hits[0]["distance"].as_f64().unwrap() < 1.0e-6,
+                hits["hits"][0]["distance"].as_f64().unwrap() < 1.0e-6,
                 "a shared keyword is at distance zero: {hits}"
             );
         }
@@ -434,6 +552,7 @@ async fn a_result_for_an_expired_request_is_discarded() {
     let (workspace_tx, workspace_rx) = tokio::sync::oneshot::channel();
     boot_with_query_worker_and_drain(
         Arc::new(provider),
+        &[],
         |request, ctx| async move {
             let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
             let search = async {

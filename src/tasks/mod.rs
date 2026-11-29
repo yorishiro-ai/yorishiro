@@ -13,6 +13,7 @@ pub(crate) mod reset_root_password;
 // Embeddings and the queue.
 pub(crate) mod embedding_index_maintenance;
 pub mod purge_audit_events;
+pub(crate) mod purge_query_embeddings;
 pub mod read_audit_events;
 pub(crate) mod recover_worker_dispatches;
 pub mod reindex_scheduler;

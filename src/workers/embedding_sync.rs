@@ -154,7 +154,10 @@ async fn perform_embedding_with_lifecycle(
             unreachable!("capacity is non-authoritative for embedding workers")
         }
     };
+    let heartbeat =
+        crate::models::queue_job_lifecycles::Entity::heartbeat(ctx.db.clone(), id, attempt);
     let result = perform_embedding_sync(ctx, args).await;
+    heartbeat.abort();
     let (status, diagnostic, error, superseded) = match result {
         Ok(EmbeddingSyncOutcome::Persisted) => (
             crate::models::queue_job_lifecycles::LifecycleStatus::Completed,

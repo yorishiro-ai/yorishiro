@@ -156,6 +156,7 @@ impl Call {
             workspace_id,
             outcome,
             attempt,
+            latency_ms: None,
             invoked_by: None,
             resources: serde_json::json!([]),
             error: None,
@@ -172,12 +173,18 @@ pub(crate) struct JobEnd {
     /// `None` for the row that marks an attempt starting.
     outcome: Option<&'static str>,
     attempt: Option<i32>,
+    latency_ms: Option<i64>,
     invoked_by: Option<String>,
     resources: serde_json::Value,
     error: Option<(String, String)>,
 }
 
 impl JobEnd {
+    pub(crate) fn with_latency(mut self, elapsed: std::time::Duration) -> Self {
+        self.latency_ms = Some(i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX));
+        self
+    }
+
     pub(crate) fn with_invoker(mut self, invoked_by: Option<String>) -> Self {
         self.invoked_by = invoked_by;
         self
@@ -221,6 +228,7 @@ impl JobEnd {
             resources: Set(self.resources),
             request_parameters: Set(serde_json::json!({})),
             attempt: Set(self.attempt),
+            latency_ms: Set(self.latency_ms),
             error_code: Set(self
                 .error
                 .as_ref()

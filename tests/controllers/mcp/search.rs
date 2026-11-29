@@ -128,9 +128,9 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
             let (rest, mcp) = tokio::join!(async { rest.await }, mcp);
             rest.assert_status(StatusCode::OK);
             let hits = rest.json::<Value>();
-            assert_eq!(hits.as_array().unwrap().len(), 10);
+            assert_eq!(hits["hits"].as_array().unwrap().len(), 10);
             assert_eq!(
-                hits[0]["entity"]["entity_id"],
+                hits["hits"][0]["entity"]["entity_id"],
                 nearest.id.to_string(),
                 "phase {phase}: {hits}"
             );
@@ -213,7 +213,7 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
         assert_eq!(found["result"]["isError"], false, "MCP call: {found}");
         let hits = tool_result_json(&found);
         assert_eq!(
-            hits[0]["entity"]["data"]["title"], "beta plan",
+            hits["hits"][0]["entity"]["data"]["title"], "beta plan",
             "nearest entity first: {hits}"
         );
         let rest = request
@@ -248,9 +248,9 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
             .await;
         assert_eq!(filtered["result"]["isError"], false, "{filtered}");
         let filtered_hits = tool_result_json(&filtered);
-        assert_eq!(filtered_hits.as_array().unwrap().len(), 1);
+        assert_eq!(filtered_hits["hits"].as_array().unwrap().len(), 1);
         assert_eq!(
-            filtered_hits[0]["entity"]["entity_id"],
+            filtered_hits["hits"][0]["entity"]["entity_id"],
             candidates[0].to_string()
         );
         rest.assert_status(StatusCode::OK);
