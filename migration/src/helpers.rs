@@ -18,35 +18,26 @@ pub(super) const fn use_transaction() -> Option<bool> {
 /// The application supplies every id (see `crate::db::generated_id`), so there is no database default.
 /// `SeaORM` binds `Uuid` as a 16-byte BLOB, so the SQLite column is BLOB too.
 pub(super) fn uuidv7_pk(manager: &SchemaManager<'_>) -> ColumnDef {
-    let mut col = ColumnDef::new(Alias::new("id"));
-    if manager.get_database_backend() == DbBackend::Sqlite {
-        col.blob();
-    } else {
-        col.uuid();
-    }
-    col.not_null().primary_key().clone()
+    uuid_col(manager, Alias::new("id"))
+        .not_null()
+        .primary_key()
+        .clone()
 }
 
-/// SQLite stores `TEXT` because the `timestamp_with_time_zone_text` type `sea-query` emits is not a SQLite type.
 /// The application stamps it (see `crate::db::stamped_created_at`).
 pub(super) fn created_at(manager: &SchemaManager<'_>) -> ColumnDef {
-    let mut col = ColumnDef::new(Alias::new("created_at"));
-    if manager.get_database_backend() == DbBackend::Sqlite {
-        col.text();
-    } else {
-        col.timestamp_with_time_zone();
-    }
-    col.not_null().clone()
+    ts_tz_col(manager, Alias::new("created_at"))
+        .not_null()
+        .clone()
 }
 
 pub(super) fn timestamps(manager: &SchemaManager<'_>) -> [ColumnDef; 2] {
-    let mut ua = ColumnDef::new(Alias::new("updated_at"));
-    if manager.get_database_backend() == DbBackend::Sqlite {
-        ua.text();
-    } else {
-        ua.timestamp_with_time_zone();
-    }
-    [created_at(manager), ua.not_null().clone()]
+    [
+        created_at(manager),
+        ts_tz_col(manager, Alias::new("updated_at"))
+            .not_null()
+            .clone(),
+    ]
 }
 
 /// Strict mode raises when the setting is missing.
@@ -101,7 +92,6 @@ pub(super) async fn grant(
 /// The `expr` values are CHECK constraint expressions (hardcoded migration constants), not user input.
 pub(super) async fn create_table_with_checks(
     manager: &SchemaManager<'_>,
-    _table_name: &str,
     mut table: TableCreateStatement,
     checks: &[(&str, &str)],
 ) -> Result<(), DbErr> {

@@ -158,7 +158,6 @@ async fn up_job_results(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 
     helpers::create_table_with_checks(
         manager,
-        "job_results",
         table,
         &[(
             "job_results_action_check",

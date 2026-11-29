@@ -97,10 +97,7 @@ async fn up_users(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        "user_users",
-        table,
+    helpers::create_table_with_checks(manager, table,
         &[
             (
                 "user_users_auth_method_check",
@@ -178,7 +175,7 @@ async fn up_tenant_memberships(manager: &SchemaManager<'_>) -> Result<(), DbErr>
         )
         .to_owned();
 
-    helpers::create_table_with_checks(manager, "tenant_memberships", table, &[]).await?;
+    helpers::create_table_with_checks(manager, table, &[]).await?;
 
     manager
         .create_index(

@@ -52,7 +52,6 @@ async fn up_maintenance(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 
     helpers::create_table_with_checks(
         manager,
-        "system_maintenance",
         table,
         &[
             ("maintenance_id_check", "id"),
@@ -110,7 +109,6 @@ async fn up_tenant_retirement_events(manager: &SchemaManager<'_>) -> Result<(), 
         .to_owned();
     helpers::create_table_with_checks(
         manager,
-        "tenant_retirement_events",
         table,
         &[(
             "tenant_retirement_events_action_check",

@@ -107,7 +107,6 @@ async fn up_workspace_schema_forks(manager: &SchemaManager<'_>) -> Result<(), Db
 
     helpers::create_table_with_checks(
         manager,
-        "workspace_schema_forks",
         table,
         &[(
             "workspace_schema_forks_source_schema_version_check",

@@ -22,7 +22,16 @@ impl MigrationTrait for Migration {
     }
 }
 
+/// Creates the extension when the migration role may, and otherwise fails with the missing prerequisite instead of `type "vector" does not exist`.
+const ENSURE_PGVECTOR: &str = "DO $$ BEGIN \
+    BEGIN CREATE EXTENSION IF NOT EXISTS vector; \
+    EXCEPTION WHEN insufficient_privilege OR undefined_file THEN NULL; END; \
+    IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN \
+        RAISE EXCEPTION 'the pgvector extension is missing: install the pgvector package and run CREATE EXTENSION vector as a role that may'; \
+    END IF; END $$;";
+
 async fn up_entity_embeddings(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    helpers::pg_only(manager, ENSURE_PGVECTOR).await?;
     {
         let name = "entity_embeddings";
         let embedding = helpers::by_backend(

@@ -89,7 +89,6 @@ async fn up_workspaces(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 
     helpers::create_table_with_checks(
         manager,
-        "workspace_workspaces",
         table,
         &[
             (

@@ -87,7 +87,6 @@ async fn up_entity_relations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 
     helpers::create_table_with_checks(
         manager,
-        "entity_relations",
         table,
         &[(
             "content_relations_status_check",
@@ -275,7 +274,6 @@ async fn up_entity_column_preferences(manager: &SchemaManager<'_>) -> Result<(),
 
     helpers::create_table_with_checks(
         manager,
-        "entity_column_preferences",
         table,
         &[(
             "entity_column_preferences_columns_is_array",

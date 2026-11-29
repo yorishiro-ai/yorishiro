@@ -213,7 +213,6 @@ async fn up_query_embedding_requests(manager: &SchemaManager<'_>) -> Result<(), 
 
     helpers::create_table_with_checks(
         manager,
-        REQUESTS,
         table,
         &[(
             "query_embedding_requests_status_check",

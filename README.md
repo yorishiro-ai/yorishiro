@@ -33,18 +33,6 @@ For installation without Docker, see [packages](https://yorishiro-ai.github.io/w
 
 [Installation](https://yorishiro-ai.github.io/wiki/installation/) · [Configuration](https://yorishiro-ai.github.io/wiki/configuration/) · [Embeddings](https://yorishiro-ai.github.io/wiki/configuration/embedding/) · [Workers and queues](https://yorishiro-ai.github.io/wiki/configuration/workers-and-queues/) · [MCP tools](https://yorishiro-ai.github.io/wiki/reference/mcp-tools/)
 
-A new PostgreSQL database needs the `vector` and `pg_trgm` extensions installed, and its migration role needs the privilege to create the `yorishiro_app` role, before `yorishiro db migrate` runs; drop that privilege from the bootstrap role afterwards.
-
-Every REST request, MCP call, job attempt, scheduler task and CLI command leaves an identifier-only row in the API trail, kept for `settings.limits.audit_retention_days` (365 by default).
-Read a tenant's rows with `GET /api/api-events`, or a retired tenant's with `cargo loco task read_audit_events tenant_id:<uuid|none>`.
-
-Yorishiro sends the embedded text of each entity to the provider whole and does not truncate it.
-REST and MCP semantic search return `hits` and per-workspace `indexes`.
-Each index reports its `embedding_revision` and whether document embedding jobs are still pending (`indexing`).
-Results can be partial while indexing, and an idle queue does not rule out failed embeddings.
-Run the Loco scheduler to remove abandoned query requests after their retention period.
-An input above the provider's token limit fails that entity, and a reindex publishes only when every entity succeeds.
-
 ## Agent instructions
 
 AI agents working on this repository should read [AGENTS.md](AGENTS.md) first.

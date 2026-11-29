@@ -69,7 +69,6 @@ async fn up_inference_jobs(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 
     helpers::create_table_with_checks(
         manager,
-        "inference_jobs",
         table,
         &[(
             "inference_jobs_status_check",
@@ -154,7 +153,6 @@ async fn up_inference_proposals(manager: &SchemaManager<'_>) -> Result<(), DbErr
 
     helpers::create_table_with_checks(
         manager,
-        "inference_proposals",
         table,
         &[(
             "inference_proposals_status_check",

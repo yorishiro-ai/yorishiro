@@ -141,7 +141,6 @@ async fn up_compute_credit_ledger(manager: &SchemaManager<'_>) -> Result<(), DbE
 
     helpers::create_table_with_checks(
         manager,
-        "compute_credit_ledger",
         table,
         &[(
             "compute_credit_ledger_transaction_type_check",
