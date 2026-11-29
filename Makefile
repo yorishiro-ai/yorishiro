@@ -24,7 +24,7 @@ test-postgres task doctor migrate entities: export DATABASE_URL := $(DATABASE_UR
 task doctor migrate entities: export LOCO_ENV = test
 test-postgres test-sqlite test-licence test-valkey: export RUST_BACKTRACE ?= 1
 
-.PHONY: check check-ce check-ee analyzer clippy clippy-ce clippy-ee fmt fmt-check python-lint shell-lint edition-boundary-check test-location-check test-postgres test-sqlite test-licence test-valkey build build-ce build-ee build-loco-cli task doctor migrate entities check-all check-all-ee package-docker-check patch-check
+.PHONY: check check-ce check-ee analyzer clippy clippy-ce clippy-ee fmt fmt-check python-lint shell-lint edition-boundary-check test-location-check test-postgres test-sqlite test-licence test-valkey build build-ce build-ee build-loco-cli task doctor migrate entities check-all check-all-ee docker-image docker-release package-docker-check patch-check
 
 check: check-ce
 
@@ -133,3 +133,12 @@ check-all-ee: patch-check fmt-check python-lint shell-lint edition-boundary-chec
 package-docker-check:
 	@test -n "$(IMAGE)" || { echo 'IMAGE is required' >&2; exit 2; }
 	./.github/packaging/test-docker.sh "$(IMAGE)"
+
+# Local images reuse the release Bake file; the GitHub Actions cache only exists in CI.
+BAKE = docker buildx bake -f .github/docker/docker-bake.hcl
+docker-image:
+	IMAGE=$(or $(IMAGE),yorishiro) TAG=$(or $(TAG),local) EDITION=$(EDITION) $(BAKE) --load app
+
+# Builds both editions concurrently for one architecture, e.g. `make docker-release ARCH=arm64`.
+docker-release:
+	$(BAKE) release --set '*.cache-from=' --set '*.cache-to='
