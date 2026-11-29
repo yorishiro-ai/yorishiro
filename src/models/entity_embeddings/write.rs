@@ -166,7 +166,6 @@ pub async fn sync_embedding_for_record(
 /// Resolves the schema definition for an entity snapshot and synchronizes its embedding.
 ///
 /// The embedding sync worker and the `resync_embeddings` task call this after their own snapshot read, which already carries the concurrency token.
-/// `sync_embedding_for_record` wraps it after re-reading the snapshot.
 pub(crate) async fn sync_embedding_for_snapshot(
     conn: &DatabaseConnection,
     workspace_id: Uuid,

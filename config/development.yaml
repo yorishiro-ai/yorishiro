@@ -9,9 +9,7 @@ logger:
   format: compact
 
 server:
-  # Port on which the server listens, on the interface selected by BINDING.
   port: <%= get_env(name="PORT", default="5150") %>
-  # Binding for the server (which interface to bind to).
   # Explicit 0.0.0.0 or :: enables network access and accepts any MCP Host.
   binding: <%= get_env(name="BINDING", default="localhost") %>
   # Defaults to localhost for an unconfigured trial instance.
@@ -24,15 +22,11 @@ server:
       allow_headers: [Authorization, Content-Type, Accept, X-Workspace-Id, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID]
       allow_methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
       expose_headers: [Mcp-Session-Id, MCP-Protocol-Version, X-Request-Id]
-    # Stamps every request/response with an `x-request-id` header, generating one if the caller sent none.
-    # This is the correlation ID that ties a log line to a response.
     request_id:
       enable: true
-    # Access logging: method, URI, status, latency, and the request ID above.
     logger:
       enable: true
 
-# Loco's scheduler executes registered tasks as separate processes.
 # Run `cargo loco scheduler` in a dedicated process to recover durable dispatch records and interrupted reindexes.
 scheduler:
   output: stdout
@@ -112,12 +106,9 @@ queue:
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
 <% endif %>
 
-  # Postgres connection URI. Commonly the same value as DATABASE_URL.
   uri: '<%= get_env(name="QUEUE_URL", default=get_env(name="DATABASE_URL", default="postgres://loco:loco@localhost:5432/yorishiro_development")) | replace(from="'", to="''") %>'
-  # Dangerously flush all data in the queue table on startup. dangerous operation, make sure that you using this flag only on dev environments or test mode
   dangerously_flush: false
 
-  # Workers dequeuing in parallel, tunable per deployment.
   # Postgres claims rows with `FOR UPDATE SKIP LOCKED`, so raising this genuinely adds parallelism, and a `--worker` process on another host adds more.
   num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="2") %>
 
@@ -163,8 +154,6 @@ settings:
     poll_interval_ms: <%= get_env(name="YORISHIRO_QUERY_EMBEDDING_POLL_INTERVAL_MS", default="100") %>
     retention_seconds: <%= get_env(name="YORISHIRO_QUERY_EMBEDDING_RETENTION_SECS", default="300") %>
 database:
-  # Database connection URI.
-  # Defaults to a local SQLite file for an unconfigured trial instance.
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
   uri: '<%= get_env(name="DATABASE_URL", default="sqlite://yorishiro.sqlite3?mode=rwc") | replace(from="'", to="''") %>'
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
@@ -177,14 +166,11 @@ database:
 <% else %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
 <% endif %>
-  # Run migration up when application loaded.
   # Convenient for single-instance deploys. Turn it off if you run more than
   # one instance or migrate as a separate release step, so instances do not
   # race to migrate the same database.
   auto_migrate: <%= get_env(name="DB_AUTO_MIGRATE", default="true") %>
-  # Truncate database when application loaded. This is a dangerous operation, make sure that you using this flag only on dev environments or test mode
   dangerously_truncate: false
-  # Recreating schema when application loaded.  This is a dangerous operation, make sure that you using this flag only on dev environments or test mode
   dangerously_recreate: false
 
 # Deliberately absent, not merely unset.

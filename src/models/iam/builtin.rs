@@ -57,7 +57,6 @@ pub fn managed_policy_id(name: &str) -> Option<Uuid> {
         .map(|(_, id)| *id)
 }
 
-/// The name of the managed policy with this id.
 pub(crate) fn managed_policy_name(id: Uuid) -> Option<&'static str> {
     MANAGED_POLICY_IDS
         .iter()
@@ -142,9 +141,6 @@ pub(crate) fn managed_document(name: &str) -> Option<serde_json::Value> {
 }
 
 /// The parsed policy of a managed name, or `None` when `name` is not one.
-///
-/// # Errors
-/// Returns a validation error when the generated document does not parse, which is a defect.
 pub(crate) fn managed_policy(
     name: &str,
     tenant_id: Uuid,

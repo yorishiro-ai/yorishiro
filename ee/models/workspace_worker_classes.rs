@@ -23,7 +23,6 @@ pub(crate) struct WorkerClassAssignment {
     pub(crate) worker_class: WorkerClass,
 }
 
-/// Stores or replaces a workspace's own worker-class assignment.
 pub async fn set(
     ctx: &AppContext,
     workspace_id: Uuid,
@@ -123,7 +122,6 @@ pub(crate) async fn clear(
     Ok(())
 }
 
-/// What is configured, for an endpoint to report.
 pub(crate) async fn describe(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

@@ -43,9 +43,6 @@ impl InferFillArgs {
 /// Opens the transaction an infer-fill run reads and writes in, scoped the way a request for this workspace would be.
 ///
 /// The queued arguments carry the workspace only, so the tenant is not known to the worker until it is read from the workspace row.
-///
-/// # Errors
-/// Returns an error if the workspace does not exist or the transaction cannot be started.
 pub async fn open_workspace_scope(
     ctx: &AppContext,
     workspace_id: Uuid,
@@ -109,7 +106,6 @@ async fn inference_snapshot(
     Ok((active, rows))
 }
 
-/// Shared implementation of the infer-fill worker's perform body.
 async fn perform_infer_fill(
     ctx: &AppContext,
     args: &InferFillArgs,
@@ -215,7 +211,6 @@ async fn perform_infer_fill(
     Ok((proposed, skipped))
 }
 
-/// Infer-fill worker.
 pub struct InferFillWorker {
     ctx: AppContext,
 }
@@ -465,12 +460,7 @@ async fn defer_and_enqueue(
     txn.commit().await.map_err(Error::wrap)
 }
 
-/// Enqueue an infer-fill job for the given workspace and schema name.
-///
 /// Returns the job ID that the caller can use to poll status.
-///
-/// # Errors
-/// Rejects unavailable queues, insufficient IAM permission or failed job registration.
 pub async fn enqueue_infer_fill(
     ctx: &AppContext,
     auth: &crate::models::access_keys::AuthContext,

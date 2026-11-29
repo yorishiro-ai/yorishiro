@@ -135,7 +135,6 @@ async fn postgres_root_reset_fences_login_waiting_with_verified_old_password() {
             NEW_PASSWORD,
         );
         let login_after_reset_locks = async {
-            // Reset owns the membership fence but cannot update the password until we release the row.
             crate::requests::fixtures::wait_for_membership_lock(&ctx.db, &fence, true).await;
             let login = yorishiro::models::tenancy::issue_login_key(
                 &ctx.db,

@@ -108,7 +108,6 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         assert_eq!(simulated["decision"], "allowed");
         assert_eq!(simulated["matched_policies"], json!(["mcp-policy"]));
 
-        // A group or policy with attachments cannot be deleted.
         for (tool, args) in [
             ("delete_group", json!({"group_id":group_id})),
             ("delete_policy", json!({"policy_id":policy_id})),

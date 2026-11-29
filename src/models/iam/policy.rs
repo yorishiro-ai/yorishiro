@@ -383,9 +383,6 @@ impl Resource {
     }
 
     /// Parses a resource YRN.
-    ///
-    /// # Errors
-    /// Returns a validation error when `yrn` is not a tenant or workspace YRN.
     pub(crate) fn parse(yrn: &str) -> Result<Self, YorishiroError> {
         let rest = yrn
             .strip_prefix(YRN_PREFIX)
@@ -540,8 +537,6 @@ impl Policy {
             .collect())
     }
 
-    /// # Errors
-    /// Returns a validation error for malformed, unsupported, oversized, or cross-tenant documents.
     pub fn parse(
         document: &str,
         tenant_id: Uuid,

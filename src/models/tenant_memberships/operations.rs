@@ -107,9 +107,6 @@ async fn guard_tenant_bound_user(
 }
 
 /// Creates a tenant-bound user and its membership in the caller's transaction.
-///
-/// # Errors
-/// Rejects invalid credentials, and duplicate names.
 pub async fn create_tenant_user_member(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -178,9 +175,6 @@ pub(crate) async fn remove_member_in_transaction(
 }
 
 /// Lists a tenant's members, excluding its root, one page at a time.
-///
-/// # Errors
-/// Returns an error if the query fails.
 pub async fn list_members(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -199,9 +193,6 @@ pub async fn list_members(
 }
 
 /// Lists the users of a tenant, excluding its root, one page at a time.
-///
-/// # Errors
-/// Returns an error if the query fails.
 pub(crate) async fn list_member_users(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

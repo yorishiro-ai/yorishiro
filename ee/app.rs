@@ -102,7 +102,6 @@ pub(crate) fn tenant_cap_for_licence(configured: i32, licensed: bool) -> Option<
     }
 }
 
-/// Installs the enterprise services that override base shared-store seams.
 pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
     crate::edition::ee::initializers::queue::install(ctx)?;
     crate::edition::ee::initializers::licence::install(ctx);
@@ -143,7 +142,6 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
         .guard_credentials("/auth/oauth/callback");
 }
 
-/// Adds tools to the base MCP router.
 pub(crate) fn mcp_tools(tools: McpToolSet) -> McpToolSet {
     tools.extend(
         controllers::mcp::tool_router(),

@@ -4,7 +4,6 @@ use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
 
-/// The resolved embedding settings for a workspace.
 #[derive(Clone)]
 pub(crate) struct ResolvedEmbedding {
     pub(crate) workspace_model: Option<String>,
@@ -27,7 +26,6 @@ impl ResolvedEmbedding {
     }
 }
 
-/// Resolves the workspace and deployment embedding settings.
 pub(crate) async fn resolve_embedding_chain(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

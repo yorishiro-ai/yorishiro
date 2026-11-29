@@ -14,9 +14,6 @@ pub const MAX_OBJECT_DEPTH: usize = 5;
 /// - array-type fields only allow items.type == "string" or "object" (with properties for the latter)
 /// - object-type fields require non-empty properties, nested up to `MAX_OBJECT_DEPTH` levels
 /// - format is only valid for string fields; minimum/maximum are only valid for number/integer fields and require minimum <= maximum
-///
-/// # Errors
-/// Returns a validation error listing every inconsistency in the definition.
 pub fn validate_definition(def: &MetaSchemaDefinition) -> Result<(), YorishiroError> {
     let mut details = Vec::new();
 

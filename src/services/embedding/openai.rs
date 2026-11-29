@@ -37,21 +37,13 @@ pub struct OpenAiCompatibleProvider {
 }
 
 impl OpenAiCompatibleProvider {
-    ///
     /// Builds the provider around its own HTTP client with the documented default deadlines,
     /// for callers without deployment settings (tests, tools).
-    ///
-    /// # Panics
-    /// Panics if the reqwest client cannot be built from the static configuration.
     #[must_use]
     pub fn new(config: OpenAiCompatibleConfig) -> Self {
         Self::with_timeouts(config, crate::data::settings::HttpTimeouts::default())
     }
 
-    /// Builds the provider with the deployment's outbound deadlines.
-    ///
-    /// # Panics
-    /// Panics if the reqwest client cannot be built from the static configuration.
     pub(crate) fn with_timeouts(
         config: OpenAiCompatibleConfig,
         timeouts: crate::data::settings::HttpTimeouts,
@@ -209,7 +201,6 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
 }
 
 impl OpenAiCompatibleProvider {
-    /// The provider's host for logs: never the path, query or credentials of its URL.
     fn host(&self) -> String {
         reqwest::Url::parse(&self.base_url)
             .ok()
@@ -226,8 +217,6 @@ pub(crate) fn redact(message: &str, secret: &str) -> String {
     }
 }
 
-/// How long to wait before retrying, or `None` when the response is not a reason to retry.
-///
 /// 429 and 503 are the two the providers use for "later"; everything else is a request that will fail again the same way.
 /// `Retry-After` is honoured when the provider sends it; a default stands in when it does not.
 pub(crate) fn retry_after(status: u16, headers: &reqwest::header::HeaderMap) -> Option<Duration> {

@@ -263,7 +263,6 @@ async fn incomplete_and_failed_jobs_cannot_change_proposals() {
                     .await
                     .is_err()
             );
-            // A workspace holds one running job at a time, so the incomplete job stops before the next pass starts another.
             if !failed {
                 crate::ee::inference_fixtures::fail(&db, job_id, "stopped")
                     .await

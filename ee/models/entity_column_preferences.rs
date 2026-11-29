@@ -158,10 +158,6 @@ pub(crate) async fn clear(
     Ok(())
 }
 
-/// Opens the caller's write session and stores the column preference for an entity type.
-///
-/// # Errors
-/// Returns the session, authorization or store error.
 pub(crate) async fn set_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -180,10 +176,6 @@ pub(crate) async fn set_for_actor(
     .await
 }
 
-/// Opens the caller's write session and clears the column preference for an entity type.
-///
-/// # Errors
-/// Returns the session, authorization or delete error.
 pub(crate) async fn clear_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,

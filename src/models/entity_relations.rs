@@ -140,8 +140,6 @@ async fn validate_relation_type(
 }
 
 /// Creates a new relation: verifies both the source and target entities exist and that `relation_type` matches the metaschema's source/target constraint, then persists it.
-///
-/// Runs on the RLS-scoped transaction a request handler holds via `Authorized::txn()`.
 pub async fn create(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -188,7 +186,6 @@ pub async fn create(
         .and_then(TryInto::try_into)
 }
 
-/// Runs on the RLS-scoped transaction a request handler holds via `Authorized::txn()`.
 pub(crate) async fn get(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -208,8 +205,6 @@ pub(crate) async fn get(
 
 /// Moves a relation to another state.
 /// Retiring a relation this way keeps the record that it existed, which deleting it does not; traversal stops following it either way.
-///
-/// Runs on the RLS-scoped transaction a request handler holds via `Authorized::txn()`.
 pub(crate) async fn set_status(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -235,7 +230,6 @@ pub(crate) async fn set_status(
         .and_then(TryInto::try_into)
 }
 
-/// Runs on the RLS-scoped transaction a request handler holds via `Authorized::txn()`.
 pub async fn delete(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -364,8 +358,6 @@ impl BatchNeighborRow {
 /// Returns a map from pivot id to its neighbors; a pivot with no relations at all is absent from the map rather than present with an empty vec.
 /// A duplicate id in `pivot_ids` contributes only once (deduped before querying).
 /// `SeaQuery` preserves the per-pivot bound with PostgreSQL LATERAL/unnest and SQLite `row_number()` partitions.
-///
-/// Runs on the RLS-scoped transaction a request handler holds via `Authorized::txn()`.
 pub(crate) async fn neighbors_batch(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -552,9 +544,6 @@ async fn neighbor_rows(
 }
 
 /// Creates a relation in the workspace of its source entity.
-///
-/// # Errors
-/// Returns the session, authorization or insert error.
 pub(crate) async fn create_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -573,10 +562,6 @@ pub(crate) async fn create_for_actor(
     .await
 }
 
-/// Reads one relation.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn get_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -592,10 +577,6 @@ pub(crate) async fn get_for_actor(
     .await
 }
 
-/// Deletes one relation.
-///
-/// # Errors
-/// Returns the session, authorization or delete error.
 pub(crate) async fn delete_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -611,10 +592,6 @@ pub(crate) async fn delete_for_actor(
     .await
 }
 
-/// Changes one relation's status.
-///
-/// # Errors
-/// Returns the session, authorization or update error.
 pub(crate) async fn set_status_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,

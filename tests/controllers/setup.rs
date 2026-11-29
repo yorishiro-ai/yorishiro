@@ -97,7 +97,6 @@ async fn setup_uses_the_single_tenant_source_default() {
 }
 
 /// `POST /setup` creates the first tenant and owner without a workspace and returns a working access key.
-/// A second call must be refused with 409 rather than creating a second tenant, and `GET /setup/status` must report `setup_required: false` once the first call has landed.
 #[tokio::test]
 async fn setup_bootstraps_once_and_refuses_a_second_call() {
     let overrides = [crate::requests::max_tenants(1)];
@@ -149,7 +148,6 @@ async fn setup_bootstraps_once_and_refuses_a_second_call() {
         let workspace = created.json::<serde_json::Value>();
         let workspace_id = workspace["workspace_id"].as_str().unwrap();
 
-        // The workspace is selected per request through the header.
         let caller_identity = request
             .get("/api/caller-identity")
             .add_header("Authorization", &auth)

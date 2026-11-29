@@ -24,7 +24,6 @@ pub(crate) struct ListApiEvents {
     pub resource: Option<String>,
 }
 
-/// One recorded call: who made it, when, from where, what it was, and how it ended.
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct ApiEventRecord {
     #[serde(rename = "api_event_id")]

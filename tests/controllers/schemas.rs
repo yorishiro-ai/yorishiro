@@ -50,7 +50,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
                 }
             }
         });
-        // The workspace binds to the first version it activates and keeps that binding.
         let v1_id = create_schema_version(&request, &key, &definition).await;
         let v2_id = create_schema_version(&request, &key, &definition).await;
         let v3_id = create_schema_version(&request, &key, &definition).await;
@@ -71,7 +70,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .await
             .assert_status(StatusCode::FORBIDDEN);
 
-        // An active version cannot be deleted.
         request
             .delete(&format!("/api/schemas/{v3_id}"))
             .add_header("Authorization", format!("Bearer {key}"))
@@ -90,7 +88,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             bound.text()
         );
 
-        // v2 is archived and unbound, so it is deleted.
         let barrier = tokio::sync::Barrier::new(2);
         let delete = async || {
             barrier.wait().await;
@@ -147,7 +144,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .await
             .assert_status_ok();
 
-        // An unknown id is a 404, not a conflict.
         request
             .delete(&format!("/api/schemas/{}", uuid::Uuid::new_v4()))
             .add_header("Authorization", format!("Bearer {key}"))
@@ -364,7 +360,6 @@ async fn a_second_version_with_no_origin_inherits_the_first_versions_link() {
             response.text()
         );
 
-        // A second version, posted as an inline definition (no template_id at all): the REST body shape has no way to say "same origin as before", so this is exactly the case an operator hits editing a linked schema by hand.
         let response = request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {key}"))

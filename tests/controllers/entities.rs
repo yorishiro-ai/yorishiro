@@ -217,9 +217,6 @@ async fn undo_an_unknown_job_is_refused() {
 /// JSONB containment filter on `GET /api/entities?filter=...` must return HTTP 501
 /// (`BackendUnsupported`) on SQLite, because the column is `TEXT` there and the
 /// JSONB `@>` operator is PostgreSQL-only.
-///
-/// The model layer returns `YorishiroError::BackendUnsupported`, which the controller
-/// renders as HTTP 501 with code `backend_unsupported`.
 #[tokio::test]
 async fn list_entities_with_filter_returns_501_on_sqlite() {
     if !crate::require_sqlite_backend() {
@@ -314,7 +311,6 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
         let id = record["entity_id"].as_str().unwrap().to_owned();
         let first_updated = record["updated_at"].as_str().unwrap().to_owned();
 
-        // A matching token passes and moves the timestamp.
         let ok = request
             .put(&format!("/api/entities/{id}"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -325,7 +321,6 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
         let second_updated = ok_record["updated_at"].as_str().unwrap().to_owned();
         assert_ne!(second_updated, first_updated);
 
-        // The now-stale token is refused with a conflict naming the change.
         let stale = request
             .put(&format!("/api/entities/{id}"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -338,7 +333,6 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
             stale.text()
         );
 
-        // The retry with the fresh token passes, and omitting the token keeps the unconditional replace.
         let retry = request
             .put(&format!("/api/entities/{id}"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))

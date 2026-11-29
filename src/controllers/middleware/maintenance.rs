@@ -10,16 +10,12 @@ use loco_rs::app::AppContext;
 use crate::controllers::ApiError;
 use crate::models::system_maintenance;
 
-/// Paths that answer even under full lock.
-///
 /// `/_ping`, `/_health` and `/_readiness` are Loco's health-check routes.
 /// Refusing them would make an orchestrator restart a server that is deliberately paused, and the state lives in the database, so a restart would not clear it.
 fn always_served(path: &str) -> bool {
     matches!(path, "/_ping" | "/_health" | "/_readiness")
 }
 
-/// Whether the request intends to change something.
-///
 /// MCP performs its read-only check at tool dispatch, where the operation is known.
 /// Full lock still applies here to both transports.
 fn is_write(request: &Request) -> bool {

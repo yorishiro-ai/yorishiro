@@ -111,8 +111,6 @@ impl ReqwestOAuthHttp {
 }
 
 impl ReqwestOAuthHttp {
-    /// # Errors
-    /// Returns an error if the provider URL, response, or transport is invalid.
     pub async fn fetch_discovery_document(
         &self,
         issuer_url: &str,
@@ -126,8 +124,6 @@ impl ReqwestOAuthHttp {
         Ok(document)
     }
 
-    /// # Errors
-    /// Returns an error if the provider rejects the code or the response or transport is invalid.
     pub async fn exchange_code_for_tokens(
         &self,
         token_endpoint: &str,
@@ -165,8 +161,6 @@ impl ReqwestOAuthHttp {
         response_body(response, token_endpoint, Some(client_secret)).await
     }
 
-    /// # Errors
-    /// Returns an error if the provider URL, response, or transport is invalid.
     pub async fn fetch_jwks(&self, jwks_uri: &str) -> Result<JwkSet, YorishiroError> {
         self.get_json(jwks_uri).await
     }

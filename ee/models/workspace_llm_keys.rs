@@ -79,7 +79,6 @@ pub(crate) async fn describe_as(
     describe(&txn, actor.require_workspace()?).await
 }
 
-/// Stores or replaces a workspace's credentials.
 async fn set(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -124,7 +123,6 @@ async fn clear(conn: &impl ConnectionTrait, workspace_id: Uuid) -> Result<(), Yo
     Ok(())
 }
 
-/// What is configured, for an endpoint to report.
 /// Never includes the key.
 async fn describe(
     conn: &impl ConnectionTrait,

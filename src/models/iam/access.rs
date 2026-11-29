@@ -221,9 +221,6 @@ pub struct Simulation {
 }
 
 /// Evaluates a hypothetical request for `user_id`, or for the caller when it is absent, with the code real requests use.
-///
-/// # Errors
-/// Rejects callers without `iam:SimulatePrincipalPolicy`, unknown users and malformed resources.
 pub(crate) async fn simulate_principal_policy(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
@@ -551,9 +548,6 @@ pub struct AccessIdentity {
 }
 
 /// Resolves names and the target workspace after revalidating the credential and membership.
-///
-/// # Errors
-/// Rejects stale credentials and invalid target bindings or propagates lookup failures.
 pub async fn identity(
     conn: &impl ConnectionTrait,
     actor: &AuthContext,

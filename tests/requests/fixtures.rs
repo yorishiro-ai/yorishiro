@@ -1,6 +1,4 @@
 //! Shared test fixtures for tenant/workspace/owner creation.
-//!
-//! Uses signup for new tenants.
 
 use axum::http::StatusCode;
 use loco_rs::app::AppContext;
@@ -10,7 +8,6 @@ use yorishiro::models::_entities::access_keys;
 use yorishiro::models::tenancy;
 
 /// Caps the tenant's workspaces.
-/// No public operation changes this cap (only a plan does), so this is the one place a test writes it directly.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn set_workspace_cap(ctx: &AppContext, tenant_id: Uuid, cap: i32) {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set};
@@ -192,8 +189,6 @@ impl Default for TenantArgs {
 }
 
 /// Issue an access key for an existing user.
-///
-/// Create a `TestTenant` first, then use its owner ID for additional scoped keys.
 pub(crate) async fn issue_access_key(
     ctx: &AppContext,
     workspace_id: Uuid,
@@ -261,7 +256,6 @@ pub(crate) fn note_schema(name: &str, embedded: bool) -> serde_json::Value {
 }
 
 /// Waits until a session holds (`granted`) or queues for (`!granted`) the advisory lock named `fence`.
-///
 /// PostgreSQL only: it reads `pg_locks`.
 pub(crate) async fn wait_for_membership_lock(
     db: &sea_orm::DatabaseConnection,

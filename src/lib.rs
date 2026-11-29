@@ -47,7 +47,6 @@ pub mod edition {
         active::quota_override(ctx, tenant_id).await
     }
 
-    /// The worker registry composed for this build.
     #[must_use]
     pub fn workers() -> WorkerRegistry {
         active::workers(WorkerRegistry::community())

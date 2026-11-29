@@ -28,7 +28,6 @@ fn log_auth_rejection(parts: &Parts, err: &YorishiroError) {
     tracing::warn!(client = %client, path = %parts.uri.path(), error = %err, "request rejected during authentication");
 }
 
-/// Requires a nonempty bearer credential and logs rejection without exposing it.
 fn extract_bearer_key(parts: &Parts) -> Result<&str, ApiError> {
     auth::extract_bearer_key(&parts.headers).ok_or_else(|| {
         let err = YorishiroError::Unauthenticated;
@@ -37,7 +36,6 @@ fn extract_bearer_key(parts: &Parts) -> Result<&str, ApiError> {
     })
 }
 
-/// The workspace search quota shared by REST and MCP.
 pub(crate) fn search_token_limiter(
     ctx: &AppContext,
 ) -> Result<Arc<crate::controllers::middleware::rate_limit::RateLimiter>, ApiError> {
@@ -50,9 +48,6 @@ pub(crate) fn search_token_limiter(
         })
 }
 
-/// The sole entry point for authenticated requests with no DB connection.
-///
-/// Requiring this type as a handler argument is itself a declaration that "this route requires authentication."
 pub struct AuthContext(pub access_keys::AuthContext);
 
 impl<S> FromRequestParts<S> for AuthContext
@@ -77,8 +72,6 @@ where
     }
 }
 
-/// Authenticates the caller without acquiring a DB connection.
-///
 /// Handlers that do slow work before touching the database should use this instead and call `TenantDb::acquire_for_workspace` afterward.
 pub struct Verified {
     pub ctx: access_keys::AuthContext,
@@ -106,7 +99,6 @@ where
     }
 }
 
-/// Documents what every authenticating extractor does: the bearer scheme.
 pub(crate) fn document_authentication(
     _: &mut aide::generate::GenContext,
     operation: &mut aide::openapi::Operation,

@@ -16,7 +16,6 @@ async fn the_database_accepts_every_status_the_enum_defines() {
         let id = uuid::Uuid::now_v7();
         enqueue(&db, id, None, &concurrency_key).await;
         for status in LifecycleStatus::ALL {
-            // Exercise the database CHECK independently of lifecycle transition guards.
             Entity::update_many()
                 .col_expr(
                     yorishiro::models::queue_job_lifecycles::Column::Status,

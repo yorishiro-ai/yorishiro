@@ -59,9 +59,6 @@ pub(crate) fn tags_to_json(tags: &[String]) -> serde_json::Value {
 }
 
 /// The tag list a `tags` column value holds.
-///
-/// # Errors
-/// Returns an error if the stored value is not an array of strings.
 pub(crate) fn tags_from_json(value: serde_json::Value) -> Result<Vec<String>, YorishiroError> {
     serde_json::from_value(value).internal()
 }
@@ -111,7 +108,6 @@ impl TemplateVisibility {
     }
 }
 
-/// Templates visible to `tenant_id`: its own templates plus any published with community visibility.
 fn visible_to(tenant_id: Uuid) -> Condition {
     Condition::any()
         .add(Column::TenantId.eq(tenant_id))

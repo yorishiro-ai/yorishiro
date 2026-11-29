@@ -682,7 +682,6 @@ pub async fn list_reviews(
         .collect()
 }
 
-/// Whether a template visible to `tenant_id` exists.
 pub(crate) async fn is_visible(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -870,7 +869,6 @@ pub(crate) async fn insert_fork(
     }
 }
 
-/// Whether a template exists and belongs to `tenant_id`.
 pub(crate) async fn is_owned_by(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

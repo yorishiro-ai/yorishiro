@@ -60,7 +60,6 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
         .await
         .unwrap();
         let mut embeddings = Vec::new();
-        // Exceed the former candidate cap to protect against reintroducing candidate loss.
         for i in 0..2000 {
             let document = entity_entities::create(
                 &ctx.db,
@@ -78,8 +77,6 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
                 workspace_id: Set(setup.workspace_id),
                 entity_id: Set(document.id),
                 tenant_id: Set(setup.tenant_id),
-                // Distinct zero-mean decoys: a corpus of identical vectors saturates every HNSW
-                // neighbour list with zero-distance links, which no approximate index can traverse.
                 embedding: Set(Some(sea_orm::entity::prelude::PgVector::from(
                     (0..4000_usize)
                         .map(|axis| {
@@ -124,7 +121,6 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
                 "tools/call",
                 json!({"name":"search_entities","arguments":{"query_text":"beta","limit":10}}),
             );
-            // Concurrent transports share preparation but retain independent authorization and ranking.
             let (rest, mcp) = tokio::join!(async { rest.await }, mcp);
             rest.assert_status(StatusCode::OK);
             let hits = rest.json::<Value>();
@@ -294,7 +290,6 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
                 .await
                 .expect("recover reindex");
         assert!(recovered.failures.is_empty());
-        // The worker's provider is replaced by one that fails: the tool reports the worker's diagnostic.
         ctx.shared_store.insert(failed_provider);
         let failed = mcp_call(
             &request,

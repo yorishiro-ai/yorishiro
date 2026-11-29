@@ -291,7 +291,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let exists = |name: String| ConnectionTrait::query_one_raw(&ctx.db, Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres, "SELECT indisvalid FROM pg_index WHERE indexrelid=to_regclass($1)", [name.into()]));
         assert!(exists(index.clone()).await.unwrap().expect("maintenance must create the workspace index").try_get::<bool>("","indisvalid").unwrap());
-        // Execute and EXPLAIN the same production candidate builder without forcing an ANN plan.
         let txn = yorishiro::db::begin_workspace(&ctx, fixture.tenant_id, fixture.workspace_id).await.unwrap();
         let role = txn.query_one_raw(Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             "SELECT current_user AS role, rolsuper FROM pg_roles WHERE rolname=current_user")).await.unwrap().unwrap();
@@ -327,7 +326,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let partition = ctx.db.query_one_raw(Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             format!("SELECT tableoid::regclass::text AS name FROM entity_embeddings WHERE workspace_id='{}' LIMIT 1", fixture.workspace_id)))
             .await.unwrap().unwrap().try_get::<String>("", "name").unwrap();
-        // Put adversarial near-identical vectors in another workspace of the same tenant/partition.
         let remainder: i32 = partition.strip_prefix("entity_embeddings_p").unwrap().parse().unwrap();
         let neighbor = ctx.db.query_one_raw(Statement::from_sql_and_values(sea_orm::DatabaseBackend::Postgres,
             "SELECT id FROM (SELECT uuidv7() AS id FROM generate_series(1,4096)) candidates WHERE satisfies_hash_partition('entity_embeddings'::regclass,64,$1,id) LIMIT 1",
@@ -387,9 +385,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let stamped = workspace_workspaces::Entity::find_by_id(fixture.workspace_id).one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(stamped.embedding_dimensions, Some(7));
         assert!(!stamped.embedding_reindexing);
-        // Exercise the real high-dimensional index lifecycle, not only generated SQL.
-        // Distinct zero-mean vectors: a corpus of identical vectors saturates every HNSW neighbour
-        // list with zero-distance links, so a row written after the build would be unreachable.
         let spread = |i: usize| (0..4000_usize).map(|axis| {
             #[expect(clippy::cast_precision_loss, reason = "the remainder is below 104729 and exactly representable as f32")]
             let coordinate = ((i + 1) * (axis + 11) * 7919 % 104_729) as f32;
@@ -407,7 +402,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let partition = ctx.db.query_one_raw(Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             format!("SELECT tableoid::regclass::text AS name FROM entity_embeddings WHERE workspace_id='{}' LIMIT 1", fixture.workspace_id)))
             .await.unwrap().unwrap().try_get::<String>("", "name").unwrap();
-        // Catalog cleanup must retire an abandoned high-dimensional index.
         ctx.db.execute_unprepared(&format!("CREATE INDEX \"{abandoned}\" ON {partition}(workspace_id)")).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(abandoned.clone()).await.unwrap().is_none());
@@ -424,7 +418,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
             sea_orm::sea_query::Expr::val(sea_orm::entity::prelude::PgVector::from(nearest)))
             .filter(vectors::Column::EntityId.eq(ids[1])).exec(&ctx.db).await.unwrap();
         let tenant = yorishiro::db::begin_workspace(&ctx, fixture.tenant_id, fixture.workspace_id).await.unwrap();
-        // The row written after the index build must be reachable and rank first.
         let mut signed = vec![0.0_f32;4000]; signed[0] = 1.0;
         let reranked = search::search_by_vector(&tenant, fixture.workspace_id, signed.clone(), search::SearchQuery { limit:10, ..Default::default() }).await.unwrap();
         assert_eq!(reranked.len(), 10);
@@ -443,7 +436,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
             workspace_id: Set(fixture.workspace_id), entity_id: Set(deleted_id), tenant_id: Set(fixture.tenant_id),
             embedding: Set(Some(sea_orm::entity::prelude::PgVector::from(vec![1.0_f32;4000]))),
         }.insert(&ctx.db).await.unwrap();
-        // 4096 dimensions index the first 4000 half-precision coordinates.
         vectors::Entity::update_many().col_expr(vectors::Column::Embedding,
             sea_orm::sea_query::Expr::val(sea_orm::entity::prelude::PgVector::from(vec![1.0_f32;4096])))
             .filter(vectors::Column::WorkspaceId.eq(fixture.workspace_id)).exec(&ctx.db).await.unwrap();
@@ -467,7 +459,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         assert!(exists(high_index).await.unwrap().is_none());
         assert!(exists(top_index).await.unwrap().is_none(), "the 4096 index must be retired on shrinkage");
         assert!(exists(index.clone()).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap(), "the shrunken width rebuilds the full-precision index");
-        // Publication in progress must retain the old graph even if metadata is changing.
         workspace_workspaces::Entity::update_many().col_expr(workspace_workspaces::Column::EmbeddingReindexing,
             sea_orm::sea_query::Expr::value(true)).filter(workspace_workspaces::Column::Id.eq(fixture.workspace_id)).exec(&ctx.db).await.unwrap();
         let publication = ctx.db.begin().await.unwrap();
@@ -478,26 +469,21 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         publication.rollback().await.unwrap();
         workspace_workspaces::Entity::update_many().col_expr(workspace_workspaces::Column::EmbeddingReindexing,
             sea_orm::sea_query::Expr::value(false)).filter(workspace_workspaces::Column::Id.eq(fixture.workspace_id)).exec(&ctx.db).await.unwrap();
-        // A valid graph survives shrinkage and repeated maintenance.
         vectors::Entity::delete_many().filter(vectors::Column::EntityId.eq(ids[0])).exec(&ctx.db).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(index.clone()).await.unwrap().is_some());
-        // Widen all vectors and atomically published metadata before the next sweep.
         vectors::Entity::update_many().col_expr(vectors::Column::Embedding,
             sea_orm::sea_query::Expr::val(sea_orm::entity::prelude::PgVector::from(vec![1.0_f32;13])))
             .filter(vectors::Column::WorkspaceId.eq(fixture.workspace_id))
             .exec(&ctx.db).await.unwrap();
         workspace_workspaces::Entity::update_many().col_expr(workspace_workspaces::Column::EmbeddingDimensions,
             sea_orm::sea_query::Expr::value(13)).filter(workspace_workspaces::Column::Id.eq(fixture.workspace_id)).exec(&ctx.db).await.unwrap();
-        // Restore the vector deleted during shrinkage so the workspace is back at the promotion threshold:
-        // the rebuild checks below start from an unindexed workspace.
         vectors::ActiveModel {
             workspace_id: Set(fixture.workspace_id), entity_id: Set(ids[0]), tenant_id: Set(fixture.tenant_id),
             embedding: Set(Some(sea_orm::entity::prelude::PgVector::from(vec![1.0_f32;13]))),
         }.insert(&ctx.db).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(index.clone()).await.unwrap().is_none());
-        // Failed concurrent builds leave invalid indexes; recreate that catalog state using a failed unique build.
         let partition = ConnectionTrait::query_one_raw(&ctx.db, Statement::from_string(sea_orm::DatabaseBackend::Postgres,
             format!("SELECT tableoid::regclass::text AS name FROM entity_embeddings WHERE workspace_id='{}' LIMIT 1",fixture.workspace_id))).await.unwrap().unwrap().try_get::<String>("","name").unwrap();
         let bad = format!("ysr_hnsw_{}_d13", fixture.workspace_id.simple());
@@ -505,13 +491,11 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         assert!(ConnectionTrait::execute_unprepared(&ctx.db,&format!("CREATE UNIQUE INDEX CONCURRENTLY \"{bad}\" ON {partition}(tenant_id)")).await.is_err());
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(bad.clone()).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap(), "invalid promoted graph is rebuilt");
-        // Attached partitions need not follow the original p0..p63 naming convention.
         ctx.db.execute_unprepared(&format!("ALTER TABLE {partition} RENAME TO \"expanded_\"\"p90\"" )).await.unwrap();
         ctx.db.execute_unprepared(&format!("DROP INDEX CONCURRENTLY \"{bad}\"" )).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(bad).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap());
         ctx.db.execute_unprepared(&format!("ALTER TABLE \"expanded_\"\"p90\" RENAME TO {partition}" )).await.unwrap();
-        // Deleting workspace metadata leaves no owned graph after the sweep.
         ConnectionTrait::execute_unprepared(&ctx.db,&format!("CREATE INDEX CONCURRENTLY \"{index}\" ON {partition}(workspace_id)")).await.unwrap();
         let deletion = ctx.db.begin().await.unwrap();
         workspace_workspaces::Entity::delete_by_id(fixture.workspace_id).exec(&deletion).await.unwrap();
@@ -909,10 +893,7 @@ async fn sync_embedding_refuses_a_vector_from_a_different_model_than_the_workspa
 
 /// Two concurrent `reindex_workspace_with_lock` calls against the same workspace with different
 /// providers must serialize via the advisory lock: the second waits for the first, and the final
-/// stamp and per-row vector provenance agree.
-///
 /// Without the lock acquisition in `src/db.rs`, the two concurrent calls race and the final stamp does
-/// not match the vectors actually stored, causing this assertion to fail.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -929,7 +910,6 @@ async fn concurrent_reindex_runs_serialize_and_consistent_after_lock() {
             .await
             .expect("create schema");
 
-        // Create entities to reindex.
         let e1 = entity_entities::create(
             &ctx.db,
             workspace_id,
@@ -955,7 +935,6 @@ async fn concurrent_reindex_runs_serialize_and_consistent_after_lock() {
         .await
         .expect("create entity 2");
 
-        // Pre-stamp with an old model to simulate a workspace that needs reindexing.
         let (stamp_provider, _stamp_server) = model_provider("old-model").await;
         entity_embeddings::reindex_workspace(&ctx.db, workspace_id, &stamp_provider)
             .await
@@ -1080,14 +1059,6 @@ async fn concurrent_reindex_runs_serialize_and_consistent_after_lock() {
 }
 
 /// `reindex_workspace` must overwrite existing vectors with the new model's embeddings: if a
-/// provider's `embed_batch` impl is replaced and a reindex runs, every entity's embedding must
-/// change from the old model's vector to the new model's vector.
-///
-/// This proves both halves: `assert_ne!` against the old model's vector (the row was not left
-/// untouched) and `assert_eq!` against the new model's vector (the new embedding was actually
-/// written). Without the `assert_ne!`, a broken `reindex` that skipped `embed_as` and left
-/// the old vector in place would still pass the `assert_eq!` on the existing data; without the
-/// `assert_eq!`, a corrupted or zeroed row would pass `assert_ne!` on its own.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -1108,7 +1079,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
             .await
             .expect("create schema");
 
-        // Create entities.
         let e1 = entity_entities::create(
             &ctx.db,
             workspace_id,
@@ -1134,7 +1104,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
         .await
         .expect("create entity 2");
 
-        // Embed with the old model provider.
         let (old_provider, _old_provider_server) = model_provider("old-model-a").await;
         for entity in [&e1, &e2] {
             let record = entity_entities::get(&ctx.db, workspace_id, entity.id)
@@ -1150,8 +1119,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
             .expect("embed with old model");
         }
 
-        // Verify the old vectors are stored.
-        // Catalog queries verify physical partitioning, which the entity API cannot describe.
         let layout = ConnectionTrait::query_one_raw(&ctx.db, Statement::from_string(
             sea_orm::DatabaseBackend::Postgres,
             "SELECT count(*) AS partitions FROM pg_inherits WHERE inhparent = 'entity_embeddings'::regclass",
@@ -1181,14 +1148,11 @@ async fn reindex_overwrites_existing_entity_embeddings() {
             );
         }
 
-        // Stamp the workspace with the old model so it looks in sync.
-        // Reindex re-embeds regardless.
         let (stamp_provider, _stamp_server) = model_provider("old-model-a").await;
         entity_embeddings::reindex_workspace(&ctx.db, workspace_id, &stamp_provider)
             .await
             .expect("stamp workspace through reindex");
 
-        // Reindex with the new model provider.
         let (new_provider, _new_provider_server) = model_provider("new-model-b").await;
         let outcome = entity_embeddings::reindex_workspace(
             &ctx.db,
@@ -1201,7 +1165,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
         assert!(outcome.failures.is_empty(), "reindex had {} failure(s)", outcome.failures.len());
         assert_eq!(outcome.reindexed, 2, "both entities must be reindexed");
 
-        // Stamp and vectors must now agree on the new model.
         let final_model = workspace_workspaces::Entity::find_by_id(workspace_id)
             .one(&ctx.db)
             .await
@@ -1229,9 +1192,6 @@ async fn reindex_overwrites_existing_entity_embeddings() {
 }
 
 /// SQLite end-to-end: entity create → document embed via test provider → persisted vector → vector search hit.
-///
-/// Drives the public `sync_embedding_for_record` directly, not the worker.
-/// `tests/controllers/search.rs` covers the worker and the HTTP search on both backends.
 #[tokio::test]
 async fn sqlite_document_embed_persist_and_search() {
     if !crate::require_sqlite_backend() {
@@ -1255,7 +1215,6 @@ async fn sqlite_document_embed_persist_and_search() {
             .await
             .expect("create schema");
 
-        // Create entity to embed.
         let entity = entity_entities::create(
             &ctx.db,
             workspace_id,
@@ -1269,7 +1228,6 @@ async fn sqlite_document_embed_persist_and_search() {
         .await
         .expect("create entity");
 
-        // Exercise the production HTTP provider and persistence path.
         let record = entity_entities::get(&ctx.db, workspace_id, entity.id)
             .await
             .expect("get entity record");
@@ -1278,7 +1236,6 @@ async fn sqlite_document_embed_persist_and_search() {
             .await
             .expect("embed entity");
 
-        // Verify the embedding was written to the shared table.
         let has_embedding = entity_embeddings::Entity::find()
             .filter(yorishiro::models::_entities::entity_embeddings::Column::EntityId.eq(entity.id))
             .select_only()
@@ -1299,7 +1256,6 @@ async fn sqlite_document_embed_persist_and_search() {
             "embedding must have been written"
         );
 
-        // Search by vector should find the entity.
         let hits = search::search_by_vector(
             &ctx.db,
             workspace_id,

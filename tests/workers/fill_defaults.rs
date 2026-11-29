@@ -72,7 +72,6 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
 
         let txn = ctx.db.begin().await.unwrap();
-        // A policy-free member: an admin carries the built-in wildcard policy and would survive the attachment removal.
         let member = yorishiro::models::tenancy::register_member(
             &txn, tenant, &crate::requests::fixtures::unique_email("queued-member"),
             "hunter2-hunter2", None).await.unwrap();

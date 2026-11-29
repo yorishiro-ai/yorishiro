@@ -16,7 +16,6 @@ pub(crate) struct BulkJobStatus {
     job_name: String,
     status: LifecycleStatus,
     result: Option<serde_json::Value>,
-    /// The client-facing failure reason.
     error: Option<&'static str>,
 }
 
@@ -35,9 +34,6 @@ pub(crate) async fn migration_job_status(
 }
 
 /// Opens the caller's migration session and reads a migration job's status.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn migration_job_status_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -220,9 +216,6 @@ impl Entity {
     }
 
     /// Whether a workspace already has queued or running full embedding repair work.
-    ///
-    /// # Errors
-    /// Returns an error if the lifecycle lookup fails.
     pub async fn has_active_reindex(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -242,9 +235,6 @@ impl Entity {
     }
 
     /// Whether a scheduled reindex of the workspace failed since `since`.
-    ///
-    /// # Errors
-    /// Returns an error if the lifecycle lookup fails.
     pub async fn startup_reindex_failed_since(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -783,9 +773,6 @@ pub struct Enqueue<'a> {
 }
 
 /// Opens the caller's read session and reads an import job's status.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn import_job_status_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,

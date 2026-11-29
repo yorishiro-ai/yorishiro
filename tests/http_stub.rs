@@ -40,14 +40,12 @@ impl HttpStub {
                 .write_all(response.as_bytes())
                 .await
                 .expect("write partial HTTP response");
-            // Keep the connection open until the stub is dropped, not just until the write finishes.
             std::future::pending::<()>().await;
             drop(socket);
         });
         Self { url, task }
     }
 
-    // Protocol-error tests need bytes that an HTTP framework would repair or reject.
     pub(crate) async fn raw(response: String) -> Self {
         Self::raw_with_request(response).await.0
     }

@@ -513,7 +513,6 @@ async fn simulation_reports_decisions_and_matching_policies_like_real_requests()
             .await
             .assert_status(StatusCode::NOT_FOUND);
 
-        // The simulation agrees with the real request.
         let user_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, user_id.parse().unwrap()).await;
         let denied = request
             .get("/api/users")
@@ -534,7 +533,6 @@ async fn simulation_reports_decisions_and_matching_policies_like_real_requests()
             .add_header("Authorization", format!("Bearer {user_key}"))
             .await
             .assert_status_ok();
-        // Simulating needs its own permission.
         request
             .post("/api/simulate-principal-policy")
             .add_header("Authorization", format!("Bearer {user_key}"))
@@ -574,7 +572,6 @@ async fn only_administrators_can_grant_administrator_access() {
                     .to_owned(),
             );
         }
-        // The delegate holds every IAM action except AdministratorAccess itself.
         let iam_policy = fixtures::create_policy(
             &request,
             &root_auth,
@@ -601,7 +598,6 @@ async fn only_administrators_can_grant_administrator_access() {
             .as_str()
             .unwrap()
             .to_owned();
-        // A group without AdministratorAccess can be joined and given other policies.
         request
             .put(&format!("/api/groups/{group_id}/members/{}", users[1]))
             .add_header("Authorization", &delegate)
@@ -622,7 +618,6 @@ async fn only_administrators_can_grant_administrator_access() {
                 .await;
             denied.assert_status(StatusCode::FORBIDDEN);
         }
-        // The tenant root can, and the group then guards its own membership.
         request
             .put(&grant_to_group)
             .add_header("Authorization", &root_auth)
@@ -639,7 +634,6 @@ async fn only_administrators_can_grant_administrator_access() {
             .await
             .assert_status(StatusCode::NO_CONTENT);
 
-        // A user who holds AdministratorAccess through a group can grant it on.
         let member_key =
             fixtures::issue_tenant_key(&ctx, tenant.tenant_id, users[1].parse().unwrap()).await;
         request
@@ -650,7 +644,6 @@ async fn only_administrators_can_grant_administrator_access() {
             .add_header("Authorization", format!("Bearer {member_key}"))
             .await
             .assert_status(StatusCode::NO_CONTENT);
-        // Detaching is not a grant.
         request
             .delete(&format!(
                 "/api/users/{}/policies/{administrator_policy}",

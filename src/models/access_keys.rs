@@ -223,9 +223,6 @@ impl AuthContext {
     }
 
     /// Requires the authorization or authentication flow to have resolved a workspace.
-    ///
-    /// # Errors
-    /// Rejects tenant-only contexts.
     pub fn require_workspace(&self) -> Result<Uuid, YorishiroError> {
         self.workspace_id
             .ok_or_else(|| YorishiroError::ValidationFailed {

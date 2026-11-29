@@ -83,9 +83,6 @@ pub(crate) async fn ids_for_workspace(
 }
 
 /// Reads a single entity with its embedding-sync token.
-///
-/// Used by the embedding sync worker and the public `sync_embedding_for_record`:
-/// they need the entity body plus the token that guards `embed_and_write`.
 pub(crate) async fn get_with_token(
     db: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -101,8 +98,6 @@ pub(crate) async fn get_with_token(
 }
 
 /// Reads the given entities with their embedding-sync tokens, whether or not they already have a vector.
-///
-/// Used by a full reindex, which re-embeds every entity regardless of existing vectors.
 pub(crate) async fn get_batch_with_tokens(
     db: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -143,8 +138,6 @@ pub(crate) struct EmbeddingSnapshot {
 }
 
 /// Finds every entity in a workspace that has no corresponding embedding row.
-///
-/// An anti-subquery excludes entities with stored embeddings.
 pub(crate) async fn missing_embeddings(
     db: &impl ConnectionTrait,
     workspace_id: Uuid,

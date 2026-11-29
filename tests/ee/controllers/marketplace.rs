@@ -133,7 +133,6 @@ async fn publish_list_fork_and_review_round_trip() {
             crate::requests::fixtures::issue_tenant_key(&ctx, owner.tenant_id, owner.owner_id)
                 .await;
 
-        // Publishing a version of a template that doesn't exist must 404.
         let session = crate::controllers::mcp::initialize(&request).await;
         let draft = request
             .post("/api/marketplace/00000000-0000-0000-0000-000000000000/versions")
@@ -147,7 +146,6 @@ async fn publish_list_fork_and_review_round_trip() {
             draft.text()
         );
 
-        // Create a template via base's own template library, then publish it visible.
         let create_template = request
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
@@ -369,7 +367,6 @@ async fn publish_list_fork_and_review_round_trip() {
             make_community.text()
         );
 
-        // Still not listed: no published (non-draft) version exists yet.
         let empty_body = listings(&request, &owner.api_key).await;
         assert!(
             empty_body
@@ -490,7 +487,6 @@ async fn publish_list_fork_and_review_round_trip() {
             assert_eq!(crate::controllers::mcp::tool_result_json(&mcp), rest, "{name}");
         }
 
-        // A second tenant forks it.
         let mut forker = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         forker.api_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, forker.tenant_id, forker.owner_id)
@@ -530,7 +526,6 @@ async fn publish_list_fork_and_review_round_trip() {
             "a fork is a new template, not the original"
         );
 
-        // The fork does not itself appear in the marketplace: it starts private ('tenant').
         let listing_after_fork_body = listings(&request, &owner.api_key).await;
         assert!(
             listing_after_fork_body
@@ -540,7 +535,6 @@ async fn publish_list_fork_and_review_round_trip() {
              {listing_after_fork_body:?}"
         );
 
-        // The forker reviews the original.
         let review = request
             .post(&format!("/api/marketplace/{template_id}/reviews"))
             .add_header("Authorization", format!("Bearer {}", forker.api_key))
@@ -561,7 +555,6 @@ async fn publish_list_fork_and_review_round_trip() {
         assert_eq!(reviewed["review_count"].as_i64(), Some(1));
         assert_eq!(reviewed["average_rating"].as_f64(), Some(5.0));
 
-        // Forking a template that has been taken back down to 'tenant' visibility 404s.
         let take_down = request
             .put(&format!("/api/marketplace/{template_id}/visibility"))
             .add_header("Authorization", format!("Bearer {}", owner.api_key))

@@ -6,7 +6,6 @@ pub mod openai;
 
 pub(crate) const DEFAULT_EMBEDDING_DIMENSIONS: usize = 768;
 
-/// Provider identity used for workspace stamp comparisons without constructing a provider.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmbeddingMetadata {
     pub model: String,
@@ -14,10 +13,6 @@ pub struct EmbeddingMetadata {
     pub document_prefix: String,
 }
 
-/// Resolves deployment provider identity without loading local model files.
-///
-/// # Errors
-/// Returns an error when the configured provider metadata is incomplete or invalid.
 pub fn deployment_embedding_metadata(
     settings: &crate::data::settings::Settings,
 ) -> crate::error::BoxResult<Option<EmbeddingMetadata>> {
@@ -65,27 +60,22 @@ use loco_rs::prelude::async_trait;
 
 use crate::error::YorishiroError;
 
-/// What a piece of text is being embedded for.
-///
 /// Asymmetric models expect a search query to carry an instruction prefix that a stored document must not have.
+///
 /// Embedding both the same way costs nothing visible: the vectors are the right shape and normalize, the results are just worse.
 /// Providers that need no such distinction ignore this.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EmbedKind {
-    /// Text a user or agent is searching with.
     Query,
-    /// Text being stored and later searched for.
     Document,
 }
 
-/// Whether a provider is available for document and query embedding.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EmbeddingProviderAvailability {
     Enabled,
     Disabled,
 }
 
-/// Provider that generates embedding vectors.
 /// Storage accepts any nonempty finite vector with the workspace's effective width.
 #[async_trait]
 pub trait EmbeddingProvider: Send + Sync {
@@ -135,7 +125,6 @@ pub trait EmbeddingProvider: Send + Sync {
         self.embed(text).await
     }
 
-    /// Default implementation delegates to `embed_batch`.
     async fn embed(&self, text: &str) -> Result<Vec<f32>, YorishiroError> {
         let batch = self.embed_batch(&[text]).await?;
         batch.into_iter().next().ok_or_else(|| {
@@ -146,13 +135,9 @@ pub trait EmbeddingProvider: Send + Sync {
     }
 }
 
-/// A provider that satisfies the dimension count but errors on every actual call.
 /// Stands in when no embedding backend could be configured, so boot succeeds; search/recall simply error if invoked.
 pub struct UnconfiguredEmbeddingProvider {
     dimensions: usize,
-    /// What this particular deployment should set to get a working provider.
-    ///
-    /// Describes the provider configuration needed to enable embedding.
     /// The boot log says the same thing, but it scrolls away, and this error is what an operator keeps hitting afterwards.
     remedy: &'static str,
 }
@@ -179,8 +164,6 @@ impl EmbeddingProvider for UnconfiguredEmbeddingProvider {
     }
 }
 
-/// Builds the embedding provider from resolved settings.
-///
 /// Priority order:
 ///
 /// 1. `YORISHIRO_EMBEDDING_BASE_URL` + `YORISHIRO_EMBEDDING_MODEL` both set: the OpenAI-compatible provider.
@@ -192,10 +175,6 @@ impl EmbeddingProvider for UnconfiguredEmbeddingProvider {
 ///
 /// `YORISHIRO_EMBEDDING_DIMENSIONS` defaults to 768.
 ///
-/// Production workers load the provider; API and MCP search requests enqueue query embedding work.
-///
-/// # Errors
-/// Returns an error when the selected provider cannot be built, for example an unknown local model or model files that cannot be fetched.
 pub async fn build_embedding_provider(
     settings: &crate::data::settings::Settings,
 ) -> crate::error::BoxResult<std::sync::Arc<dyn EmbeddingProvider>> {

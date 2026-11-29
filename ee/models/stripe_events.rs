@@ -10,9 +10,6 @@ use crate::models::_entities::stripe_events::{ActiveModel, Column, Entity};
 use chrono::{DateTime, Utc};
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 
-/// Whether `event_id` has already been applied.
-///
-/// `event_id` is the primary key of `stripe_events`, so this is a plain existence check.
 pub async fn is_event_processed(
     conn: &impl ConnectionTrait,
     event_id: &str,

@@ -23,8 +23,6 @@ pub(crate) async fn workspace_transaction(
     Ok(txn)
 }
 
-/// # Errors
-/// Rejects inactive credentials, missing membership, or foreign workspaces.
 pub(crate) async fn authorize_job_actor(
     txn: &DatabaseTransaction,
     identity: &DatabaseConnection,

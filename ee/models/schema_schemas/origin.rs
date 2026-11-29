@@ -143,9 +143,6 @@ pub(crate) async fn merge_apply(
 }
 
 /// Opens the caller's read session and previews merging the schema's origin template.
-///
-/// # Errors
-/// Returns the session, authorization or preview error.
 pub(crate) async fn merge_preview_for_actor(
     ctx: &AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -172,9 +169,6 @@ pub(crate) async fn merge_preview_for_actor(
 }
 
 /// Opens the caller's write session and writes the merged definition as the next version.
-///
-/// # Errors
-/// Returns the session, authorization or merge error.
 pub(crate) async fn merge_apply_for_actor(
     ctx: &AppContext,
     actor: crate::models::access_keys::AuthContext,

@@ -117,7 +117,6 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
         let workspace = workspace_workspaces::Entity::find_by_id(setup.workspace_id)
             .one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(workspace.embedding_model.as_deref(), Some("fallback"));
-        // The row that ends the job names the index it published.
         let end = yorishiro::models::api_events::Entity::find()
             .filter(yorishiro::models::_entities::api_events::Column::JobId.eq(id))
             .filter(yorishiro::models::_entities::api_events::Column::Phase.eq("completed"))
@@ -291,7 +290,6 @@ async fn workspace_provider_honors_the_configured_embedding_timeout() {
             request.post("/api/entities").add_header("Authorization", &auth)
                 .json(&json!({"schema_name":"timeout-test","entity_type":"note","data":{"title":"slow"}}))
                 .await.assert_status(axum::http::StatusCode::CREATED);
-            // The provider check answers; every document request stalls past the one-second deadline.
             let endpoint = crate::http_stub::HttpStub::start(Router::new().route("/embeddings", post(
                 |Json(body): Json<Value>| async move {
                     if body["input"][0] != "Provider check" {
@@ -343,7 +341,6 @@ async fn a_failed_reindex_names_every_entity_it_could_not_prepare_in_the_trail()
             created.assert_status(StatusCode::CREATED);
             entities.push((title, created.json::<Value>()["entity_id"].as_str().unwrap().to_owned()));
         }
-        // The provider check passes; the entity titled "too long" is refused as above the token limit.
         let endpoint = crate::http_stub::HttpStub::start(Router::new().route("/embeddings", post(
             |Json(body): Json<Value>| async move {
                 if body["input"][0].as_str().is_some_and(|text| text.contains("too long")) {

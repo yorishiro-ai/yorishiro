@@ -55,7 +55,6 @@ async fn set_get_and_reset_round_trip_in_display_order() {
         );
         assert_eq!(stored[0]["entity_type"], "task");
 
-        // Saving again replaces rather than appending: one row, the new order.
         let put_again = request
             .put("/api/workspace/entity-columns/task")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -101,7 +100,6 @@ async fn set_get_and_reset_round_trip_in_display_order() {
 }
 
 /// A duplicate field would render twice and make reordering ambiguous, so it is refused rather than silently deduplicated; more than the maximum is refused for the same "the table stays a table" reason.
-/// Neither refusal leaves a row behind.
 #[tokio::test]
 async fn a_duplicate_or_over_limit_selection_is_refused_and_leaves_no_row() {
     boot_request::<App, _, _>(|request, ctx| async move {

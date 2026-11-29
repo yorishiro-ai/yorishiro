@@ -47,7 +47,6 @@ pub(crate) use authorize::{VerifyOutcome, verify};
 pub use policy::{McpToolPolicy, McpToolSet};
 pub use server::YorishiroMcpServer;
 
-/// The complete community-edition tool set.
 #[must_use]
 pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
     compose_tool_routers([
@@ -70,7 +69,6 @@ pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
     ])
 }
 
-///
 /// # Panics
 /// Panics if an internal invariant required by this operation is violated.
 pub fn compose_tool_routers(
@@ -126,7 +124,6 @@ pub(crate) fn err_to_tool_result(err: YorishiroError) -> CallToolResult {
     result
 }
 
-/// Unwraps a verified caller, or returns the denial as the tool result.
 macro_rules! verified {
     ($server:expr, $parts:expr) => {
         match $server.verify(&$parts).await? {
@@ -136,7 +133,6 @@ macro_rules! verified {
     };
 }
 
-/// Unwraps a model result, or returns its error as the tool result.
 macro_rules! try_tool {
     ($result:expr) => {
         match $result {
@@ -148,7 +144,6 @@ macro_rules! try_tool {
 
 pub(crate) use {try_tool, verified};
 
-/// Renders a model result as the tool result.
 pub(crate) fn render<T: serde::Serialize>(
     result: Result<T, YorishiroError>,
 ) -> Result<CallToolResult, ErrorData> {
@@ -166,9 +161,9 @@ pub(crate) fn ok_json(value: impl serde::Serialize) -> Result<CallToolResult, Er
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
-/// Mounts the MCP server under `/mcp`.
+/// Mounts the MCP service on the router.
 ///
-/// `rmcp`'s `StreamableHttpService` is a plain `tower::Service`, not a Loco `Routes`/axum handler function, so it can't go through `Hooks::routes()`/`AppRoutes` like the REST controllers: it's mounted via `Router::nest_service` in `Hooks::after_routes` instead.
+/// `rmcp`'s `StreamableHttpService` is a plain `tower::Service`, so it cannot use `Hooks::routes()` and is nested in `Hooks::after_routes` instead.
 ///
 /// # Panics
 /// Panics if application settings cannot be decoded.

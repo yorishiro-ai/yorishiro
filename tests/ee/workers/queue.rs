@@ -1,9 +1,5 @@
 //! Covers queue enqueue, priority ordering, worker tags, and provider boundaries.
-//!
 //! The isolated SQLite-provider cases use separate temporary application and queue files, preserving the permitted SQLite/SQLite pair.
-//!
-//! `tests/workers/target.rs` covers worker-target names and queue selection.
-//! Redis provider behavior is also exercised by the Redis topology suites.
 
 use futures::FutureExt;
 use std::sync::Arc;
@@ -38,7 +34,6 @@ where
     let queue_path = dir.path().join("queue.sqlite3");
     let queue_uri = format!("sqlite://{}?mode=rwc", queue_path.display());
 
-    // Use Option so we can explicitly clean up even on panic.
     let mut boot: Option<BootResult> = None;
     let mut queue_pool: Option<sea_orm::sqlx::SqlitePool> = None;
 
@@ -88,7 +83,6 @@ where
     .catch_unwind()
     .await;
 
-    // Close connections before the temporary database and queue directory is removed.
     if let Some(b) = &boot {
         App::on_shutdown(&b.app_context).await;
         if let Some(ref queue) = b.app_context.queue_provider {
@@ -215,9 +209,6 @@ async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() 
 }
 
 /// Each `WorkerClass` enqueues under its own worker type and carries that class's tag.
-///
-/// `tags()` is a per-type static, so the class has to select the worker type at `perform_later` time rather than travel in the job's arguments; getting that backwards is the easy mistake here.
-/// A regression that sent every class to one worker, or dropped the tag, shows up here as two rows sharing a name or carrying `None`.
 #[tokio::test]
 async fn each_worker_class_is_sent_to_its_own_target() {
     if !crate::require_sqlite_backend() {

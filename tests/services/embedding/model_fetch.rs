@@ -174,7 +174,6 @@ async fn cache_hit_skips_transport_and_wrong_length_cache_is_replaced() {
     let artifact = artifact(b"payload");
     let destination = dir.path().join(artifact.local_name);
     fs::write(&destination, b"payload").unwrap();
-    // An invalid URL would fail immediately if a cache hit tried to fetch it.
     assert_eq!(
         ensure_file_with_client(dir.path(), "not a URL", &artifact, &client())
             .await

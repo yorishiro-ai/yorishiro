@@ -35,7 +35,6 @@ impl RateLimiter {
         }
     }
 
-    /// Makes [`enforce`] apply this limiter to `paths`.
     /// Any other path passes through untouched.
     #[must_use]
     pub(crate) fn guarding(mut self, paths: &[&'static str]) -> Self {
@@ -43,7 +42,6 @@ impl RateLimiter {
         self
     }
 
-    /// `settings.rate_limit.auth_max_requests` requests per `auth_window_seconds`, per client IP.
     pub(crate) fn auth(config: &crate::data::settings::Settings) -> Self {
         Self::new(
             config.rate_limit.auth_max_requests,
@@ -51,22 +49,17 @@ impl RateLimiter {
         )
     }
 
-    /// `settings.rate_limit.search_tokens_per_minute` tokens per minute, per workspace.
-    ///
     /// Keyed by workspace rather than by IP: a search is authenticated, so the workspace is known and is the thing whose consumption matters.
     /// The default is high enough that ordinary use never reaches it: it is there to bound a runaway agent, not to ration.
     pub(crate) fn search(config: &crate::data::settings::Settings) -> Self {
         Self::new(config.rate_limit.search_tokens_per_minute, ONE_MINUTE)
     }
 
-    /// Returns `true` if this call is within the limit, `false` if `key` has exhausted its quota for the current window.
     /// The window resets lazily on the first call after it elapses, rather than on a background timer.
     pub fn allow(&self, key: &str) -> bool {
         self.allow_cost(key, 1)
     }
 
-    /// As [`Self::allow`], charging `cost` against the window instead of one.
-    ///
     /// A quota counted in requests treats a one-word query and a paragraph alike, though the second costs the embedding model proportionally more.
     /// Charging the token count instead bounds the work rather than the call count.
     ///
@@ -107,13 +100,8 @@ impl RateLimiter {
     }
 }
 
-/// Charges a search query against its workspace's token budget, refusing when the budget is spent.
-///
 /// Charged before embedding, since embedding is the work the budget protects.
 /// The server holds no tokenizer, so a query costs one token per four bytes, rounded up.
-///
-/// # Errors
-/// Returns an error when the workspace's token budget is spent.
 pub fn charge_search_tokens(
     limiter: &RateLimiter,
     workspaces: &[uuid::Uuid],

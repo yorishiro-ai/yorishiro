@@ -33,8 +33,6 @@ crate::models::db_enum::db_enum! {
     }
 }
 
-/// Records an earn event for the workspace.
-///
 /// `amount` is stored as a positive value.
 pub async fn earn(
     conn: &impl ConnectionTrait,
@@ -51,8 +49,6 @@ pub async fn earn(
     insert_row(conn, workspace_id, amount, TransactionType::Earn).await
 }
 
-/// Records a spend event for the workspace.
-///
 /// `amount` is the positive quantity to deduct, and it is stored as a negative value.
 pub async fn spend(
     conn: &impl ConnectionTrait,
@@ -69,8 +65,6 @@ pub async fn spend(
     insert_row(conn, workspace_id, -amount, TransactionType::Spend).await
 }
 
-/// Inserts a row into the ledger.
-///
 /// The sign of `amount` encodes direction: positive for earn, negative for spend.
 /// `earn` and `spend` own the sign, and this function does not check it.
 async fn insert_row(

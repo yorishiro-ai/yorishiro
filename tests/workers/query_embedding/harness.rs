@@ -1,9 +1,5 @@
 //! A booted app with a real queue worker, for tests that need the server to ask a worker to embed a search query.
-//!
-//! The server under test holds no embedding model, so every semantic search needs a worker serving the shared target, where `query-embedding` jobs go.
-//! The worker runs against the booted app's own queue provider, the one the HTTP handlers enqueue to.
 //! On SQLite the worker uses the same queue file that request boot creates for the test.
-//! Callers that override query embedding settings still take `serial(process_environment)`.
 
 use std::future::Future;
 use std::sync::Arc;

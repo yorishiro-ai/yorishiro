@@ -119,7 +119,6 @@ pub(crate) async fn create_with_quota(
     active.insert(conn).await.internal().map(EntityRecord::from)
 }
 
-/// Runs on the RLS-scoped transaction a request handler holds via `Authorized::txn()`.
 pub async fn get(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -206,7 +205,6 @@ pub async fn update(
         .map(EntityRecord::from)
 }
 
-/// Runs on the RLS-scoped transaction a request handler holds via `Authorized::txn()`.
 pub async fn delete(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

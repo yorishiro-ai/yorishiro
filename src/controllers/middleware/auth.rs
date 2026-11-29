@@ -15,7 +15,6 @@ use crate::error::YorishiroError;
 use crate::models::access_keys::{AuthContext, Entity, WORKSPACE_HEADER};
 use uuid::Uuid;
 
-/// Copies readable request headers into the authenticator input shape.
 pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>, YorishiroError> {
     let mut pairs = Vec::new();
     for (name, value) in headers {
@@ -34,7 +33,6 @@ pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>,
     Ok(pairs)
 }
 
-/// Extracts the bearer credential from an Authorization header.
 pub(crate) fn extract_bearer_key(headers: &HeaderMap) -> Option<&str> {
     bearer_credential(
         headers
@@ -43,8 +41,6 @@ pub(crate) fn extract_bearer_key(headers: &HeaderMap) -> Option<&str> {
     )
 }
 
-/// Extracts the access key from an `Authorization` header value, or `None` if the header is absent, is not a `Bearer` credential, or carries an empty one.
-///
 /// Every adapter that authenticates a request routes through here, so `Authorization: Bearer ` with nothing after it gets the same answer everywhere.
 #[must_use]
 pub fn bearer_credential(header_value: Option<&str>) -> Option<&str> {
@@ -53,9 +49,8 @@ pub fn bearer_credential(header_value: Option<&str>) -> Option<&str> {
         .filter(|token| !token.is_empty())
 }
 
-/// Resolves a presented access key into an [`AuthContext`].
-///
 /// A seam: a deployment can replace this rule (a key issued by an external identity system, for example) without touching the routes that call it.
+///
 /// `DefaultAuthenticator` is the behaviour of every deployment that does not replace it.
 ///
 /// # Contract
@@ -78,7 +73,6 @@ pub trait Authenticator: Send + Sync {
 /// When neither applies, each operation decides whether to span workspaces or ask for a selection.
 pub(crate) struct DefaultAuthenticator;
 
-/// Reads the workspace a request asks to act on.
 /// A present but unparseable value is a validation error, never "not sent": treating it as absent would send a request meant for one workspace to another.
 fn requested_workspace(headers: &[(String, String)]) -> Result<Option<Uuid>, YorishiroError> {
     let mut requested = None;
@@ -119,13 +113,11 @@ impl Authenticator for DefaultAuthenticator {
     }
 }
 
-/// The authenticator a deployment gets when it does not choose one.
 #[must_use]
 pub fn default_authenticator() -> Arc<dyn Authenticator> {
     Arc::new(DefaultAuthenticator)
 }
 
-/// Request authentication shared by transport adapters through the installed policy.
 pub(crate) struct RequestAuth<'a> {
     app: &'a AppContext,
 }

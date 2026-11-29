@@ -15,8 +15,6 @@ pub(super) const fn use_transaction() -> Option<bool> {
     Some(true)
 }
 
-/// `id UUID PRIMARY KEY` on Postgres, `id BLOB PRIMARY KEY` on SQLite.
-///
 /// The application supplies every id (see `crate::db::generated_id`), so there is no database default.
 /// `SeaORM` binds `Uuid` as a 16-byte BLOB, so the SQLite column is BLOB too.
 pub(super) fn uuidv7_pk(manager: &SchemaManager<'_>) -> ColumnDef {
@@ -29,8 +27,6 @@ pub(super) fn uuidv7_pk(manager: &SchemaManager<'_>) -> ColumnDef {
     col.not_null().primary_key().clone()
 }
 
-/// `created_at TIMESTAMP NOT NULL` on PostgreSQL and `TEXT NOT NULL` on SQLite, without a default.
-///
 /// SQLite stores `TEXT` because the `timestamp_with_time_zone_text` type `sea-query` emits is not a SQLite type.
 /// The application stamps it (see `crate::db::stamped_created_at`).
 pub(super) fn created_at(manager: &SchemaManager<'_>) -> ColumnDef {
@@ -43,7 +39,6 @@ pub(super) fn created_at(manager: &SchemaManager<'_>) -> ColumnDef {
     col.not_null().clone()
 }
 
-/// `created_at` plus `updated_at`, both stamped by the application.
 pub(super) fn timestamps(manager: &SchemaManager<'_>) -> [ColumnDef; 2] {
     let mut ua = ColumnDef::new(Alias::new("updated_at"));
     if manager.get_database_backend() == DbBackend::Sqlite {
@@ -54,14 +49,8 @@ pub(super) fn timestamps(manager: &SchemaManager<'_>) -> [ColumnDef; 2] {
     [created_at(manager), ua.not_null().clone()]
 }
 
-/// Enables RLS and installs a single-column-equality policy in one raw-SQL round trip.
-///
-/// The policy is `column = current_setting(setting)::uuid`.
 /// Strict mode raises when the setting is missing.
 /// Lenient mode (`lenient => true`) reads a missing setting as NULL, which matches nothing.
-///
-/// Raw SQL is needed because `SeaORM`'s schema builder has no RLS support.
-/// All parameters are migration constants.
 ///
 /// No-ops on SQLite, which is single-tenant.
 pub(super) async fn enable_rls_with_policy(
@@ -90,11 +79,8 @@ pub(super) async fn enable_rls_with_policy(
     Ok(())
 }
 
-/// A single explicit per-table GRANT to `yorishiro_app`.
-///
 /// There is deliberately no schema-wide `GRANT ... ON ALL TABLES`, so a table stays ungranted unless a call names it.
 ///
-/// Raw SQL is needed because `SeaORM` has no GRANT builder.
 /// No-ops on SQLite, which has no `yorishiro_app` role.
 pub(super) async fn grant(
     manager: &SchemaManager<'_>,
@@ -111,8 +97,6 @@ pub(super) async fn grant(
     Ok(())
 }
 
-/// Creates `table`, with each `(constraint_name, expr)` in `checks` applied as a table-level CHECK.
-///
 /// Named constraints are emitted inline by `SeaQuery` on both backends.
 /// The `expr` values are CHECK constraint expressions (hardcoded migration constants), not user input.
 pub(super) async fn create_table_with_checks(
@@ -128,8 +112,6 @@ pub(super) async fn create_table_with_checks(
     Ok(())
 }
 
-/// Runs `sql` only on Postgres; a no-op on SQLite.
-///
 /// For statements with no SQLite equivalent: roles, column-level GRANTs, `plpgsql` functions and triggers, GIN, HNSW and trigram indexes, partitions and pgvector DDL.
 /// A CHECK that SQLite can express belongs in the table definition instead.
 pub(super) async fn pg_only(manager: &SchemaManager<'_>, sql: &str) -> Result<(), DbErr> {
@@ -140,8 +122,6 @@ pub(super) async fn pg_only(manager: &SchemaManager<'_>, sql: &str) -> Result<()
     Ok(())
 }
 
-/// Runs `sql` only on SQLite; a no-op on Postgres.
-///
 /// For the SQLite counterpart of a `pg_only` statement, such as the fork integrity triggers.
 pub(super) async fn sqlite_only(manager: &SchemaManager<'_>, sql: &str) -> Result<(), DbErr> {
     if manager.get_database_backend() != DbBackend::Sqlite {
@@ -151,9 +131,6 @@ pub(super) async fn sqlite_only(manager: &SchemaManager<'_>, sql: &str) -> Resul
     Ok(())
 }
 
-/// A UUID column: `BLOB` on SQLite, `UUID` on PostgreSQL.
-///
-/// `SeaORM` binds `Uuid` as a 16-byte BLOB, so the SQLite column is BLOB too.
 pub(super) fn uuid_col(manager: &SchemaManager<'_>, name: Alias) -> ColumnDef {
     let mut col = ColumnDef::new(name);
     if manager.get_database_backend() == DbBackend::Sqlite {
@@ -164,8 +141,6 @@ pub(super) fn uuid_col(manager: &SchemaManager<'_>, name: Alias) -> ColumnDef {
     col.clone()
 }
 
-/// A JSON column: `TEXT` on SQLite, `JSONB` on PostgreSQL.
-///
 /// SQLite stores `TEXT` because the `jsonb_text` type `sea-query` emits is not a SQLite type.
 pub(super) fn json_col(manager: &SchemaManager<'_>, name: Alias) -> ColumnDef {
     let mut col = ColumnDef::new(name);
@@ -177,8 +152,6 @@ pub(super) fn json_col(manager: &SchemaManager<'_>, name: Alias) -> ColumnDef {
     col.clone()
 }
 
-/// A `TIMESTAMPTZ` column: `TEXT` on SQLite, `TIMESTAMPTZ` on PostgreSQL.
-///
 /// SQLite stores `TEXT` for the same reason as `created_at`.
 pub(super) fn ts_tz_col(manager: &SchemaManager<'_>, name: Alias) -> ColumnDef {
     let mut col = ColumnDef::new(name);
@@ -190,7 +163,6 @@ pub(super) fn ts_tz_col(manager: &SchemaManager<'_>, name: Alias) -> ColumnDef {
     col.clone()
 }
 
-/// Picks the value for the running backend, so a migration never branches on it for a single value.
 pub(super) fn by_backend<T>(manager: &SchemaManager<'_>, postgres: T, sqlite: T) -> T {
     if manager.get_database_backend() == DbBackend::Sqlite {
         sqlite

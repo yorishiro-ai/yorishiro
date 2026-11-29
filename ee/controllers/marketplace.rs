@@ -70,7 +70,6 @@ async fn list_versions(
     Ok(Json(versions))
 }
 
-/// Publishes the next version of a template the caller owns.
 async fn publish_version(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -86,7 +85,6 @@ async fn publish_version(
     Ok(Created(record))
 }
 
-/// Lists reviews for a marketplace template.
 async fn list_reviews(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -98,7 +96,6 @@ async fn list_reviews(
     Ok(Json(reviews))
 }
 
-/// Creates or replaces the current tenant's review.
 async fn submit_review(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -109,7 +106,6 @@ async fn submit_review(
     Ok(Json(record))
 }
 
-/// Copies a published version into the current tenant's library.
 async fn fork_template(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,

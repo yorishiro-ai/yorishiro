@@ -12,9 +12,6 @@ impl Entity {
     /// The `authenticate_access_key` SECURITY DEFINER function reads through RLS and returns only `id`, `tenant_id` and `user_id`, never `key_hash`.
     ///
     /// The workspace is `requested_workspace` when present, otherwise the tenant's only workspace, otherwise none.
-    ///
-    /// # Errors
-    /// Returns `Unauthenticated` for an unknown, inactive or stale credential and `NotFound` for a workspace outside the tenant.
     pub async fn authenticate(
         db: &DbHandle,
         presented_key: &str,
@@ -60,9 +57,6 @@ impl Entity {
     }
 
     /// The requested workspace, when it belongs to the credential's tenant.
-    ///
-    /// # Errors
-    /// Rejects a workspace of another tenant.
     async fn resolve_key_workspace(
         conn: &impl ConnectionTrait,
         tenant_id: Uuid,
@@ -92,9 +86,6 @@ impl Entity {
     /// SQLite equivalent of [`Self::authenticate`], for a deployment with no `DbHandle`.
     ///
     /// SQLite has no RLS, so this queries the tables directly instead of calling the SECURITY DEFINER function.
-    ///
-    /// # Errors
-    /// Same as [`Self::authenticate`].
     pub async fn authenticate_sqlite(
         conn: &impl ConnectionTrait,
         presented_key: &str,

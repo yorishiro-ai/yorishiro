@@ -86,7 +86,6 @@ async fn export_pages_all_rows_and_rejects_byte_and_record_overflow() {
         entity_entities::Entity::update_many()
             .col_expr(Column::Data, sea_orm::sea_query::Expr::value(json!({"title":"small"})))
             .filter(Column::Id.eq(ids[0])).exec(&ctx.db).await.unwrap();
-        // Include the schema in the total record limit.
         for chunk in (65..10_000).collect::<Vec<_>>().chunks(256) {
             entity_entities::Entity::insert_many(chunk.iter().map(|_| make_row(Uuid::now_v7())))
                 .exec(&ctx.db).await.unwrap();

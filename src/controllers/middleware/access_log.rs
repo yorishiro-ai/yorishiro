@@ -36,8 +36,6 @@ tokio::task_local! {
     static OPERATION: RefCell<Operation>;
 }
 
-/// Notes who the call is, and for a write records it before the call goes on.
-///
 /// # Errors
 /// Returns an error when the write cannot be attributed in the trail, so the call is refused.
 pub(crate) async fn authenticated(actor: &AuthContext) -> Result<(), crate::YorishiroError> {
@@ -55,7 +53,6 @@ pub(crate) async fn authenticated(actor: &AuthContext) -> Result<(), crate::Yori
     Ok(())
 }
 
-/// The request the running code is serving, so work it starts can be traced back to it.
 pub(crate) fn current_request_id() -> Option<String> {
     OPERATION
         .try_with(|operation| operation.borrow().request_id.clone())
@@ -101,7 +98,6 @@ pub(crate) async fn within_request<T>(
         .await
 }
 
-/// Notes the error a call ends with, so its completed row says why it failed.
 pub(crate) fn failed(error: &crate::YorishiroError) {
     let _ = OPERATION.try_with(|operation| {
         operation.borrow_mut().error = Some((
@@ -121,7 +117,6 @@ pub(crate) fn authorized(action: Action, target: Resource) {
     });
 }
 
-/// Notes a change the call made, as its action and the identifiers it touched.
 pub(crate) fn noted(action: Action, detail: &serde_json::Value) {
     let _ = OPERATION.try_with(|operation| {
         let note = serde_json::json!({"action": action.qualified(), "detail": detail});
@@ -136,7 +131,6 @@ pub(crate) fn denied() {
     let _ = OPERATION.try_with(|operation| operation.borrow_mut().denied = true);
 }
 
-/// What identifies one call before it is authenticated: where it came from and whether it can change anything.
 pub(crate) struct Call<'a> {
     pub transport: &'static str,
     pub operation: &'a str,
@@ -160,8 +154,6 @@ pub(crate) fn user_agent(headers: &axum::http::HeaderMap) -> &str {
         .unwrap_or_default()
 }
 
-/// Runs one call and records it in the durable trail and in the log.
-///
 /// A call that can change something is refused, before it runs, when its start cannot be recorded.
 /// A read is refused, before its data is returned, when its completion cannot be recorded.
 /// A write that already took effect keeps its response when only its completion is lost: the `started` row marks it and the full record goes to the error log.
@@ -257,7 +249,6 @@ pub(crate) async fn track<T>(
         .await
 }
 
-/// The request target used by the access log.
 /// Query strings are deliberately excluded because callback parameters can carry codes, state, and provider error details.
 pub fn path_only(uri: &axum::http::Uri) -> &str {
     uri.path()
@@ -334,7 +325,6 @@ pub(crate) const fn is_denial(status: axum::http::StatusCode) -> bool {
     matches!(status.as_u16(), 401 | 403 | 423 | 429)
 }
 
-/// The identifiers and paging numbers a REST request names: UUID path segments and allow-listed query values.
 fn rest_parameters(uri: &axum::http::Uri) -> serde_json::Value {
     let path: Vec<serde_json::Value> = uri
         .path()

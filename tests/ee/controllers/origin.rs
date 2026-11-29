@@ -110,15 +110,12 @@ async fn upstream_changes_preview_and_merge_round_trip() {
             create.text()
         );
 
-        // Not yet reported: the template has not moved since the copy was taken.
         let before = request
             .get("/api/schemas/upstream-changes")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(before.json::<Vec<serde_json::Value>>(), [] as [serde_json::Value; 0]);
 
-        // Add a field to the workspace's own copy, so the merge has something local to keep.
-        // This is a second version of the same name (create_schema archives the first and installs this as the new active row), so it has its own id: the origin/merge chain always acts on the currently active version, which is this one from here on.
         let local_definition = json!({
                 "name": "library-note",
                 "entity_types": {
@@ -141,7 +138,6 @@ async fn upstream_changes_preview_and_merge_round_trip() {
             "response: {:?}",
             edit_local.text()
         );
-        // Edit the template upstream: add a field the workspace does not have.
         let updated_definition: yorishiro::models::schema_schemas::metaschema::MetaSchemaDefinition =
             serde_json::from_value(serde_json::json!({
             "name": "library-note",
@@ -164,7 +160,6 @@ async fn upstream_changes_preview_and_merge_round_trip() {
                 .assert_status(StatusCode::OK);
         }
 
-        // A local version created after publication inherits the pending state instead of acknowledging it.
         let local_after_publication = request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))

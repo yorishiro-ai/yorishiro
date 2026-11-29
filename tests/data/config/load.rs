@@ -288,7 +288,6 @@ async fn config_folder_preserves_non_utf8_paths() {
     .unwrap();
     let default = r#"get_env(name="YORISHIRO_MAX_TENANTS", default="1")"#;
     assert!(production.contains(default));
-    // A value that differs from `./config`, so a fallback to that folder is detected.
     std::fs::write(
         folder.join("production.yaml"),
         production.replace(

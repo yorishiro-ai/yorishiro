@@ -1,6 +1,4 @@
 //! The real binary, run in the roles that must not load an embedding model.
-//!
-//! The environment names a local model that does not exist, so any command that built the provider would fail with "not a known local model".
 
 use std::process::{Command, Output};
 
@@ -218,7 +216,6 @@ fn a_worker_started_with_an_invalid_target_is_refused_before_it_builds_anything(
             "invalid worker target",
         );
     }
-    // One bad tag beside a good one still refuses the whole start.
     assert_refused(
         dir.path(),
         &[

@@ -17,6 +17,5 @@ fn charge_search_tokens_is_keyed_per_workspace() {
 
     charge_search_tokens(&limiter, &[workspace], TEN_TOKENS).unwrap();
     assert!(charge_search_tokens(&limiter, &[workspace], "x").is_err());
-    // A different workspace has its own, untouched budget.
     charge_search_tokens(&limiter, &[other], TEN_TOKENS).unwrap();
 }

@@ -137,7 +137,6 @@ async fn policies_are_named_and_versioned_and_evaluate_their_default_version() {
             .await
             .assert_status(StatusCode::NO_CONTENT);
 
-        // At most five versions.
         for _ in 0..4 {
             request
                 .post(&format!("/api/policies/{policy_id}/versions"))
@@ -246,7 +245,6 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
             .await
             .assert_status(StatusCode::CONFLICT);
 
-        // ReadOnlyAccess reads and lists but writes nothing.
         let reader = fixtures::create_iam_reader(&ctx, tenant.tenant_id).await;
         let reader_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
         let reader_auth = format!("Bearer {reader_key}");

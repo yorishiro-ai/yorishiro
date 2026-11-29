@@ -117,10 +117,6 @@ impl ImportWorker {
     }
 }
 
-/// Opens the caller's write session, enqueues an import and commits.
-///
-/// # Errors
-/// Returns the session, authorization or enqueue error.
 pub(crate) async fn enqueue_for_actor(
     ctx: &AppContext,
     actor: AuthContext,

@@ -259,9 +259,6 @@ impl JobEnd {
 
 impl Model {
     /// Lists the newest rows for an operator, including rows whose tenant no longer exists.
-    ///
-    /// # Errors
-    /// Returns an error if the query fails.
     pub async fn list_for_operator(
         db: &DatabaseConnection,
         tenant_id: Option<Uuid>,
@@ -281,9 +278,6 @@ impl Model {
     }
 
     /// The tenant's trail, most recent first, optionally narrowed to one request.
-    ///
-    /// # Errors
-    /// Rejects callers without `audit:ListApiEvents`.
     pub(crate) async fn list_as(
         db: &DatabaseConnection,
         actor: &AuthContext,
@@ -338,9 +332,6 @@ impl Model {
 }
 
 /// Notes an IAM or tenant change on the call that made it, so its completed row names what changed.
-///
-/// # Errors
-/// Rejects a caller that is not a user, because a change must be attributable to one.
 pub(crate) fn record(
     actor: &AuthContext,
     action: crate::models::iam::policy::Action,
@@ -352,9 +343,6 @@ pub(crate) fn record(
 }
 
 /// Deletes the trail rows older than `cutoff` and returns how many went.
-///
-/// # Errors
-/// Returns an error when the delete fails.
 pub(crate) async fn purge_before(
     db: &DatabaseConnection,
     cutoff: chrono::DateTime<chrono::FixedOffset>,

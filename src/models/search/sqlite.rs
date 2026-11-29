@@ -7,9 +7,6 @@ use sea_orm::{ConnectionTrait, FromQueryResult};
 use uuid::Uuid;
 
 /// Fetches the nearest candidates by exact distance.
-///
-/// # Errors
-/// Returns an error when the database fails.
 pub(super) async fn candidates(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

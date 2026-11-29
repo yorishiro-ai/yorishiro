@@ -28,7 +28,6 @@ impl From<crate::models::_entities::tenant_billing::Model> for TenantBillingReco
     }
 }
 
-/// Reads a tenant's billing state.
 /// `None` means the tenant is unbilled, not that it is missing.
 pub async fn get_billing(
     conn: &impl ConnectionTrait,
@@ -84,7 +83,6 @@ pub async fn link_stripe_customer(
     Ok(())
 }
 
-/// Sets a tenant's plan.
 /// Upserts because the plan can land before or after the customer id is linked.
 /// The workspace cap lives on `tenant_tenants.max_workspaces`, so the caller applies it separately.
 pub async fn set_plan(

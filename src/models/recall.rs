@@ -24,7 +24,6 @@ pub(crate) const MAX_RECALL_DEPTH: i64 = 3;
 pub struct RecallRelation {
     pub relation_type: String,
     pub direction: String,
-    /// The connected entity.
     /// Shallow (only `x-embed` fields in `data`) by default; pass `full: true` to `recall_context` to get every field instead.
     pub neighbor: EntityRecord,
     /// How many hops away from the requested entity this neighbor is (1 = direct neighbor, 2 = neighbor-of-neighbor, etc).
@@ -42,14 +41,10 @@ pub struct RecallContext {
     pub(crate) truncated: bool,
 }
 
-/// Parameters for [`recall_context`].
 #[derive(Clone, Copy)]
 pub struct RecallQuery {
-    /// Maximum number of relations/neighbors to fetch per hop.
     pub limit: i64,
-    /// When true, neighbor entities include every field instead of only `x-embed` fields.
     pub full: bool,
-    /// How many hops to traverse outward from the requested entity.
     /// Clamped to `[1, MAX_RECALL_DEPTH]`.
     pub depth: i64,
 }
@@ -87,9 +82,8 @@ fn shallow_copy(schema: &SchemaRecord, mut entity: EntityRecord) -> EntityRecord
     entity
 }
 
-/// Fetches an entity's full body together with its relations and connected neighbors in one call.
-///
 /// `query.depth` controls how many hops are traversed outward from `entity_id`, breadth-first.
+///
 /// An entity reachable by more than one path is only reported once, tagged with the shortest `hop_distance`, and never re-expanded once visited (so cycles terminate).
 pub async fn recall_context(
     conn: &impl ConnectionTrait,
@@ -171,9 +165,6 @@ pub async fn recall_context(
 }
 
 /// Opens the caller's read session and recalls an entity with its neighbourhood.
-///
-/// # Errors
-/// Returns the session, authorization or recall error.
 pub(crate) async fn recall_context_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,

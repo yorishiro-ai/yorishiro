@@ -327,9 +327,6 @@ pub(crate) async fn check_query_width(
 /// Searches a workspace by query vector.
 ///
 /// The content filter and result limit apply after candidate selection.
-///
-/// # Errors
-/// Returns an error when the vector is invalid, the workspace is reindexing, or the database fails.
 pub async fn search_by_vector(
     conn: &(impl ConnectionTrait + TransactionTrait),
     workspace_id: Uuid,
@@ -384,9 +381,6 @@ fn contains(data: &Value, filter: &Value) -> bool {
 }
 
 /// Builds the production vector candidate query for execution or EXPLAIN diagnostics.
-///
-/// # Errors
-/// Returns an error when the query vector is invalid.
 pub fn vector_candidates_query(
     backend: sea_orm::DatabaseBackend,
     workspace_id: Uuid,

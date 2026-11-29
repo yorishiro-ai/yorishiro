@@ -118,9 +118,6 @@ fn tags_json(tags: Option<Vec<String>>) -> Result<Option<Value>, DbErr> {
 }
 
 /// Records the lifecycle row and its dispatch payload in one transaction.
-///
-/// # Errors
-/// Returns an error if the payload cannot be serialized or the transaction fails.
 pub async fn record(
     db: &DatabaseConnection,
     lifecycle: crate::models::queue_job_lifecycles::Enqueue<'_>,
@@ -135,9 +132,6 @@ pub async fn record(
 }
 
 /// Records a lifecycle row and its outbox row in the caller's transaction.
-///
-/// # Errors
-/// Returns an error if the database operation fails.
 pub async fn record_in_transaction(
     txn: &impl ConnectionTrait,
     lifecycle: crate::models::queue_job_lifecycles::Enqueue<'_>,
@@ -221,9 +215,6 @@ pub async fn rearm(
 }
 
 /// Dispatches ready for the relay to publish or expire after the retry cooldown.
-///
-/// # Errors
-/// Returns an error if the query fails or a stored row cannot be decoded.
 pub async fn due(db: &impl ConnectionTrait) -> Result<Vec<PendingDispatch>, YorishiroError> {
     use sea_orm::{
         JoinType,
@@ -310,9 +301,6 @@ pub async fn due(db: &impl ConnectionTrait) -> Result<Vec<PendingDispatch>, Yori
 }
 
 /// Takes a lease on an unpublished dispatch so only one relay publishes it.
-///
-/// # Errors
-/// Returns an error if the database operation fails.
 pub async fn claim_dispatch(
     db: &DatabaseConnection,
     id: Uuid,
@@ -343,9 +331,6 @@ pub async fn claim_dispatch(
 }
 
 /// Records that the provider accepted a claimed dispatch.
-///
-/// # Errors
-/// Returns an error if the database operation fails.
 pub async fn acknowledge_dispatch(
     db: &DatabaseConnection,
     id: Uuid,
@@ -407,9 +392,6 @@ pub async fn acknowledge_dispatch(
 }
 
 /// Drops a dispatch whose deadline passed.
-///
-/// # Errors
-/// Returns an error if the database operation fails.
 pub(crate) async fn expire(
     db: &DatabaseConnection,
     id: Uuid,
@@ -435,7 +417,6 @@ pub(crate) async fn expire(
 }
 
 /// Removes old interactive dispatches after their callers have stopped waiting.
-/// Earlier builds may leave published rows behind after consuming the query result.
 pub(crate) async fn purge_legacy_queries(db: &impl ConnectionTrait) -> Result<(), DbErr> {
     outbox::Entity::delete_many()
         .filter(outbox::Column::LifecycleId.is_null())

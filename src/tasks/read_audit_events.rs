@@ -30,9 +30,6 @@ impl Task for ReadAuditEvents {
 }
 
 /// The newest trail rows of one tenant, or of no tenant when `scope` is `none`.
-///
-/// # Errors
-/// Returns an error when `scope` is neither a UUID nor `none`, or the query fails.
 pub async fn rows(
     db: &DatabaseConnection,
     scope: &str,

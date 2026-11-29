@@ -6,10 +6,6 @@ use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::caller_identity::CallerIdentityResponse;
 
-/// Returns the current credential's identity and selected target.
-///
-/// # Errors
-/// Rejects stale credentials and propagates lookup failures.
 async fn get_caller_identity(
     State(app): State<AppContext>,
     AuthContext(ctx): AuthContext,

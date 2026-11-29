@@ -156,7 +156,6 @@ async fn a_duplicate_event_id_is_not_reapplied() {
             .and_then(|r| r.plan);
         assert_eq!(after_first.as_deref(), Some("pro"));
 
-        // Downgrade directly, bypassing the webhook, so a re-application of the duplicate delivery below would be observable as a plan flip back to `pro`.
         tenant_billing::set_plan(&ctx.db, tenant_id, "free")
             .await
             .unwrap();
@@ -202,7 +201,6 @@ async fn a_cancellation_returns_the_tenant_to_free() {
                 .unwrap();
             crate::requests::fixtures::set_workspace_cap(&ctx, tenant_id, 17).await;
 
-            // Land on Pro first, so the downgrade has somewhere to fall from.
             let up_body = subscription_updated_body("evt_up", 1_000, "cus_cancel");
             let now = Utc::now().timestamp();
             let up_sig = sign(WEBHOOK_SECRET, now, &up_body);

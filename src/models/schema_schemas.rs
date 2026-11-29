@@ -74,9 +74,6 @@ pub async fn lock_version(
 }
 
 /// Retires one version without deleting entity, migration or fork history.
-///
-/// # Errors
-/// Returns an error when the version does not belong to the selected workspace or persistence fails.
 pub(crate) async fn archive(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -334,7 +331,6 @@ pub(crate) async fn count_active(
         .and_then(|count| i64::try_from(count).internal())
 }
 
-/// Fetches a specific schema version by id.
 pub(crate) async fn get_by_id(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -461,8 +457,6 @@ pub(crate) async fn list_for_actor(
 }
 
 /// Marks every schema that follows `template_id` as having a pending upstream notification.
-///
-/// Sets `origin_updated_at` to `NULL` for all linked schemas referencing the template.
 /// A merge sets it back to the current time.
 pub(crate) async fn notify_upstream_change(
     conn: &impl ConnectionTrait,
@@ -634,9 +628,6 @@ pub async fn create_schema(
 pub(crate) type CreateSchemaSource = crate::dtos::schemas::CreateSchemaRequest;
 
 /// Archives a schema version.
-///
-/// # Errors
-/// Returns the session, authorization or archive error.
 pub(crate) async fn archive_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -653,9 +644,6 @@ pub(crate) async fn archive_for_actor(
 }
 
 /// Deletes an archived schema version nothing references.
-///
-/// # Errors
-/// Returns the session, authorization or delete error.
 pub(crate) async fn delete_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -672,9 +660,6 @@ pub(crate) async fn delete_for_actor(
 }
 
 /// Creates a schema version from a definition or a template.
-///
-/// # Errors
-/// Returns the session, authorization, template-resolution or create error.
 pub(crate) async fn create_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -722,9 +707,6 @@ pub(crate) async fn create_for_actor(
 }
 
 /// Reads the active version of a schema by name.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn get_active_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -756,9 +738,6 @@ async fn active_for_action(
 }
 
 /// Reads one schema version by ID.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn get_by_id_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,

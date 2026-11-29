@@ -76,7 +76,6 @@ pub(crate) struct GroupMemberRecord {
     pub display_name: Option<String>,
 }
 
-/// A group and the users that belong to it.
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct GroupDetail {
     #[serde(flatten)]

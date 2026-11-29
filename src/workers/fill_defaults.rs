@@ -113,10 +113,6 @@ impl FillDefaultsWorker {
     }
 }
 
-/// Opens the caller's migration session, enqueues a fill-defaults job and commits.
-///
-/// # Errors
-/// Returns the session, authorization or enqueue error.
 pub(crate) async fn enqueue_for_actor(
     ctx: &AppContext,
     actor: crate::models::access_keys::AuthContext,

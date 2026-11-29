@@ -107,7 +107,6 @@ async fn queued_import_rechecks_iam_policies_before_writing() {
         )
         .await;
         let txn = ctx.db.begin().await.unwrap();
-        // A policy-free member: an admin carries the built-in wildcard policy and would survive the attachment removal.
         let member = tenancy::register_member(
             &txn,
             tenant.tenant_id,

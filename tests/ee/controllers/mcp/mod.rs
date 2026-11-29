@@ -53,7 +53,6 @@ fn tool_names_match_the_policy_action_catalog() {
         }
         assert!(expected.insert(tool), "duplicate tool name for {action:?}");
     }
-    // Caller identity is available without a policy grant.
     expected.insert("get_caller_identity".to_owned());
     assert_eq!(names, expected);
 }

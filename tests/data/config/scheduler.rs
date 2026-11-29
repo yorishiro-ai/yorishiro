@@ -1,7 +1,6 @@
 use std::path::Path;
 
 /// The index maintenance task only runs when the deployed scheduler lists it.
-/// The configs are Tera templates, so the check reads the text rather than parsing YAML.
 #[test]
 fn deployed_schedulers_run_the_embedding_index_maintenance_task() {
     for file in ["production.yaml", "development.yaml"] {

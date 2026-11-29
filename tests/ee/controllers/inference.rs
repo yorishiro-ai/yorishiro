@@ -12,7 +12,6 @@ use yorishiro::edition::ee::models::inference_jobs::{self, InferenceJobStatus};
 use yorishiro::models::_entities::inference_jobs as rows;
 
 /// Setting, reading and clearing a workspace's LLM credentials over REST.
-/// The key itself never comes back from GET, only what it configured.
 #[tokio::test]
 async fn llm_key_set_get_and_clear_round_trip() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -57,7 +56,6 @@ async fn llm_key_set_get_and_clear_round_trip() {
             get.text()
         );
         let body: serde_json::Value = get.json();
-        // The trailing slash is trimmed once at write time.
         assert_eq!(body["base_url"], provider.url);
         assert_eq!(body["model"], "gpt-4o-mini");
         assert_eq!(body["configured"], true);
@@ -178,7 +176,6 @@ async fn infer_fill_without_a_configured_key_is_refused() {
 }
 
 /// An unlicensed deployment answers the same 404 whether or not a valid key is presented, so an anonymous prober cannot tell "does not exist" from "exists but locked".
-/// Matches `marketplace`'s and `dashboard`'s own tests for the same gate.
 #[tokio::test]
 async fn an_unlicensed_deployment_answers_the_same_without_a_valid_key() {
     let overrides = [crate::requests::unlicensed()];
@@ -263,7 +260,6 @@ async fn proposals_require_explicit_confirmation_and_undo_reverses_it() {
 
         let iam_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
         let txn = ctx.db.begin().await.unwrap();
-        // A policy-free member: an admin carries the built-in wildcard policy and would survive the attachment removal.
         let member = yorishiro::models::tenancy::register_member(&txn, setup.tenant_id,
             &crate::requests::fixtures::unique_email("confirm-iam"), "hunter2-hunter2", None).await.unwrap();
         txn.commit().await.unwrap();
@@ -363,7 +359,6 @@ async fn proposals_require_explicit_confirmation_and_undo_reverses_it() {
         assert_eq!(status.status_code(), StatusCode::OK, "{}", status.text());
         assert_eq!(status.json::<serde_json::Value>()["result"]["confirmed"], 1);
 
-        // The accepted write is snapshot-backed and remains undoable through the base endpoint.
         let undo = request
             .post(&format!("/api/migration-jobs/{job_id}:undo"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -440,7 +435,6 @@ async fn invalid_proposals_do_not_leave_a_snapshot() {
         .expect("confirm invalid proposal");
         assert_eq!(report.invalid, 1);
 
-        // No snapshot should remain for this job_id.
         let remaining = yorishiro::models::_entities::entity_snapshots::Entity::find()
             .filter(
                 yorishiro::models::_entities::entity_snapshots::Column::WorkspaceId
@@ -523,7 +517,6 @@ async fn proposals_can_be_listed_and_discarded() {
 
         let iam_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
         let txn = ctx.db.begin().await.unwrap();
-        // A policy-free member: an admin carries the built-in wildcard policy and would pass the implicit-deny checks.
         let member = yorishiro::models::tenancy::register_member(
             &txn, setup.tenant_id, &crate::requests::fixtures::unique_email("proposal-reviewer"),
             "hunter2-hunter2", None).await.unwrap();
@@ -693,7 +686,6 @@ async fn incomplete_and_failed_jobs_cannot_confirm_proposals() {
             queued.text()
         );
 
-        // A workspace runs one job at a time, so the first one has to stop before another can start.
         crate::ee::inference_fixtures::fail(&ctx.db, queued_job, "stopped")
             .await
             .expect("stop the first job");
@@ -760,7 +752,6 @@ async fn infer_job_status_is_on_its_own_path_not_colliding_with_infer_fill() {
         crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
-        // Set up a workspace LLM key so infer-fill passes its validation gate.
         let provider = crate::http_stub::llm_provider().await;
         let put_key = request
             .put("/api/workspace/llm-provider")
@@ -778,7 +769,6 @@ async fn infer_job_status_is_on_its_own_path_not_colliding_with_infer_fill() {
             put_key.text()
         );
 
-        // Create a schema with at least one entity so infer-fill has work to do.
         let create_schema = request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -817,8 +807,6 @@ async fn infer_job_status_is_on_its_own_path_not_colliding_with_infer_fill() {
             create_entity.text()
         );
 
-        // The handler returns a job_id even when no LLM is reachable.
-        // A real job_id is enough to show the status route is on a different path.
         let infer = request
             .post("/api/schemas/active/article/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -835,8 +823,6 @@ async fn infer_job_status_is_on_its_own_path_not_colliding_with_infer_fill() {
             .as_str()
             .expect("response must contain an inference_job_id string");
 
-        // Poll the dedicated status endpoint with that real job_id.
-        // Status is served from `/inference-jobs/{job_id}`, not from the POST path.
         let status = request
             .get(&format!("/api/inference-jobs/{job_id}"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -908,7 +894,6 @@ async fn infer_fill_dispatch_failure_rolls_back_job() {
             .await;
         assert_eq!(response.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
 
-        // The failed POST cannot return a job ID; inspect this workspace for orphan rows.
         let jobs = rows::Entity::find()
             .filter(rows::Column::WorkspaceId.eq(setup.workspace_id))
             .all(&ctx.db)
@@ -942,7 +927,6 @@ async fn inference_status_polling_preserves_all_wire_values() {
             .expect("complete job");
         jobs.push((completed, InferenceJobStatus::Completed));
 
-        // Last of the claims: a workspace holds one running job at a time.
         let running = Uuid::new_v4();
         inference_jobs::create(&ctx.db, running, setup.workspace_id, "notes")
             .await
@@ -1008,7 +992,6 @@ async fn the_infer_fill_worker_runs_against_a_workspace_that_is_not_its_tenant()
             .await;
         assert_eq!(key.status_code(), StatusCode::NO_CONTENT);
 
-        // Every entity is already on the active schema, so the run reaches the schema read and needs no LLM call.
         let response = request
             .post("/api/schemas/active/note/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))

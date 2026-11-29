@@ -153,7 +153,6 @@ async fn groups_have_case_insensitive_names_members_and_policies() {
             format!("yrn:iam:{}:policy/list-groups", tenant.tenant_id)
         );
 
-        // The member inherits the group's policy.
         let member_key =
             fixtures::issue_tenant_key(&ctx, tenant.tenant_id, user_id.parse().unwrap()).await;
         request

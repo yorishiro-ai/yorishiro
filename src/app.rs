@@ -31,12 +31,7 @@ pub(crate) fn app_version() -> String {
     )
 }
 
-/// Loads the configuration, then applies what the command line asks of the workers it starts.
-///
 /// `yorishiro start` does not go through `Hooks::boot`, so this is the first point on its path that can still refuse a worker start before anything is built, and the last that can still change the queue configuration the provider is created from.
-///
-/// # Errors
-/// Returns an error when the configuration is invalid, or when the command starts workers without a valid worker target.
 pub(crate) fn load_config(env: &Environment) -> Result<Config> {
     let mut config = crate::data::config::load(env)?;
     let start = crate::workers::start::worker_start_from_args(std::env::args_os())
@@ -45,13 +40,8 @@ pub(crate) fn load_config(env: &Environment) -> Result<Config> {
     Ok(config)
 }
 
-/// Validates the worker targets, then boots through Loco as `H`.
-///
 /// The configuration was validated when it was loaded (see [`load_config`]).
 /// The command line does not call this; a caller that boots with a [`StartMode`], such as the test harness, does, and gets the same worker-target checks.
-///
-/// # Errors
-/// Returns an error when the mode starts workers without a valid worker target.
 pub(crate) async fn boot<H: Hooks>(
     mode: StartMode,
     environment: &Environment,
@@ -74,8 +64,6 @@ pub(crate) fn initializers() -> Vec<Box<dyn Initializer>> {
     vec![Box::new(initializers::db_load_guard::LoadGuard)]
 }
 
-/// Builds the base pools and shared-store seams.
-///
 /// An edition that brings its own rule for a seam inserts its own `Arc<dyn Trait>` afterwards: the store is keyed by `TypeId`, so the later insert wins without changing any call site.
 pub(crate) async fn after_context(ctx: AppContext) -> Result<AppContext> {
     initializers::database::install(&ctx).await?;
@@ -84,8 +72,6 @@ pub(crate) async fn after_context(ctx: AppContext) -> Result<AppContext> {
     Ok(ctx)
 }
 
-/// The route tree under construction, together with the `OpenAPI` document its routes generated.
-///
 /// An edition mounts its own route groups after the base ones, so it adds paths rather than replacing any.
 pub(crate) struct RouteMounts {
     app_routes: AppRoutes,
@@ -94,12 +80,10 @@ pub(crate) struct RouteMounts {
     credential_paths: Vec<&'static str>,
 }
 
-/// The unauthenticated credential paths the per-IP rate limit applies to, published by [`RouteMounts::finish`].
 #[derive(Clone)]
 struct CredentialPaths(Vec<&'static str>);
 
 impl RouteMounts {
-    /// The base route groups, mounted.
     pub(crate) fn community() -> Self {
         let mut mounts = Self {
             app_routes: AppRoutes::with_default_routes(),
@@ -134,7 +118,6 @@ impl RouteMounts {
         mounts
     }
 
-    /// Registers a route group with Loco and merges its generated operations into the document.
     pub(crate) fn mount(&mut self, routes: controllers::openapi::Routes) -> &mut Self {
         let controllers::openapi::Routes {
             loco: routes,
@@ -149,13 +132,11 @@ impl RouteMounts {
         self
     }
 
-    /// Applies the per-IP credential rate limit to `path`, which must be reachable without a bearer token.
     pub(crate) fn guard_credentials(&mut self, path: &'static str) -> &mut Self {
         self.credential_paths.push(path);
         self
     }
 
-    /// Publishes the document and credential paths to the shared store, and returns the route tree.
     pub(crate) fn finish(self, ctx: &AppContext) -> AppRoutes {
         let mut api = aide::openapi::OpenApi::default();
         let _ = self.api.finish_api_with(&mut api, |mut transform| {
@@ -171,8 +152,6 @@ impl RouteMounts {
     }
 }
 
-/// Mounts the MCP server under `/mcp` and the swagger docs.
-///
 /// Rate limiting and the maintenance guard are layered here because `/mcp` is mounted here: `Hooks::routes` layers would not cover it.
 ///
 /// `rmcp`'s `StreamableHttpService` is a plain `tower::Service` that `Hooks::routes()` cannot carry, so it is mounted in this hook, which runs after Loco's own routes are built.
@@ -220,7 +199,6 @@ pub(crate) fn after_routes(
     Ok(controllers::middleware::access_log::layer(router, ctx))
 }
 
-/// Keeps REST-only middleware in Loco's stack.
 pub(crate) fn middlewares(
     ctx: &AppContext,
 ) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
@@ -229,14 +207,9 @@ pub(crate) fn middlewares(
     stack
 }
 
-/// Gives a queue-consuming process what only it needs, then registers its workers.
-///
 /// Loco calls this only for start modes that run workers, and only on the second of the two contexts `start` builds, so the provider is built once per worker process.
 /// The check keeps that true if a caller ever connects twice.
 /// With the provider and workers in place, the startup reindex scan runs and a periodic recovery task starts.
-///
-/// # Errors
-/// Returns an error when the configured provider cannot be built, so a worker with a misconfigured model fails at start rather than on its first job, or when Loco refuses a registration.
 pub(crate) async fn connect_workers(
     ctx: &AppContext,
     queue: &loco_rs::bgworker::Queue,
@@ -295,8 +268,6 @@ pub(crate) async fn on_shutdown(ctx: &AppContext) {
     // Loco drains queue workers after this hook; their contexts keep the pools alive.
 }
 
-/// Builds the pools and shared services every entry point, tasks included, depends on.
-///
 /// The embedding provider is deliberately not among them: it can hold a model of a gigabyte or more, and the API and MCP server, the scheduler, and every CLI command run without one.
 /// Only a process that consumes the queue installs it, in [`connect_workers`].
 /// Loco builds a context twice for `yorishiro start`, so anything built here would be built twice.

@@ -279,7 +279,6 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
         assert!(record["workspace_id"].is_null(), "response: {record:?}");
         assert_eq!(record["tenant_id"], tenant.tenant_id.to_string());
 
-        // A non-admin member cannot issue keys.
         let txn = ctx.db.begin().await.unwrap();
         let member = tenancy::register_member(
             &txn,
@@ -338,7 +337,6 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
         let ungranted = fixtures::create_key(
             &ctx.db, inaccessible.id, Some(member.id),
         ).await.expect("workspace-bound issuance succeeds");
-        // The key authenticates, but without a policy for the workspace it reads nothing.
         request.get("/api/entities")
             .add_header("Authorization", format!("Bearer {}", ungranted.plaintext))
             .add_header(WORKSPACE_HEADER, inaccessible.id.to_string())
@@ -363,7 +361,6 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
         assert!(listed["keys"].as_array().unwrap().iter()
             .any(|key| key["access_key_id"] == member_tenant_key.id.to_string()));
 
-        // The new key names its workspace per request and appears in the listing.
         let full_key = record["access_key"].as_str().unwrap().to_owned();
         let txn = ctx.db.begin().await.unwrap();
         let second_name = format!("second-key-target-{}", Uuid::now_v7());

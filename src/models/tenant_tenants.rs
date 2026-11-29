@@ -126,9 +126,6 @@ impl Model {
     }
 
     /// Fetches a tenant by its primary key.
-    ///
-    /// # Errors
-    /// Returns an error if the tenant is missing or the query fails.
     pub async fn find_by_id(
         conn: &impl ConnectionTrait,
         id: Uuid,

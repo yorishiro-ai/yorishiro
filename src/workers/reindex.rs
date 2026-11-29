@@ -19,8 +19,6 @@ use crate::YorishiroError;
 use crate::services::embedding::EmbeddingProviderAvailability;
 use crate::workers::embedding_sync::WorkerClass;
 
-/// Arguments for a reindex worker job: workspace id and the resolved worker class tag.
-///
 /// `worker_class` determines which tag the job lands under in the queue, so that
 /// tag-restricted worker processes dequeue only their own jobs.
 #[derive(Clone, Serialize, Deserialize)]
@@ -47,7 +45,6 @@ pub struct ReindexActor {
 }
 
 impl ReindexArgs {
-    /// The name this job is recorded under in the queue lifecycle.
     pub(crate) const JOB_NAME: &'static str = "reindex";
     pub(crate) const STARTUP_JOB_NAME: &'static str = "startup_reindex";
 
@@ -163,8 +160,6 @@ async fn reindex_current_assignment(
     Ok(())
 }
 
-/// The worker that reindexes one workspace.
-///
 /// It declares no tags and no queue: the durable dispatcher records the resolved target in the outbox.
 pub struct ReindexWorker {
     ctx: AppContext,
@@ -189,17 +184,12 @@ impl BackgroundWorker<ReindexArgs> for ReindexWorker {
     }
 }
 
-/// Enqueues a reindex job through the durable outbox.
-///
-/// # Errors
-/// Returns an error if the durable enqueue fails.
 pub async fn enqueue_for_class(ctx: &AppContext, args: ReindexArgs) -> loco_rs::Result<()> {
     crate::workers::dispatch::dispatch_reindex(ctx, args, None)
         .await
         .map(|_| ())
 }
 
-/// Enqueues reindex in the caller transaction when supplied.
 pub async fn enqueue_reindex(
     ctx: &AppContext,
     workspace_id: Uuid,
@@ -228,10 +218,6 @@ pub async fn enqueue_reindex(
     .await
 }
 
-/// Opens the caller's migration session, enqueues a reindex of its workspace and commits.
-///
-/// # Errors
-/// Returns the session, authorization or enqueue error.
 pub(crate) async fn enqueue_requested_for_actor(
     ctx: &AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -296,7 +282,6 @@ pub(crate) async fn enqueue_requested(
     Ok(id)
 }
 
-/// Leaves one trail row naming every entity the reindex could not prepare, with each one's error code.
 async fn record_failed_entities(
     ctx: &AppContext,
     args: &ReindexArgs,

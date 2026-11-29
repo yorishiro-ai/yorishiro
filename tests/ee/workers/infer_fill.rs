@@ -601,7 +601,6 @@ async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
 }
 
 /// Two jobs for one workspace never run together, whichever backend: PostgreSQL holds an advisory lock, and SQLite, whose lock is a no-op, relies on the one-running-job-per-workspace index.
-/// The job refused while the other runs makes no LLM call and succeeds once redelivered.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -627,7 +626,6 @@ async fn two_jobs_for_one_workspace_never_run_together() {
             )
             .await;
             crate::requests::fixtures::rest_create_entity(&request, &setup).await;
-            // A second version leaves the entity on an outdated schema, which is what infer-fill walks.
             let next = request
                 .post("/api/schemas")
                 .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -663,7 +661,6 @@ async fn two_jobs_for_one_workspace_never_run_together() {
                 );
             }
             let jobs = [jobs[0], jobs[1]];
-            // Two real consumers must contend while the first external call is held.
             let mut worker_ctx = ctx.clone();
             let queue =
                 crate::requests::jobs::job_target_queue(&mut worker_ctx, WorkerTarget::Shared)
@@ -770,7 +767,6 @@ async fn revoked_infer_fill_actor_fails_without_retrying_or_calling_the_provider
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, fixture.tenant_id, fixture.owner_id).await;
         let txn = ctx.db.begin().await.unwrap();
-        // A policy-free member: an admin carries the built-in wildcard policy and would survive the detachment.
         let member = yorishiro::models::tenancy::register_member(&txn, fixture.tenant_id,
             &crate::requests::fixtures::unique_email("infer-iam"), "hunter2-hunter2", None).await.unwrap();
         txn.commit().await.unwrap();
@@ -889,7 +885,6 @@ async fn permission_change_during_llm_call(change: PermissionChange) {
         assert_eq!(response.status_code(), 204, "{}", response.text());
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
         let txn = ctx.db.begin().await.unwrap();
-        // A policy-free member: an admin carries the built-in wildcard policy and would accept the late proposal.
         let user = yorishiro::models::tenancy::register_member(
             &txn, setup.tenant_id, &crate::requests::fixtures::unique_email("inflight-member"),
             "hunter2-hunter2", None).await.unwrap();

@@ -81,8 +81,6 @@ async fn list_entities(
     Ok(Json(records))
 }
 
-/// Puts every entity a job's snapshots cover back to what it held before the job overwrote it.
-///
 /// Undoing a batch is a migration operation, authorized by its own IAM action rather than an ordinary entity write.
 pub(crate) async fn undo_migration_job(
     State(ctx): State<AppContext>,
@@ -118,11 +116,8 @@ pub(crate) async fn migration_job_status(
     }))
 }
 
-/// Enqueues a reindex job for this workspace.
-///
 /// Reindex is a migration operation (replacing vectors from an old model with a new one), authorized by its own IAM action.
 ///
-/// `POST /api/migration-jobs/reindex` returns 200 with the job ID, and a background worker reindexes under an advisory lock.
 /// A second request for the same workspace while the first runs enqueues another job that waits on the same lock.
 ///
 /// Returns 503 when no queue provider is configured, because `perform_later` would otherwise return a job ID and discard the job.
@@ -136,9 +131,6 @@ pub(crate) async fn reindex_workspace(
     }))
 }
 
-/// Fills absent required fields in entities that fall behind the active schema version.
-///
-/// Accepts a durable fill-defaults job and returns its ID before migration starts.
 /// The worker records completed counts in the audit log and uses this ID for undo snapshots.
 pub(crate) async fn fill_defaults(
     State(ctx): State<AppContext>,

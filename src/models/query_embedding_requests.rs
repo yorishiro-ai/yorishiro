@@ -16,7 +16,6 @@ use crate::error::YorishiroError;
 use crate::models::db_enum::db_enum;
 
 db_enum! {
-    /// Where a query embedding request stands.
     /// Matches `status`'s CHECK constraint string-for-string.
     #[derive(Clone, Copy, PartialEq, Eq)]
     pub enum QueryEmbeddingStatus {
@@ -27,7 +26,6 @@ db_enum! {
     }
 }
 
-/// What reading a request found.
 #[derive(Debug, Clone, PartialEq)]
 pub enum QueryOutcome {
     Pending,
@@ -57,9 +55,6 @@ impl ActiveModelBehavior for ActiveModel {
 impl Entity {
     /// Opens a `pending` request for `query_text` and returns its id.
     /// The row expires `retention_seconds` from now, whether or not anyone reads it.
-    ///
-    /// # Errors
-    /// Returns an error if the row cannot be inserted.
     pub async fn open(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -86,9 +81,6 @@ impl Entity {
     }
 
     /// The request `id` of `workspace_id` if it is still waiting for a worker and has not passed its expiry.
-    ///
-    /// # Errors
-    /// Returns an error if the read fails.
     pub async fn find_pending(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -105,9 +97,6 @@ impl Entity {
 
     /// Stores `vector` for a request that is still `pending`.
     /// Returns `false` when the request was already expired, consumed or purged, so a late result is discarded rather than resurrected.
-    ///
-    /// # Errors
-    /// Returns an error if the update fails.
     pub async fn complete(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -151,9 +140,6 @@ impl Entity {
 
     /// Records why a `pending` request could not be answered.
     /// Returns `false` when it was no longer pending.
-    ///
-    /// # Errors
-    /// Returns an error if the update fails.
     pub async fn fail(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -179,9 +165,6 @@ impl Entity {
 
     /// Marks a request nobody answered in time as `expired`.
     /// Returns `false` when a worker finished it first, in which case the caller reads the result instead.
-    ///
-    /// # Errors
-    /// Returns an error if the update fails.
     pub async fn expire(
         db: &impl ConnectionTrait,
         workspace_id: Uuid,
@@ -249,9 +232,6 @@ impl Entity {
     }
 
     /// Deletes every request past its expiry, whatever its status, and returns how many.
-    ///
-    /// # Errors
-    /// Returns an error if the delete fails.
     pub async fn purge_expired(db: &impl ConnectionTrait) -> Result<u64, DbErr> {
         let result = Self::delete_many()
             .filter(Column::ExpiresAt.lt(crate::data::time::now()))

@@ -2,20 +2,15 @@
 //!
 //! `YORISHIRO_EMBEDDING_PROVIDER=local` needs a safetensors checkpoint and its tokenizer, neither of which is in the repository: the model checkpoint is about 1.1 GB, which does not belong in git.
 //! Rather than making an operator fetch them by hand, the default path is fetched on first use and verified against a hardcoded digest.
-//!
-//! The model and tokenizer files are fetched into `models/<short_id>/` on first use when absent.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use aws_lc_rs::digest::{Context, SHA256};
 
-/// One file to fetch, with everything needed to verify it.
 #[derive(Clone, Copy)]
 pub struct Artifact {
-    /// Path within the model repository, at the owning [`LocalModelDef::revision`].
     pub remote_path: &'static str,
-    /// Name under the cache directory.
     pub local_name: &'static str,
     /// SHA256 of the file's bytes.
     ///
@@ -27,12 +22,9 @@ pub struct Artifact {
     ///
     /// A truncated download is the ordinary failure at this size, and a length comparison rejects one without reading the whole file back through SHA256 first.
     pub size: u64,
-    /// What to call this in a log line an operator reads.
     pub description: &'static str,
 }
 
-/// Defines the artifacts and identity of one selectable local model.
-///
 /// Model and tokenizer artifacts share one definition so their pinned revisions stay together.
 pub struct LocalModelDef {
     /// The model identifier reported by [`super::EmbeddingProvider::model_name`] and stamped onto a workspace at creation.
@@ -57,7 +49,6 @@ pub struct LocalModelDef {
     pub(super) document_prefix: &'static str,
 }
 
-/// Pinned multilingual-e5-base artifacts and inference conventions.
 pub(super) static MULTILINGUAL_E5_BASE: LocalModelDef = LocalModelDef {
     id: "intfloat/multilingual-e5-base",
     short_id: "multilingual-e5-base",
@@ -85,29 +76,19 @@ pub(super) static MULTILINGUAL_E5_BASE: LocalModelDef = LocalModelDef {
     document_prefix: "passage: ",
 };
 
-/// The local model used by this deployment.
 pub const DEFAULT_MODEL: &LocalModelDef = &MULTILINGUAL_E5_BASE;
 
 static NEXT_STAGING_NONCE: AtomicU64 = AtomicU64::new(0);
 
 /// Where an auto-fetched model lives, scoped to `def` so two models' cached files can never collide or be mismatched with each other.
-///
 pub(crate) fn cache_dir(def: &LocalModelDef) -> PathBuf {
     PathBuf::from("models").join(def.short_id)
 }
 
-/// The client used for a model download outside a booted application, with the documented default deadlines.
-///
-/// # Errors
-/// Returns an error if the client cannot be built.
 pub fn http_client() -> reqwest::Result<reqwest::Client> {
     configured_client(&crate::data::settings::HttpTimeouts::default())
 }
 
-/// The client used for every model download by a booted application, with the deployment's connect and read deadlines.
-///
-/// # Errors
-/// Returns an error if the client cannot be built.
 pub(crate) fn configured_client(
     timeouts: &crate::data::settings::HttpTimeouts,
 ) -> reqwest::Result<reqwest::Client> {
@@ -117,9 +98,6 @@ pub(crate) fn configured_client(
         .build()
 }
 
-/// The model and tokenizer paths to load from, fetching either one first if it is absent.
-///
-/// A failed fetch fails startup.
 pub(super) async fn ensure_model_files(
     def: &LocalModelDef,
     timeouts: &crate::data::settings::HttpTimeouts,
@@ -232,14 +210,12 @@ fn staging_path(dir: &Path, artifact: &Artifact) -> PathBuf {
     ))
 }
 
-/// How long a `.partial.` file must have gone untouched before a sweep will remove it.
-///
 /// Long enough that an in-flight download is never a candidate: the sweep only ever looks at files whose mtime has not moved for this long, and a live download writes continuously.
 pub const STALE_PARTIAL_AGE: std::time::Duration = std::time::Duration::from_hours(6);
 
-/// Removes abandoned temp files left by earlier killed downloads.
+/// Removes partial downloads that a killed process left behind.
 ///
-/// A killed download leaves `<name>.partial.<pid>.<nonce>`, and a subsequent start has a different staging name, so without this nothing ever reuses or removes it: on a deployment whose network keeps dropping mid-fetch, that is hundreds of megabytes of dead bytes per attempt, accumulating forever.
+/// A later start uses a different staging name, so nothing else would ever reuse or remove `<name>.partial.<pid>.<nonce>`.
 ///
 /// The age check is what keeps this away from a download that is still running.
 /// Two processes starting together (a server and a worker, or `--server-and-worker` alongside a task) each write their own pid-and-nonce-suffixed file, and a sweep that removed a live one would fail the other's rename with `ENOENT`.
@@ -268,7 +244,6 @@ pub fn sweep_stale_partials(dir: &Path, artifact: &Artifact) {
     }
 }
 
-/// Streams `url` into `temp` and checks the result against `artifact`'s expected length and digest.
 async fn download_verified(
     url: &str,
     temp: &Path,

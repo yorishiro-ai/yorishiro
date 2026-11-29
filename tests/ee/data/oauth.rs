@@ -58,7 +58,6 @@ fn rewrite_unspecified_host_rewrites_all_interfaces_addresses() {
 
 #[test]
 fn rewrite_unspecified_host_leaves_a_real_address_alone() {
-    // Must not be corrupted by a substring replace: this merely contains "0.0.0.0".
     assert_eq!(rewrite_unspecified_host("10.0.0.0:8081"), "10.0.0.0:8081");
     assert_eq!(rewrite_unspecified_host("127.0.0.1:8080"), "127.0.0.1:8080");
 }

@@ -312,7 +312,6 @@ async fn tenant_deletion_retains_root_accounts_and_deletes_tenant_users() {
             .await
             .unwrap();
 
-        // A member of another tenant cannot also join the retiring tenant.
         let guest = user_users::create_user(
             &ctx.db,
             &crate::requests::fixtures::unique_email("retiring-guest"),
@@ -363,7 +362,6 @@ async fn tenant_deletion_retains_root_accounts_and_deletes_tenant_users() {
                 .unwrap()
                 .is_some()
         );
-        // Root accounts that only held a membership survive the tenant's deletion; the other tenant is untouched.
         assert!(
             user_users::Entity::find_by_id(guest.id)
                 .one(&ctx.db)

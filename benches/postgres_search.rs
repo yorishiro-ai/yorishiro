@@ -1,8 +1,4 @@
 //! Measures PostgreSQL vector search against an existing workspace in a read-only transaction.
-//!
-//! ```sh
-//! cargo bench --bench postgres_search -- DATABASE_URL TENANT_UUID WORKSPACE_UUID QUERY_VECTOR_FILE
-//! ```
 
 use std::time::Instant;
 

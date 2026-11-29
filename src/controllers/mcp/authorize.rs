@@ -5,13 +5,11 @@ use super::{
     err_to_tool_result,
 };
 
-/// The outcome of authenticating a tool call, before any transaction is opened.
 pub(crate) enum VerifyOutcome {
     Verified(AuthContext),
     Denied(CallToolResult),
 }
 
-/// Requires a nonempty bearer credential on the request.
 pub(super) fn extract_bearer_key(parts: &Parts) -> Result<&str, ErrorData> {
     auth::extract_bearer_key(&parts.headers).ok_or_else(|| {
         crate::controllers::middleware::access_log::denied();
@@ -28,7 +26,6 @@ pub(super) fn header_error(error: YorishiroError) -> ErrorData {
     }
 }
 
-/// Authenticates before resolving an operation target.
 pub(crate) async fn verify(ctx: &AppContext, parts: &Parts) -> Result<VerifyOutcome, ErrorData> {
     let presented_key = extract_bearer_key(parts)?;
     let headers = auth::header_pairs(&parts.headers).map_err(header_error)?;

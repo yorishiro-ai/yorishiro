@@ -27,8 +27,6 @@ impl ActiveModelBehavior for ActiveModel {
 pub const AUTO_REASON: &str = "database load (automatic)";
 
 db_enum! {
-    /// What the deployment is currently refusing.
-    ///
     /// Unknown stored values are rejected rather than treated as `Off`: reading a row this crate does not understand and concluding "serve everything" would turn a corrupt row into an outage of the protection itself.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum MaintenanceMode {
@@ -76,7 +74,6 @@ impl MaintenanceState {
     }
 }
 
-/// Reads the current state.
 /// Runs on the request connection, so the row is readable by the application role.
 pub async fn get(conn: &impl ConnectionTrait) -> Result<MaintenanceState, YorishiroError> {
     // The primary key is a boolean singleton.
@@ -108,7 +105,6 @@ pub async fn get(conn: &impl ConnectionTrait) -> Result<MaintenanceState, Yorish
     })
 }
 
-/// Sets the state.
 /// Takes the migration-role connection (`ctx.db`): the request role has SELECT only, since entering maintenance is an operator action.
 pub async fn set(
     conn: &impl ConnectionTrait,

@@ -136,7 +136,6 @@ async fn document_prefix_revision_contract() {
 }
 
 /// Setting, reading and clearing a workspace's own embedding provider over REST.
-/// The key itself never comes back from GET, only what it configured, matching `llm_key_set_get_and_clear_round_trip`.
 #[tokio::test]
 async fn embedding_key_set_get_and_clear_round_trip() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -182,7 +181,6 @@ async fn embedding_key_set_get_and_clear_round_trip() {
             get.text()
         );
         let body: serde_json::Value = get.json();
-        // The trailing slash is trimmed once at write time, matching llm-key.
         assert_eq!(body["base_url"], provider.url);
         assert_eq!(body["model"], "text-embedding-3-small");
         assert_eq!(body["dimensions"], 1536);
@@ -302,7 +300,6 @@ async fn a_dimension_mismatch_against_the_workspace_stamp_stores_and_triggers_re
                 "base_url": provider.url,
                 "model": "embed-3072",
                 "api_key": "sk-secret-value",
-                // Deliberately differs from the workspace's stamped width.
                 "dimensions": 1024
             }))
             .await;
@@ -313,7 +310,6 @@ async fn a_dimension_mismatch_against_the_workspace_stamp_stores_and_triggers_re
             put.text()
         );
 
-        // GET returns the new assignment while durable reindex work is queued.
         assert!(
             Entity::find()
                 .filter(Column::WorkspaceId.eq(setup.workspace_id))
@@ -389,7 +385,6 @@ async fn set_accepts_arbitrary_positive_widths_without_creating_tables() {
             stored.text()
         );
 
-        // The catalogue that lists tables differs per backend.
         let (catalogue, name_column) =
             if ctx.db.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
                 (Alias::new("sqlite_master"), "name")

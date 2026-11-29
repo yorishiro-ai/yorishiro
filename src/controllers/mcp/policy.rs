@@ -64,7 +64,6 @@ pub(crate) fn workspace_selection_tool(name: &str) -> bool {
     )
 }
 
-/// The policy a deployment gets when it does not choose one: every registered tool is listed and callable.
 pub(crate) struct AllowAllTools;
 
 impl McpToolPolicy for AllowAllTools {
@@ -73,9 +72,8 @@ impl McpToolPolicy for AllowAllTools {
     }
 }
 
-/// The tools one MCP server exposes, and the policy that decides which of them a request may see.
-///
 /// Starts as the community tool set under `AllowAllTools`.
+///
 /// An edition adds its own tools with [`McpToolSet::extend`], which replaces the policy because only the edition knows which of the tools it added need gating.
 #[derive(Clone)]
 pub struct McpToolSet {
@@ -91,8 +89,6 @@ impl McpToolSet {
         }
     }
 
-    /// Adds `router`'s tools and decides access with `policy` from now on.
-    ///
     /// # Panics
     /// Panics if `router` names a tool this set already has.
     #[must_use]

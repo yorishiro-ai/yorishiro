@@ -218,7 +218,6 @@ async fn the_trail_is_listed_by_policy_and_only_for_the_callers_tenant() {
                     .all(|event| event["request_id"] == "trail-own-tenant")
         );
 
-        // ReadOnlyAccess includes the audit listings, as it does in AWS; a member with no policy has none.
         let reader = crate::requests::fixtures::create_iam_reader(&ctx, tenant.tenant_id).await;
         let reader_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, reader).await;

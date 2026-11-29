@@ -46,9 +46,6 @@ impl Entity {
     }
 
     /// Revokes an access key immediately while retaining its non-secret grant history.
-    ///
-    /// # Errors
-    /// Returns an error if the key does not exist or the revocation cannot be stored.
     pub async fn revoke(
         db: &DatabaseConnection,
         access_key_id: Uuid,
@@ -70,9 +67,6 @@ impl Entity {
     }
 
     /// Deletes one of a tenant's keys without allowing an id from another tenant to match.
-    ///
-    /// # Errors
-    /// Rejects stale administrator credentials, missing keys and persistence failures.
     pub async fn delete_as(
         db: &DatabaseConnection,
         actor: &AuthContext,
@@ -102,9 +96,6 @@ impl Entity {
     /// Changes an access key's name, expiry or enabled flag within the actor's tenant.
     ///
     /// A caller that is not a root sign-in session cannot extend a key beyond its own expiry.
-    ///
-    /// # Errors
-    /// Rejects stale credentials, a missing or revoked key, an invalid name or expiry, and persistence failures.
     pub(crate) async fn update_as(
         db: &DatabaseConnection,
         actor: &AuthContext,

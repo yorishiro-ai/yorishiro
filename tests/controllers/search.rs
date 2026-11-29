@@ -15,7 +15,6 @@ use yorishiro::models::{entity_embeddings, entity_entities, schema_schemas};
 use yorishiro::services::embedding::EmbeddingProvider;
 
 /// Creates the `note` schema and one embedded entity per title, embedding each with `provider` directly.
-/// Document embedding through the queue is covered by the embedding worker's own tests, so these tests fix the document side and exercise only the query side.
 async fn embedded_notes(
     ctx: &loco_rs::app::AppContext,
     setup: &TestTenant,
@@ -241,7 +240,6 @@ async fn unselected_search_combines_workspaces_and_explicit_selection_narrows_re
         response.assert_status_ok();
         assert_eq!(titles(&response.json()), ["alpha second"]);
 
-        // The trail names the index each search ran against, and nothing of the query or the hits.
         let rows = yorishiro::models::api_events::Entity::find()
             .filter(yorishiro::models::_entities::api_events::Column::Phase.eq("completed"))
             .filter(
@@ -417,7 +415,6 @@ async fn configured_live_provider_embeds_stores_and_searches() {
 }
 
 /// The whole semantic path with the model only in the worker: the server enqueues the query, a worker embeds it as `Query`, and the vector ranks the entities.
-/// Two searches run at once, and each must get the vector for its own text.
 #[tokio::test]
 async fn search_asks_a_worker_to_embed_the_query_and_ranks_by_the_result() {
     let (provider, _server, inputs) = keyword_provider(768).await;
@@ -516,7 +513,6 @@ async fn search_without_a_worker_times_out_as_service_unavailable_without_a_fall
 }
 
 /// A worker that answers after its request expired must not resurrect it or fail.
-/// Expire through the production model after the real worker reaches the HTTP provider.
 #[tokio::test]
 async fn a_result_for_an_expired_request_is_discarded() {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -584,7 +580,6 @@ async fn a_result_for_an_expired_request_is_discarded() {
             workspace_tx.send(setup.workspace_id).unwrap();
         },
         |ctx| async move {
-            // Query deliveries intentionally have no lifecycle; inspect only after Loco drains the worker.
             let workspace_id = workspace_rx.await.unwrap();
             assert_eq!(
                 rows_left(&ctx, workspace_id).await,
@@ -633,7 +628,6 @@ async fn a_width_the_workspace_does_not_hold_is_refused_by_the_worker() {
     let (provider, _server, _) = keyword_provider(1024).await;
     boot_with_query_worker(provider, |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        // The workspace already holds 768-wide vectors.
         let (provider, _server, _) = keyword_provider(768).await;
         embedded_notes(&ctx, &setup, provider.as_ref(), &["alpha plan"]).await;
 
@@ -697,7 +691,6 @@ async fn a_disabled_embedding_provider_is_reported_by_the_worker() {
 }
 
 /// The auth check (`Verified`) runs before the query is queued: no key at all must be rejected with 401, not 503.
-/// `Read` is the lowest scope, so there's no "too-low scope" case to test against a read-gated endpoint beyond this.
 #[tokio::test]
 async fn search_requires_authentication() {
     boot_request::<App, _, _>(|request, _ctx| async move {

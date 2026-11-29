@@ -61,7 +61,6 @@ pub(crate) struct UpdateLoginProfileRequest {
     pub(crate) password: String,
 }
 
-/// The tool arguments that name one user.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UserId {

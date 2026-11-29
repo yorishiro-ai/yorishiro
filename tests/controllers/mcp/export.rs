@@ -38,7 +38,6 @@ async fn export_jsonl_tool_matches_the_rest_export() {
         assert_eq!(entity_rows.len(), 1, "kinds: {kinds:?}");
         assert_eq!(entity_rows[0]["record"]["data"]["title"], "exported");
 
-        // The REST endpoint and the tool return the same lines, in the same order.
         let rest = request.get("/api/export").add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
         rest.assert_status(StatusCode::OK);
         assert_eq!(text, rest.text());

@@ -272,7 +272,6 @@ async fn a_malformed_stored_result_is_an_internal_error_and_is_consumed() {
                     .await
                     .unwrap()
             );
-            // Corrupt only the stored vector; the second case disagrees with the persisted width.
             Entity::update_many()
                 .col_expr(Column::ResultVector, Expr::value(stored))
                 .filter(Column::Id.eq(id))

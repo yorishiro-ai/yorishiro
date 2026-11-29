@@ -175,7 +175,6 @@ async fn disabled_tenant_rejects_credentials_issuance_and_discovery() {
         let service = crate::requests::fixtures::create_key(&ctx.db, target.workspace_id, None)
             .await
             .unwrap();
-        // Set persisted state directly until a fully fenced disable operation is available.
         crate::requests::fixtures::disable_tenant(&ctx, target.tenant_id).await;
         for key in [&target.api_key, &service.plaintext] {
             request

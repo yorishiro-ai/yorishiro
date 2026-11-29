@@ -42,9 +42,6 @@ struct CandidateRow {
 ///
 /// A second concurrent invocation skips: the maintenance session holds a session-scoped
 /// advisory lock, and the skip is the documented outcome, not an error.
-///
-/// # Errors
-/// Returns an error on catalog, connection, or concurrent index DDL failure.
 pub async fn maintain_workspace_indexes(db: &DatabaseConnection) -> Result<(), YorishiroError> {
     use sea_orm::sqlx::AssertSqlSafe;
     let Some(pool) = crate::db::postgres_pool(db) else {
@@ -147,9 +144,6 @@ pub async fn maintain_workspace_indexes(db: &DatabaseConnection) -> Result<(), Y
 ///
 /// The partition is resolved through the catalog, not the `p0..p63` naming convention:
 /// an attached partition may carry any name.
-///
-/// # Errors
-/// Returns an error on catalog, connection, or concurrent index DDL failure.
 async fn create_index(
     conn: &mut sea_orm::sqlx::PgConnection,
     name: &str,
@@ -183,8 +177,6 @@ async fn create_index(
     Ok(())
 }
 
-/// The indexed expression for a workspace width, per pgvector's per-type dimension limits.
-///
 /// Up to the full-precision limit the original vector is indexed directly.
 /// Above it a normalized `halfvec`: normalizing keeps every component inside the half-float
 /// range, and cosine ranking is invariant under normalization.

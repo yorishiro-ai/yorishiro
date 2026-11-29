@@ -109,7 +109,6 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
     Ok(outcome)
 }
 
-/// Creates the official-templates publisher tenant if it does not already exist.
 /// Idempotent (`ON CONFLICT DO NOTHING` on the fixed id).
 pub(crate) async fn ensure_official_tenant(
     conn: &impl ConnectionTrait,

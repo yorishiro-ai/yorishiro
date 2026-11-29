@@ -109,7 +109,6 @@ impl TryFrom<Model> for InferenceJobRecord {
     }
 }
 
-/// Inserts a `queued` job for `schema_name`.
 pub async fn create(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -131,7 +130,6 @@ pub async fn create(
     Ok(())
 }
 
-/// Reads one job by id.
 pub async fn get(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -158,9 +156,6 @@ pub fn is_workspace_busy(error: &YorishiroError) -> bool {
 
 /// Claims a queued job exactly once.
 /// A running job is never reclaimed because its worker may still be executing an inference.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed, or the workspace-busy conflict ([`is_workspace_busy`]) when another job of the workspace is running.
 pub async fn claim(conn: &impl ConnectionTrait, id: Uuid) -> Result<bool, YorishiroError> {
     claim_attempt(conn, id, None).await
 }
@@ -291,7 +286,6 @@ pub async fn complete_proposals_attempt(
     Ok(result.rows_affected == 1)
 }
 
-/// Marks the running attempt `failed` with `message`.
 pub async fn fail_attempt(
     conn: &impl ConnectionTrait,
     id: Uuid,

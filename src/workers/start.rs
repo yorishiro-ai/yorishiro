@@ -7,7 +7,6 @@ use loco_rs::boot::StartMode;
 
 use super::target::{WorkerTarget, targets_for_start};
 
-/// The workers a start runs.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum WorkerStart {
     NoWorkers,
@@ -26,7 +25,6 @@ impl fmt::Display for StartError {
 
 impl std::error::Error for StartError {}
 
-/// Extracts application routing tags; Loco remains responsible for CLI syntax validation.
 pub(crate) fn worker_start_from_args<I, T>(args: I) -> Result<WorkerStart, StartError>
 where
     I: IntoIterator<Item = T>,
@@ -66,7 +64,6 @@ where
     })
 }
 
-/// Validates target selection for both CLI and programmatic boots.
 pub(crate) fn worker_start_from_mode(mode: &StartMode) -> Result<WorkerStart, StartError> {
     match mode {
         StartMode::WorkerOnly { tags } | StartMode::WorkerAndScheduler { tags } => {
@@ -87,10 +84,6 @@ pub(crate) fn worker_start_from_mode(mode: &StartMode) -> Result<WorkerStart, St
     }
 }
 
-/// Validates a process role and configures its queues and handler selection before boot.
-///
-/// # Errors
-/// Returns an error if the start mode does not select valid worker targets.
 pub fn configure(config: &mut loco_rs::config::Config, mode: &StartMode) -> loco_rs::Result<()> {
     let start = worker_start_from_mode(mode).map_err(loco_rs::Error::wrap)?;
     configure_start(config, start);

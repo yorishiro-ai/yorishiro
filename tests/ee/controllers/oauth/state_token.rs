@@ -37,7 +37,6 @@ fn verify_rejects_a_wrong_signing_key() {
 #[test]
 fn verify_rejects_a_tampered_payload() {
     let issued = issue_at(KEY, 1_700_000_000);
-    // Flip the last character of the payload without re-signing.
     let mut parts: Vec<&str> = issued.state.split('.').collect();
     let last_payload_part = parts[2].to_string();
     let mut tampered_part = last_payload_part;

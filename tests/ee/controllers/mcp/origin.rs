@@ -11,7 +11,6 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 /// A server instance is retained by rmcp for the whole session.
-/// Origin operations remain ungated, like their REST counterparts, in an existing session.
 #[tokio::test]
 async fn mcp_origin_tools_match_ungated_rest_when_same_session_licence_state_is_missing() {
     boot_request::<App, _, _>(|request, ctx| async move {

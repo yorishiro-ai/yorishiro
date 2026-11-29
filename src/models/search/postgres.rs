@@ -21,9 +21,6 @@ const EF_SEARCH_BASE: i64 = 400;
 const SEARCH_GUCS_SQL: &str = "SELECT set_config('plan_cache_mode', 'force_custom_plan', true), set_config('hnsw.ef_search', $1, true), set_config('hnsw.iterative_scan', 'relaxed_order', true)";
 
 /// Fetches the nearest candidates under the transaction-local index settings.
-///
-/// # Errors
-/// Returns an error when the database fails.
 pub(super) async fn candidates(
     conn: &(impl ConnectionTrait + TransactionTrait),
     workspace_id: Uuid,

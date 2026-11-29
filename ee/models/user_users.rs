@@ -1,6 +1,4 @@
 //! Reading and writing the OAuth identity columns on `user_users`.
-//!
-//! OAuth identity persistence and first-login tenant/workspace provisioning.
 
 mod provisioning;
 

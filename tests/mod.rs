@@ -42,7 +42,6 @@ async fn has_active_job(
 }
 
 /// A SQLite application config for fixtures, whichever backend the suite runs on.
-/// The ambient `DATABASE_URL` and queue settings are replaced while the test configuration renders, then restored.
 #[expect(
     clippy::significant_drop_tightening,
     reason = "environment overrides remain active until configuration rendering completes"
@@ -65,14 +64,8 @@ use std::ffi::{OsStr, OsString};
 use serial_test::serial;
 
 /// Orders every test that boots the application (readers) against every test that rewrites the process environment (writers).
-///
-/// `serial_test` keys only exclude tests that carry the same key, so a test with no key still reads `DATABASE_URL`, `QUEUE_URL` and the rest while it boots.
-/// A writer therefore waits for the booting tests in flight and holds the others off until its [`EnvGuard`] is dropped.
-///
 /// A nested read shares the environment lock already held on the same thread.
 /// Nested environment guards share that write lock until the outer guard exits.
-/// A write inside a read is a bug in the test: it would wait on itself, so it is refused loudly.
-/// Capture the [`EnvGuard`] before the call that boots the application.
 static ENVIRONMENT: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 thread_local! {
@@ -156,13 +149,9 @@ impl Drop for EnvironmentWrite {
 }
 
 /// Captures process environment values and restores them when the test exits.
-///
-/// The guard is intentionally Drop-based so restoration also runs while a test unwinds from a
-/// panic.
 /// Named `serial_test` locks and process environments are local to each test executable.
 pub(crate) struct EnvGuard {
     values: Vec<(&'static str, Option<OsString>)>,
-    // Dropped after `Drop::drop` has restored the values, so the environment is whole again before readers resume.
     _scope: EnvironmentWrite,
 }
 

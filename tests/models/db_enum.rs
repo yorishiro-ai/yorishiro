@@ -1,6 +1,4 @@
 //! The conversions `db_enum!` derives, exercised through `MaintenanceMode`.
-//!
-//! The macro itself stays crate-private, so these tests reach it through the types it generates.
 
 use yorishiro::models::system_maintenance::MaintenanceMode;
 

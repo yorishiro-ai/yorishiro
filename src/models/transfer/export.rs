@@ -148,9 +148,6 @@ fn export_too_large() -> YorishiroError {
 }
 
 /// Opens the caller's read session and exports the workspace as JSON Lines.
-///
-/// # Errors
-/// Returns the session, authorization or export error.
 pub(crate) async fn export_jsonl_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,

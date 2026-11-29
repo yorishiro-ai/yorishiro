@@ -230,7 +230,6 @@ pub(crate) async fn remove(
     Ok(())
 }
 
-/// What is configured, for an endpoint to report.
 /// Never includes the key.
 pub(crate) async fn describe_as(
     db: &sea_orm::DatabaseConnection,

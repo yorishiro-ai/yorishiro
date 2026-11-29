@@ -11,9 +11,6 @@ pub(crate) const MAX_POLICY_NAME_CHARS: usize = 128;
 const NAME_CHARSET: &str = "letters, digits and + = , . @ _ -";
 
 /// Checks a name against its length limit and the shared character set.
-///
-/// # Errors
-/// Returns a validation error naming `kind` when the name is empty, too long or holds another character.
 pub(crate) fn validate_name(kind: &str, name: &str, max: usize) -> Result<(), YorishiroError> {
     let valid = !name.is_empty()
         && name.chars().count() <= max

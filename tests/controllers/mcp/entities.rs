@@ -11,8 +11,6 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 /// The `fill_defaults` MCP path must be discoverable, execute with Migration scope, persist its
-/// writes and snapshot, and leave an audit record. A lower-scope key receives an isError result
-/// and cannot change the entity.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -145,7 +143,6 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             .parse()
             .unwrap();
 
-        // The reader may read a job's status; undoing it needs a write permission.
         let denied = mcp_call(
             &request,
             &session,

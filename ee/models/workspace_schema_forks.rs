@@ -578,10 +578,6 @@ pub async fn delete<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Reads one fork of the caller's workspace.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn get_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -608,10 +604,6 @@ pub(crate) async fn get_for_actor(
     .await
 }
 
-/// Creates a fork in the caller's workspace.
-///
-/// # Errors
-/// Returns the session, authorization or create error.
 pub(crate) async fn create_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -637,10 +629,6 @@ pub(crate) async fn create_for_actor(
     .await
 }
 
-/// Updates one fork of the caller's workspace.
-///
-/// # Errors
-/// Returns the session, authorization or update error.
 pub(crate) async fn update_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -669,10 +657,6 @@ pub(crate) async fn update_for_actor(
     .await
 }
 
-/// Deletes one fork of the caller's workspace.
-///
-/// # Errors
-/// Returns the session, authorization or delete error.
 pub(crate) async fn delete_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,

@@ -16,8 +16,6 @@ pub struct WorkspaceReindexLockGuard {
 }
 
 impl WorkspaceReindexLockGuard {
-    /// Closes the detached connection and releases the advisory lock.
-    ///
     /// A close failure is logged and returned.
     pub async fn release(mut self) -> Result<(), sea_orm::sqlx::Error> {
         if let Some(conn) = self.conn.take() {
@@ -52,9 +50,6 @@ pub fn workspace_reindex_lock_key(workspace_id: Uuid) -> String {
 }
 
 /// Acquires a session-scoped advisory lock on a workspace for reindex serialization.
-///
-/// Takes `pg_advisory_lock` on a pooled connection and detaches it.
-/// The lock is held until `WorkspaceReindexLockGuard::release()` closes the connection and ends the session.
 /// Returning the connection to the pool instead would keep the session, and the lock, alive.
 ///
 /// Does not time out, because a reindex of a large workspace can legitimately take long.

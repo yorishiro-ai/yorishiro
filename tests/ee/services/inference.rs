@@ -109,7 +109,6 @@ async fn non_success_responses_do_not_consume_even_truncated_bodies() {
         (503, "Retry-After: 999\r\n", 60),
         (401, "", 0),
     ] {
-        // A truncated success body is a read error, but a failure status must be handled before reading it.
         let server = HttpStub::raw(format!("HTTP/1.1 {status} Test\r\nContent-Length: 99999\r\nConnection: close\r\n{headers}\r\nprovider-secret-body test-api-key")).await;
         let error = InferenceClient::new(config(format!("{}/v1", server.url)))
             .propose_fields(&serde_json::json!({}), &["category"])

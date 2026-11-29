@@ -714,7 +714,6 @@ mod conflict {
                     let lifecycle = Entity::find_by_id(lifecycle_id).one(&ctx.db).await.unwrap().unwrap();
                     assert_eq!(lifecycle.status, LifecycleStatus::Failed.as_db_str());
                     assert!(lifecycle.error.is_some());
-                    // A terminal lifecycle with an acknowledged outbox cannot be relayed again.
                     let outbox = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(lifecycle_id).one(&ctx.db).await.unwrap().unwrap();
                     assert!(outbox.published_at.is_some());
                 })).catch_unwind().await;
@@ -929,7 +928,6 @@ mod conflict {
                     )
                     .await
                 });
-                // The poll closure cannot hold `&mut query`, so it reports a finished caller as `Some(None)`.
                 let query_ref = &query;
                 let request_id = try_wait_until(std::time::Duration::from_secs(10), || async move {
                     if query_ref.is_finished() {
@@ -1379,7 +1377,6 @@ mod conflict {
                 let cleanup_release_a = release.clone();
                 let result = std::panic::AssertUnwindSafe(async {
                     let (id_a, _) = harness_a.enqueue(workspace, entity).await;
-                    // Deliberately observe arrival before waiting to cover early provider entry.
                     let entered_ref = &entered;
                     wait_until(
                         "the provider to be entered",
@@ -1801,7 +1798,6 @@ mod conflict {
     }
 
     /// An entity deleted while it is being embedded is the one zero-row outcome that is not a conflict: there is nothing left to embed.
-    /// The job finishes without error and without storing a vector.
     #[tokio::test]
     async fn an_entity_deleted_during_embedding_is_skipped_without_a_vector() {
         use loco_rs::{app::Hooks, bgworker::JobStatus};
@@ -1915,7 +1911,6 @@ mod conflict {
                     .await
                     .unwrap()
             );
-            // Switch providers after connect so the startup scan sees the stamped width.
             ctx.shared_store.insert(provider);
             yorishiro::workers::embedding_sync::enqueue_for_class(
                 &ctx,

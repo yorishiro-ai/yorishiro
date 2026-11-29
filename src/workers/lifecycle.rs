@@ -15,11 +15,7 @@ use crate::workers::target::WorkerTarget;
 
 const SATURATED: &str = "worker capacity saturated";
 
-/// Records application lifecycle state without hiding handler failures from Loco.
 /// Failed attempts remain eligible for Loco's explicit failed-job retry.
-///
-/// # Errors
-/// Returns the handler error or a lifecycle persistence error.
 pub(crate) async fn perform_with_terminal_lifecycle<F, Fut>(
     ctx: &AppContext,
     lifecycle_id: Option<Uuid>,

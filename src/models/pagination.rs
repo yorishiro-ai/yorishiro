@@ -1,6 +1,4 @@
 //! The `limit`/`offset` pair every `list` function takes, and the clamp it's checked against.
-//!
-//! One definition serves every table, because no single table owns pagination.
 
 /// Applies to every paginated list.
 /// Search ranks by relevance rather than paging over a stable order, so it keeps its own smaller default.
@@ -26,7 +24,6 @@ impl Default for ListParams {
 }
 
 impl ListParams {
-    /// Builds from a caller's optional `limit` and `offset`, using the defaults where absent.
     #[must_use]
     pub fn new(limit: Option<i64>, offset: Option<i64>) -> Self {
         Self {
@@ -35,20 +32,16 @@ impl ListParams {
         }
     }
 
-    /// `limit` clamped to `[1, MAX_LIST_LIMIT]`.
     #[must_use]
     pub fn limit(&self) -> u64 {
         self.limit.clamp(1, MAX_LIST_LIMIT).cast_unsigned()
     }
 
-    /// `offset` clamped to `[0, ∞)`.
     #[must_use]
     pub fn offset(&self) -> u64 {
         self.offset.max(0).cast_unsigned()
     }
 
-    /// Builds from Loco's 1-based `PaginationQuery`.
-    /// `page` is clamped to at least 1, and `page_size` to `[1, MAX_LIST_LIMIT]`.
     pub(crate) fn from_pagination_query(
         page: u64,
         page_size: u64,

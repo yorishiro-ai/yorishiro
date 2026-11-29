@@ -6,7 +6,6 @@ use serde_json::{Map, Value, json};
 
 use super::types::{EntityTypeDef, FieldDef, FieldTypeName};
 
-/// Builds the JSON Schema that validates entity `data` and backs the MCP input schema.
 #[must_use]
 pub fn entity_type_to_json_schema(entity_type: &EntityTypeDef) -> Value {
     properties_to_json_schema(&entity_type.fields)

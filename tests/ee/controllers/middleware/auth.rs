@@ -50,7 +50,6 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let user_id = crate::requests::fixtures::create_iam_administrator(&ctx, tenant_id).await;
 
-        // create_tenant_access_key reads tables that yorishiro_app cannot read, so it runs on the identity pool.
         let db = ctx.shared_store.get::<DbHandle>().unwrap();
         let identity = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.identity.clone());
         let tenant_key = create_tenant_access_key(&identity, tenant_id, Some(user_id))
@@ -82,7 +81,6 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             plaintext: replacement["access_key"].as_str().unwrap().to_owned(),
         };
 
-        // Tenant-level discovery works without selecting a workspace.
         let no_header = request
             .get("/api/workspaces")
             .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
@@ -174,7 +172,6 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         assert_ne!(identity["tenant_name"].as_str().unwrap(), "");
         assert!(!response.text().contains(&tenant_key.plaintext));
         assert!(!response.text().contains("key_hash"));
-        // Each MCP call resolves its own headers, including calls in the same session.
         let session = mcp::initialize(&request).await;
         for (id, with_header) in [(2u64, true), (3, false)] {
             let mut call = request
@@ -318,7 +315,6 @@ async fn a_tenant_scoped_key_cannot_retarget_another_tenants_workspace() {
                 .await
                 .expect("issuing a tenant-scoped key");
 
-        // The key works in its own tenant's workspace.
         let own = request
             .get("/api/caller-identity")
             .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
@@ -326,7 +322,6 @@ async fn a_tenant_scoped_key_cannot_retarget_another_tenants_workspace() {
             .await;
         assert_eq!(own.status_code(), 200, "{}", own.text());
 
-        // A foreign workspace gives the same response as a missing workspace.
         let foreign_target = request
             .get("/api/caller-identity")
             .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
@@ -344,7 +339,6 @@ async fn a_tenant_scoped_key_cannot_retarget_another_tenants_workspace() {
             missing_target.json::<serde_json::Value>()
         );
 
-        // The same header is valid for a key of the foreign tenant, proving the refusal is about the pairing, not the workspace.
         let foreign_key =
             create_tenant_access_key(&identity, foreign.tenant_id, Some(foreign.owner_id))
                 .await

@@ -13,7 +13,6 @@ use super::EmbeddingProvider;
 use super::model_fetch::{self, LocalModelDef};
 use crate::error::YorishiroError;
 
-/// Lower bound for `max_sequence_length`.
 /// tokenizers subtracts the number of special tokens (2-3 for BERT-family models) from `max_length` during truncation, so a value below that underflows (in release builds this wraps around, silently disabling truncation).
 /// There's no practical use for an extremely short sequence length either, so we reject with a comfortable margin.
 /// Model-independent (a tokenizer property), unlike the upper bound, which comes from the selected [`LocalModelDef::max_sequence_length`].
@@ -49,11 +48,6 @@ fn multilingual_e5_base_config() -> XlmRobertaConfig {
     }
 }
 
-/// Provider that generates embeddings using a local, in-process model.
-/// Has no runtime dependency on external services, making it suitable for closed/offline environments.
-///
-/// Loads the pinned multilingual-e5-base checkpoint through Candle's XLM-RoBERTa model.
-/// Uses attention-masked mean pooling and L2 normalization for cosine search.
 pub struct LocalEmbeddingProvider {
     inner: Arc<Inner>,
     // Bound activation memory before allocating tensors or occupying a blocking thread.
@@ -74,7 +68,6 @@ fn internal(message: impl std::fmt::Display) -> YorishiroError {
 }
 
 impl LocalEmbeddingProvider {
-    /// Loads the model and tokenizer from files, validating output dimensionality via a probe inference.
     /// This blocks for hundreds of ms to a few seconds, so call it once at startup only.
     pub fn load(config: &LocalEmbeddingConfig) -> Result<Self, YorishiroError> {
         let def = config.def;
@@ -151,7 +144,6 @@ impl LocalEmbeddingProvider {
         })
     }
 
-    /// Sets the deployment's outbound deadlines on a loaded provider.
     pub(crate) const fn with_timeouts(
         mut self,
         timeouts: crate::data::settings::HttpTimeouts,
@@ -245,7 +237,6 @@ impl Inner {
     }
 }
 
-/// L2-normalizes in place so cosine distance is stable.
 fn l2_normalize(vector: &mut [f32]) {
     let norm = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
     if norm > 0.0 {
@@ -255,7 +246,6 @@ fn l2_normalize(vector: &mut [f32]) {
     }
 }
 
-/// Averages only tokens where the attention mask is 1, then L2-normalizes.
 /// Returns a zero vector if every token is masked (this doesn't happen in practice since special tokens are always present).
 ///
 /// `pub` (rather than private) only so this module's own tests can call it directly; `#[doc(hidden)]` keeps it out of the public API docs.
@@ -359,7 +349,6 @@ impl EmbeddingProvider for LocalEmbeddingProvider {
     }
 }
 
-/// Picks a [`model_fetch::LocalModelDef`] by `YORISHIRO_LOCAL_MODEL`'s value, or [`model_fetch::DEFAULT_MODEL`] when unset.
 /// An unrecognized value fails startup rather than silently falling back to the default: a typo in this variable is exactly the kind of "this deployment thinks it configured one model but got another" mistake the whole write-time model check exists to catch, and catching the typo at boot is strictly better than catching the resulting stamp mismatch on the first write.
 fn resolve_local_model(requested: &str) -> crate::error::BoxResult<&'static LocalModelDef> {
     if requested == model_fetch::DEFAULT_MODEL.short_id {
@@ -373,13 +362,7 @@ fn resolve_local_model(requested: &str) -> crate::error::BoxResult<&'static Loca
     }
 }
 
-/// `YORISHIRO_EMBEDDING_PROVIDER=local`'s branch of [`super::build_embedding_provider`].
-/// `YORISHIRO_LOCAL_MODEL` selects which [`model_fetch::LocalModelDef`] to load (default: [`model_fetch::DEFAULT_MODEL`]); see [`resolve_local_model`].
-/// The model and tokenizer files are fetched into `models/<short_id>/` on first use when absent.
-///
 /// There is no pooling variable: every model this provider can load is mean-pooled (see `LocalEmbeddingProvider`'s own doc comment for why that stays a fact rather than a config surface).
-///
-/// Missing model files are downloaded and verified before loading.
 pub(super) async fn build_local_provider(
     config: &crate::data::settings::Embedding,
     timeouts: &crate::data::settings::HttpTimeouts,

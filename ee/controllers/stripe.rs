@@ -36,8 +36,6 @@ pub mod inbound {
         )
     }
 
-    /// # Errors
-    /// Returns an error for a missing header, invalid signature, or invalid event.
     pub fn verify_at(
         headers: &HeaderMap,
         payload: &[u8],

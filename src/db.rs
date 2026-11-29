@@ -50,7 +50,6 @@ pub(crate) fn reindex_lock_pool(
     Ok(Some(DbHandle::of(ctx)?.tenant.pool().clone()))
 }
 
-/// Which backend a connection talks to.
 /// Every backend decision outside this module asks through these, so there is one place that names the backends.
 pub(crate) fn is_sqlite(conn: &impl ConnectionTrait) -> bool {
     conn.get_database_backend() == sea_orm::DatabaseBackend::Sqlite
@@ -60,13 +59,8 @@ pub(crate) fn is_postgres(conn: &impl ConnectionTrait) -> bool {
     conn.get_database_backend() == sea_orm::DatabaseBackend::Postgres
 }
 
-/// The control-plane transaction an IAM check runs in.
-///
 /// PostgreSQL hides the IAM tables from the tenant pool, so the check runs in its own write transaction on the identity pool, which the caller keeps open until the workspace mutation commits.
 /// SQLite has one pool and no row-level security: the caller's own transaction is the one to check in, so there is none to open.
-///
-/// # Errors
-/// Returns an error if the identity transaction cannot be opened.
 pub(crate) async fn begin_authorization(
     db: &DatabaseConnection,
 ) -> Result<Option<DatabaseTransaction>, DbErr> {
@@ -91,8 +85,6 @@ fn connection_options(config: &loco_rs::config::Database) -> sea_orm::ConnectOpt
     options
 }
 
-/// Builds the tenant pool and stores it with the existing identity pool in [`DbHandle`].
-///
 /// The identity pool is Loco's own pool; it connects as the migration role for control-plane access (signup, setup, the admin CLI).
 pub(crate) async fn install_pools(ctx: &loco_rs::app::AppContext) -> loco_rs::Result<()> {
     let tenant = TenantDb::connect(&ctx.config.database)
@@ -103,8 +95,6 @@ pub(crate) async fn install_pools(ctx: &loco_rs::app::AppContext) -> loco_rs::Re
     Ok(())
 }
 
-/// Installs session ownership and reset policy for the tenant pool.
-///
 /// `after_connect` assumes `yorishiro_app` once per physical connection; `after_release` clears the tenant and workspace settings before the connection returns to the pool.
 fn tenant_session_options(options: &mut sea_orm::ConnectOptions) {
     options.map_sqlx_postgres_pool_opts(|pool| {
@@ -127,8 +117,6 @@ fn tenant_session_options(options: &mut sea_orm::ConnectOptions) {
     });
 }
 
-/// Reads PostgreSQL's process-level activity view for the load guard.
-/// The activity view is queried with `SeaQuery` rather than an application entity.
 pub(crate) async fn active_connections(pool: &PgPool) -> Result<i64, crate::YorishiroError> {
     use crate::error::ResultExt;
 
@@ -148,8 +136,6 @@ pub(crate) async fn active_connections(pool: &PgPool) -> Result<i64, crate::Yori
         .internal()
 }
 
-/// A vector in the BLOB layout `sqlite-vec` reads: consecutive little-endian `f32` values.
-///
 /// Written out value by value, so the bytes are little-endian on every host rather than whatever order the host happens to use.
 #[must_use]
 pub fn sqlite_vec_blob(vector: &[f32]) -> Vec<u8> {
@@ -159,7 +145,6 @@ pub fn sqlite_vec_blob(vector: &[f32]) -> Vec<u8> {
         .collect()
 }
 
-/// Registers sqlite-vec once before `main.rs` or `App::boot` opens any SQLite connections.
 /// The CLI creates its context before dispatching subcommands, so registration cannot wait for a hook.
 ///
 /// The configured-zone timestamp function is installed separately per app-pool connection.
@@ -189,7 +174,6 @@ pub struct TenantDb {
 }
 
 impl TenantDb {
-    /// Builds the production pool.
     /// `after_connect` issues `SET ROLE` once per physical connection, so every query runs as `yorishiro_app`, which cannot bypass RLS; a failure to assume that role fails the connection rather than falling back to the connecting role.
     /// `after_release` resets the GUCs before a connection returns to the pool, covering `acquire_for_workspace`'s use outside any transaction.
     ///
@@ -228,8 +212,6 @@ impl TenantDb {
         Ok(txn)
     }
 
-    /// The same scoping as `begin_for_workspace`, on a bare connection rather than a transaction.
-    ///
     /// `is_local=false` (session-level) is required here: this runs outside an explicit transaction, so `true` would discard the setting when the implicit single-statement transaction ends, leaving later queries on the connection unscoped.
     pub async fn acquire_for_workspace(
         &self,
@@ -265,8 +247,6 @@ impl TenantDb {
     }
 }
 
-/// Scopes the transaction to a tenant and workspace for row-level security.
-///
 /// It sets the transaction-local `app.current_tenant` and `app.current_workspace`.
 /// `set_config` is a function call, so the statement is an ordinary `SELECT` built with `sea-query`.
 pub async fn set_workspace_scope(
@@ -291,13 +271,9 @@ fn set_local(name: &str, value: String) -> sea_orm::sea_query::SimpleExpr {
         .into()
 }
 
-/// Begins the transaction one workspace's request work runs in.
-///
 /// PostgreSQL scopes it to the tenant and workspace through the tenant pool, so row-level security applies.
-/// SQLite has no row-level security and one tenant, so the transaction runs on the application connection.
 ///
-/// # Errors
-/// Returns an error if the transaction cannot be started, or if a PostgreSQL deployment has no tenant pool.
+/// SQLite has no row-level security and one tenant, so the transaction runs on the application connection.
 pub async fn begin_workspace(
     ctx: &loco_rs::app::AppContext,
     tenant_id: Uuid,
@@ -316,7 +292,6 @@ pub async fn begin_workspace(
         .internal()
 }
 
-/// Opens a read-only PostgreSQL transaction for an already authorized set of workspaces.
 pub(crate) async fn begin_workspace_list(
     ctx: &loco_rs::app::AppContext,
     tenant_id: Uuid,
@@ -364,7 +339,6 @@ pub(crate) async fn begin_write(db: &DatabaseConnection) -> Result<DatabaseTrans
     .await
 }
 
-/// Opens a workspace-scoped write transaction without exposing backend selection to workers.
 pub(crate) async fn begin_workspace_write(
     ctx: &loco_rs::app::AppContext,
     tenant_id: Uuid,
@@ -379,8 +353,6 @@ pub(crate) async fn begin_workspace_write(
     }
 }
 
-/// Which pools this deployment holds for control-plane vs. tenant-scoped access.
-///
 /// `identity` connects with the migration role, bypassing RLS for the control-plane tables (`user_users`/`tenant_memberships`) that have no tenant/workspace context yet to scope by.
 #[derive(Clone)]
 pub struct DbHandle {
@@ -389,10 +361,6 @@ pub struct DbHandle {
 }
 
 impl DbHandle {
-    /// The pools installed by `after_context`.
-    ///
-    /// # Errors
-    /// Returns an internal error when the context was built without them.
     pub(crate) fn of(ctx: &loco_rs::app::AppContext) -> Result<Self, crate::YorishiroError> {
         ctx.shared_store
             .get::<Self>()
@@ -404,8 +372,6 @@ impl DbHandle {
     }
 }
 
-/// The id a `before_save` hook carries into an insert: the caller's own, or a new `UUIDv7`.
-///
 /// Both backends use it, so no table depends on a database default for its primary key.
 #[must_use]
 pub fn generated_id(current: sea_orm::ActiveValue<Uuid>) -> sea_orm::ActiveValue<Uuid> {
@@ -416,7 +382,6 @@ pub fn generated_id(current: sea_orm::ActiveValue<Uuid>) -> sea_orm::ActiveValue
     }
 }
 
-/// The `created_at` a `before_save` hook carries into an insert, unless the caller set it.
 #[must_use]
 pub fn stamped_created_at(
     insert: bool,
@@ -429,9 +394,8 @@ pub fn stamped_created_at(
     }
 }
 
-/// The `updated_at` a `before_save` hook carries into an insert or update, unless the caller set it.
-///
 /// A deliberate caller (a backfill, an import preserving original timestamps) is never overwritten.
+///
 /// It checks `is_set()` rather than `is_unchanged()`: a model built with `..Default::default()` leaves untouched fields `NotSet`.
 #[must_use]
 pub fn stamped_updated_at(
@@ -444,7 +408,6 @@ pub fn stamped_updated_at(
     }
 }
 
-/// [`stamped_updated_at`] for a nullable column.
 #[must_use]
 pub fn stamped_updated_at_optional(
     current: sea_orm::ActiveValue<Option<chrono::DateTime<chrono::FixedOffset>>>,
@@ -456,9 +419,8 @@ pub fn stamped_updated_at_optional(
     }
 }
 
-/// Rejects boot outright when `database.max_connections` is below 2, on SQLite only.
-///
 /// An `Authorized<R>` request holds one connection on its transaction and needs a second for the `last_used_at` update, which cannot share the transaction because a read-only handler drops it uncommitted.
+///
 /// With one connection the second acquire waits until the request ends and times out, so a handler needing a second connection fails with `500` after `connect_timeout`.
 /// Rejecting boot turns that intermittent failure into a legible startup error.
 pub fn require_min_sqlite_connections(max_connections: u32) -> Result<(), String> {
@@ -473,9 +435,8 @@ pub fn require_min_sqlite_connections(max_connections: u32) -> Result<(), String
     Ok(())
 }
 
-/// Serializes a transaction against others naming the same `key`, until it commits.
-///
 /// The lock is transaction-scoped, so it releases on commit or rollback without an unlock call to forget.
+///
 /// Takes anything implementing `ConnectionTrait` (a `DatabaseTransaction`, in practice), since every caller already holds one via `Authorized::txn()`.
 ///
 /// A no-op on SQLite, which has no named-lock primitive to substitute: it excludes nothing there, so a caller that needs mutual exclusion on SQLite must get it from a conditional write of its own.
@@ -495,8 +456,6 @@ pub async fn lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<(
     Ok(())
 }
 
-/// Takes the transaction-scoped advisory lock `key` if no other transaction holds it, without waiting.
-///
 /// The lock lasts until `conn`'s transaction ends.
 /// Always `true` on SQLite, which has no named-lock primitive and one writer process, so there is no other holder to exclude.
 pub async fn try_lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<bool, DbErr> {

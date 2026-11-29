@@ -10,7 +10,6 @@ use super::{
     ServerCapabilities, ServerConfig, ServerHandler, ToolRouter, err_to_tool_result, tool_handler,
 };
 
-/// Yorishiro MCP server assembled from registered `#[tool_router]` implementations.
 #[derive(Clone)]
 pub struct YorishiroMcpServer {
     ctx: AppContext,
@@ -59,7 +58,6 @@ impl YorishiroMcpServer {
         &self.ctx
     }
 
-    /// Authenticates the request; IAM authorizes each operation afterwards.
     pub(crate) async fn verify(
         &self,
         parts: &axum::http::request::Parts,

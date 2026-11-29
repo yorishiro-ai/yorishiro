@@ -11,7 +11,6 @@ use axum::{body::Body, extract::Request, response::IntoResponse, routing::Route}
 use loco_rs::app::AppContext;
 use tower::{Layer, Service};
 
-/// The standard `ApiErrorBody` response for each status.
 pub(crate) fn error_responses(
     ctx: &mut aide::generate::GenContext,
     operation: &mut aide::openapi::Operation,
@@ -30,7 +29,6 @@ pub(crate) fn error_responses(
         .collect()
 }
 
-/// Keeps Loco's route groups and aide's inferred contract in one registration.
 pub struct Routes {
     pub(crate) loco: loco_rs::controller::Routes,
     pub(crate) api: ApiRouter<AppContext>,
@@ -57,7 +55,6 @@ impl Routes {
         Self::default()
     }
 
-    /// Tags every operation registered after this call.
     #[must_use]
     pub const fn tag(mut self, tag: &'static str) -> Self {
         self.tag = Some(tag);
@@ -121,14 +118,12 @@ impl Routes {
         self
     }
 
-    /// Marks subsequently registered operations as requiring a licence.
     #[must_use]
     pub const fn licensed(mut self) -> Self {
         self.licensed = true;
         self
     }
 
-    /// Returns the licence requirement shared by route mounting and documentation.
     #[must_use]
     pub const fn requires_licence(&self) -> bool {
         self.licensed
@@ -188,7 +183,6 @@ fn path_operations_mut(
     .filter_map(|(method, operation)| Some((method, operation.as_mut()?)))
 }
 
-/// Every operation with its path and lowercase method.
 pub(crate) fn operations_mut(
     api: &mut OpenApi,
 ) -> impl Iterator<Item = (&str, &'static str, &mut aide::openapi::Operation)> {
@@ -218,7 +212,6 @@ pub(crate) fn finalize_operation_ids(api: &mut OpenApi) {
     }
 }
 
-/// Stable, path-safe operation ID such as `get_api_entities_id`.
 #[must_use]
 pub fn operation_id(method: &str, path: &str) -> String {
     let suffix = path

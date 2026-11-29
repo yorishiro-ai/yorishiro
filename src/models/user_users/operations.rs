@@ -187,9 +187,6 @@ pub async fn delete_by_operator(
 }
 
 /// Changes the display name of a user of `tenant_id`, or clears it with `None`.
-///
-/// # Errors
-/// Rejects an invalid display name and users outside the tenant.
 pub(crate) async fn update_display_name(
     conn: &impl ConnectionTrait,
     tenant_id: uuid::Uuid,
@@ -217,9 +214,6 @@ pub(crate) async fn update_display_name(
 }
 
 /// Finds a user that belongs to `tenant_id`, whether bound to it or its root user.
-///
-/// # Errors
-/// Returns not found for a user outside the tenant.
 pub(crate) async fn find_in_tenant(
     conn: &impl ConnectionTrait,
     tenant_id: uuid::Uuid,

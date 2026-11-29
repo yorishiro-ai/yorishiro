@@ -53,9 +53,6 @@ impl From<Model> for PolicyVersion {
 }
 
 /// Checks a document against the policy language, including that every workspace it names belongs to the tenant.
-///
-/// # Errors
-/// Returns a validation error for a malformed document or a foreign workspace.
 pub(crate) async fn validate_document(
     txn: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,

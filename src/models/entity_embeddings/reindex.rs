@@ -9,13 +9,11 @@ use crate::services::embedding::{EmbedKind, EmbeddingProvider};
 
 use super::persistence::{VectorWriteInput, embed_and_write};
 
-/// One entity that failed during a [`reindex_workspace`] run.
 pub struct ReindexFailure {
     pub entity_id: Uuid,
     pub error: YorishiroError,
 }
 
-/// Outcome of a full [`reindex_workspace`] run.
 #[derive(Default)]
 pub struct ReindexOutcome {
     pub total: usize,

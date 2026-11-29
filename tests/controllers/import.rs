@@ -129,7 +129,6 @@ async fn import_status_is_scoped_to_workspace_permission_and_job_type() {
             .add_header("x-workspace-id", other_workspace.id.to_string())
             .await;
         assert_eq!(foreign.status_code(), StatusCode::NOT_FOUND);
-        // The built-in reader policy includes `import_job_get`.
         request
             .get(&path)
             .add_header("Authorization", format!("Bearer {}", read_key.plaintext))
@@ -145,11 +144,6 @@ async fn import_status_is_scoped_to_workspace_permission_and_job_type() {
 }
 
 /// A schema line is only present in the import file when the exporting workspace's own schema is being restored.
-/// An entity referencing a schema that already exists in the destination workspace (created directly, not via this import) has to fall through to a lookup by id instead, and that lookup is memoized (`import::import_jsonl`'s `schema_name_by_id` cache) since a batch of entities sharing one pre-existing schema is the common case.
-///
-/// Two entities against the same pre-existing schema exercises both the cache miss (first entity)
-/// and the cache hit (second entity), and asserts both actually land with the right `entity_type`
-/// rather than just checking the import didn't error.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -384,7 +378,6 @@ async fn the_queue_payload_names_the_import_body_and_never_carries_it() {
             .unwrap();
         assert_eq!(staged.len(), 1);
         assert_eq!(staged[0].body, body);
-        // The malformed line fails the job; the body then waits for the purge instead of staying in the queue.
         crate::requests::jobs::finish_job(
             &ctx,
             id,

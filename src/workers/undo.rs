@@ -109,10 +109,6 @@ impl UndoWorker {
     }
 }
 
-/// Opens the caller's migration session, enqueues the undo of a snapshot job and commits.
-///
-/// # Errors
-/// Returns the session, authorization or enqueue error.
 pub(crate) async fn enqueue_for_actor(
     ctx: &AppContext,
     actor: AuthContext,

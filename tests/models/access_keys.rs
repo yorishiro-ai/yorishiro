@@ -21,7 +21,6 @@ async fn empty_workspace(ctx: &loco_rs::app::AppContext, tenant_id: uuid::Uuid) 
 }
 
 /// Revocation retains grant history while discarding the authenticating hash.
-/// A second revoke reports not-found rather than silently changing the original revocation time.
 #[tokio::test]
 async fn revoke_retains_history_and_a_second_revoke_reports_not_found() {
     boot_request::<App, _, _>(|request, ctx| async move {

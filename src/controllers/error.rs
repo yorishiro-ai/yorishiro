@@ -3,7 +3,6 @@ use axum::{Json, http::StatusCode};
 
 use crate::error::YorishiroError;
 
-/// Newtype wrapper over `YorishiroError` for axum.
 /// The name is fixed; do not rename.
 pub struct ApiError(pub YorishiroError);
 
@@ -36,7 +35,6 @@ impl aide::OperationOutput for ApiError {
     }
 }
 
-/// A JSON body with a fixed success status, in the response and in the `OpenAPI` document.
 macro_rules! json_with_status {
     ($(#[$doc:meta])* $name:ident, $status:ident) => {
         $(#[$doc])*
@@ -64,13 +62,5 @@ macro_rules! json_with_status {
     };
 }
 
-json_with_status!(
-    /// `201 Created` with a JSON body.
-    Created,
-    CREATED
-);
-json_with_status!(
-    /// `202 Accepted` with a JSON body.
-    Accepted,
-    ACCEPTED
-);
+json_with_status!(Created, CREATED);
+json_with_status!(Accepted, ACCEPTED);

@@ -77,7 +77,6 @@ pub(crate) async fn finish_job(
 ) {
     use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-    // Capture relay failures from spawned tasks; queue state alone cannot explain a missing publish.
     let _ = tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()

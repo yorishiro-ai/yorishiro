@@ -4,10 +4,8 @@
 
 use serde::{Serialize, Serializer};
 
-/// The payload of an internal failure: any error, or a message.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// `Result` with a [`BoxError`], for fallible setup code outside the request path.
 pub type BoxResult<T> = Result<T, BoxError>;
 
 /// Every application-level error that flows to an HTTP response or tool result.
@@ -18,9 +16,6 @@ pub type BoxResult<T> = Result<T, BoxError>;
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum YorishiroError {
-    /// The request body or parameters do not conform to the expected schema.
-    /// Includes per-field [`ValidationDetail`] so clients can render precise
-    /// messages.
     #[error("validation failed: {message}")]
     ValidationFailed {
         message: String,
@@ -33,23 +28,18 @@ pub enum YorishiroError {
     #[error("no workspace permits this operation")]
     WorkspaceAccessDenied,
 
-    /// The requested resource does not exist.
     #[error("not found: {message}")]
     NotFound { message: String },
 
-    /// The authenticated principal does not have permission for the operation.
     #[error("access denied: {message}")]
     AccessDenied { message: String, hint: String },
 
-    /// The request would create a duplicate or contradict an existing resource.
     #[error("conflict: {message}")]
     Conflict { message: String },
 
-    /// The relation type does not match the expected category.
     #[error("relation type mismatch: {message}")]
     RelationTypeMismatch { message: String },
 
-    /// No valid authentication credentials were provided.
     #[error("unauthenticated")]
     Unauthenticated,
 
@@ -65,18 +55,15 @@ pub enum YorishiroError {
         retry_after: u32,
     },
 
-    /// The backend provider (e.g. LLM, embedding) responded with a busy / retry-after signal.
     #[error("provider busy: {message}")]
     ProviderBusy {
         message: String,
         retry_after: std::time::Duration,
     },
 
-    /// The provider HTTP endpoint is unreachable or does not respond as expected.
     #[error("provider unreachable at {url}: {message}")]
     ProviderUnreachable { url: String, message: String },
 
-    /// The requested feature is not supported on the current backend.
     #[error("not implemented for backend: {message}")]
     BackendUnsupported { message: String },
 
@@ -89,7 +76,6 @@ pub enum YorishiroError {
     #[error("backend unavailable: {message}")]
     BackendUnavailable { message: String },
 
-    /// An unexpected internal error occurred.
     #[error("internal error: {0}")]
     Internal(#[source] BoxError),
 }
@@ -100,65 +86,31 @@ impl From<BoxError> for YorishiroError {
     }
 }
 
-/// Reports an internal failure at its transport boundary and returns the safe client message.
 pub(crate) fn report_internal(error: &BoxError) -> &'static str {
     tracing::error!(error = %error, "internal error");
     "internal server error"
 }
 
-/// Applies the same internal-error redaction to MCP protocol failures as REST and tool results.
 pub(crate) fn mcp_internal(error: impl Into<BoxError>) -> rmcp::ErrorData {
     rmcp::ErrorData::internal_error(report_internal(&error.into()), None)
 }
 
-/// Machine-readable error code for every `YorishiroError` variant.
-///
-/// This is the **single source of truth**: the code, HTTP status and description are all defined on this enum.
-///
-/// ## Code reference table
-///
-/// | Code | HTTP | Meaning |
-/// |---|---|---|
-/// | `validation_failed` | 422 | Request body does not conform to schema |
-/// | `not_found` | 404 | Resource does not exist |
-/// | `conflict` | 409 | Duplicate or contradicting request |
-/// | `relation_type_mismatch` | 422 | Relation type does not match category |
-/// | `unauthenticated` | 401 | Authentication required |
-/// | `maintenance_read_only` | 423 | Read-only maintenance mode |
-/// | `maintenance_full_lock` | 503 | Full maintenance lock |
-/// | `provider_busy` | 503 | Backend provider temporarily busy |
-/// | `provider_unreachable` | 502 | Embedding provider unreachable |
-/// | `backend_unsupported` | 501 | Feature not supported on this backend |
-/// | `backend_unavailable` | 503 | Required backend not configured |
-///
 /// Internal errors have no code, so callers handle `YorishiroError::Internal` separately and log the real error.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum YorishiroErrorCode {
-    /// 422 Unprocessable Entity: the request body does not conform to the expected schema.
     ValidationFailed,
     WorkspaceSelectionRequired,
     AccessDenied,
-    /// 404 Not Found: the requested resource does not exist.
     NotFound,
-    /// 403 Forbidden: the authenticated principal lacks the required scope or role.
-    /// 409 Conflict: the request would create a duplicate or contradict an existing resource.
     Conflict,
-    /// 422 Unprocessable Entity: the relation type does not match the expected category.
     RelationTypeMismatch,
-    /// 401 Unauthorized: no valid authentication credentials were provided.
     Unauthenticated,
-    /// 423 Locked: the deployment is in read-only maintenance mode.
     MaintenanceReadOnly,
-    /// 503 Service Unavailable: the deployment is fully locked for maintenance.
     MaintenanceFullLock,
-    /// 503 Service Unavailable: the backend provider is temporarily busy.
     ProviderBusy,
-    /// 502 Bad Gateway: the embedding provider is unreachable.
     ProviderUnreachable,
-    /// 501 Not Implemented: the requested feature is not supported on this backend.
     BackendUnsupported,
-    /// 503 Service Unavailable: a required backend component is not configured.
     BackendUnavailable,
 }
 
@@ -172,7 +124,6 @@ impl Serialize for YorishiroErrorCode {
 }
 
 impl YorishiroErrorCode {
-    /// Machine-readable string representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -192,9 +143,6 @@ impl YorishiroErrorCode {
         }
     }
 
-    /// HTTP status code for this error code.
-    ///
-    /// Status codes are fixed by the HTTP specification and never change.
     #[must_use]
     pub const fn http_status(self) -> axum::http::StatusCode {
         match self {
@@ -214,7 +162,6 @@ impl YorishiroErrorCode {
         }
     }
 
-    /// Human-readable one-line description of the error.
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
@@ -253,7 +200,6 @@ impl YorishiroError {
         }
     }
 
-    /// The classification the audit trail keeps: the error's code, or `internal` for an unexpected failure.
     #[must_use]
     pub const fn trail_code(&self) -> &'static str {
         match self.code() {
@@ -276,7 +222,6 @@ impl YorishiroError {
         }
     }
 
-    /// The HTTP status the error maps to, so a transport without one can still report it.
     #[must_use]
     pub const fn trail_status(&self) -> u16 {
         match self.code() {
@@ -285,10 +230,6 @@ impl YorishiroError {
         }
     }
 
-    /// Returns the [`YorishiroErrorCode`] for this error variant.
-    ///
-    /// `Internal` has no code (it is not listed in `YorishiroErrorCode`),
-    /// so this returns `None`. Callers must handle `Internal` separately.
     #[must_use]
     pub const fn code(&self) -> Option<YorishiroErrorCode> {
         match self {
@@ -318,10 +259,6 @@ impl YorishiroError {
         }
     }
 
-    /// Maps this error to an HTTP status code and JSON response body.
-    ///
-    /// The error code, HTTP status, and description all come from `YorishiroErrorCode`, so error definitions have one source.
-    ///
     /// Internal errors are logged here; the caller should not log them again.
     #[expect(
         clippy::too_many_lines,
@@ -461,55 +398,32 @@ impl From<YorishiroError> for loco_rs::Error {
     }
 }
 
-/// Machine-readable classification of a validation error.
-///
 /// New branches in `src/models/schema_schemas/metaschema/validate.rs` should get their own variant here.
 /// Use the `Other` catch-all for errors that do not fit a specific classification.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub enum ValidationErrorCode {
-    /// The field's type does not match the schema's expected type.
     TypeMismatch,
-    /// A required field was empty or missing.
     EmptyRequired,
-    /// Object nesting exceeds [`crate::models::schema_schemas::metaschema::MAX_OBJECT_DEPTH`].
     DepthExceeded,
-    /// A numeric field uses minimum/maximum on a non-numeric type.
     NumericOnNonNumeric,
-    /// A string-only constraint (format, `min_length`, `max_length`, pattern) is used on a non-string type.
     StringConstraintOnNonString,
-    /// An array constraint (`min_items`, `max_items`, `unique_items`) is used on a non-array type.
     ArrayConstraintOnNonArray,
-    /// An array items.type is neither 'string' nor 'object'.
     InvalidArrayItemType,
-    /// An array with items.type = 'object' has empty or missing properties.
     EmptyObjectProperties,
-    /// A field uses minimum > maximum.
     MinExceedsMax,
-    /// An invalid regular expression pattern was provided.
     InvalidPattern,
-    /// A format value is not one of the allowed values.
     UnsupportedFormat,
-    /// A relation references an entity type that is not defined.
     UndefinedEntityType,
-    /// Catch-all: a validation branch that does not match a specific variant.
     Other,
 }
 
-/// A single validation error detail, included in `ValidationFailed.details`.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct ValidationDetail {
-    /// JSON pointer to the field being validated (e.g. `/entity_types/foo/fields/bar`).
     pub field: String,
-    /// A human-readable description of the problem.
-    /// Serves as the fallback/log string when no localized message is available.
     pub problem: String,
-    /// Machine-readable classification of the error.
-    /// Clients should switch on this to render localized messages.
     #[schemars(with = "String")]
     pub code: ValidationErrorCode,
-    /// The expected value (e.g. "string", "object", "5"), or `None` if not applicable.
     pub expected: Option<String>,
-    /// The actual value observed (e.g. "number", "array", "10"), or `None` if not applicable.
     pub actual: Option<String>,
 }
 
@@ -549,7 +463,6 @@ impl YorishiroError {
         }
     }
 
-    /// A foreign-key violation becomes a conflict with `message`; any other database error is internal.
     #[must_use]
     pub fn conflict_on_fk(error: sea_orm::DbErr, message: impl Into<String>) -> Self {
         if Self::is_foreign_key_violation(&error) {
@@ -561,7 +474,6 @@ impl YorishiroError {
         }
     }
 
-    /// A unique-constraint violation becomes a conflict with `message`; any other database error is internal.
     pub(crate) fn conflict_on_unique(error: sea_orm::DbErr, message: impl Into<String>) -> Self {
         if matches!(
             error.sql_err(),
@@ -586,14 +498,9 @@ impl<T, E: Into<BoxError>> ResultExt<T> for Result<T, E> {
     }
 }
 
-/// Turns a missing optional value into the matching [`YorishiroError`].
 pub trait OptionExt<T> {
-    /// # Errors
-    /// Returns `NotFound` with `message` when the value is absent.
     fn or_not_found(self, message: impl Into<String>) -> Result<T, YorishiroError>;
 
-    /// # Errors
-    /// Returns `Internal` with `message` when the value is absent.
     fn or_internal(self, message: &'static str) -> Result<T, YorishiroError>;
 }
 
@@ -607,8 +514,6 @@ impl<T> OptionExt<T> for Option<T> {
     }
 }
 
-/// The trail's classification of an error that crossed into a Loco-owned path, such as a job failure.
-///
 /// Only the code and a fixed description are kept: the error's own text can repeat what the caller sent.
 #[must_use]
 pub(crate) fn describe_loco(error: &loco_rs::Error) -> (String, String) {

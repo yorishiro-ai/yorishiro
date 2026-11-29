@@ -115,9 +115,6 @@ pub struct ProposalActionReport {
 }
 
 /// Records proposals only for the currently running attempt.
-///
-/// # Errors
-/// Rejects stale attempts, invalid jobs and persistence failures.
 pub async fn record_batch_attempt(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -173,7 +170,6 @@ pub async fn record_batch_attempt(
     Ok(inserted)
 }
 
-/// Lists a job's proposals ordered by entity and field.
 pub async fn for_job(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

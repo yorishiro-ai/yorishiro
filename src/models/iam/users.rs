@@ -13,8 +13,6 @@ const fn tenant_resource(actor: &AuthContext) -> Resource {
     }
 }
 
-/// # Errors
-/// Rejects callers without `iam:ListUsers` and propagates persistence failures.
 pub(crate) async fn list_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
@@ -34,8 +32,6 @@ pub(crate) async fn list_as(
     Ok(users)
 }
 
-/// # Errors
-/// Rejects callers without `iam:GetUser` and users outside the tenant.
 pub(crate) async fn get_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
@@ -55,9 +51,6 @@ pub(crate) async fn get_as(
 }
 
 /// Creates a user bound to the caller's tenant, signed in with tenant id, user name and password.
-///
-/// # Errors
-/// Rejects callers without `iam:CreateUser`, invalid names or passwords and a name already used in the tenant.
 pub(crate) async fn create_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
@@ -91,9 +84,6 @@ pub(crate) async fn create_as(
 }
 
 /// Changes a user's display name; `None` clears it.
-///
-/// # Errors
-/// Rejects callers without `iam:UpdateUser`, an invalid display name and users outside the tenant.
 pub(crate) async fn update_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
@@ -120,9 +110,6 @@ pub(crate) async fn update_as(
 }
 
 /// Deletes a user, removes their IAM associations and revokes their access keys.
-///
-/// # Errors
-/// Rejects callers without `iam:DeleteUser` and protects the tenant root.
 pub(crate) async fn delete_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
@@ -149,9 +136,6 @@ pub(crate) async fn delete_as(
 }
 
 /// Sets a user's password and revokes every key issued to them.
-///
-/// # Errors
-/// Rejects callers without `iam:UpdateLoginProfile`, a weak password, the tenant root and users outside the tenant.
 pub(crate) async fn update_login_profile_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,

@@ -8,9 +8,6 @@ use super::{
 
 impl Entity {
     /// Issues a key for a tenant, optionally attributed to one of its users.
-    ///
-    /// # Errors
-    /// Returns an error if the tenant does not exist, the name is invalid or the user is not a member.
     pub async fn create_tenant_access_key(
         db: &DatabaseConnection,
         tenant_id: Uuid,

@@ -16,9 +16,6 @@ pub(crate) struct PlanPolicySetting {
 
 impl PlanPolicy {
     /// Resolves the configured switch and current licence validity together.
-    ///
-    /// # Errors
-    /// Returns an error if the deployment policy was not installed.
     pub fn current(ctx: &loco_rs::app::AppContext) -> Result<Self, crate::YorishiroError> {
         use crate::edition::ee::controllers::middleware::edition::LicenceState;
         use std::sync::Arc;
@@ -184,9 +181,6 @@ pub(crate) struct StripePriceMapping {
 }
 
 /// Reads and validates the enterprise plan-policy switch from resolved Loco initializer configuration.
-///
-/// # Errors
-/// Returns an error when the value is neither a boolean nor its case-insensitive text representation.
 pub fn plan_policy_enabled(
     config: &loco_rs::config::Config,
 ) -> Result<bool, crate::YorishiroError> {

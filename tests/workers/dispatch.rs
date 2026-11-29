@@ -64,7 +64,6 @@ async fn a_target_drains_its_own_jobs_behind_a_backlog_of_another_target() {
             return;
         };
         let producer = ctx.queue_provider.as_ref().unwrap();
-        // Late deliveries have no pending request, so production query workers acknowledge them without an external provider call.
         let payload = serde_json::to_value(QueryEmbeddingArgs {
             request_id: Uuid::now_v7(),
             workspace_id: Uuid::now_v7(),

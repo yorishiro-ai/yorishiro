@@ -24,7 +24,6 @@ use crate::services::embedding::EmbedKind;
 use crate::workers::embedding_sync::WorkerClass;
 use crate::workers::target::WorkerTarget;
 
-/// How long a client is told to wait before retrying a search no worker answered.
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 const QUERY_EMBEDDING_PRIORITY: i32 = 1000;
 
@@ -40,7 +39,6 @@ pub struct QueryEmbeddingArgs {
     pub invoked_by: Option<String>,
 }
 
-/// The worker type for [`QueryEmbeddingArgs`].
 pub struct QueryEmbeddingWorker {
     ctx: AppContext,
 }
@@ -57,7 +55,6 @@ impl BackgroundWorker<QueryEmbeddingArgs> for QueryEmbeddingWorker {
     }
 }
 
-/// Answers one request: stores the vector, or records why it could not.
 async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), YorishiroError> {
     let workspace_id = args.workspace_id;
     let Some(request) = Requests::find_pending(&ctx.db, workspace_id, args.request_id)
@@ -173,9 +170,8 @@ async fn embed(
     Ok((vector, provider.model_name()))
 }
 
-/// Embeds `query_text` for a search by asking a worker, and waits a bounded time for the answer.
-///
 /// `tenant_id` and `workspace_id` come from the verified access key.
+///
 /// On PostgreSQL every read and write of the request row runs on the tenant pool inside that workspace's scope, so row level security applies; SQLite is single-tenant.
 /// There is no fallback: when no worker answers in time the search fails, because a lexical result would silently differ from the semantic one the caller asked for.
 ///
@@ -282,8 +278,6 @@ pub async fn embed_query(
     result
 }
 
-/// Polls until the request finishes or `timeout_ms` has passed, then expires it.
-///
 /// Each iteration sleeps at most `poll_interval_ms` and never past the deadline, so the number of reads is bounded by `timeout_ms / poll_interval_ms + 1`.
 async fn wait(
     scope: &Scope<'_>,

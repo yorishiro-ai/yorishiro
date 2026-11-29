@@ -166,16 +166,7 @@ fn missing_fields_in_value(
     missing
 }
 
-/// Fills absent required fields in entities that fall behind a schema version.
-///
-/// For each entity behind the active version:
-/// 1. Takes a snapshot (so the batch can be undone via `undo_job`).
-/// 2. Reads the entity's current data and the active version's field definitions.
-/// 3. For every required field the active version defines but the entity lacks, fills it with the field's `default` value, or a type-appropriate empty value if no default is set.
-/// 4. Writes the updated data back.
-///
-/// Returns a report counting entities updated and total fields filled.
-///
+/// Fills absent required fields in entities behind a schema version, snapshotting each first so `undo_job` can reverse the batch.
 /// `updated_by` is the acting user's ID, or `None` for an unattributed access key.
 pub(crate) async fn fill_defaults(
     conn: &impl ConnectionTrait,
@@ -259,8 +250,6 @@ pub(crate) async fn fill_defaults(
 }
 
 /// Recursively fill missing required fields in a JSON value.
-///
-/// Returns the count of fields filled (including nested objects).
 fn fill_fields_in_value(
     data: &mut Value,
     fields: &std::collections::BTreeMap<String, metaschema::FieldDef>,
@@ -292,7 +281,6 @@ fn fill_fields_in_value(
     count
 }
 
-/// Returns a type-appropriate empty value for a field type.
 fn empty_value_for_type(type_name: metaschema::FieldTypeName) -> Value {
     match type_name {
         metaschema::FieldTypeName::Boolean => Value::Bool(false),
@@ -306,9 +294,6 @@ fn empty_value_for_type(type_name: metaschema::FieldTypeName) -> Value {
 }
 
 /// Opens the caller's read session and reports an entity's drift from the active schema.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn drift_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
@@ -328,9 +313,6 @@ pub(crate) async fn drift_for_actor(
 }
 
 /// Opens the caller's read session and counts what migrating a schema's entities would face.
-///
-/// # Errors
-/// Returns the session, authorization or lookup error.
 pub(crate) async fn migration_dry_run_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
