@@ -47,8 +47,8 @@ unnecessary_safety_comment = "warn"
 unnecessary_safety_doc = "warn"
 unnecessary_self_imports = "warn"
 unused_result_ok = "warn"
-# Document public error and panic conditions.
-missing_errors_doc = "warn"
+# Result signatures state the error type; only panics need prose.
+missing_errors_doc = "allow"
 missing_panics_doc = "warn"
 # Consistent, readable style that `cargo clippy --fix` applies mechanically.
 uninlined_format_args = "warn"

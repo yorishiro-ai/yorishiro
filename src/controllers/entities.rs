@@ -25,9 +25,6 @@ pub(crate) async fn create_entity(
     Ok(Created(record))
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 async fn get_entity(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -73,9 +70,6 @@ pub(crate) async fn delete_entity(
     Ok(axum::response::NoContent)
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 async fn list_entities(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,

@@ -30,9 +30,6 @@ impl From<crate::models::_entities::tenant_billing::Model> for TenantBillingReco
 
 /// Reads a tenant's billing state.
 /// `None` means the tenant is unbilled, not that it is missing.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn get_billing(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -60,9 +57,6 @@ pub(crate) async fn get_by_stripe_customer(
 
 /// Records the Stripe customer id created for a tenant at checkout.
 /// Upserts, because a resubscribe reaches checkout with an existing row.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn link_stripe_customer(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -93,9 +87,6 @@ pub async fn link_stripe_customer(
 /// Sets a tenant's plan.
 /// Upserts because the plan can land before or after the customer id is linked.
 /// The workspace cap lives on `tenant_tenants.max_workspaces`, so the caller applies it separately.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn set_plan(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

@@ -19,9 +19,6 @@ use super::{CreateOauthUserError, create_oauth_user, find_by_oauth_identity};
 ///
 /// The configured tenant limit is enforced here too, so auto-provisioning through SSO cannot bypass a deployment's tenant cap.
 /// New tenants use the base model's backend constraints and tenant-count lock as well as this identity lock.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn find_or_create(
     conn: &DatabaseTransaction,
     provider: &str,

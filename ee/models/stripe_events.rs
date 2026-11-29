@@ -13,9 +13,6 @@ use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilte
 /// Whether `event_id` has already been applied.
 ///
 /// `event_id` is the primary key of `stripe_events`, so this is a plain existence check.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn is_event_processed(
     conn: &impl ConnectionTrait,
     event_id: &str,
@@ -30,9 +27,6 @@ pub async fn is_event_processed(
 /// Whether `created` is older than the most recently applied event's `created` for the same `customer_id`.
 ///
 /// A delayed delivery of a stale event must not undo a newer one that already landed for that customer.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn is_stale_for_customer(
     conn: &impl ConnectionTrait,
     customer_id: &str,
@@ -52,9 +46,6 @@ pub async fn is_stale_for_customer(
 /// `ON CONFLICT (event_id) DO NOTHING` tolerates duplicate inserts, and event application owns the surrounding transaction and customer lock.
 ///
 /// `event_type` is never read back here, but it stays because this table is the billing audit trail.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn record_processed_event(
     conn: &impl ConnectionTrait,
     event_id: &str,

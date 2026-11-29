@@ -22,9 +22,6 @@ pub(crate) async fn count_tenants(conn: &impl ConnectionTrait) -> Result<u64, Yo
 ///
 /// The transaction keeps the count and insert under the same lock until commit.
 /// Backend isolation constraints and deployment quotas are resolved together by `TenantLimit`.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn create_tenant(
     conn: &DatabaseTransaction,
     name: &str,

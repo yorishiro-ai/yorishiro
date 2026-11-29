@@ -58,9 +58,6 @@ async fn reindex_embedding_for_record(
 
 /// Prepares every workspace vector without holding a transaction, then publishes all vectors and the stamp atomically.
 /// Provider failures publish nothing and leave search gated until a successful retry.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn reindex_workspace(
     conn: &DatabaseConnection,
     workspace_id: Uuid,

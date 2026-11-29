@@ -171,11 +171,7 @@ pub(crate) async fn search_for_actor(
     for &workspace_id in &workspaces {
         ensure_available(&ctx.db, workspace_id).await?;
     }
-    crate::controllers::middleware::rate_limit::charge_workspace_search_tokens(
-        limiter,
-        &workspaces,
-        text,
-    )?;
+    crate::controllers::middleware::rate_limit::charge_search_tokens(limiter, &workspaces, text)?;
     let mut ranked = Vec::new();
     let mut indexes = Vec::with_capacity(workspaces.len());
     let mut deployment_vector = None;

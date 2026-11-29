@@ -77,9 +77,6 @@ pub fn list_templates() -> Vec<TemplateSummary> {
         .collect()
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub fn get_template(id: &str) -> Result<MetaSchemaDefinition, YorishiroError> {
     TEMPLATES
         .iter()

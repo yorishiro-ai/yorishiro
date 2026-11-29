@@ -191,14 +191,6 @@ pub(crate) fn ids_for_tenant(tenant_id: Uuid) -> sea_orm::sea_query::SelectState
         .into_query()
 }
 
-/// A workspace summary returned by tenancy lookups and signup.
-#[derive(Clone, Serialize, sea_orm::FromQueryResult, schemars::JsonSchema)]
-pub struct WorkspaceSummary {
-    #[serde(rename = "workspace_id")]
-    pub id: Uuid,
-    pub name: String,
-}
-
 #[loco_rs::prelude::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>

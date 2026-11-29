@@ -194,9 +194,6 @@ impl TenantDb {
     /// `after_release` resets the GUCs before a connection returns to the pool, covering `acquire_for_workspace`'s use outside any transaction.
     ///
     /// `connect_lazy`, not eager connect: `Hooks::after_context` runs before migrations create `yorishiro_app`.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub(crate) async fn connect(
         config: &loco_rs::config::Database,
     ) -> Result<Self, sea_orm::sqlx::Error> {
@@ -220,9 +217,6 @@ impl TenantDb {
     /// `app.current_tenant`/`app.current_workspace` are set transaction-locally (`set_config(..., true)`), so Postgres RLS policies see them for every statement run on the returned transaction, entity API and raw SQL alike, and they disappear automatically at commit or rollback.
     ///
     /// The caller owns the transaction's lifetime: a write handler must call `txn.commit().await` explicitly, or every write in it is silently discarded when the transaction drops.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn begin_for_workspace(
         &self,
         tenant_id: Uuid,
@@ -237,9 +231,6 @@ impl TenantDb {
     /// The same scoping as `begin_for_workspace`, on a bare connection rather than a transaction.
     ///
     /// `is_local=false` (session-level) is required here: this runs outside an explicit transaction, so `true` would discard the setting when the implicit single-statement transaction ends, leaving later queries on the connection unscoped.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn acquire_for_workspace(
         &self,
         tenant_id: Uuid,
@@ -278,9 +269,6 @@ impl TenantDb {
 ///
 /// It sets the transaction-local `app.current_tenant` and `app.current_workspace`.
 /// `set_config` is a function call, so the statement is an ordinary `SELECT` built with `sea-query`.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn set_workspace_scope(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -473,9 +461,6 @@ pub fn stamped_updated_at_optional(
 /// An `Authorized<R>` request holds one connection on its transaction and needs a second for the `last_used_at` update, which cannot share the transaction because a read-only handler drops it uncommitted.
 /// With one connection the second acquire waits until the request ends and times out, so a handler needing a second connection fails with `500` after `connect_timeout`.
 /// Rejecting boot turns that intermittent failure into a legible startup error.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub fn require_min_sqlite_connections(max_connections: u32) -> Result<(), String> {
     if max_connections < 2 {
         return Err(format!(
@@ -497,9 +482,6 @@ pub fn require_min_sqlite_connections(max_connections: u32) -> Result<(), String
 ///
 /// That is sound because every caller locks, reads a count or existence check, then writes in the same transaction.
 /// SQLite allows one write transaction at a time, so a transaction committing after another has written gets `SQLITE_BUSY` and fails whole, which surfaces as a retryable error rather than an inconsistent write.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<(), DbErr> {
     if conn.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
         return Ok(());
@@ -517,9 +499,6 @@ pub async fn lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<(
 ///
 /// The lock lasts until `conn`'s transaction ends.
 /// Always `true` on SQLite, which has no named-lock primitive and one writer process, so there is no other holder to exclude.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn try_lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<bool, DbErr> {
     if conn.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
         return Ok(true);

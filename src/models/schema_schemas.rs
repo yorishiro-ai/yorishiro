@@ -63,9 +63,6 @@ db_enum! {
 ///
 /// Fork heads use this same lock as ordinary schema creation, so both paths
 /// observe one version sequence even when they run concurrently.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn lock_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -301,9 +298,6 @@ impl TryFrom<Model> for SchemaRecord {
 }
 
 /// Fetches the active schema (the latest active version) for the given workspace and name.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn get_active_schema(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

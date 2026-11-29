@@ -200,9 +200,6 @@ pub async fn enqueue_for_class(ctx: &AppContext, args: ReindexArgs) -> loco_rs::
 }
 
 /// Enqueues reindex in the caller transaction when supplied.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn enqueue_reindex(
     ctx: &AppContext,
     workspace_id: Uuid,

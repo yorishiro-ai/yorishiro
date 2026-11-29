@@ -10,7 +10,7 @@ use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::{tenant_memberships, workspace_workspaces};
 use crate::models::iam::policy::Resource;
 
-use crate::models::workspace_workspaces::{WorkspaceSummary, workspace_count_lock_key};
+use crate::models::workspace_workspaces::workspace_count_lock_key;
 
 pub(crate) struct SetupAccount {
     pub(crate) user_id: Uuid,
@@ -166,26 +166,6 @@ pub(crate) async fn setup_first_account(
     })
 }
 
-/// Lists the workspaces a user may choose at sign-in.
-///
-/// Deliberately unpaginated: a default `LIMIT` would silently hide workspaces from a user who holds more than one page.
-///
-/// # Errors
-/// Returns an error if the database query fails.
-pub async fn list_workspaces_for_user(
-    conn: &impl ConnectionTrait,
-    user_id: Uuid,
-) -> Result<Vec<WorkspaceSummary>, YorishiroError> {
-    let workspaces = login_options(conn, user_id).await?;
-    Ok(workspaces
-        .into_iter()
-        .map(|workspace| WorkspaceSummary {
-            id: workspace.workspace_id,
-            name: workspace.workspace_name,
-        })
-        .collect())
-}
-
 /// A login candidate carries tenant labels because workspace names are tenant-local.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct LoginWorkspace {
@@ -256,7 +236,7 @@ struct LoginMembership {
 }
 
 /// Lists the workspaces a verified user may open, across the tenants they belong to.
-async fn login_options(
+pub async fn login_options(
     conn: &impl ConnectionTrait,
     user_id: Uuid,
 ) -> Result<Vec<LoginWorkspace>, YorishiroError> {

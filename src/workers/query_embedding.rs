@@ -1,11 +1,7 @@
 //! Embeds a search query on a worker, because the API and MCP server holds no embedding model.
 //!
-//! The server opens a `pending` row in `query_embedding_requests`, enqueues a [`QueryEmbeddingWorker`] job that names it, and polls the row for a bounded time.
-//! The worker reads the text, resolves the workspace's provider, embeds it as a query, checks the width against the workspace's tables, and completes the row.
-//! A failure is recorded on the row and also returned to Loco, so the provider job shows as failed.
-//!
-//! The job is not admitted through the lifecycle table: a search is waiting for it, so it must neither queue behind a class's concurrency limit nor be retried after the request has expired.
-//! It travels to the shared target like documents do, so any worker serving the shared target answers searches; its priority puts a waiting search ahead of document backlog on that target.
+//! The server opens a `pending` row, enqueues a job that names it, and polls the row for a bounded time.
+//! The job is not admitted through the lifecycle table: a waiting search must neither queue behind a concurrency limit nor be retried after it expired.
 //! A job whose row is gone or no longer pending is a late delivery and does nothing.
 
 use std::time::Duration;

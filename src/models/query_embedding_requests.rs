@@ -1,11 +1,7 @@
 //! The durable request and result of one semantic-search query embedding.
 //!
-//! The API and MCP server holds no embedding model, so it cannot turn query text into a vector itself.
-//! It opens a `pending` row here and enqueues a job that names the row.
-//! A worker reads the text, embeds it as a query, and completes the row with the vector, or fails it with a diagnostic.
-//! The server polls the row and consumes it, which deletes it.
-//!
-//! Every transition is fenced on the row's current status, so a late worker cannot overwrite a request the server already expired or consumed, and two consumers cannot both take one result.
+//! The server opens a `pending` row and enqueues a job naming it, a worker completes it with the vector, and the server consumes the finished row.
+//! Every transition is fenced on the current status, so a late worker cannot overwrite an expired or consumed request.
 
 use chrono::Duration;
 use sea_orm::ActiveValue::Set;
@@ -34,16 +30,13 @@ db_enum! {
 /// What reading a request found.
 #[derive(Debug, Clone, PartialEq)]
 pub enum QueryOutcome {
-    /// No worker has answered yet.
     Pending,
-    /// The worker stored a vector.
-    /// The row was deleted by the read that returned this.
-    Ready { vector: Vec<f32>, model: String },
-    /// The worker could not embed the query.
-    /// The row was deleted by the read that returned this.
+    /// The row was deleted by the read that returned this, as for `Failed` and `Expired`.
+    Ready {
+        vector: Vec<f32>,
+        model: String,
+    },
     Failed(String),
-    /// The server gave up waiting.
-    /// The row was deleted by the read that returned this.
     Expired,
 }
 

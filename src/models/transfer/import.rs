@@ -36,9 +36,6 @@ pub struct ImportResult {
 /// `tenant_id` comes from the authenticated request, not the export, because an exported `tenant_id` is only meaningful in its source tenant.
 ///
 /// Every imported entity is attributed to `imported_by`, not the exported `created_by`, which names a user the destination tenant may not have.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn import_jsonl(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

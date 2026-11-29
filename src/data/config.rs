@@ -188,9 +188,6 @@ fn validate_query_embedding(settings: &crate::data::settings::QueryEmbedding) ->
     Ok(())
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub fn validate_queue_policy(config: &Config) -> Result<()> {
     if config.workers.mode != WorkerMode::BackgroundQueue {
         return Err(Error::Message(

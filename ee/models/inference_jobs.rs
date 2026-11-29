@@ -110,9 +110,6 @@ impl TryFrom<Model> for InferenceJobRecord {
 }
 
 /// Inserts a `queued` job for `schema_name`.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn create(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -135,9 +132,6 @@ pub async fn create(
 }
 
 /// Reads one job by id.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn get(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -205,9 +199,6 @@ pub(crate) async fn claim_attempt(
 
 /// Repairs the inference row after lifecycle admission committed before the worker claimed it.
 /// The target attempt is the lifecycle attempt, so repeated deliveries and recovery are idempotent.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn reconcile_attempt(
     conn: &sea_orm::DatabaseConnection,
     id: Uuid,
@@ -272,9 +263,6 @@ pub async fn reconcile_attempt(
 }
 
 /// Completes a proposal-producing job without claiming that entity data was applied.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn complete_proposals_attempt(
     conn: &impl ConnectionTrait,
     id: Uuid,
@@ -304,9 +292,6 @@ pub async fn complete_proposals_attempt(
 }
 
 /// Marks the running attempt `failed` with `message`.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn fail_attempt(
     conn: &impl ConnectionTrait,
     id: Uuid,

@@ -246,9 +246,6 @@ pub(crate) async fn find_in_tenant(
 /// The password is hashed with `loco_rs::hash` (Argon2id) before ever reaching the database.
 ///
 /// Creates the user row only; `tenancy::register_member` composes account creation and membership in a caller-owned transaction.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn create_user(
     conn: &impl ConnectionTrait,
     email: &str,

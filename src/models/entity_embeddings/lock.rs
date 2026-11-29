@@ -19,9 +19,6 @@ impl WorkspaceReindexLockGuard {
     /// Closes the detached connection and releases the advisory lock.
     ///
     /// A close failure is logged and returned.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn release(mut self) -> Result<(), sea_orm::sqlx::Error> {
         if let Some(conn) = self.conn.take() {
             let result = conn.close().await;
@@ -62,9 +59,6 @@ pub fn workspace_reindex_lock_key(workspace_id: Uuid) -> String {
 ///
 /// Does not time out, because a reindex of a large workspace can legitimately take long.
 /// Log lines before and after acquisition make a wait visible.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn acquire_workspace_reindex_lock(
     pool: PgPool,
     workspace_id: Uuid,
@@ -84,9 +78,6 @@ pub async fn acquire_workspace_reindex_lock(
 
 /// Runs a reindex with the backend's workspace serialization policy.
 /// PostgreSQL holds a detached session lock; SQLite retains the model's transactional writes without a session lock.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn reindex_workspace_with_lock(
     ctx: &loco_rs::app::AppContext,
     workspace_id: Uuid,

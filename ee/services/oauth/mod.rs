@@ -21,8 +21,6 @@ pub struct AuthorizeRedirect {
 /// Builds the provider's authorize URL (the OAuth 2.0 authorize endpoint) with a freshly issued, signed `state` (see `state_token`) and PKCE challenge (RFC 7636) attached.
 ///
 /// `openid email profile` is a fixed scope request, not configurable: `email` is the one claim `users::find_or_create` requires.
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn build_authorize_redirect(
     config: &OAuthConfig,
 ) -> Result<AuthorizeRedirect, YorishiroError> {
@@ -60,8 +58,6 @@ pub struct CallbackIdentity {
 /// Handles `GET /auth/oauth/callback`'s core logic: verifies `state` and the CSRF cookie it is bound to (see `state_token` module docs), exchanges `code` for tokens, and verifies the returned ID token.
 ///
 /// `csrf_cookie_value` is `None` when the browser presented no CSRF cookie at all: treated the same as a mismatched cookie, both rejected before `state` is trusted.
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn handle_callback(
     config: &OAuthConfig,
     code: &str,

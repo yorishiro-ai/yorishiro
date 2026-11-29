@@ -179,9 +179,6 @@ crate::models::db_enum::db_enum! {
 }
 
 impl TemplateVersionStatus {
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub fn parse_publish(value: &str) -> Result<Self, YorishiroError> {
         Self::from_db_str(value).ok_or_else(|| YorishiroError::ValidationFailed {
             message: format!("unknown publish status '{value}'"),
@@ -409,9 +406,6 @@ impl TryFrom<ForkSourceDbRecord> for ForkSource {
 /// A template appears only once it has a non-draft version, because with nothing published there is nothing to install.
 ///
 /// The three aggregates (latest stable version, review count, average rating) are correlated subqueries, and the page limit bounds their cost.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn list_marketplace(
     conn: &impl ConnectionTrait,
     page: ListParams,
@@ -524,9 +518,6 @@ async fn marketplace_listings(
 ///
 /// **Drafts are the caller's own only.**
 /// `template_versions` carries no RLS, so this WHERE clause is the only enforcement.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn list_versions(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -648,9 +639,6 @@ pub(crate) async fn insert_next_version(
 }
 
 /// Reviews of a template, readable by anyone who can see the template itself.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn list_reviews(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

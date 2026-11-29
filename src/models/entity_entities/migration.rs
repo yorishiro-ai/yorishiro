@@ -13,9 +13,6 @@ use crate::error::{ResultExt, YorishiroError};
 use crate::models::schema_schemas::metaschema;
 
 /// Reports how `entity_id` stands against the active version of its schema.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn drift(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -51,9 +48,6 @@ pub async fn drift(
 /// Reads only.
 ///
 /// Reads stored data in bounded pages because entities on the same schema version can have different missing values.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn migration_dry_run(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

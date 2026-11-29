@@ -191,7 +191,7 @@ async fn disabled_tenant_rejects_credentials_issuance_and_discovery() {
             ));
         }
         assert!(
-            tenancy::list_workspaces_for_user(&ctx.db, target.owner_id)
+            tenancy::login_options(&ctx.db, target.owner_id)
                 .await
                 .unwrap()
                 .is_empty()

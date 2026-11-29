@@ -235,9 +235,6 @@ fn type_name(field: &FieldDef) -> String {
 /// Refuses a plan with conflicts, since a partial merge leaves a definition neither side asked for.
 ///
 /// The result is a definition, not a stored schema.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub fn apply_plan(
     plan: &MergePlan,
     upstream: &MetaSchemaDefinition,

@@ -145,9 +145,6 @@ async fn ensure_file(
     ensure_file_with_client(dir, &url, artifact, client).await
 }
 
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn ensure_file_with_client(
     dir: &Path,
     url: &str,
@@ -272,9 +269,6 @@ pub fn sweep_stale_partials(dir: &Path, artifact: &Artifact) {
 }
 
 /// Streams `url` into `temp` and checks the result against `artifact`'s expected length and digest.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 async fn download_verified(
     url: &str,
     temp: &Path,

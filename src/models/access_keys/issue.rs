@@ -79,9 +79,6 @@ impl Entity {
     }
 
     /// Issues a key on the issuer's behalf, limited by the issuer's own expiry unless the issuer is a root session.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub(crate) async fn create_delegated_access_key(
         db: &DatabaseConnection,
         issuer: &AuthContext,

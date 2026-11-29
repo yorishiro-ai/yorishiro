@@ -174,9 +174,6 @@ pub async fn record_batch_attempt(
 }
 
 /// Lists a job's proposals ordered by entity and field.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn for_job(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -246,9 +243,6 @@ async fn transition_pending(
 }
 
 /// Discards every pending proposal of a completed job.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn discard(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -263,9 +257,6 @@ pub async fn discard(
 }
 
 /// Applies a completed job's pending proposals to their entities, marking each entity's proposals confirmed, stale or invalid.
-///
-/// # Errors
-/// Returns an error if the operation cannot be completed.
 pub async fn confirm(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

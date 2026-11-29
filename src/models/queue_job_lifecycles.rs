@@ -126,9 +126,6 @@ db_enum! {
 
 impl LifecycleStatus {
     /// A stored status this crate does not define is a corrupt row, not a missing one.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub fn from_row(value: &str) -> Result<Self, DbErr> {
         Self::from_db_str(value)
             .ok_or_else(|| DbErr::Type(format!("unknown queue lifecycle status {value:?}")))
@@ -167,9 +164,6 @@ impl Entity {
     }
 
     /// Inserts a `queued` lifecycle row for a new job.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn record_enqueue(
         db: &impl ConnectionTrait,
         enqueue: Enqueue<'_>,
@@ -266,9 +260,6 @@ impl Entity {
     }
 
     /// Puts a queued, retrying or running attempt back to `retrying`, due now.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn defer(
         db: &impl ConnectionTrait,
         id: Uuid,
@@ -356,9 +347,6 @@ impl Entity {
     }
 
     /// Defers a running attempt whose lease has lapsed at `now`.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn defer_at(
         db: &impl ConnectionTrait,
         id: Uuid,
@@ -396,9 +384,6 @@ impl Entity {
     }
 
     /// Extends the lease of a running attempt and returns whether the attempt still held it.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn renew_at(
         db: &impl ConnectionTrait,
         id: Uuid,
@@ -452,9 +437,6 @@ impl Entity {
     }
 
     /// Admits one delivery of a lifecycle at `now`, committing only when it starts or recovers an attempt.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn start_at(
         db: &DatabaseConnection,
         id: Uuid,
@@ -476,9 +458,6 @@ impl Entity {
     }
 
     /// Moves a lifecycle to `status`, stamping the matching timestamp and clearing the lease.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn finish(
         db: &impl ConnectionTrait,
         id: Uuid,
@@ -490,9 +469,6 @@ impl Entity {
     }
 
     /// Like [`Self::finish`], and names in the trail row what the attempt touched and why it failed.
-    ///
-    /// # Errors
-    /// Returns an error if the operation cannot be completed.
     pub async fn finish_with_trail(
         db: &impl ConnectionTrait,
         id: Uuid,

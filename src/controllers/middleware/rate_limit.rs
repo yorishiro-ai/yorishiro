@@ -116,14 +116,6 @@ impl RateLimiter {
 /// Returns an error when the workspace's token budget is spent.
 pub fn charge_search_tokens(
     limiter: &RateLimiter,
-    workspace_id: uuid::Uuid,
-    query_text: &str,
-) -> Result<(), crate::error::YorishiroError> {
-    charge_workspace_search_tokens(limiter, &[workspace_id], query_text)
-}
-
-pub(crate) fn charge_workspace_search_tokens(
-    limiter: &RateLimiter,
     workspaces: &[uuid::Uuid],
     query_text: &str,
 ) -> Result<(), crate::error::YorishiroError> {
