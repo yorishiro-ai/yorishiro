@@ -46,7 +46,7 @@ ARG EDITION=ee
 ARG BUILD_SHA=dev
 ARG TARGETPLATFORM
 ENV BUILD_SHA=${BUILD_SHA}
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=cargo-registry-${EDITION}-${TARGETPLATFORM},target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=cargo-target-${EDITION}-${TARGETPLATFORM},target=/build/target,sharing=locked \
     (case "$EDITION" in \
       ce) cargo build --locked --no-default-features --features community --release --bin yorishiro ;; \
