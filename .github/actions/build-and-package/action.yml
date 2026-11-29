@@ -40,7 +40,7 @@ runs:
       run: |
         RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
         mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git"
-        docker build --target package-builder -t yorishiro-package-builder .
+        docker buildx bake -f .github/docker/docker-bake.hcl --load package-builder
         docker run --rm --user "$(id -u):$(id -g)" \
           -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
           -v "$RUSTUP_HOME:/usr/local/rustup:ro" \

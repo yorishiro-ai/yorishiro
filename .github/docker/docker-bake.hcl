@@ -26,6 +26,14 @@ variable "ARCH" {
   }
 }
 
+target "package-builder" {
+  context = "."
+  dockerfile = "Dockerfile"
+  target = "package-builder"
+  tags = ["yorishiro-package-builder"]
+  attest = ["type=provenance,disabled=true"]
+}
+
 group "default" {
   targets = ["app"]
 }
