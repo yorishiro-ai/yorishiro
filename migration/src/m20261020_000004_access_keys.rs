@@ -123,7 +123,7 @@ async fn down_access_keys(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 }
 
 async fn up_job_results(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("job_results"))
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
@@ -156,15 +156,7 @@ async fn up_job_results(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "job_results_action_check",
-            "action IN ('undo_migration_job', 'fill_defaults', 'background_job_completed')",
-        )],
-    )
-    .await?;
+    manager.create_table(table.check((Alias::new("job_results_action_check"), Expr::cust("action IN ('undo_migration_job', 'fill_defaults', 'background_job_completed')"))).to_owned()).await?;
 
     manager
         .create_index(

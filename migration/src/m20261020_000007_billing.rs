@@ -111,7 +111,7 @@ async fn down_billing(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn up_compute_credit_ledger(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let [created_at, updated_at] = helpers::timestamps(manager);
 
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("compute_credit_ledger"))
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
@@ -139,15 +139,16 @@ async fn up_compute_credit_ledger(manager: &SchemaManager<'_>) -> Result<(), DbE
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "compute_credit_ledger_transaction_type_check",
-            "transaction_type IN ('earn', 'spend')",
-        )],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("compute_credit_ledger_transaction_type_check"),
+                    Expr::cust("transaction_type IN ('earn', 'spend')"),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     manager
         .create_index(

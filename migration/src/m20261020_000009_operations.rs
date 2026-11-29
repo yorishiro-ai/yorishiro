@@ -25,7 +25,7 @@ impl MigrationTrait for Migration {
 }
 
 async fn up_maintenance(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("system_maintenance"))
         .col(
             ColumnDef::new(Alias::new("id"))
@@ -50,19 +50,21 @@ async fn up_maintenance(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .col(helpers::ts_tz_col(manager, Alias::new("updated_at")).not_null())
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[
-            ("maintenance_id_check", "id"),
-            (
-                "maintenance_mode_check",
-                "mode IN ('off', 'read_only', 'full_lock')",
-            ),
-            ("maintenance_retry_after_check", "retry_after > 0"),
-        ],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((Alias::new("maintenance_id_check"), Expr::cust("id")))
+                .check((
+                    Alias::new("maintenance_mode_check"),
+                    Expr::cust("mode IN ('off', 'read_only', 'full_lock')"),
+                ))
+                .check((
+                    Alias::new("maintenance_retry_after_check"),
+                    Expr::cust("retry_after > 0"),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     manager
         .get_connection()
@@ -99,7 +101,7 @@ async fn down_maintenance(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 
 async fn up_tenant_retirement_events(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     // No cascading foreign keys: retirement evidence outlives the tenant and its users.
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("tenant_retirement_events"))
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
@@ -107,15 +109,16 @@ async fn up_tenant_retirement_events(manager: &SchemaManager<'_>) -> Result<(), 
         .col(ColumnDef::new(Alias::new("action")).text().not_null())
         .col(helpers::created_at(manager))
         .to_owned();
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "tenant_retirement_events_action_check",
-            "action IN ('disabled', 'delete_scheduled', 'deleted')",
-        )],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("tenant_retirement_events_action_check"),
+                    Expr::cust("action IN ('disabled', 'delete_scheduled', 'deleted')"),
+                ))
+                .to_owned(),
+        )
+        .await?;
     manager
         .create_index(
             Index::create()

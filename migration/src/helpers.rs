@@ -88,20 +88,6 @@ pub(super) async fn grant(
     Ok(())
 }
 
-/// Named constraints are emitted inline by `SeaQuery` on both backends.
-/// The `expr` values are CHECK constraint expressions (hardcoded migration constants), not user input.
-pub(super) async fn create_table_with_checks(
-    manager: &SchemaManager<'_>,
-    mut table: TableCreateStatement,
-    checks: &[(&str, &str)],
-) -> Result<(), DbErr> {
-    for (name, expr) in checks {
-        table.check((Alias::new(*name), Expr::cust(String::from(*expr))));
-    }
-    manager.create_table(table).await?;
-    Ok(())
-}
-
 /// For statements with no SQLite equivalent: roles, column-level GRANTs, `plpgsql` functions and triggers, GIN, HNSW and trigram indexes, partitions and pgvector DDL.
 /// A CHECK that SQLite can express belongs in the table definition instead.
 pub(super) async fn pg_only(manager: &SchemaManager<'_>, sql: &str) -> Result<(), DbErr> {

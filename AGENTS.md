@@ -115,7 +115,6 @@ Both backends enforce fork integrity with triggers.
 - `json_col(manager, name)` is `JSONB` on PG, `TEXT` on SQLite.
 - `ts_tz_col(manager, name)` is `TIMESTAMPTZ` on PG, `TEXT` on SQLite.
 - `created_at(manager)` and `timestamps(manager)` build the application-stamped timestamp columns, without defaults.
-- `create_table_with_checks()` creates a table with CHECK constraints on both backends.
 - `enable_rls_with_policy()` enables RLS with a strict or lenient policy. No-op on SQLite.
 - `grant()` is a per-table GRANT to `yorishiro_app`. No-op on SQLite.
 - `pg_only(sql)` runs PostgreSQL-only raw SQL.

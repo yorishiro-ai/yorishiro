@@ -187,7 +187,7 @@ async fn down_queue_job_dispatch_outbox(manager: &SchemaManager<'_>) -> Result<(
 
 async fn up_query_embedding_requests(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let [created_at, updated_at] = helpers::timestamps(manager);
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new(REQUESTS))
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
@@ -211,15 +211,16 @@ async fn up_query_embedding_requests(manager: &SchemaManager<'_>) -> Result<(), 
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "query_embedding_requests_status_check",
-            "status IN ('pending', 'succeeded', 'failed', 'expired')",
-        )],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("query_embedding_requests_status_check"),
+                    Expr::cust("status IN ('pending', 'succeeded', 'failed', 'expired')"),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     for (name, column) in [
         ("query_embedding_requests_workspace_id_idx", "workspace_id"),

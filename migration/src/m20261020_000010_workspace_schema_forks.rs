@@ -27,7 +27,7 @@ impl MigrationTrait for Migration {
 )]
 async fn up_workspace_schema_forks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let [created_at, updated_at] = helpers::timestamps(manager);
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("workspace_schema_forks"))
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
@@ -105,15 +105,16 @@ async fn up_workspace_schema_forks(manager: &SchemaManager<'_>) -> Result<(), Db
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "workspace_schema_forks_source_schema_version_check",
-            "source_schema_version > 0",
-        )],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("workspace_schema_forks_source_schema_version_check"),
+                    Expr::cust("source_schema_version > 0"),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     helpers::pg_only(
                 manager,

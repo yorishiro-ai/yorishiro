@@ -25,7 +25,7 @@ impl MigrationTrait for Migration {
 
 async fn up_inference_jobs(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let [created_at, updated_at] = helpers::timestamps(manager);
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("inference_jobs"))
         .col(helpers::uuidv7_pk(manager))
         .col(
@@ -67,15 +67,16 @@ async fn up_inference_jobs(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "inference_jobs_status_check",
-            "status IN ('queued', 'running', 'completed', 'failed')",
-        )],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("inference_jobs_status_check"),
+                    Expr::cust("status IN ('queued', 'running', 'completed', 'failed')"),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     manager
         .create_index(
@@ -122,7 +123,7 @@ async fn down_inference_jobs(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 
 async fn up_inference_proposals(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let [created_at, updated_at] = helpers::timestamps(manager);
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("inference_proposals"))
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("job_id")).not_null())
@@ -151,15 +152,18 @@ async fn up_inference_proposals(manager: &SchemaManager<'_>) -> Result<(), DbErr
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "inference_proposals_status_check",
-            "status IN ('pending', 'confirmed', 'discarded', 'stale', 'invalid')",
-        )],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("inference_proposals_status_check"),
+                    Expr::cust(
+                        "status IN ('pending', 'confirmed', 'discarded', 'stale', 'invalid')",
+                    ),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     manager
         .create_index(

@@ -87,21 +87,20 @@ async fn up_workspaces(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             .to_owned();
     }
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[
-            (
-                "workspace_workspaces_status_check",
-                "status IN ('schema_pending', 'active')",
-            ),
-            (
-                "workspace_workspaces_embedding_dimensions_check",
-                "embedding_dimensions IS NULL OR embedding_dimensions > 0",
-            ),
-        ],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("workspace_workspaces_status_check"),
+                    Expr::cust("status IN ('schema_pending', 'active')"),
+                ))
+                .check((
+                    Alias::new("workspace_workspaces_embedding_dimensions_check"),
+                    Expr::cust("embedding_dimensions IS NULL OR embedding_dimensions > 0"),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     manager
         .create_index(

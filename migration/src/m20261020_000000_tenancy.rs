@@ -75,7 +75,7 @@ async fn down_tenants(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 }
 
 async fn up_users(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("user_users"))
         .col(helpers::uuidv7_pk(manager))
         .col(ColumnDef::new(Alias::new("email")).text().unique_key())
@@ -97,23 +97,10 @@ async fn up_users(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         )
         .to_owned();
 
-    helpers::create_table_with_checks(manager, table,
-        &[
-            (
-                "user_users_auth_method_check",
-                "(password_hash IS NOT NULL AND oauth_provider IS NULL AND oauth_subject_id IS NULL) \
-                     OR (oauth_provider IS NOT NULL AND oauth_subject_id IS NOT NULL)",
-            ),
-            // A root user has an email and no tenant; a tenant-bound user has a tenant, a name, a password and no email or OAuth identity.
-            (
-                "user_users_kind_check",
-                "(tenant_id IS NULL AND user_name IS NULL AND email IS NOT NULL) \
+    manager.create_table(table.check((Alias::new("user_users_auth_method_check"), Expr::cust("(password_hash IS NOT NULL AND oauth_provider IS NULL AND oauth_subject_id IS NULL) \
+                     OR (oauth_provider IS NOT NULL AND oauth_subject_id IS NOT NULL)"))).check((Alias::new("user_users_kind_check"), Expr::cust("(tenant_id IS NULL AND user_name IS NULL AND email IS NOT NULL) \
                      OR (tenant_id IS NOT NULL AND user_name IS NOT NULL AND email IS NULL \
-                         AND password_hash IS NOT NULL AND oauth_provider IS NULL)",
-            ),
-        ],
-    )
-    .await?;
+                         AND password_hash IS NOT NULL AND oauth_provider IS NULL)"))).to_owned()).await?;
 
     manager
         .create_index(
@@ -175,7 +162,7 @@ async fn up_tenant_memberships(manager: &SchemaManager<'_>) -> Result<(), DbErr>
         )
         .to_owned();
 
-    helpers::create_table_with_checks(manager, table, &[]).await?;
+    manager.create_table(table).await?;
 
     manager
         .create_index(

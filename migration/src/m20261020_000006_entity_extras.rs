@@ -30,7 +30,7 @@ impl MigrationTrait for Migration {
     reason = "ordered migration DDL keeps table definitions, constraints, and grants together"
 )]
 async fn up_entity_relations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    let table = Table::create()
+    let mut table = Table::create()
         .table(Alias::new("entity_relations"))
         .col(helpers::uuidv7_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
@@ -85,15 +85,16 @@ async fn up_entity_relations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "content_relations_status_check",
-            "status IN ('active', 'deprecated', 'archived')",
-        )],
-    )
-    .await?;
+    manager
+        .create_table(
+            table
+                .check((
+                    Alias::new("content_relations_status_check"),
+                    Expr::cust("status IN ('active', 'deprecated', 'archived')"),
+                ))
+                .to_owned(),
+        )
+        .await?;
 
     manager
         .create_index(
@@ -272,19 +273,7 @@ async fn up_entity_column_preferences(manager: &SchemaManager<'_>) -> Result<(),
         )
         .to_owned();
 
-    helpers::create_table_with_checks(
-        manager,
-        table,
-        &[(
-            "entity_column_preferences_columns_is_array",
-            helpers::by_backend(
-                manager,
-                "jsonb_typeof(columns) = 'array'",
-                "json_type(columns) = 'array'",
-            ),
-        )],
-    )
-    .await?;
+    manager.create_table(table).await?;
 
     helpers::enable_rls_with_policy(
         manager,
