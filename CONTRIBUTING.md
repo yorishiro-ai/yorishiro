@@ -1,29 +1,9 @@
 # Contributing
 
 User documentation: [English and Japanese wiki](https://yorishiro-ai.github.io/wiki/).
+The repository layout, model ownership and the edition boundary are in [AGENTS.md](AGENTS.md).
 
-## Code layout
-
-| Location | Holds |
-|---|---|
-| `src/models/` | Table-owned persistence and domain operations |
-| `src/controllers/` | Request handlers |
-| `src/dtos/` | Request and response types |
-| `src/services/` | External embedding clients |
-| `migration/src/` | Schema migrations |
-| `src/tasks/` | Admin and one-off commands |
-| `ee/` | Enterprise edition (mirrors `models/`, `controllers/`, `services/`) |
-| `src/lib.rs` | Crate-root composition: the only `Hooks` implementation and overlay assembly |
-| `src/templates/` | Built-in JSON template assets embedded by `src/data/templates.rs` |
-| `.github/packaging/` | Package definitions, hooks, service units and verification scripts |
-
-- Only `src/lib.rs` assembles `ee/`; other base modules have no enterprise branches or references, enforced by `make edition-boundary-check`.
-- `src/models/_entities/` is auto-generated. Never edit by hand.
-- Table-owned persistence and business logic live in `src/models/<table>.rs`; large models may contain private submodules.
-- Use SeaORM by default; explain raw SQL where backend primitives, atomic writes, or query shape require it.
-- `src/db.rs` handles connections, not tables.
-
-### Database pools
+## Database pools
 
 Database connection pools are unrelated to worker pools and the queue.
 On PostgreSQL, `AppContext.db` and `DbHandle.identity` share the migration-role pool; `TenantDb` is the separate RLS pool that sets `ROLE yorishiro_app`.
@@ -32,12 +12,6 @@ SQLite has no `DbHandle`; it uses `AppContext.db` plus the queue provider's sepa
 
 Pool limits and timeouts live in `config/production.yaml` and `config/test.yaml`; CI supplies its overrides in `.github/workflows/ci.yml`.
 These limits apply per independent pool, so aggregate database connections are the sum of the pools a process creates.
-
-## Adding a table
-
-1. Write a migration under `migration/src/`.
-2. Run `make entities` to regenerate `_entities/`; it needs Docker and the `sea-orm-cli` version pinned in `Cargo.lock`.
-3. Add a module under `src/models/`.
 
 ## Tests
 

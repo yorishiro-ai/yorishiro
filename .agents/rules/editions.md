@@ -9,8 +9,6 @@ One repository, two licences. Everything outside `ee/` is BUSL-1.1; `ee/` is the
 **Only `src/lib.rs` may assemble the enterprise overlay.** Other base modules contain no `cfg(feature = "enterprise")`, no `cfg(not(feature = "enterprise"))`, no `crate::ee`, no path into `ee/`, and no overlay names, queues, branches, or registrations, comments included.
 Domain dependencies run from `ee/` into the base, not back.
 
-Crate-root assembly lives inline in `src/lib.rs`; there is no separate `edition/` directory.
-The inline `edition` module preserves existing public paths.
 `scripts/check_edition_boundary.py` checks all other source modules for overlay names and branches, including comments, aliases and paths split over lines.
 Both check-all targets and CI run it, with deliberate-violation tests.
 
@@ -36,8 +34,6 @@ Fix the base API first, then adapt its overlay; temporary build failures during 
 The files stay at the repository root where `ee/LICENSE` scopes them while compiling into the same crate.
 The root workspace lists `"."` only; there is one binary, `yorishiro`.
 
-Loco's default log filter allows fixed modules and one `Hooks::app_name()` entry.
-A second application crate needs an explicit `override_filter` entry in each `config/*.yaml`.
 
 **There is one `Hooks` impl, inline in `src/lib.rs`, re-exported as `yorishiro::App`.**
 It delegates base behaviour to `src/app.rs` and overlay contributions to `ee/app.rs`, using `RouteMounts`, `McpToolSet` and the worker registry.
@@ -86,11 +82,6 @@ The startup check and provider changes still queue reindexes immediately; the sc
 Stripe and OAuth SSO are EE-only and require their own configuration in addition to an active licence.
 The Stripe webhook verifies its signature.
 Without OAuth login, users need password credentials for `POST /auth/login`.
-
-## Licence tests
-
-Tests live in `tests/ee/controllers/middleware/edition/`, covering verification, expiry-boundary exclusivity (`exp > now`, not `>=`), and config-file key parsing.
-The suite generates its own throwaway RSA keypair per test via `openssl genrsa`/`openssl rsa -pubout` into a `tempfile::TempDir`, never a checked-in `.pem`: a committed private key reads as a leaked secret to a scanner regardless of what it actually signs, so nothing under `tests/` is a key file.
 
 ## Config file
 

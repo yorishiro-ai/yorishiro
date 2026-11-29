@@ -33,16 +33,10 @@ For installation without Docker, see [packages](https://yorishiro-ai.github.io/w
 
 [Installation](https://yorishiro-ai.github.io/wiki/installation/) · [Configuration](https://yorishiro-ai.github.io/wiki/configuration/) · [Embeddings](https://yorishiro-ai.github.io/wiki/configuration/embedding/) · [Workers and queues](https://yorishiro-ai.github.io/wiki/configuration/workers-and-queues/) · [MCP tools](https://yorishiro-ai.github.io/wiki/reference/mcp-tools/)
 
-The `PowerUserAccess` managed policy excludes IAM and tenant administration and includes read access to the API activity trail, where IAM changes appear as the resources of the request that made them.
-Use `WorkspaceViewerAccess` or `WorkspaceContributorAccess` for workspace data access without tenant audit access.
-
 A new PostgreSQL database needs the `vector` and `pg_trgm` extensions installed, and its migration role needs the privilege to create the `yorishiro_app` role, before `yorishiro db migrate` runs; drop that privilege from the bootstrap role afterwards.
 
-Every REST request, MCP call, job attempt, scheduler task and CLI command leaves a row in the API trail: when, from where, by whom, on what and with what outcome.
-A row holds identifiers and paging numbers only, never entry data, query text, definitions or keys.
-`settings.limits.audit_retention_days` (365 by default) sets how long rows are kept.
-Read a tenant's rows with `GET /api/api-events` (filter by `request_id`, `correlation_id` or an exact `resource` identifier).
-Read the rows of a retired tenant, or of no tenant, with `cargo loco task read_audit_events tenant_id:<uuid|none>`.
+Every REST request, MCP call, job attempt, scheduler task and CLI command leaves an identifier-only row in the API trail, kept for `settings.limits.audit_retention_days` (365 by default).
+Read a tenant's rows with `GET /api/api-events`, or a retired tenant's with `cargo loco task read_audit_events tenant_id:<uuid|none>`.
 
 Yorishiro sends the embedded text of each entity to the provider whole and does not truncate it.
 REST and MCP semantic search return `hits` and per-workspace `indexes`.
@@ -57,7 +51,7 @@ AI agents working on this repository should read [AGENTS.md](AGENTS.md) first.
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the code layout, development environment, tests, and checks before submitting changes.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development environment, tests, and checks before submitting changes.
 See [dependency patches](patches/README.md) for local fixes.
 
 ## License

@@ -40,15 +40,6 @@ Custom PostgreSQL:
 DATABASE_URL=postgres://user:pass@host:5432/db make test-postgres
 ```
 
-### `make entities`
-
-```sh
-make entities
-```
-
-Uses an isolated disposable pgvector container on a dynamically assigned port, waits for readiness, migrates, regenerates `src/models/_entities/*.rs`, and removes the container and volume.
-Development databases are not used; entity generation requires PostgreSQL.
-
 ## Test structure
 
 ### Multi-tenant tests
@@ -68,12 +59,9 @@ A test changes the booted app's configuration by passing overrides to `boot_requ
 
 ### CI
 
-CI runs `make test-sqlite` and `make test-postgres` for `ce` and `ee`, plus `make test-licence`, which verifies a signed key with the repository secret.
-The signed licence job runs on pushes to `develop` and eligible same-repository pull requests, not on forks or merge queue refs.
+CI runs `make test-sqlite` and `make test-postgres` for `ce` and `ee`, plus `make test-licence` where the repository secret is available.
 Use backend guards only for tests that exercise behaviour specific to one database.
-CI builds the native test harness and CLI once per edition and runs them with the same settings as the Make targets.
-Codecov reports coverage for both editions and databases on pull requests and pushes to `develop`.
-The package and Docker installability checks run in `packaging.yml`, selected by its path filters on pull requests and on pushes to `develop`.
+See `.github/workflows/` for the remaining jobs.
 
 The integration tests form one Loco test binary rooted at `tests/mod.rs`, without `#[path]` includes.
 A test file sits at the same path as the source file it covers; not every source file has tests.
@@ -130,12 +118,7 @@ if !require_sqlite_backend() { return; }
 ## `close_app_pools` (required)
 
 `boot_request` gives each test a disposable SQLite file or PostgreSQL database and closes its pools before cleanup.
-If a test boots an app another way, call `close_app_pools` from `tests/requests/mod.rs` before returning so cleanup can drop the database.
-
-## Boot failure diagnostics
-
-A `DROP DATABASE` panic can mask a boot failure if a pool still holds a session.
-Check the boot error and ensure teardown closes the pools.
+If a test boots an app another way, call `close_app_pools` from `tests/requests/mod.rs` before returning: a pool that still holds a session makes `DROP DATABASE` panic and hides the real boot failure.
 
 ## PostgreSQL requirements
 

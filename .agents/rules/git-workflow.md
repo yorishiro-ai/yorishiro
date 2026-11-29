@@ -35,48 +35,9 @@ The command returns after it registers a background rule, without waiting for CI
 Do other independent work or yield until a completion event arrives, without repeated status checks, duplicate rules, or repeated waiting replies.
 After completion, inspect `gh run view <run-id>` and check the logs for any failures.
 
-**Wait for CI completion:**
-
-```bash
-gh wait pr <number> --ci-completed
-```
-
-**Wait for PR approval:**
-
-```bash
-gh wait pr <number> --approved --open
-```
-
-**Wait for merge:**
-
-```bash
-gh wait pr <number> --merged --open
-```
-
-**Wait for CI failure:**
-
-```bash
-gh wait pr <number> --ci-failed --open
-```
-
-**Continuous watch (e.g., notify on every new comment until PR is closed):**
-
-```bash
-gh wait pr <number> --commented --open --until closed
-```
-
-**Manage rules:**
-
-```bash
-gh wait list              # List all watch rules
-gh wait delete <id>       # Delete a specific rule
-gh wait delete --all      # Delete all rules
-```
-
-The server's default polling interval is `1min` for PR/workflow and `30min` for issue/discussion.
-Custom interval: `--interval 5min`.
-
-For full workflow reference, see `.github/workflows/`.
+Other rules use the same form: `gh wait pr <number> --ci-completed`, `--ci-failed --open`, `--approved --open`, `--merged --open`, or `--commented --open --until closed` for continuous notification.
+Manage them with `gh wait list`, `gh wait delete <id>` and `gh wait delete --all`.
+The default polling interval is `1min` for pull requests and workflows, and `--interval` overrides it.
 
 ## Merge strategy
 
