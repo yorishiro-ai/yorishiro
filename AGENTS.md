@@ -142,3 +142,5 @@ Read and follow the applicable rule files before making changes:
 - [Testing](.agents/rules/testing.md): test commands, backend requirements, and request teardown.
 - [Git workflow](.agents/rules/git-workflow.md): branches, PRs, CI checks, and releases.
 - [Prose](.agents/rules/prose.md): Markdown, comments, commit messages, and PR text.
+
+For every Rust or Rust build configuration change, follow the rust-analyzer diagnostic check in [Testing](.agents/rules/testing.md#lints-and-rust-analyzer).

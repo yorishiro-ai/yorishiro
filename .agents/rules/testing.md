@@ -110,6 +110,8 @@ The generated SeaORM entities are exempt at their module declaration.
 `rust-analyzer.toml` runs `cargo check` on every target with the `enterprise` feature, so the editor shows rustc errors and warnings; Clippy lints appear in `make clippy-ce` and `make clippy-ee`.
 CI and those targets add `-D warnings`, so a warning in the editor is an error in CI.
 Do not dismiss an editor diagnostic because a narrower command omits its target.
+After each Rust or Rust build configuration change, run `make analyzer`, inspect its warnings and errors, and fix confirmed diagnostics before reporting completion or pushing.
+When rust-analyzer reports a type error that `cargo check --all-targets` and strict Clippy do not reproduce for that edition, report it as analyzer-only and keep the diagnostic visible.
 
 - Suppress a lint with `#[expect(lint, reason = "...")]`, never a bare `#[allow]`: a stale `expect` is reported.
 - `std::env::var*` is banned outside `src/data/env.rs`; Loco's `get_env` in `config/*.yaml` is the way to read settings.

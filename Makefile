@@ -20,7 +20,7 @@ test-postgres task doctor migrate entities: export DATABASE_URL := $(DATABASE_UR
 task doctor migrate entities: export LOCO_ENV = test
 test-postgres test-sqlite test-licence test-valkey: export RUST_BACKTRACE ?= 1
 
-.PHONY: check check-ce check-ee clippy clippy-ce clippy-ee fmt fmt-check python-lint shell-lint edition-boundary-check test-location-check test-postgres test-sqlite test-licence test-valkey build build-ce build-ee build-loco-cli task doctor migrate entities check-all check-all-ee package-docker-check patch-check
+.PHONY: check check-ce check-ee analyzer clippy clippy-ce clippy-ee fmt fmt-check python-lint shell-lint edition-boundary-check test-location-check test-postgres test-sqlite test-licence test-valkey build build-ce build-ee build-loco-cli task doctor migrate entities check-all check-all-ee package-docker-check patch-check
 
 check: check-ce
 
@@ -29,6 +29,9 @@ check-ce: patch-check
 
 check-ee: patch-check
 	cargo check --locked --features enterprise --workspace
+
+analyzer: patch-check
+	rustup run "$$(rustup show active-toolchain | cut -d ' ' -f 1)" rust-analyzer diagnostics . --severity warning
 
 clippy: clippy-ce
 
