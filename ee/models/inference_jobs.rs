@@ -311,6 +311,29 @@ pub async fn fail_attempt(
     Ok(result.rows_affected == 1)
 }
 
+/// Fails a job still marked `running` after its lifecycle ended without a worker result.
+///
+/// The partial unique index allows one running job per workspace, so a row left running would block every later job.
+pub async fn fail_abandoned(
+    conn: &impl ConnectionTrait,
+    id: Uuid,
+    message: &str,
+) -> Result<bool, YorishiroError> {
+    let result = Entity::update_many()
+        .col_expr(
+            Column::Status,
+            Expr::value(InferenceJobStatus::Failed.as_db_str()),
+        )
+        .col_expr(Column::Error, Expr::value(message))
+        .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
+        .filter(Column::Id.eq(id))
+        .filter(Column::Status.eq(InferenceJobStatus::Running.as_db_str()))
+        .exec(conn)
+        .await
+        .internal()?;
+    Ok(result.rows_affected == 1)
+}
+
 /// Returns the currently running job to the claimable queue state for a durable retry.
 pub(crate) async fn retry(
     conn: &impl ConnectionTrait,

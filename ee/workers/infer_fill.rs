@@ -264,7 +264,16 @@ impl InferFillWorker {
                     already_reconciled = true;
                     Admission::Started { attempt }
                 }
-                Ok(Admission::Terminal) => return Ok(()),
+                Ok(Admission::Terminal) => {
+                    inference_jobs::fail_abandoned(
+                        &self.ctx.db,
+                        args.job_id,
+                        "the queue lifecycle ended before the job finished",
+                    )
+                    .await
+                    .internal()?;
+                    return Ok(());
+                }
                 Ok(Admission::Saturated { attempt }) => {
                     defer_and_enqueue(
                         &self.ctx,

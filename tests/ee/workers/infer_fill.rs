@@ -600,6 +600,88 @@ async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
     }).await;
 }
 
+/// A worker that dies during the last attempt leaves its row running; the redelivery that finds the lifecycle exhausted must fail the row, because the one-running-job index would otherwise block the workspace.
+#[tokio::test]
+async fn exhausted_lifecycle_fails_the_abandoned_running_job() {
+    use axum::routing::post;
+    use sea_orm::sea_query::Expr;
+    use yorishiro::edition::ee::models::inference_jobs::{self, InferenceJobStatus};
+    use yorishiro::models::_entities::{
+        inference_jobs as job_rows, queue_job_dispatch_outbox::Entity as Outbox,
+        queue_job_lifecycles as lifecycle_rows,
+    };
+    use yorishiro::models::queue_job_lifecycles::MAX_ATTEMPTS;
+
+    let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
+        "/chat/completions",
+        post(|| async {
+            axum::Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}))
+        }),
+    ))
+    .await;
+    let base_url = server.url.clone();
+    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        use crate::requests::fixtures::{TenantArgs, TestTenant, rest_create_entity};
+
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        rest_create_entity(&request, &setup).await;
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(
+                &serde_json::json!({"name": "note", "entity_types": { "note": { "fields": {
+                "title": { "type": "string", "required": true },
+                "summary": { "type": "string" }
+            } } }}),
+            )
+            .await
+            .assert_status(axum::http::StatusCode::CREATED);
+        request
+            .put("/api/workspace/llm-provider")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"base_url": base_url, "model": "test-model", "api_key": "sk-test"}))
+            .await
+            .assert_status(axum::http::StatusCode::NO_CONTENT);
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+            .await
+            .unwrap()
+            .parse::<Uuid>()
+            .unwrap();
+        let dispatch = Outbox::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.payload["job_id"] == job_id.to_string())
+            .unwrap();
+        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
+        job_rows::Entity::update_many()
+            .col_expr(job_rows::Column::Status, Expr::value("running"))
+            .col_expr(job_rows::Column::Attempt, Expr::value(MAX_ATTEMPTS))
+            .filter(job_rows::Column::Id.eq(job_id))
+            .exec(&ctx.db)
+            .await
+            .unwrap();
+        lifecycle_rows::Entity::update_many()
+            .col_expr(lifecycle_rows::Column::Status, Expr::value("running"))
+            .col_expr(lifecycle_rows::Column::Attempt, Expr::value(MAX_ATTEMPTS))
+            .col_expr(
+                lifecycle_rows::Column::LeaseUntil,
+                Expr::value(chrono::Utc::now() - chrono::Duration::minutes(5)),
+            )
+            .filter(lifecycle_rows::Column::Id.eq(dispatch.id))
+            .exec(&ctx.db)
+            .await
+            .unwrap();
+
+        InferFillWorker::build(&ctx).perform(args).await.unwrap();
+
+        let job = inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap();
+        assert_eq!(job.status, InferenceJobStatus::Failed);
+    })
+    .await;
+}
+
 /// Two jobs for one workspace never run together, whichever backend: PostgreSQL holds an advisory lock, and SQLite, whose lock is a no-op, relies on the one-running-job-per-workspace index.
 #[tokio::test]
 #[expect(
