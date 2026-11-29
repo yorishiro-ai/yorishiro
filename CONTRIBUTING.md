@@ -57,8 +57,9 @@ The connection role must be allowed to assume `yorishiro_app`; the benchmark app
 
 Linux builds use the repository `.cargo/config.toml`, which requires `mold`.
 Install it, and `uv` for the Python checks, before running Cargo locally.
-Run CE and EE builds and tests one at a time when they share a checkout.
-Use one Make invocation for multiple build targets, or wait for each invocation to finish before starting the next.
+Run `make -j2 build-ce build-ee` to build both editions concurrently.
+Make writes the CE binary under `target/debug` and the EE binary under `target/ee/debug` by default.
+Set `CARGO_TARGET_DIR` or `CARGO_EE_TARGET_DIR` to override either output location.
 
 ```console
 $ make check-all

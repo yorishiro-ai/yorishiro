@@ -34,9 +34,9 @@ runs:
         username: ${{ github.actor }}
         password: ${{ inputs.token }}
 
-    - name: Build the Community image
+    - name: Build both editions
       uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
-      id: bake-ce
+      id: bake
       env:
         DOCKER_BUILD_RECORD_UPLOAD: "false"
         IMAGE: ${{ inputs.image }}
@@ -46,36 +46,20 @@ runs:
       with:
         source: .
         files: .github/docker/docker-bake.hcl
-        targets: release-ce
-        push: ${{ inputs.push == 'true' }}
-
-    - name: Build the Enterprise image
-      uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
-      id: bake-ee
-      env:
-        DOCKER_BUILD_RECORD_UPLOAD: "false"
-        IMAGE: ${{ inputs.image }}
-        TAG: candidate-${{ github.run_id }}
-        ARCH: ${{ inputs.arch }}
-        BUILD_SHA: ${{ inputs.tag }}
-      with:
-        source: .
-        files: .github/docker/docker-bake.hcl
-        targets: release-ee
+        targets: release
         push: ${{ inputs.push == 'true' }}
 
     - name: Record immutable build digests
       if: ${{ inputs.push == 'true' }}
       shell: bash
       env:
-        CE_METADATA: ${{ steps.bake-ce.outputs.metadata }}
-        EE_METADATA: ${{ steps.bake-ee.outputs.metadata }}
+        METADATA: ${{ steps.bake.outputs.metadata }}
         IMAGE: ${{ inputs.image }}
         SOURCE: ${{ inputs.source }}
         ARCH: ${{ inputs.arch }}
         RUN_ID: ${{ github.run_id }}
       run: |
-        printf '%s\n' "$CE_METADATA" "$EE_METADATA" | jq -s add > "$RUNNER_TEMP/bake-metadata.json"
+        printf '%s' "$METADATA" > "$RUNNER_TEMP/bake-metadata.json"
         python3 scripts/release_images.py record --image "$IMAGE" --source "$SOURCE" --run-id "$RUN_ID" --arch "$ARCH" --metadata "$RUNNER_TEMP/bake-metadata.json" --directory "$RUNNER_TEMP/release-images"
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

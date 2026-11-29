@@ -44,9 +44,10 @@ COPY patches/loco-rs/ patches/loco-rs/
 RUN python3 patches/loco-rs/verify.py --prepare
 ARG EDITION=ee
 ARG BUILD_SHA=dev
+ARG TARGETPLATFORM
 ENV BUILD_SHA=${BUILD_SHA}
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/build/target,sharing=locked \
+    --mount=type=cache,id=cargo-target-${EDITION}-${TARGETPLATFORM},target=/build/target,sharing=locked \
     (case "$EDITION" in \
       ce) cargo build --locked --no-default-features --features community --release --bin yorishiro ;; \
       ee) cargo build --locked --features enterprise --release --bin yorishiro ;; \

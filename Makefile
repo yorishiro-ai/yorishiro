@@ -1,8 +1,5 @@
 # Run from the repository root or use `make -C <repo> <target>` so Loco can find `config/`.
 
-# CE and EE share the build directory and executable, so run Make targets serially.
-.NOTPARALLEL:
-
 # Set DATABASE_URL to use a different PostgreSQL database for tests or local tasks.
 DATABASE_URL ?= postgres://yorishiro:yorishiro@localhost:15432/yorishiro
 TEST_COMPOSE := docker compose -f docker-compose.test.yaml
@@ -11,10 +8,17 @@ EDITION ?= ee
 TEST_FEATURES = $(if $(filter ce,$(EDITION)),--no-default-features --features community,--features enterprise)
 # Override BUILD_TOOL to compare standalone builds and tests with another Cargo-compatible tool.
 BUILD_TOOL ?= cargo
-TEST_RUN = $(if $(TEST_BINARY),$(TEST_BINARY),$(BUILD_TOOL) test --locked --workspace $(TEST_FEATURES))
+TEST_RUN = $(if $(TEST_BINARY),$(TEST_BINARY),CARGO_TARGET_DIR="$(TEST_TARGET_DIR)" $(BUILD_TOOL) test --locked --workspace $(TEST_FEATURES))
 TEST_SEPARATOR = $(if $(TEST_BINARY),,--)
 export CARGO_TARGET_DIR ?= $(abspath target)
+ifndef CARGO_EE_TARGET_DIR
+CARGO_EE_TARGET_DIR := $(CARGO_TARGET_DIR)/ee
+endif
+TEST_TARGET_DIR = $(if $(filter ce,$(EDITION)),$(CARGO_TARGET_DIR),$(CARGO_EE_TARGET_DIR))
 LOCO_CLI = $(CARGO_TARGET_DIR)/debug/yorishiro
+
+# Each edition owns its Cargo lock and executable.
+check-ee clippy-ee build-ee: private override export CARGO_TARGET_DIR := $(CARGO_EE_TARGET_DIR)
 
 test-postgres task doctor migrate entities: export DATABASE_URL := $(DATABASE_URL)
 task doctor migrate entities: export LOCO_ENV = test
@@ -82,7 +86,7 @@ test-licence: $(if $(TEST_BINARY),,patch-check)
 VALKEY_URL ?= redis://localhost:6379
 test-valkey: $(if $(TEST_BINARY),,patch-check)
 	@if [ "$(VALKEY_URL)" = "redis://localhost:6379" ]; then $(TEST_COMPOSE) up -d --wait redis; fi
-	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' YORISHIRO_QUEUE_KIND=Redis QUEUE_URL='$(VALKEY_URL)' $(TEST_RUN) $(TEST_SEPARATOR) workers::dispatch workers::queue::upstream_fixes ee::workers::queue::configured_queue_orders_competing_jobs_by_priority
+	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' YORISHIRO_QUEUE_KIND=Redis QUEUE_URL='$(VALKEY_URL)' $(TEST_RUN) $(TEST_SEPARATOR) workers::dispatch workers::query_embedding workers::queue::upstream_fixes ee::workers::queue::configured_queue_orders_competing_jobs_by_priority
 
 build: build-ce
 
