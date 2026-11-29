@@ -1,4 +1,6 @@
 # Test dependencies only. PostgreSQL data is disposable.
+name: yorishiro-test
+
 services:
   testdb:
     image: pgvector/pgvector:pg18
@@ -12,7 +14,7 @@ services:
     tmpfs:
       - /var/lib/postgresql
     volumes:
-      - ./scripts/init-test-postgres.sql:/docker-entrypoint-initdb.d/init-test-postgres.sql:ro
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/init-test-postgres.sql:ro
     healthcheck:
       # Do not accept an existing volume initialized with a superuser test role.
       test: ["CMD-SHELL", "PGPASSWORD=yorishiro psql -XAt -h 127.0.0.1 -U yorishiro -d yorishiro -c 'SELECT NOT (rolsuper OR rolbypassrls) FROM pg_roles WHERE rolname = current_user' | grep -qx t"]

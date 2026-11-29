@@ -125,7 +125,7 @@ jobs:
         shell: bash
         run: |
           for image in pgvector/pgvector valkey/valkey; do
-            if ! found=$(grep -rhoE "${image}:[A-Za-z0-9_.:@-]+" .github docker-compose.yaml docker-compose.dev.yaml docker-compose.test.yaml scripts/generate_entities.sh | sort -u); then
+            if ! found=$(grep -rhoE "${image}:[A-Za-z0-9_.:@-]+" .github docker-compose.yaml dev/docker-compose.yaml tests/docker-compose.yaml scripts/generate_entities.sh | sort -u); then
               echo "::error::could not read a pinned reference for $image"
               exit 1
             fi
@@ -298,7 +298,7 @@ jobs:
           "$llvm/llvm-profdata" merge -sparse target/ci-tests/*.profraw -o "$RUNNER_TEMP/coverage.profdata"
           "$llvm/llvm-cov" export -format=lcov -instr-profile="$RUNNER_TEMP/coverage.profdata" \
             -object "$(cat target/ci-tests/test-executable)" -object target/ci-tests/debug/yorishiro \
-            -ignore-filename-regex '(^|/)(tests|benches|patches|target)/|/\.cargo/|/\.rustup/|^/rustc/' > "$REPORT"
+            -ignore-filename-regex '(^|/)(tests|patches|target)/|/\.cargo/|/\.rustup/|^/rustc/' > "$REPORT"
           test -s "$REPORT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.coverage.outcome == 'success'

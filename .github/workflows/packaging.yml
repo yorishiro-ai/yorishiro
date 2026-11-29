@@ -22,19 +22,15 @@ on:
       - Makefile
       - Dockerfile
       - docker-compose.yaml
-      - docker-compose.test.yaml
-      - docker-compose.dev.yaml
-      - init-extensions.sql
-      - scripts/init-test-postgres.sql
+      - dev/**
+      - tests/docker-compose.yaml
+      - tests/postgres-init.sql
       - .dockerignore
       - patches/**
       - migration/Cargo.toml
       - rust-toolchain.toml
       - config/production.yaml
-      - scripts/release_version.py
-      - scripts/release_images.py
-  push:
-    branches: [develop]
+      - .github/scripts/**
   workflow_dispatch:
 
 concurrency:

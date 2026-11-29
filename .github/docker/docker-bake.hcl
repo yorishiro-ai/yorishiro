@@ -62,6 +62,4 @@ target "release" {
   }
   platforms = ["linux/${ARCH}"]
   tags = ["${IMAGE}:${TAG}-${edition}-${ARCH}"]
-  cache-from = ["type=gha,scope=${edition}-${ARCH}"]
-  cache-to = ["type=gha,mode=max,scope=${edition}-${ARCH}"]
 }

@@ -27,7 +27,7 @@ for role in {"app", "worker", "jobs", "scheduler"}:
     assert "build" not in services[role]
     assert services[role]["environment"]["BINDING"] == "0.0.0.0"
 '
-  docker compose -f "$repo/docker-compose.test.yaml" config --format json |
+  docker compose -f "$repo/tests/docker-compose.yaml" config --format json |
     python3 -c '
 import json
 import sys
@@ -37,7 +37,7 @@ assert set(config["services"]) == {"testdb", "redis"}
 assert all("build" not in service for service in config["services"].values())
 assert "/var/lib/postgresql" in config["services"]["testdb"]["tmpfs"]
 '
-  docker compose -f "$repo/docker-compose.dev.yaml" config --format json |
+  docker compose -f "$repo/dev/docker-compose.yaml" config --format json |
     python3 -c '
 import json
 import sys
