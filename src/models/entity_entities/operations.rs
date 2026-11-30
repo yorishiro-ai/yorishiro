@@ -285,22 +285,19 @@ pub(crate) async fn create_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     input: CreateEntityInput,
 ) -> Result<EntityRecord, YorishiroError> {
-    use crate::models::iam::{access, policy::Action};
+    use crate::models::iam::{access, policy::Action, session::WorkspaceSession};
     let mut actor = actor.clone();
     let workspace_id = access::select_workspace(&ctx.db, &actor, Action::CreateEntity).await?;
     actor.workspace_id = Some(workspace_id);
     let quotas = crate::data::quotas::for_tenant(ctx, actor.tenant_id).await?;
-    let txn = crate::db::begin_workspace_write(ctx, actor.tenant_id, workspace_id).await?;
-    let authorization =
-        access::authorize_workspace_action(&txn, &ctx.db, &actor, Action::CreateEntity).await?;
-    let record =
-        create_with_quota(&txn, workspace_id, input, actor.user_id, quotas.entities).await?;
-    crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, &txn).await?;
-    txn.commit().await.internal()?;
-    if let Some(authorization) = authorization {
-        authorization.commit().await.internal()?;
-    }
-    Ok(record)
+    let user_id = actor.user_id;
+    WorkspaceSession::write_selected(ctx, actor, Action::CreateEntity, async |txn| {
+        let record = create_with_quota(txn, workspace_id, input, user_id, quotas.entities).await?;
+        crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, txn)
+            .await?;
+        Ok(record)
+    })
+    .await
 }
 
 pub(crate) async fn update_for_actor(
