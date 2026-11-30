@@ -70,19 +70,6 @@ async fn perform_embedding_sync(
 ) -> Result<EmbeddingSyncOutcome, YorishiroError> {
     let provider =
         crate::models::workspace_workspaces::embedding_provider(ctx, args.workspace_id).await?;
-    let Some(provider) = provider else {
-        return Ok(EmbeddingSyncOutcome::Noop(
-            "no embedding provider configured",
-        ));
-    };
-    if provider.availability()
-        == crate::services::embedding::EmbeddingProviderAvailability::Disabled
-    {
-        return Ok(EmbeddingSyncOutcome::Noop(
-            "embedding provider explicitly disabled",
-        ));
-    }
-
     // Uses `ctx.db` (the identity pool): the worker has no tenant context, and every query scopes by `workspace_id` in its own WHERE clause.
     let record = match entity_entities::get_with_token(&ctx.db, args.workspace_id, args.entity_id)
         .await
@@ -102,7 +89,7 @@ async fn perform_embedding_sync(
         &ctx.db,
         args.workspace_id,
         &record,
-        provider.as_ref(),
+        provider.as_deref(),
     )
     .await
     {
@@ -111,6 +98,13 @@ async fn perform_embedding_sync(
     };
     Ok(match write {
         entity_embeddings::EmbeddingWriteOutcome::Persisted => EmbeddingSyncOutcome::Persisted,
+        entity_embeddings::EmbeddingWriteOutcome::ProviderUnavailable => {
+            EmbeddingSyncOutcome::Noop(if provider.is_some() {
+                "embedding provider explicitly disabled"
+            } else {
+                "no embedding provider configured"
+            })
+        }
         entity_embeddings::EmbeddingWriteOutcome::Noop => {
             EmbeddingSyncOutcome::Noop("entity has no x-embed content")
         }

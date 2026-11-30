@@ -1003,7 +1003,7 @@ mod conflict {
                     },
                 )
                 .await;
-                assert_eq!(query.await.unwrap().unwrap().len(), 768);
+                assert_eq!(query.await.unwrap().unwrap().vector.len(), 768);
                 assert_eq!(provider.max_active.load(Ordering::SeqCst), 1);
             })
             .catch_unwind()

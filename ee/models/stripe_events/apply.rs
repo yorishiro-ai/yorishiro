@@ -3,6 +3,8 @@
 use chrono::{DateTime, Utc};
 use loco_rs::app::AppContext;
 use sea_orm::ConnectionTrait;
+use serde_json::Value;
+use uuid::Uuid;
 
 use crate::db;
 use crate::edition::ee::data::{plan::Plan, stripe::StripeConfig};
@@ -10,76 +12,61 @@ use crate::edition::ee::dtos::stripe::VerifiedStripeEvent;
 use crate::edition::ee::models::{stripe_events, tenant_billing};
 use crate::error::{ResultExt, YorishiroError};
 
+use super::EventKind;
+
 fn unlinked_customer() -> YorishiroError {
     YorishiroError::BackendUnavailable {
         message: "subscription customer is not linked yet; retry after checkout completes".into(),
     }
 }
 
-/// The tenant a subscription event's `customer` field resolves to, or `None` when the object has no `customer` or that customer is not linked yet.
-async fn resolve_tenant_by_customer(
-    conn: &impl ConnectionTrait,
-    object: &serde_json::Value,
-) -> Result<Option<uuid::Uuid>, YorishiroError> {
-    let Some(customer_id) = object.get("customer").and_then(|v| v.as_str()) else {
-        return Ok(None);
-    };
-    Ok(tenant_billing::get_by_stripe_customer(conn, customer_id)
-        .await?
-        .map(|record| record.tenant_id))
+struct SubscriptionChange<'a> {
+    tenant_id: Uuid,
+    customer_id: &'a str,
+    plan: Option<Plan>,
 }
 
-async fn apply_subscription_update(
+async fn subscription_change<'a>(
     txn: &impl ConnectionTrait,
     config: &StripeConfig,
-    object: &serde_json::Value,
-    customer_id: Option<&str>,
+    object: &Value,
+    customer_id: &'a str,
     subscription_id: Option<&str>,
-) -> Result<bool, YorishiroError> {
-    if let (Some(customer_id), Some(subscription_id)) = (customer_id, subscription_id)
+    kind: EventKind,
+) -> Result<Option<SubscriptionChange<'a>>, YorishiroError> {
+    let deleted = matches!(kind, EventKind::SubscriptionDeleted);
+    if !deleted
+        && let Some(subscription_id) = subscription_id
         && stripe_events::was_canceled(txn, customer_id, subscription_id).await?
     {
-        return Ok(false);
+        return Ok(None);
     }
-    let Some(tenant_id) = resolve_tenant_by_customer(txn, object).await? else {
-        tracing::warn!(
-            ?customer_id,
-            "subscription event for an unlinked Stripe customer"
-        );
-        return Err(unlinked_customer());
-    };
-    let price_id = object
-        .pointer("/items/data/0/price/id")
-        .and_then(serde_json::Value::as_str);
-    let Some(plan) = price_id.and_then(|id| Plan::from_stripe_price_id(id, &config.price_mapping))
-    else {
-        tracing::warn!(
-            ?customer_id,
-            ?price_id,
-            "subscription event with an unmapped price id"
-        );
-        return Ok(false);
-    };
-    tenant_billing::set_plan(txn, tenant_id, plan.as_str()).await?;
-    Ok(true)
-}
-
-async fn apply_subscription_cancellation(
-    txn: &impl ConnectionTrait,
-    object: &serde_json::Value,
-    customer_id: Option<&str>,
-    subscription_id: Option<&str>,
-    created: DateTime<Utc>,
-) -> Result<(), YorishiroError> {
-    let tenant_id = resolve_tenant_by_customer(txn, object)
+    let tenant = tenant_billing::get_by_stripe_customer(txn, customer_id)
         .await?
         .ok_or_else(unlinked_customer)?;
-    if let (Some(customer_id), Some(subscription_id)) = (customer_id, subscription_id)
-        && stripe_events::has_other_subscription(txn, customer_id, subscription_id, created).await?
-    {
-        return Ok(());
-    }
-    tenant_billing::set_plan(txn, tenant_id, Plan::Free.as_str()).await
+    let plan = if deleted {
+        None
+    } else {
+        let price_id = object
+            .pointer("/items/data/0/price/id")
+            .and_then(Value::as_str);
+        let Some(plan) =
+            price_id.and_then(|id| Plan::from_stripe_price_id(id, &config.price_mapping))
+        else {
+            tracing::warn!(
+                customer_id,
+                ?price_id,
+                "subscription event with an unmapped price id"
+            );
+            return Ok(None);
+        };
+        Some(plan)
+    };
+    Ok(Some(SubscriptionChange {
+        tenant_id: tenant.tenant_id,
+        customer_id,
+        plan,
+    }))
 }
 
 /// Applies a verified Stripe event to the tenant model.
@@ -88,7 +75,7 @@ async fn apply_subscription_cancellation(
 /// `link_stripe_customer` records it so later subscription events, keyed only by Stripe customer id, resolve to the tenant.
 ///
 /// Idempotency and ordering are enforced inside one transaction.
-/// A duplicate delivery, or one older than an event already applied for the same customer, is accepted so Stripe stops retrying, but it is not applied again.
+/// A duplicate delivery, or one older than an event already applied for the same subscription, is accepted so Stripe stops retrying, but it is not applied again.
 ///
 /// Everything runs in one `DatabaseTransaction`, so the advisory lock releases on commit or rollback.
 pub(crate) async fn apply_stripe_event(
@@ -108,26 +95,23 @@ pub(crate) async fn apply_stripe_event(
     };
     // Only subscription events are ordered per customer.
     // `checkout.session.completed` is a one-time link event outside that stream.
-    let customer_id = matches!(
-        event.event_type.as_str(),
-        "customer.subscription.created"
-            | "customer.subscription.updated"
-            | "customer.subscription.deleted"
-    )
-    .then_some(&event.data.object)
-    .and_then(|object| object.get("customer"))
-    .and_then(|value| value.as_str())
-    .map(str::to_owned);
-    let subscription_id = customer_id.as_ref().and_then(|_| {
-        event
-            .data
-            .object
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-    });
+    let kind = EventKind::from_db_str(&event.event_type);
+    let object = &event.data.object;
+    let is_subscription = matches!(
+        kind,
+        Some(
+            EventKind::SubscriptionCreated
+                | EventKind::SubscriptionUpdated
+                | EventKind::SubscriptionDeleted
+        )
+    );
+    let customer_id = is_subscription
+        .then(|| object.get("customer").and_then(Value::as_str))
+        .flatten();
+    let subscription_id = customer_id.and_then(|_| object.get("id").and_then(Value::as_str));
 
     // Serializes concurrent deliveries for one customer, so the second sees the first's write only after it commits.
-    if let Some(customer_id) = customer_id.as_deref() {
+    if let Some(customer_id) = customer_id {
         db::lock_for_update(&txn, &format!("stripe-customer:{customer_id}"))
             .await
             .internal()?;
@@ -141,67 +125,63 @@ pub(crate) async fn apply_stripe_event(
         return Ok(());
     }
 
-    if let Some(customer_id) = customer_id.as_deref()
-        && stripe_events::is_stale_for_customer(&txn, customer_id, created).await?
+    if let Some(customer_id) = customer_id
+        && stripe_events::is_stale_for_subscription(&txn, customer_id, subscription_id, created)
+            .await?
     {
         tracing::info!(
             event_id = event.id,
             customer_id,
-            "ignoring a Stripe event older than the last one applied for this customer"
+            "ignoring a Stripe event older than the last one applied for this subscription"
         );
         return Ok(());
     }
 
-    match event.event_type.as_str() {
-        "checkout.session.completed" => {
-            let object = &event.data.object;
+    let billing = match kind {
+        Some(EventKind::CheckoutCompleted) => {
             let (Some(tenant_id), Some(customer_id)) = (
                 object
                     .get("client_reference_id")
                     .and_then(|v| v.as_str())
-                    .and_then(|s| uuid::Uuid::parse_str(s).ok()),
+                    .and_then(|s| Uuid::parse_str(s).ok()),
                 object.get("customer").and_then(|v| v.as_str()),
             ) else {
                 tracing::warn!("checkout.session.completed missing client_reference_id/customer");
                 return Ok(());
             };
             tenant_billing::link_stripe_customer(&txn, tenant_id, customer_id).await?;
+            None
         }
-        "customer.subscription.created" | "customer.subscription.updated" => {
-            if !apply_subscription_update(
-                &txn,
-                config,
-                &event.data.object,
-                customer_id.as_deref(),
-                subscription_id,
-            )
-            .await?
-            {
+        Some(kind) => {
+            let customer_id = customer_id.ok_or_else(unlinked_customer)?;
+            let Some(change) =
+                subscription_change(&txn, config, object, customer_id, subscription_id, kind)
+                    .await?
+            else {
                 return Ok(());
-            }
+            };
+            Some(change)
         }
-        "customer.subscription.deleted" => {
-            apply_subscription_cancellation(
-                &txn,
-                &event.data.object,
-                customer_id.as_deref(),
-                subscription_id,
-                created,
-            )
-            .await?;
-        }
-        _ => {}
-    }
+        None => None,
+    };
 
     stripe_events::record_processed_event(
         &txn,
         &event.id,
         &event.event_type,
-        customer_id.as_deref(),
+        customer_id,
         subscription_id,
         created,
+        billing.as_ref().and_then(|change| change.plan),
     )
     .await?;
-
+    if let Some(change) = billing {
+        let plan = if subscription_id.is_some() {
+            stripe_events::surviving_plan(&txn, change.customer_id).await?
+        } else {
+            change.plan.unwrap_or(Plan::Free)
+        };
+        tenant_billing::set_plan(&txn, change.tenant_id, plan.as_str()).await?;
+    }
     txn.commit().await.internal()
 }

@@ -6,9 +6,21 @@ cd "$(dirname "$0")/.."
 container=
 staging=
 generated=src/models/_entities
+installed=false
 cleanup() {
     if [[ -n "$staging" ]]; then
-        if [[ -d "$staging/previous" && ! -e "$generated" ]]; then
+        if [[ "$installed" == false && -d "$staging/previous" ]]; then
+            for backup in "$staging"/backups/*.rs; do
+                [[ -e "$backup" ]] || continue
+                mv -f -- "$backup" "src/models/${backup##*/}"
+            done
+            for marker in "$staging"/new/*.rs; do
+                [[ -e "$marker" ]] || continue
+                rm -f -- "src/models/${marker##*/}"
+            done
+            if [[ -e "$generated" ]]; then
+                mv -- "$generated" "$staging/rejected"
+            fi
             mv -- "$staging/previous" "$generated"
         fi
         rm -rf -- "$staging"
@@ -67,11 +79,23 @@ harden="$PWD/scripts/harden_generated_entities.py"
     python3 "$harden"
 )
 test -s "$staging/src/models/_entities/mod.rs"
+mkdir "$staging/backups" "$staging/new" "$staging/install"
 for extension in "$staging"/src/models/*.rs; do
-    destination="src/models/${extension##*/}"
+    name=${extension##*/}
+    destination="src/models/$name"
     if [[ ! -e "$destination" || "$destination" == src/models/mod.rs ]] && ! cmp -s "$extension" "$destination"; then
-        cp -- "$extension" "$destination"
+        if [[ -e "$destination" ]]; then
+            cp -p -- "$destination" "$staging/backups/$name"
+        else
+            touch -- "$staging/new/$name"
+        fi
+        cp -p -- "$extension" "$staging/install/$name"
     fi
 done
 mv -- "$generated" "$staging/previous"
 mv -- "$staging/src/models/_entities" "$generated"
+for extension in "$staging"/install/*.rs; do
+    [[ -e "$extension" ]] || continue
+    mv -f -- "$extension" "src/models/${extension##*/}"
+done
+installed=true

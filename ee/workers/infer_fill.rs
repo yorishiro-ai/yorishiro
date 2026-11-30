@@ -469,7 +469,6 @@ async fn defer_and_enqueue(
     let txn = db::begin_workspace_write(ctx, tenant_id, args.workspace_id)
         .await
         .map_err(Error::wrap)?;
-    let mut status = LifecycleStatus::Queued;
     match deferral {
         Deferral::Capacity(attempt) => {
             Lifecycle::defer_for_capacity(&txn, lifecycle_id, attempt, error).await?;
@@ -482,18 +481,9 @@ async fn defer_and_enqueue(
                 .await
                 .internal()?;
             Lifecycle::defer_for(&txn, lifecycle_id, Some(attempt), error, delay).await?;
-            if !delay.is_zero() {
-                status = LifecycleStatus::Retrying;
-            }
         }
     }
-    crate::models::queue_job_dispatch_outbox::rearm_with_status(
-        &txn,
-        lifecycle_id,
-        target.job_tag(),
-        status,
-    )
-    .await?;
+    crate::models::queue_job_dispatch_outbox::rearm(&txn, lifecycle_id, target.job_tag()).await?;
     txn.commit().await.map_err(Error::wrap)
 }
 

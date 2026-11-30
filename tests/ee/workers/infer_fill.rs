@@ -592,7 +592,7 @@ async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
             } else {
                 result.unwrap();
                 assert_eq!(job.status, InferenceJobStatus::Queued);
-                assert_eq!(lifecycle.status, "queued");
+                assert_eq!(lifecycle.status, "retrying");
             }
         }
         worker.perform(args).await.unwrap();
@@ -682,8 +682,17 @@ async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
             .unwrap();
         let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
         let worker = InferFillWorker::build(&ctx);
+        let candidates = queue_job_dispatch_outbox::due_ids(&ctx.db).await.unwrap();
+        assert!(candidates.contains(&dispatch.id));
         let before = chrono::Utc::now();
         worker.perform(args.clone()).await.unwrap();
+        assert!(
+            queue_job_dispatch_outbox::claim_dispatch(&ctx.db, dispatch.id, Uuid::now_v7(), 60,)
+                .await
+                .unwrap()
+                .is_none(),
+            "the relay must reject a candidate selected before rearm"
+        );
         for _ in 0..3 {
             yorishiro::workers::dispatch::recover_pending(&ctx).await;
             worker.perform(args.clone()).await.unwrap();
@@ -714,11 +723,10 @@ async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
         ));
         elapsed.update(&ctx.db).await.unwrap();
         assert!(
-            queue_job_dispatch_outbox::due(&ctx.db)
+            queue_job_dispatch_outbox::due_ids(&ctx.db)
                 .await
                 .unwrap()
-                .iter()
-                .any(|item| item.id == dispatch.id)
+                .contains(&dispatch.id)
         );
         worker.perform(args).await.unwrap();
         let completed = Lifecycle::find_by_id(dispatch.id)

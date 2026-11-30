@@ -186,7 +186,7 @@ async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() 
         .expect("read outbox")
         .expect("outbox remains after failed correlation write");
         assert!(
-            yorishiro::models::queue_job_dispatch_outbox::due(&ctx.db)
+            yorishiro::models::queue_job_dispatch_outbox::due_ids(&ctx.db)
                 .await
                 .expect("read cooldown-filtered outbox")
                 .is_empty(),
@@ -196,14 +196,13 @@ async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() 
         outbox.last_attempt_at = Set(Some(
             Utc.timestamp_opt(1_000, 0).unwrap().fixed_offset(),
         ));
-        outbox.update(&ctx.db).await.expect("age attempt timestamp");
+        let outbox = outbox.update(&ctx.db).await.expect("age attempt timestamp");
 
-        let due = yorishiro::models::queue_job_dispatch_outbox::due(&ctx.db)
+        let due = yorishiro::models::queue_job_dispatch_outbox::due_ids(&ctx.db)
             .await
             .expect("read recovered outbox");
-        assert_eq!(due.len(), 1, "the accepted dispatch becomes eligible again");
-        assert_eq!(due[0].lifecycle_id, Some(lifecycle.id));
-        assert_eq!(due[0].payload, jobs[0].data);
+        assert_eq!(due, [lifecycle.id], "the accepted dispatch becomes eligible again");
+        assert_eq!(outbox.payload, jobs[0].data);
     })
     .await;
 }

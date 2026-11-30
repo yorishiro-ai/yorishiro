@@ -104,7 +104,7 @@ async fn search_text(
     actor: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
-    deployment_vector: &mut Option<(Vec<f32>, String)>,
+    deployment_vector: &mut Option<crate::workers::query_embedding::QueryEmbeddingResult>,
 ) -> Result<(Vec<SearchHit>, SearchIndex), YorishiroError> {
     let tenant_id = actor.tenant_id;
     let workspace_id = actor.require_workspace()?;
@@ -113,15 +113,13 @@ async fn search_text(
         .await?
         .is_none();
     // Matching model names are not enough to share a vector across independently configured providers.
-    let embedded = if let (true, Some(vector)) =
-        (uses_deployment_provider, deployment_vector.as_ref())
-    {
-        Ok(vector.clone())
-    } else {
-        // Wait for the worker without holding a workspace connection.
-        crate::workers::query_embedding::embed_query_with_model(ctx, tenant_id, workspace_id, text)
-            .await
-    };
+    let embedded =
+        if let (true, Some(vector)) = (uses_deployment_provider, deployment_vector.as_ref()) {
+            Ok(vector.clone())
+        } else {
+            // Wait for the worker without holding a workspace connection.
+            crate::workers::query_embedding::embed_query(ctx, tenant_id, workspace_id, text).await
+        };
     super::iam::session::WorkspaceSession::read(
         ctx,
         actor.clone(),
@@ -133,24 +131,25 @@ async fn search_text(
             if revisions.0 != revision {
                 return Err(search_generation_changed());
             }
-            let (vector, model) = embedded?;
+            let embedded = embedded?;
             if revisions
                 .2
                 .as_ref()
-                .is_some_and(|expected| expected != &model)
+                .is_some_and(|expected| expected != &embedded.model)
             {
                 return Err(search_generation_changed());
             }
             if uses_deployment_provider && deployment_vector.is_none() {
-                *deployment_vector = Some((vector.clone(), model));
+                *deployment_vector = Some(embedded.clone());
             }
             let indexing =
                 super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
                     .await
                     .internal()?;
             let started = std::time::Instant::now();
-            let hits = search_by_vector(txn, workspace_id, vector, query).await?;
+            let hits = search_by_vector(txn, workspace_id, embedded.vector, query).await?;
             let elapsed = started.elapsed();
+            ensure_available(txn, workspace_id).await?;
             if search_revisions(txn, workspace_id).await? != revisions {
                 return Err(search_generation_changed());
             }

@@ -170,35 +170,15 @@ pub async fn rearm(
     lifecycle_id: Uuid,
     tag: String,
 ) -> Result<(), DbErr> {
-    rearm_with_status(txn, lifecycle_id, tag, LifecycleStatus::Queued).await
-}
-
-pub(crate) async fn rearm_with_status(
-    txn: &sea_orm::DatabaseTransaction,
-    lifecycle_id: Uuid,
-    tag: String,
-    status: LifecycleStatus,
-) -> Result<(), DbErr> {
-    let lifecycle_update = crate::models::queue_job_lifecycles::Entity::update_many()
-        .col_expr(lifecycle::Column::Status, Expr::value(status.as_db_str()))
-        .col_expr(
-            lifecycle::Column::UpdatedAt,
-            Expr::value(crate::data::time::now()),
-        )
-        .col_expr(
-            lifecycle::Column::ProviderJobId,
-            Expr::value(None::<String>),
-        )
-        .filter(lifecycle::Column::Id.eq(lifecycle_id))
+    lifecycle::Entity::find_by_id(lifecycle_id)
         .filter(lifecycle::Column::Status.is_in([
             LifecycleStatus::Retrying.as_db_str(),
             LifecycleStatus::Queued.as_db_str(),
         ]))
-        .exec(txn)
-        .await?;
-    if lifecycle_update.rows_affected != 1 {
-        return Err(DbErr::RecordNotFound("retryable queue lifecycle".into()));
-    }
+        .lock_exclusive()
+        .one(txn)
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("retryable queue lifecycle".into()))?;
     let result = outbox::Entity::update_many()
         .set(outbox::ActiveModel {
             queue_name: Set(Some(tag.clone())),
@@ -221,36 +201,25 @@ pub(crate) async fn rearm_with_status(
 }
 
 /// Dispatches ready for the relay to publish or expire after the retry cooldown.
-pub async fn due(db: &impl ConnectionTrait) -> Result<Vec<PendingDispatch>, YorishiroError> {
+pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroError> {
     use sea_orm::{
         JoinType,
         sea_query::{Alias, Func, SimpleExpr},
     };
 
-    let sqlite = crate::db::is_sqlite(db);
-    let retry_at: SimpleExpr = Expr::col((lifecycle::Entity, lifecycle::Column::RetryAt));
-    let (retry_at, now, cooldown): (SimpleExpr, SimpleExpr, SimpleExpr) = if sqlite {
-        (
-            Func::cust(Alias::new("datetime")).arg(retry_at).into(),
-            Func::cust(Alias::new("datetime")).arg("now").into(),
-            Func::cust(Alias::new("datetime"))
-                .args([
-                    Expr::val("now"),
-                    Expr::val(format!("-{RETRY_COOLDOWN_SECONDS} seconds")),
-                ])
-                .into(),
-        )
-    } else {
-        (
-            retry_at,
-            Expr::current_timestamp(),
-            Expr::current_timestamp().sub(
-                Expr::val(format!("{RETRY_COOLDOWN_SECONDS} seconds"))
-                    .cast_as(Alias::new("interval")),
-            ),
-        )
+    let now = crate::data::time::now().fixed_offset();
+    let cooldown = now - chrono::Duration::seconds(RETRY_COOLDOWN_SECONDS);
+    let instant = |expr: SimpleExpr| {
+        if crate::db::is_sqlite(db) {
+            // SQLite accepts several timestamp text formats. The claim compares exact instants.
+            Func::cust(Alias::new("julianday")).arg(expr).into()
+        } else {
+            expr
+        }
     };
-    let rows = outbox::Entity::find()
+    let retry_at = instant(Expr::col((lifecycle::Entity, lifecycle::Column::RetryAt)));
+    let last_attempt = instant(Expr::col((outbox::Entity, outbox::Column::LastAttemptAt)));
+    outbox::Entity::find()
         .join(
             JoinType::LeftJoin,
             outbox::Entity::belongs_to(lifecycle::Entity)
@@ -279,7 +248,7 @@ pub async fn due(db: &impl ConnectionTrait) -> Result<Vec<PendingDispatch>, Yori
                                         .add(
                                             Condition::any()
                                                 .add(lifecycle::Column::RetryAt.is_null())
-                                                .add(retry_at.lte(now)),
+                                                .add(retry_at.lte(instant(Expr::val(now)))),
                                         ),
                                 ),
                         ),
@@ -288,52 +257,95 @@ pub async fn due(db: &impl ConnectionTrait) -> Result<Vec<PendingDispatch>, Yori
                     Condition::all()
                         .add(lifecycle::Column::Id.is_null())
                         .add(outbox::Column::WorkspaceId.is_not_null())
-                        .add(outbox::Column::WorkerName.eq("QueryEmbeddingWorker"))
+                        .add(outbox::Column::WorkerName.eq(QueryEmbeddingWorker::class_name()))
                         .add(outbox::Column::DeadlineAt.is_not_null()),
                 ),
         )
         .filter(
             Condition::any()
                 .add(outbox::Column::LastAttemptAt.is_null())
-                .add(Expr::col((outbox::Entity, outbox::Column::LastAttemptAt)).lte(cooldown)),
+                .add(last_attempt.lte(instant(Expr::val(cooldown)))),
         )
         .order_by_asc(outbox::Column::Id)
         .limit(RECOVERY_BATCH_SIZE)
-        .select_also(lifecycle::Entity)
+        .select_only()
+        .column(outbox::Column::Id)
+        .into_tuple()
         .all(db)
         .await
-        .internal()?;
-    rows.into_iter().map(PendingDispatch::try_from).collect()
+        .internal()
 }
 
-/// Takes a lease on an unpublished dispatch so only one relay publishes it.
+/// Takes a lease if the dispatch is still due and returns its current payload.
 pub async fn claim_dispatch(
     db: &DatabaseConnection,
     id: Uuid,
     claim_token: Uuid,
     lease_seconds: i64,
-) -> Result<bool, DbErr> {
-    let lease_until = crate::data::time::now() + chrono::Duration::seconds(lease_seconds);
-    let result = outbox::Entity::update_many()
-        .col_expr(
-            outbox::Column::LastAttemptAt,
-            Expr::val(crate::data::time::now()),
-        )
+) -> Result<Option<PendingDispatch>, DbErr> {
+    let txn = crate::db::begin_write(db).await?;
+    let Some(lifecycle_id) = outbox::Entity::find_by_id(id)
+        .select_only()
+        .column(outbox::Column::LifecycleId)
+        .into_tuple::<Option<Uuid>>()
+        .one(&txn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    // Rearm and acknowledgement also take the lifecycle lock before the outbox lock.
+    let lifecycle = if let Some(lifecycle_id) = lifecycle_id {
+        lifecycle::Entity::find_by_id(lifecycle_id)
+            .lock_exclusive()
+            .one(&txn)
+            .await?
+    } else {
+        None
+    };
+    let Some(row) = outbox::Entity::find_by_id(id)
+        .lock_exclusive()
+        .one(&txn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let now = crate::data::time::now().fixed_offset();
+    let eligible = if let Some(lifecycle) = &lifecycle {
+        match LifecycleStatus::from_row(&lifecycle.status)? {
+            LifecycleStatus::Queued => true,
+            LifecycleStatus::Retrying => !lifecycle.retry_waiting(now),
+            _ => false,
+        }
+    } else {
+        row.lifecycle_id.is_none()
+            && row.workspace_id.is_some()
+            && row.worker_name == QueryEmbeddingWorker::class_name()
+            && row.deadline_at.is_some()
+    };
+    if !eligible
+        || row.published_at.is_some()
+        || row.claim_until.is_some_and(|until| until > now)
+        || row
+            .last_attempt_at
+            .is_some_and(|at| at > now - chrono::Duration::seconds(RETRY_COOLDOWN_SECONDS))
+    {
+        return Ok(None);
+    }
+    let lease_until = now + chrono::Duration::seconds(lease_seconds);
+    let dispatch = PendingDispatch::try_from((row, lifecycle))
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    outbox::Entity::update_many()
+        .col_expr(outbox::Column::LastAttemptAt, Expr::val(now))
         .col_expr(
             outbox::Column::ClaimToken,
             Expr::val(claim_token.to_string()),
         )
         .col_expr(outbox::Column::ClaimUntil, Expr::val(lease_until))
         .filter(outbox::Column::Id.eq(id))
-        .filter(outbox::Column::PublishedAt.is_null())
-        .filter(
-            outbox::Column::ClaimUntil
-                .is_null()
-                .or(Expr::col(outbox::Column::ClaimUntil).lte(Expr::val(crate::data::time::now()))),
-        )
-        .exec(db)
+        .exec(&txn)
         .await?;
-    Ok(result.rows_affected == 1)
+    txn.commit().await?;
+    Ok(Some(dispatch))
 }
 
 /// Records that the provider accepted a claimed dispatch.

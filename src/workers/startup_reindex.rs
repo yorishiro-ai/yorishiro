@@ -11,6 +11,7 @@ use loco_rs::app::AppContext;
 use sea_orm::TransactionTrait;
 
 const SCAN_LOCK: &str = "startup-reindex-scan";
+const FAILED_SCAN_COOLDOWN: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 
 /// A failure is logged and never stops the worker from starting: a missed scan is repaired by the next start or by an explicit reindex.
 pub async fn run(ctx: &AppContext) {
@@ -182,8 +183,8 @@ async fn scan_should_skip(ctx: &AppContext, workspace_id: uuid::Uuid) -> loco_rs
     let txn = crate::models::workspace_workspaces::begin_scope(ctx, workspace_id)
         .await
         .map_err(workspace_error(workspace_id))?;
-    // A scan that failed an hour ago would fail the same way again, so the scan waits; an explicit request and a provider change do not.
-    let since = (crate::data::time::now() - chrono::Duration::hours(1)).fixed_offset();
+    // Back off after a failed automatic reindex. Explicit requests bypass this cooldown.
+    let since = (crate::data::time::now() - FAILED_SCAN_COOLDOWN).fixed_offset();
     let exists =
         crate::models::queue_job_lifecycles::Entity::has_active_reindex(&txn, workspace_id)
             .await

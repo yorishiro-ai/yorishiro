@@ -1,6 +1,8 @@
 //! Builds the text to embed from an entity and syncs its vector, checking the workspace's provider assignment and concurrency token.
 
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -19,6 +21,7 @@ use crate::error::ResultExt;
 pub(crate) enum EmbeddingWriteOutcome {
     Persisted,
     Noop,
+    ProviderUnavailable,
 }
 
 /// Concatenates the values of `x-embed` fields as `"field: value"` to build the text to embed.
@@ -60,18 +63,22 @@ async fn remove_embedding(
         .and_where(Expr::col(entities::Column::Id).eq(record.id))
         .and_where(Expr::col(entities::Column::EmbeddingSyncToken).eq(&record.embedding_sync_token))
         .to_owned();
-    let deleted = vectors::Entity::delete_many()
+    let deletion = txn.begin().await.internal()?;
+    let result = vectors::Entity::delete_many()
         .filter(vectors::Column::WorkspaceId.eq(workspace_id))
         .filter(vectors::Column::EntityId.eq(record.id))
         .filter(Expr::exists(current))
-        .exec(&txn)
-        .await
-        .internal()?;
-    if deleted.rows_affected != 0 {
-        entity_entities::touch_content_revision(&txn, workspace_id)
-            .await
-            .internal()?;
+        .exec(&deletion)
+        .await;
+    if let Err(error) = result {
+        deletion.rollback().await.internal()?;
+        // Keep the workspace fence while marking the old vectors for repair.
+        crate::models::workspace_workspaces::set_embedding_reindexing(&txn, workspace_id, true)
+            .await?;
+        txn.commit().await.internal()?;
+        return Err(YorishiroError::Internal(error.into()));
     }
+    deletion.commit().await.internal()?;
     txn.commit().await.internal()?;
     Ok(())
 }
@@ -82,11 +89,18 @@ async fn sync_embedding(
     workspace_id: Uuid,
     record: &EmbeddingSnapshot,
     entity_type_def: &EntityTypeDef,
-    provider: &dyn EmbeddingProvider,
+    provider: Option<&dyn EmbeddingProvider>,
 ) -> Result<EmbeddingWriteOutcome, YorishiroError> {
     let Some(text) = compose_embedding_text(entity_type_def, &record.data) else {
         remove_embedding(conn, workspace_id, record).await?;
         return Ok(EmbeddingWriteOutcome::Noop);
+    };
+
+    let Some(provider) = provider.filter(|provider| {
+        provider.availability()
+            != crate::services::embedding::EmbeddingProviderAvailability::Disabled
+    }) else {
+        return Ok(EmbeddingWriteOutcome::ProviderUnavailable);
     };
 
     let revision =
@@ -195,7 +209,7 @@ pub async fn sync_embedding_for_record(
             )
         })?;
 
-    sync_embedding_for_snapshot(conn, workspace_id, &snapshot, provider)
+    sync_embedding_for_snapshot(conn, workspace_id, &snapshot, Some(provider))
         .await
         .map(|_| ())
 }
@@ -207,7 +221,7 @@ pub(crate) async fn sync_embedding_for_snapshot(
     conn: &DatabaseConnection,
     workspace_id: Uuid,
     record: &EmbeddingSnapshot,
-    provider: &dyn EmbeddingProvider,
+    provider: Option<&dyn EmbeddingProvider>,
 ) -> Result<EmbeddingWriteOutcome, YorishiroError> {
     let schema =
         crate::models::schema_schemas::get_by_id(conn, workspace_id, record.schema_id).await?;

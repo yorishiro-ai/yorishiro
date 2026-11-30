@@ -705,6 +705,13 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
                     .get(search_path)
                     .add_header("Authorization", &auth)
                     .await;
+                if res.status_code() == StatusCode::SERVICE_UNAVAILABLE
+                    && res
+                        .text()
+                        .contains("workspace embeddings are changing; retry semantic search")
+                {
+                    return None;
+                }
                 res.assert_status_ok();
                 let body = res.json::<Value>();
                 (body["indexes"][0]["indexing"] == false).then_some(body)
@@ -726,6 +733,13 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
                     .get(search_path)
                     .add_header("Authorization", &auth)
                     .await;
+                if res.status_code() == StatusCode::SERVICE_UNAVAILABLE
+                    && res
+                        .text()
+                        .contains("workspace embeddings are changing; retry semantic search")
+                {
+                    return None;
+                }
                 res.assert_status_ok();
                 (titles(&res.json()) == ["restored alpha"]).then_some(())
             },
@@ -763,11 +777,13 @@ async fn search_rejects_a_different_model_of_the_same_width() {
         before.assert_status_ok();
         assert_eq!(titles(&before.json()), ["alpha plan"]);
         ctx.shared_store.insert(query_provider);
-        request
-            .get(path)
-            .add_header("Authorization", &auth)
-            .await
-            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        let mismatch = request.get(path).add_header("Authorization", &auth).await;
+        mismatch.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            mismatch
+                .text()
+                .contains("workspace embeddings are changing; retry semantic search")
+        );
         ReindexWorker::build(&ctx)
             .perform(ReindexArgs {
                 lifecycle_id: None,
@@ -826,7 +842,7 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
                 let sql = &metric.statement.sql;
                 if !metric.failed
                     && sql.starts_with("SELECT")
-                    && sql.contains("\"entity_entities\".\"embedding_sync_token\"")
+                    && sql.contains("FROM \"entity_entities\"")
                     && let Some(read) = read.lock().unwrap().take()
                     && read.send(()).is_ok()
                 {
@@ -883,6 +899,109 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
                 .unwrap()
                 .unwrap();
             assert_eq!(titles(&search().await), ["restored alpha"]);
+        },
+        |_| async {},
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
+    use loco_rs::task::{Task, Vars};
+    use sea_orm::{ConnectionTrait, DbBackend};
+    use serde_json::{Value, json};
+
+    use crate::requests::jobs::wait_until;
+
+    let (provider, server, _) = keyword_provider(768).await;
+    let model = provider.model_name();
+    boot_with_query_worker_and_drain(
+        provider,
+        &[
+            ("settings.embedding.provider", "openai".into()),
+            ("settings.embedding.base_url", server.url.clone().into()),
+            ("settings.embedding.model", model.into()),
+            ("settings.embedding.dimensions", 768.into()),
+        ],
+        |request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", tenant.api_key);
+            request
+                .post("/api/schemas")
+                .add_header("Authorization", &auth)
+                .json(&json!({"name": "note", "entity_types": {"note": {"fields": {
+                    "title": {"type": "string", "x-embed": true}
+                }}}}))
+                .await
+                .assert_status(StatusCode::CREATED);
+            let created = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"schema_name": "note", "entity_type": "note", "data": {"title": "alpha"}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            let entity_id = created.json::<entity_entities::EntityRecord>().id;
+            let search = || async {
+                request
+                    .get("/api/search?query_text=alpha")
+                    .add_header("Authorization", &auth)
+                    .await
+            };
+            let is_reindexing = |status, body: &str| {
+                status == StatusCode::SERVICE_UNAVAILABLE
+                    && body.contains("workspace embeddings are changing; retry semantic search")
+            };
+            wait_until("initial vector", Duration::from_secs(15), || async {
+                let response = search().await;
+                if is_reindexing(response.status_code(), &response.text()) {
+                    return None;
+                }
+                response.assert_status_ok();
+                (titles(&response.json()) == ["alpha"]).then_some(())
+            })
+            .await;
+            let (install, remove) = match ctx.db.get_database_backend() {
+                DbBackend::Sqlite => (
+                    "CREATE TRIGGER fail_vector_delete BEFORE DELETE ON entity_embeddings \
+                     BEGIN SELECT RAISE(ABORT, 'injected vector delete failure'); END",
+                    "DROP TRIGGER fail_vector_delete",
+                ),
+                DbBackend::Postgres => (
+                    "CREATE FUNCTION fail_vector_delete() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                     BEGIN RAISE EXCEPTION 'injected vector delete failure'; END; $$; \
+                     CREATE TRIGGER fail_vector_delete BEFORE DELETE ON entity_embeddings \
+                     FOR EACH ROW EXECUTE FUNCTION fail_vector_delete()",
+                    "DROP TRIGGER fail_vector_delete ON entity_embeddings",
+                ),
+                backend => panic!("unexpected test backend: {backend:?}"),
+            };
+            ctx.db.execute_unprepared(install).await.unwrap();
+            request
+                .put(&format!("/api/entities/{entity_id}"))
+                .add_header("Authorization", &auth)
+                .json(&json!({"data": {}}))
+                .await
+                .assert_status_ok();
+            wait_until("failed deletion to gate search", Duration::from_secs(15), || async {
+                let response = search().await;
+                is_reindexing(response.status_code(), &response.text()).then_some(())
+            })
+            .await;
+            ctx.db.execute_unprepared(remove).await.unwrap();
+            yorishiro::tasks::reindex_scheduler::ReindexScheduler
+                .run(&ctx, &Vars::default())
+                .await
+                .unwrap();
+            let repaired = wait_until("repaired index", Duration::from_secs(15), || async {
+                let response = search().await;
+                if is_reindexing(response.status_code(), &response.text()) {
+                    return None;
+                }
+                response.assert_status_ok();
+                Some(response.json::<Value>())
+            })
+            .await;
+            assert_eq!(repaired["hits"], json!([]));
         },
         |_| async {},
     )

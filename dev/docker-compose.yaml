@@ -19,7 +19,9 @@ x-yorishiro: &yorishiro
     # Select Redis explicitly rather than the database-backed queue default.
     YORISHIRO_QUEUE_KIND: Redis
     QUEUE_URL: redis://redis:6379
-    HOST: http://localhost:5150
+    HOST: ${HOST:-http://localhost}
+    PORT: ${PORT:-5150}
+    YORISHIRO_TIMEZONE: ${YORISHIRO_TIMEZONE:-UTC}
     # Published ports require listening beyond the container loopback interface.
     BINDING: 0.0.0.0
     YORISHIRO_EMBEDDING_PROVIDER:
@@ -27,6 +29,9 @@ x-yorishiro: &yorishiro
     YORISHIRO_EMBEDDING_MODEL:
     YORISHIRO_EMBEDDING_API_KEY:
     YORISHIRO_EMBEDDING_DIMENSIONS:
+    YORISHIRO_EMBEDDING_QUERY_INSTRUCTION:
+    YORISHIRO_EMBEDDING_DOCUMENT_PREFIX:
+    YORISHIRO_EMBEDDING_SEND_DIMENSIONS_PARAM:
     YORISHIRO_LICENSE_KEY:
     YORISHIRO_MAX_TENANTS:
     YORISHIRO_PLAN_POLICY_ENABLED:
@@ -77,7 +82,7 @@ services:
   app:
     <<: *yorishiro
     ports:
-      - "127.0.0.1:5150:5150"
+      - "127.0.0.1:${PORT:-5150}:${PORT:-5150}"
     depends_on:
       db:
         condition: service_healthy

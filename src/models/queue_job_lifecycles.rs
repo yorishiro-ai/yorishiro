@@ -128,6 +128,12 @@ impl LifecycleStatus {
     }
 }
 
+impl Model {
+    pub(crate) fn retry_waiting(&self, now: DateTimeWithTimeZone) -> bool {
+        self.retry_at.is_some_and(|retry_at| retry_at > now)
+    }
+}
+
 #[loco_rs::prelude::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
@@ -204,7 +210,6 @@ impl Entity {
                 Column::ProviderJobId,
                 Expr::value(Some(provider_job_id.to_owned())),
             )
-            .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
             .filter(Column::Id.eq(id))
             .exec(db)
             .await?;
@@ -267,18 +272,13 @@ impl Entity {
         delay: std::time::Duration,
     ) -> Result<(), DbErr> {
         let now = crate::data::time::now();
-        // SQLite's dispatch query compares whole seconds; round a positive delay up.
-        let retry_at = if delay.is_zero() {
-            now
-        } else {
-            let seconds = i64::try_from(delay.as_secs().saturating_add(1)).unwrap_or(i64::MAX);
-            chrono::TimeDelta::try_seconds(seconds)
-                .and_then(|delay| {
-                    chrono::DateTime::from_timestamp(now.timestamp(), 0)?.checked_add_signed(delay)
-                })
-                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
-        };
-        let retry_at = crate::data::time::database_instant(retry_at);
+        let retry_at = (!delay.is_zero()).then(|| {
+            let deadline = chrono::TimeDelta::from_std(delay)
+                .ok()
+                .and_then(|delay| now.checked_add_signed(delay))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+            crate::data::time::database_instant(deadline)
+        });
         let now = crate::data::time::database_instant(now);
         let result = Self::update_many()
             .col_expr(
@@ -372,7 +372,8 @@ impl Entity {
                 Column::Status,
                 Expr::value(LifecycleStatus::Retrying.as_db_str()),
             )
-            .col_expr(Column::RetryAt, Expr::value(now))
+            .col_expr(Column::RetryAt, Expr::value(None::<DateTimeWithTimeZone>))
+            .col_expr(Column::ProviderJobId, Expr::value(None::<String>))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .col_expr(
                 Column::LeaseUntil,
@@ -513,7 +514,8 @@ impl Entity {
                 update = update.col_expr(Column::FailedAt, Expr::value(now));
             }
             LifecycleStatus::Retrying => {
-                update = update.col_expr(Column::RetryAt, Expr::value(now));
+                update =
+                    update.col_expr(Column::RetryAt, Expr::value(None::<DateTimeWithTimeZone>));
             }
             LifecycleStatus::Cancelled => {
                 update = update.col_expr(Column::CancelledAt, Expr::value(now));
@@ -611,12 +613,7 @@ async fn admit(
     let status = LifecycleStatus::from_row(&row.status)?;
     match status {
         LifecycleStatus::Completed | LifecycleStatus::Cancelled => return Ok(Admission::Terminal),
-        // Immediate deferrals record the transition instant, not a future deadline.
-        LifecycleStatus::Retrying
-            if row
-                .retry_at
-                .is_some_and(|retry_at| retry_at > row.updated_at && retry_at > now) =>
-        {
+        LifecycleStatus::Retrying if row.retry_waiting(now) => {
             return Ok(Admission::NotDue);
         }
         LifecycleStatus::Running if running_lease_is_live(row.lease_until, now) => {

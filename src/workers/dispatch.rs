@@ -69,7 +69,7 @@ async fn recover_pending_on_while(
             return;
         }
     };
-    let pending = match crate::models::queue_job_dispatch_outbox::due(db).await {
+    let pending = match crate::models::queue_job_dispatch_outbox::due_ids(db).await {
         Ok(rows) => rows,
         Err(error) => {
             tracing::error!(error = %error, "dispatch outbox: recovery scan failed");
@@ -78,38 +78,26 @@ async fn recover_pending_on_while(
     };
     // Bound provider pressure while letting unrelated deliveries pass a slow publish.
     let keep_running = &keep_running;
-    stream::iter(pending).for_each_concurrent(timing.publish_concurrency, |row| async move {
+    stream::iter(pending).for_each_concurrent(timing.publish_concurrency, |id| async move {
         if !keep_running() {
             return;
         }
         let claim = Uuid::now_v7();
-        match crate::models::queue_job_dispatch_outbox::claim_dispatch(
+        let row = match crate::models::queue_job_dispatch_outbox::claim_dispatch(
             db,
-            row.id,
+            id,
             claim,
             timing.claim_lease_seconds.into(),
         )
         .await
         {
-            Ok(true) => {}
-            Ok(false) => return,
+            Ok(Some(claimed)) => claimed,
+            Ok(None) => return,
             Err(error) => {
-                tracing::warn!(dispatch_id = %row.id, error = %error, "dispatch outbox: could not claim row");
+                tracing::warn!(dispatch_id = %id, error = %error, "dispatch outbox: could not claim row");
                 return;
             }
-        }
-        if row.lifecycle_id.is_none()
-            && row.worker_name
-                != crate::workers::query_embedding::QueryEmbeddingWorker::class_name()
-        {
-            tracing::warn!(
-                dispatch_id = %row.id,
-                worker = %row.worker_name,
-                job_name = %row.job_name,
-                "dispatch outbox: skipped a row that names no lifecycle"
-            );
-            return;
-        }
+        };
         if let Some(deadline) = row.deadline_at
             && deadline <= crate::data::time::now().fixed_offset()
         {

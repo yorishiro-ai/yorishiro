@@ -476,6 +476,21 @@ async fn a_same_second_cancellation_cannot_be_reversed_by_a_delayed_update() {
             999,
             &first,
         );
+        let mut team = subscription_object(1_000, customer);
+        team["id"] = json!("sub_team");
+        team["items"]["data"][0]["price"]["id"] = json!("price_team");
+        let team_update = event_body(
+            "evt_team_update",
+            "customer.subscription.updated",
+            1_000,
+            &team,
+        );
+        let team_cancel = event_body(
+            "evt_team_cancel",
+            "customer.subscription.deleted",
+            1_000,
+            &team,
+        );
         for (body, plan) in [
             (first_update, "pro"),
             (first_cancel, "free"),
@@ -497,6 +512,8 @@ async fn a_same_second_cancellation_cannot_be_reversed_by_a_delayed_update() {
                 },
                 "pro",
             ),
+            (team_update, "team"),
+            (team_cancel, "pro"),
             (cancellation, "pro"),
             (
                 subscription_deleted_body("evt_distinct_cancel", 1_000, customer),
