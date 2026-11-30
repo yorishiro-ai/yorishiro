@@ -34,8 +34,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Keep network-dependent package preparation outside the systemd boot deadline.
-docker build -t "$SYSTEMD_IMAGE" - <<'DOCKERFILE' || exit 1
-FROM ubuntu:26.04
+source "$REPO/.github/packaging/ubuntu-test-image.sh"
+UBUNTU_TEST_IMAGE=$(ubuntu_test_image) || exit 1
+docker build --build-arg "UBUNTU_TEST_IMAGE=$UBUNTU_TEST_IMAGE" -t "$SYSTEMD_IMAGE" - <<'DOCKERFILE' || exit 1
+ARG UBUNTU_TEST_IMAGE
+FROM ${UBUNTU_TEST_IMAGE}
 RUN apt-get -o Acquire::Retries=5 update -qq \
     && apt-get -o Acquire::Retries=5 install -y -qq systemd systemd-sysv curl \
     && rm -rf /var/lib/apt/lists/*
@@ -69,7 +72,7 @@ fi
 # --------------------------------------------------------------------------------------------
 note "a packaged SQLite start succeeds (default database)"
 # --------------------------------------------------------------------------------------------
-docker exec "$APP" bash -c "apt-get -o Acquire::Retries=5 install -y -qq /pkg/$DEB >/dev/null 2>&1" || {
+docker exec "$APP" bash -ec "apt-get -o Acquire::Retries=5 update -qq && apt-get -o Acquire::Retries=5 install -y -qq /pkg/$DEB" >/dev/null || {
   echo "installing the package failed" >&2; exit 1
 }
 

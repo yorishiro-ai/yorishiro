@@ -31,6 +31,9 @@ for tool in docker jq; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 2; }
 done
 
+source "$REPO/.github/packaging/ubuntu-test-image.sh"
+UBUNTU_TEST_IMAGE=$(ubuntu_test_image) || exit 1
+
 pass=0 fail=0
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
@@ -51,13 +54,13 @@ rpm() {
 edition() { basename "$PKG_FILE" | grep -q '^yorishiro-ee-' && echo ee || echo ce; }
 
 # --------------------------------------------------------------------------------------------
-note "deb on ubuntu:26.04 — the supported case"
+note "deb on Ubuntu 26.04"
 # --------------------------------------------------------------------------------------------
 # Single container: install, root backup/metadata, unprivileged probes as yorishiro,
 # root verify/atomic restore, then emit all markers to the host for assertion.
-probe=$(docker run --rm -v "$PKG_DIR":/pkg:ro -v "$REPO/config/production.yaml":/canonical-example.yaml:ro ubuntu:26.04 bash -c '
+probe=$(docker run --rm -v "$PKG_DIR":/pkg:ro -v "$REPO/config/production.yaml":/canonical-example.yaml:ro "$UBUNTU_TEST_IMAGE" bash -c '
   set -euo pipefail
-  apt-get -o Acquire::Retries=5 update -qq >/dev/null 2>&1
+  apt-get -o Acquire::Retries=5 update -qq >/dev/null
   apt-get -o Acquire::Retries=5 install -y -qq /pkg/'"$(basename "$(deb)")"' >/dev/null 2>&1 || { echo "INSTALL_FAILED"; exit 1; }
   # Root-owned property checks.
   /usr/bin/yorishiro --help >/dev/null 2>&1 && echo "RUNS"
@@ -147,9 +150,9 @@ note "every file the package declares survives the install"
 # `ee/LICENSE` shipping as `/usr/share/doc/yorishiro/copyright.ee` is exactly that case: the
 # `path-include` covers the name `copyright` exactly, so the package would deliver everything
 # except one of the licences it is distributed under, on every minimal image.
-out=$(docker run --rm -v "$PKG_DIR":/pkg:ro ubuntu:26.04 bash -c '
+out=$(docker run --rm -v "$PKG_DIR":/pkg:ro "$UBUNTU_TEST_IMAGE" bash -c '
   set -euo pipefail
-  apt-get -o Acquire::Retries=5 update -qq >/dev/null 2>&1
+  apt-get -o Acquire::Retries=5 update -qq >/dev/null
   dpkg-deb -c /pkg/'"$(basename "$(deb)")"' | awk "\$6 ~ /^\.\// && \$1 !~ /^d/ { print substr(\$6, 2) }" > /tmp/declared
   apt-get -o Acquire::Retries=5 install -y -qq /pkg/'"$(basename "$(deb)")"' >/dev/null 2>&1
   while read -r f; do
@@ -204,21 +207,21 @@ note "the systemd unit is valid"
 # --------------------------------------------------------------------------------------------
 # `systemd-analyze` resolves ExecStart, so a unit checked without its binary reports a missing
 # command: a failure about the test environment rather than about the unit.
-if out=$(docker run --rm -v "$PKG_DIR":/pkg:ro ubuntu:26.04 bash -ec '
-  apt-get -o Acquire::Retries=5 update -qq >/dev/null 2>&1
-  apt-get -o Acquire::Retries=5 install -y -qq systemd /pkg/'"$(basename "$(deb)")"' >/dev/null 2>&1
-  systemd-analyze verify /lib/systemd/system/yorishiro.service /lib/systemd/system/yorishiro-worker.service /lib/systemd/system/yorishiro-jobs.service /lib/systemd/system/yorishiro-scheduler.service' 2>&1) \
+if out=$(docker run --rm -v "$PKG_DIR":/pkg:ro "$UBUNTU_TEST_IMAGE" bash -ec '
+  apt-get -o Acquire::Retries=5 update -qq >/dev/null
+  apt-get -o Acquire::Retries=5 install -y -qq systemd /pkg/'"$(basename "$(deb)")"' >/dev/null
+  systemd-analyze verify /lib/systemd/system/yorishiro.service /lib/systemd/system/yorishiro-worker.service /lib/systemd/system/yorishiro-jobs.service /lib/systemd/system/yorishiro-scheduler.service 2>&1') \
   && [ -z "$out" ]; then
   ok "systemd-analyze verify is silent on all packaged units"
 else
   bad "systemd verification failed: ${out:-no output}"
 fi
 
-out=$(docker run --rm -v "$PKG_DIR":/pkg:ro ubuntu:26.04 bash -c '
-  apt-get -o Acquire::Retries=5 update -qq >/dev/null 2>&1
-  apt-get -o Acquire::Retries=5 install -y -qq /pkg/'"$(basename "$(deb)")"' >/dev/null 2>&1
+out=$(docker run --rm -v "$PKG_DIR":/pkg:ro "$UBUNTU_TEST_IMAGE" bash -ec '
+  apt-get -o Acquire::Retries=5 update -qq >/dev/null
+  apt-get -o Acquire::Retries=5 install -y -qq /pkg/'"$(basename "$(deb)")"' >/dev/null
   grep -m1 "^ExecStart=" /lib/systemd/system/yorishiro-worker.service
-' 2>&1)
+')
 if grep -qx "ExecStart=/usr/bin/yorishiro start --worker=worker-target:shared" <<<"$out"; then
   ok "worker unit serves the shared target"
 else
@@ -235,9 +238,9 @@ fi
 # Three exclusions, each because the path is not a required package file: systemd's own
 # `WantedBy=` targets (`multi-user.target` is a unit name, and appears without a directory),
 # anything under `/proc` or `/sys`, and the optional administrator-created production override.
-out=$(docker run --rm -v "$PKG_DIR":/pkg:ro ubuntu:26.04 bash -c '
+out=$(docker run --rm -v "$PKG_DIR":/pkg:ro "$UBUNTU_TEST_IMAGE" bash -c '
   set -euo pipefail
-  apt-get -o Acquire::Retries=5 update -qq >/dev/null 2>&1
+  apt-get -o Acquire::Retries=5 update -qq >/dev/null
   apt-get -o Acquire::Retries=5 install -y -qq /pkg/'"$(basename "$(deb)")"' >/dev/null 2>&1
   units="/lib/systemd/system/yorishiro.service /lib/systemd/system/yorishiro-worker.service /lib/systemd/system/yorishiro-jobs.service /lib/systemd/system/yorishiro-scheduler.service"
   for unit in $units; do
@@ -262,6 +265,11 @@ fi
 note "install → configure → first-run wizard, against a real database"
 # --------------------------------------------------------------------------------------------
 NET=yorishiro-pkgtest-$$
+cleanup() {
+  docker rm -f "pg-$$" "app-$$" >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 docker network create "$NET" >/dev/null 2>&1
 docker rm -f "pg-$$" "app-$$" >/dev/null 2>&1
 # A private network and no published ports: this runs beside CI's own service containers.
@@ -281,11 +289,11 @@ else
   docker exec "pg-$$" psql -U yorishiro -d yorishiro \
     -c "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null 2>&1
 
-  docker run -d --name "app-$$" --network "$NET" -v "$PKG_DIR":/pkg:ro ubuntu:26.04 sleep infinity >/dev/null
-  docker exec "app-$$" bash -c "
-    apt-get -o Acquire::Retries=5 update -qq >/dev/null 2>&1
-    apt-get -o Acquire::Retries=5 install -y -qq /pkg/$(basename "$(deb)") curl >/dev/null 2>&1
-  " >/dev/null 2>&1
+  docker run -d --name "app-$$" --network "$NET" -v "$PKG_DIR":/pkg:ro "$UBUNTU_TEST_IMAGE" sleep infinity >/dev/null
+  docker exec "app-$$" bash -ec "
+    apt-get -o Acquire::Retries=5 update -qq >/dev/null
+    apt-get -o Acquire::Retries=5 install -y -qq /pkg/$(basename "$(deb)") curl >/dev/null
+  " || exit 1
   # Started the way the unit does, since there is no systemd here: the same Loco environment
   # selects the packaged production configuration.
   #
@@ -337,8 +345,5 @@ else
     [ "$code" = "409" ] && ok "a second run is refused" || bad "second wizard POST returned $code"
   fi
 fi
-docker rm -f "pg-$$" "app-$$" >/dev/null 2>&1
-docker network rm "$NET" >/dev/null 2>&1
-
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
