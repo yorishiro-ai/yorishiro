@@ -32,15 +32,6 @@ impl WorkspaceSession {
         write: bool,
     ) -> Result<Self, YorishiroError> {
         let workspace_id = ctx.require_workspace()?;
-        Self::begin_scoped(app, ctx, workspace_id, write).await
-    }
-
-    async fn begin_scoped(
-        app: &loco_rs::app::AppContext,
-        ctx: AuthContext,
-        workspace_id: uuid::Uuid,
-        write: bool,
-    ) -> Result<Self, YorishiroError> {
         let txn = if write {
             crate::db::begin_workspace_write(app, ctx.tenant_id, workspace_id).await?
         } else {
@@ -104,21 +95,6 @@ impl WorkspaceSession {
         let mut session = Self::open(app, actor, false, target).await?;
         session.require_action(action).await?;
         op(&session).await
-    }
-
-    /// Authorizes an already selected workspace and holds the membership lock through commit.
-    pub(crate) async fn write_selected<T>(
-        app: &loco_rs::app::AppContext,
-        actor: AuthContext,
-        action: Action,
-        op: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, YorishiroError>,
-    ) -> Result<T, YorishiroError> {
-        let workspace_id = actor.require_workspace()?;
-        let mut session = Self::begin_scoped(app, actor, workspace_id, true).await?;
-        session.require_action(action).await?;
-        let value = op(session.txn()).await?;
-        session.commit().await?;
-        Ok(value)
     }
 
     pub fn workspace_id(&self) -> Result<uuid::Uuid, YorishiroError> {

@@ -299,13 +299,10 @@ pub(crate) async fn drift_for_actor(
     actor: crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<EntityDrift, YorishiroError> {
-    let target = crate::models::iam::access::WorkspaceTarget::Workspace(
-        super::workspace_for_actor(&ctx.db, &actor, id).await?,
-    );
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
         actor,
-        target,
+        crate::models::iam::access::WorkspaceTarget::Entity(id),
         crate::models::iam::policy::Action::GetEntityDrift,
         async |session| drift(session.txn(), session.workspace_id()?, id).await,
     )

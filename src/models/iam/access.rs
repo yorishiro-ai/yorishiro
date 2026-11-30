@@ -53,6 +53,7 @@ pub(crate) enum WorkspaceTarget {
     SnapshotJob(Uuid),
     Schema(Uuid),
     Relation(Uuid),
+    Entity(Uuid),
     Permission(crate::models::iam::policy::Action),
 }
 
@@ -120,6 +121,9 @@ impl WorkspaceTarget {
             }
             Self::Relation(id) => {
                 crate::models::entity_relations::workspace_for_actor(db, actor, id).await
+            }
+            Self::Entity(id) => {
+                crate::models::entity_entities::workspace_for_actor(db, actor, id).await
             }
             Self::Permission(action) => select_workspace(db, actor, action).await,
         }

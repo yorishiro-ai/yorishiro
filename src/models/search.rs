@@ -106,44 +106,47 @@ async fn search_text(
             // Wait for the worker without holding a workspace connection.
             crate::workers::query_embedding::embed_query(ctx, tenant_id, workspace_id, text).await
         };
-    let txn = crate::db::begin_workspace(ctx, tenant_id, workspace_id).await?;
-    let _authorization = super::iam::access::authorize_workspace_action(
-        &txn,
-        &ctx.db,
-        actor,
+    super::iam::session::WorkspaceSession::read(
+        ctx,
+        actor.clone(),
+        super::iam::access::WorkspaceTarget::Workspace(workspace_id),
         super::iam::policy::Action::SearchEntities,
-    )
-    .await?;
-    let revisions = search_revisions(&txn, workspace_id).await?;
-    if revisions.0 != revision {
-        return Err(search_generation_changed());
-    }
-    let vector = embedded?;
-    if uses_deployment_provider && deployment_vector.is_none() {
-        *deployment_vector = Some(vector.clone());
-    }
-    let indexing = super::queue_job_lifecycles::Entity::has_pending_embedding(&txn, workspace_id)
-        .await
-        .internal()?;
-    let started = std::time::Instant::now();
-    let hits = search_by_vector(&txn, workspace_id, vector, query).await?;
-    let elapsed = started.elapsed();
-    if search_revisions(&txn, workspace_id).await? != revisions {
-        return Err(search_generation_changed());
-    }
-    tracing::info!(
-        workspace_id = %workspace_id,
-        elapsed_ms = elapsed.as_millis(),
-        "database vector search finished"
-    );
-    Ok((
-        hits,
-        SearchIndex {
-            workspace_id,
-            embedding_revision: revision,
-            indexing,
+        async |session| {
+            let txn = session.txn();
+            let revisions = search_revisions(txn, workspace_id).await?;
+            if revisions.0 != revision {
+                return Err(search_generation_changed());
+            }
+            let vector = embedded?;
+            if uses_deployment_provider && deployment_vector.is_none() {
+                *deployment_vector = Some(vector.clone());
+            }
+            let indexing =
+                super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
+                    .await
+                    .internal()?;
+            let started = std::time::Instant::now();
+            let hits = search_by_vector(txn, workspace_id, vector, query).await?;
+            let elapsed = started.elapsed();
+            if search_revisions(txn, workspace_id).await? != revisions {
+                return Err(search_generation_changed());
+            }
+            tracing::info!(
+                workspace_id = %workspace_id,
+                elapsed_ms = elapsed.as_millis(),
+                "database vector search finished"
+            );
+            Ok((
+                hits,
+                SearchIndex {
+                    workspace_id,
+                    embedding_revision: revision,
+                    indexing,
+                },
+            ))
         },
-    ))
+    )
+    .await
 }
 
 pub(crate) async fn search_for_actor(
