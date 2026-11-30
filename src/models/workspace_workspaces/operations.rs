@@ -24,6 +24,24 @@ pub(crate) async fn get_workspace_tenant(
         .or_not_found("workspace not found")
 }
 
+/// Opens a scoped transaction for internal work that carries a workspace ID but no actor.
+pub(crate) async fn begin_scope(
+    ctx: &loco_rs::app::AppContext,
+    workspace_id: Uuid,
+) -> Result<DatabaseTransaction, YorishiroError> {
+    let tenant = get_workspace_tenant(&ctx.db, workspace_id).await?;
+    crate::db::begin_workspace(ctx, tenant, workspace_id).await
+}
+
+/// Opens the same scope with SQLite's immediate write transaction.
+pub(crate) async fn begin_write_scope(
+    ctx: &loco_rs::app::AppContext,
+    workspace_id: Uuid,
+) -> Result<DatabaseTransaction, YorishiroError> {
+    let tenant = get_workspace_tenant(&ctx.db, workspace_id).await?;
+    crate::db::begin_workspace_write(ctx, tenant, workspace_id).await
+}
+
 /// The advisory-lock key serializing every operation that counts a tenant's workspaces before writing.
 /// `create_workspace` and `delete_workspace` share it because each decides from a count the other changes.
 pub(crate) fn workspace_count_lock_key(tenant_id: Uuid) -> String {

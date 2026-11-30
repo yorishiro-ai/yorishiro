@@ -252,12 +252,8 @@ pub(crate) async fn dispatch_job(
         value => value,
     };
     let owned_txn = if caller_txn.is_none() {
-        let tenant =
-            crate::models::workspace_workspaces::get_workspace_tenant(&ctx.db, spec.workspace_id)
-                .await
-                .map_err(loco_rs::Error::wrap)?;
         Some(
-            crate::db::begin_workspace(ctx, tenant, spec.workspace_id)
+            crate::models::workspace_workspaces::begin_scope(ctx, spec.workspace_id)
                 .await
                 .map_err(loco_rs::Error::wrap)?,
         )

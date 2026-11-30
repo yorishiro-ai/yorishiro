@@ -112,11 +112,7 @@ async fn defer_and_requeue(
     let target = WorkerTarget::for_job(&ctx.db, class, workspace_id)
         .await
         .map_err(loco_rs::Error::wrap)?;
-    let tenant_id =
-        crate::models::workspace_workspaces::get_workspace_tenant(&ctx.db, workspace_id)
-            .await
-            .map_err(loco_rs::Error::wrap)?;
-    let txn = crate::db::begin_workspace_write(ctx, tenant_id, workspace_id)
+    let txn = crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
         .await
         .map_err(loco_rs::Error::wrap)?;
     Entity::defer_for_capacity(&txn, lifecycle_id, attempt, SATURATED)
