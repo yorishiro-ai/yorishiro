@@ -552,7 +552,7 @@ async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
                 return Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}))
                     .into_response();
             }
-            StatusCode::SERVICE_UNAVAILABLE.into_response()
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }),
     ))
     .await;
@@ -598,6 +598,139 @@ async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
         worker.perform(args).await.unwrap();
         assert_eq!(inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap().attempt, MAX_ATTEMPTS);
     }).await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps the HTTP request, duplicate delivery, and due retry in one scenario"
+)]
+async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
+    use axum::{
+        Json, Router,
+        http::{StatusCode, header},
+        response::IntoResponse,
+        routing::post,
+    };
+    use serde_json::{Value, json};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use yorishiro::models::_entities::queue_job_dispatch_outbox::Entity as Outbox;
+    use yorishiro::models::queue_job_dispatch_outbox;
+    use yorishiro::models::queue_job_lifecycles::Entity as Lifecycle;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let server = crate::http_stub::HttpStub::start(Router::new().route(
+        "/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let counted = counted.clone();
+            async move {
+                if !body["messages"][0]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("provider check")
+                    && counted.fetch_add(1, Ordering::SeqCst) == 0
+                {
+                    return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "60")])
+                        .into_response();
+                }
+                Json(json!({"choices":[{"message":{"content":"{}"}}]})).into_response()
+            }
+        }),
+    ))
+    .await;
+    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        use crate::requests::fixtures::{TenantArgs, TestTenant, rest_create_entity};
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel};
+
+        crate::requests::fixtures::install_licence(&ctx, "pro");
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        rest_create_entity(&request, &setup).await;
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"note","entity_types":{"note":{"fields":{
+                "title":{"type":"string","required":true}, "summary":{"type":"string"}
+            }}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        request
+            .put("/api/workspace/llm-provider")
+            .add_header("Authorization", &auth)
+            .json(&json!({"base_url":server.url,"model":"test-model","api_key":"sk-test"}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let accepted = request
+            .post("/api/schemas/active/note/infer-fill")
+            .add_header("Authorization", &auth)
+            .await;
+        accepted.assert_status_ok();
+        let job = accepted.json::<Value>()["inference_job_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let dispatch = Outbox::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.payload["job_id"] == job)
+            .unwrap();
+        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
+        let worker = InferFillWorker::build(&ctx);
+        let before = chrono::Utc::now();
+        worker.perform(args.clone()).await.unwrap();
+        for _ in 0..3 {
+            yorishiro::workers::dispatch::recover_pending(&ctx).await;
+            worker.perform(args.clone()).await.unwrap();
+        }
+        let row = Lifecycle::find_by_id(dispatch.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.status, "retrying");
+        assert_eq!(row.attempt, 1);
+        assert!(row.retry_at.unwrap() >= before + chrono::TimeDelta::seconds(60));
+        assert!(
+            Outbox::find_by_id(dispatch.id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .published_at
+                .is_none()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Advance the persisted deadline in the fixture instead of waiting a minute.
+        let mut elapsed = row.into_active_model();
+        elapsed.retry_at = Set(Some(
+            (chrono::Utc::now() - chrono::TimeDelta::seconds(1)).into(),
+        ));
+        elapsed.update(&ctx.db).await.unwrap();
+        assert!(
+            queue_job_dispatch_outbox::due(&ctx.db)
+                .await
+                .unwrap()
+                .iter()
+                .any(|item| item.id == dispatch.id)
+        );
+        worker.perform(args).await.unwrap();
+        let completed = Lifecycle::find_by_id(dispatch.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(completed.status, "completed");
+        assert_eq!(completed.attempt, 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    })
+    .await;
 }
 
 /// A worker that dies during the last attempt leaves its row running; the redelivery that finds the lifecycle exhausted must fail the row, because the one-running-job index would otherwise block the workspace.

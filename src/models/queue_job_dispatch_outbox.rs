@@ -170,11 +170,17 @@ pub async fn rearm(
     lifecycle_id: Uuid,
     tag: String,
 ) -> Result<(), DbErr> {
+    rearm_with_status(txn, lifecycle_id, tag, LifecycleStatus::Queued).await
+}
+
+pub(crate) async fn rearm_with_status(
+    txn: &sea_orm::DatabaseTransaction,
+    lifecycle_id: Uuid,
+    tag: String,
+    status: LifecycleStatus,
+) -> Result<(), DbErr> {
     let lifecycle_update = crate::models::queue_job_lifecycles::Entity::update_many()
-        .col_expr(
-            lifecycle::Column::Status,
-            Expr::value(LifecycleStatus::Queued.as_db_str()),
-        )
+        .col_expr(lifecycle::Column::Status, Expr::value(status.as_db_str()))
         .col_expr(
             lifecycle::Column::UpdatedAt,
             Expr::value(crate::data::time::now()),

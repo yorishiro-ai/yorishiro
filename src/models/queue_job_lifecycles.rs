@@ -256,13 +256,36 @@ impl Entity {
         attempt: Option<i32>,
         error: &str,
     ) -> Result<(), DbErr> {
-        let now = crate::data::time::database_instant(crate::data::time::now());
+        Self::defer_for(db, id, attempt, error, std::time::Duration::ZERO).await
+    }
+
+    pub(crate) async fn defer_for(
+        db: &impl ConnectionTrait,
+        id: Uuid,
+        attempt: Option<i32>,
+        error: &str,
+        delay: std::time::Duration,
+    ) -> Result<(), DbErr> {
+        let now = crate::data::time::now();
+        // SQLite's dispatch query compares whole seconds; round a positive delay up.
+        let retry_at = if delay.is_zero() {
+            now
+        } else {
+            let seconds = i64::try_from(delay.as_secs().saturating_add(1)).unwrap_or(i64::MAX);
+            chrono::TimeDelta::try_seconds(seconds)
+                .and_then(|delay| {
+                    chrono::DateTime::from_timestamp(now.timestamp(), 0)?.checked_add_signed(delay)
+                })
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+        };
+        let retry_at = crate::data::time::database_instant(retry_at);
+        let now = crate::data::time::database_instant(now);
         let result = Self::update_many()
             .col_expr(
                 Column::Status,
                 Expr::value(LifecycleStatus::Retrying.as_db_str()),
             )
-            .col_expr(Column::RetryAt, Expr::value(now))
+            .col_expr(Column::RetryAt, Expr::value(retry_at))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .col_expr(Column::ProviderJobId, Expr::value(None::<String>))
             .col_expr(
@@ -588,6 +611,14 @@ async fn admit(
     let status = LifecycleStatus::from_row(&row.status)?;
     match status {
         LifecycleStatus::Completed | LifecycleStatus::Cancelled => return Ok(Admission::Terminal),
+        // Immediate deferrals record the transition instant, not a future deadline.
+        LifecycleStatus::Retrying
+            if row
+                .retry_at
+                .is_some_and(|retry_at| retry_at > row.updated_at && retry_at > now) =>
+        {
+            return Ok(Admission::NotDue);
+        }
         LifecycleStatus::Running if running_lease_is_live(row.lease_until, now) => {
             return Ok(Admission::Duplicate {
                 attempt: row.attempt,
@@ -742,10 +773,20 @@ pub(crate) type Heartbeat = tokio_util::task::AbortOnDropHandle<()>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admission {
-    Started { attempt: i32 },
-    Recovered { attempt: i32 },
-    Duplicate { attempt: i32 },
-    Saturated { attempt: Option<i32> },
+    /// The durable retry deadline has not arrived.
+    NotDue,
+    Started {
+        attempt: i32,
+    },
+    Recovered {
+        attempt: i32,
+    },
+    Duplicate {
+        attempt: i32,
+    },
+    Saturated {
+        attempt: Option<i32>,
+    },
     Terminal,
 }
 
