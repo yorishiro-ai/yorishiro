@@ -93,6 +93,18 @@ async fn merge_sides(
         .or_internal("linked schema has no merge base")?;
 
     let template = template_templates::get_template(&ctx.db, tenant_id, template_id).await?;
+    if base.relation_types != template.definition.relation_types
+        && schema.definition.relation_types != template.definition.relation_types
+    {
+        return Err(YorishiroError::ValidationFailed {
+            message:
+                "this template revision changes relation types, which are not merged automatically"
+                    .into(),
+            details: vec![],
+            hint: "apply the relation changes to the local schema before merging this revision"
+                .into(),
+        });
+    }
 
     Ok(MergeSides {
         base,

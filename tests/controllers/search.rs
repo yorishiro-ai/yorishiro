@@ -650,6 +650,369 @@ async fn a_width_the_workspace_does_not_hold_is_refused_by_the_worker() {
     .await;
 }
 
+#[tokio::test]
+async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search() {
+    use serde_json::{Value, json};
+
+    let (provider, _server, _) = keyword_provider(768).await;
+    boot_with_query_worker(provider.clone(), |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "optional-embed",
+                "entity_types": {"note": {"fields": {"title": {"type": "string", "x-embed": true}}}}
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "schema_name": "optional-embed", "entity_type": "note", "data": {"title": "alpha"}
+            }))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let record = created.json::<entity_entities::EntityRecord>();
+        entity_embeddings::sync_embedding_for_record(
+            &ctx.db,
+            tenant.workspace_id,
+            &record,
+            provider.as_ref(),
+        )
+        .await
+        .unwrap();
+        let search_path = "/api/search?query_text=alpha";
+        let before = request
+            .get(search_path)
+            .add_header("Authorization", &auth)
+            .await;
+        before.assert_status_ok();
+        assert_eq!(titles(&before.json()), ["alpha"]);
+        request
+            .put(&format!("/api/entities/{}", record.id))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {}}))
+            .await
+            .assert_status_ok();
+        let after = crate::requests::jobs::wait_until(
+            "embedding sync to finish",
+            Duration::from_secs(15),
+            || async {
+                let res = request
+                    .get(search_path)
+                    .add_header("Authorization", &auth)
+                    .await;
+                if res.status_code() == StatusCode::SERVICE_UNAVAILABLE
+                    && res
+                        .text()
+                        .contains("workspace embeddings are changing; retry semantic search")
+                {
+                    return None;
+                }
+                res.assert_status_ok();
+                let body = res.json::<Value>();
+                (body["indexes"][0]["indexing"] == false).then_some(body)
+            },
+        )
+        .await;
+        assert_eq!(after["hits"], json!([]));
+        request
+            .put(&format!("/api/entities/{}", record.id))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "restored alpha"}}))
+            .await
+            .assert_status_ok();
+        crate::requests::jobs::wait_until(
+            "restored embedding",
+            Duration::from_secs(15),
+            || async {
+                let res = request
+                    .get(search_path)
+                    .add_header("Authorization", &auth)
+                    .await;
+                if res.status_code() == StatusCode::SERVICE_UNAVAILABLE
+                    && res
+                        .text()
+                        .contains("workspace embeddings are changing; retry semantic search")
+                {
+                    return None;
+                }
+                res.assert_status_ok();
+                (titles(&res.json()) == ["restored alpha"]).then_some(())
+            },
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_rejects_a_different_model_of_the_same_width() {
+    use loco_rs::bgworker::BackgroundWorker;
+    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+    use yorishiro::workers::embedding_sync::WorkerClass;
+    use yorishiro::workers::reindex::{ReindexArgs, ReindexWorker};
+
+    let (query_provider, server, _) = keyword_provider(768).await;
+    let document_provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+        base_url: server.url.clone(),
+        api_key: "test-key".into(),
+        model: "previous-document-model".into(),
+        dimensions: 768,
+        send_dimensions_param: false,
+        query_instruction: String::new(),
+        document_prefix: String::new(),
+    });
+    boot_with_query_worker(query_provider.clone(), |request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let document_provider = Arc::new(document_provider) as Arc<dyn EmbeddingProvider>;
+        embedded_notes(&ctx, &setup, document_provider.as_ref(), &["alpha plan"]).await;
+        let path = "/api/search?query_text=alpha";
+        let auth = format!("Bearer {}", setup.api_key);
+        ctx.shared_store.insert(document_provider);
+        let before = request.get(path).add_header("Authorization", &auth).await;
+        before.assert_status_ok();
+        assert_eq!(titles(&before.json()), ["alpha plan"]);
+        ctx.shared_store.insert(query_provider);
+        let mismatch = request.get(path).add_header("Authorization", &auth).await;
+        mismatch.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            mismatch
+                .text()
+                .contains("workspace embeddings are changing; retry semantic search")
+        );
+        ReindexWorker::build(&ctx)
+            .perform(ReindexArgs {
+                lifecycle_id: None,
+                workspace_id: setup.workspace_id,
+                worker_class: WorkerClass::Shared,
+                startup: false,
+                actor: None,
+            })
+            .await
+            .unwrap();
+        let after = request.get(path).add_header("Authorization", &auth).await;
+        after.assert_status_ok();
+        assert_eq!(titles(&after.json()), ["alpha plan"]);
+    })
+    .await;
+}
+
+fn is_generation_change(status: StatusCode, body: &str) -> bool {
+    status == StatusCode::SERVICE_UNAVAILABLE
+        && body.contains("workspace embeddings are changing; retry semantic search")
+}
+
+#[tokio::test]
+async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
+    use loco_rs::bgworker::BackgroundWorker;
+    use serde_json::{Value, json};
+    use yorishiro::workers::embedding_sync::{EmbeddingSyncArgs, EmbeddingSyncWorker, WorkerClass};
+
+    let (provider, _server, _) = keyword_provider(768).await;
+    boot_with_query_worker_and_drain(
+        provider,
+        &[("settings.embedding.provider_concurrency", 2.into())],
+        |request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", tenant.api_key);
+            request
+                .post("/api/schemas")
+                .add_header("Authorization", &auth)
+                .json(&json!({
+                    "name": "optional-embed", "entity_types": {"note": {"fields": {
+                        "title": {"type": "string", "x-embed": true}
+                    }}}
+                }))
+                .await
+                .assert_status(StatusCode::CREATED);
+            let created = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"schema_name": "optional-embed", "entity_type": "note", "data": {}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            let entity_id = created.json::<entity_entities::EntityRecord>().id;
+
+            // Pause only this delivery after SQL has returned the old snapshot.
+            let (read, snapshot_read) = tokio::sync::oneshot::channel();
+            let read = std::sync::Mutex::new(Some(read));
+            let (resume, released) = std::sync::mpsc::channel();
+            let released = std::sync::Mutex::new(released);
+            let mut stale_ctx = ctx.clone();
+            stale_ctx.db.set_metric_callback(move |metric| {
+                let sql = &metric.statement.sql;
+                if !metric.failed
+                    && sql.starts_with("SELECT")
+                    && sql.contains("FROM \"entity_entities\"")
+                    && let Some(read) = read.lock().unwrap().take()
+                    && read.send(()).is_ok()
+                {
+                    released
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(30))
+                        .unwrap();
+                }
+            });
+            let args = EmbeddingSyncArgs {
+                lifecycle_id: None,
+                workspace_id: tenant.workspace_id,
+                entity_id,
+                worker_class: WorkerClass::Shared,
+            };
+            let runtime = tokio::runtime::Handle::current();
+            let stale = tokio::task::spawn_blocking(move || {
+                runtime.block_on(EmbeddingSyncWorker::build(&stale_ctx).perform(args))
+            });
+            tokio::time::timeout(Duration::from_secs(10), snapshot_read)
+                .await
+                .expect("stale worker read the no-text entity")
+                .unwrap();
+            request
+                .put(&format!("/api/entities/{entity_id}"))
+                .add_header("Authorization", &auth)
+                .json(&json!({"data": {"title": "restored alpha"}}))
+                .await
+                .assert_status_ok();
+            let search = || {
+                request
+                    .get("/api/search?query_text=alpha")
+                    .add_header("Authorization", &auth)
+            };
+            crate::requests::jobs::wait_until(
+                "restored vector to be published",
+                Duration::from_secs(15),
+                || async {
+                    let res = search().await;
+                    if is_generation_change(res.status_code(), &res.text()) {
+                        return None;
+                    }
+                    res.assert_status_ok();
+                    let body = res.json::<Value>();
+                    (body["indexes"][0]["indexing"] == false && titles(&body) == ["restored alpha"])
+                        .then_some(())
+                },
+            )
+            .await;
+
+            resume.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(10), stale)
+                .await
+                .expect("stale worker finished")
+                .unwrap()
+                .unwrap();
+            let res = search().await;
+            res.assert_status_ok();
+            assert_eq!(titles(&res.json()), ["restored alpha"]);
+        },
+        |_| async {},
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
+    use loco_rs::task::{Task, Vars};
+    use sea_orm::{ConnectionTrait, DbBackend};
+    use serde_json::{Value, json};
+
+    use crate::requests::jobs::wait_until;
+
+    let (provider, server, _) = keyword_provider(768).await;
+    let model = provider.model_name();
+    boot_with_query_worker_and_drain(
+        provider,
+        &[
+            ("settings.embedding.provider", "openai".into()),
+            ("settings.embedding.base_url", server.url.clone().into()),
+            ("settings.embedding.model", model.into()),
+            ("settings.embedding.dimensions", 768.into()),
+        ],
+        |request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", tenant.api_key);
+            request
+                .post("/api/schemas")
+                .add_header("Authorization", &auth)
+                .json(&json!({"name": "note", "entity_types": {"note": {"fields": {
+                    "title": {"type": "string", "x-embed": true}
+                }}}}))
+                .await
+                .assert_status(StatusCode::CREATED);
+            let created = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"schema_name": "note", "entity_type": "note", "data": {"title": "alpha"}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            let entity_id = created.json::<entity_entities::EntityRecord>().id;
+            let search = || async {
+                request
+                    .get("/api/search?query_text=alpha")
+                    .add_header("Authorization", &auth)
+                    .await
+            };
+            wait_until("initial vector", Duration::from_secs(15), || async {
+                let response = search().await;
+                if is_generation_change(response.status_code(), &response.text()) {
+                    return None;
+                }
+                response.assert_status_ok();
+                (titles(&response.json()) == ["alpha"]).then_some(())
+            })
+            .await;
+            let (install, remove) = match ctx.db.get_database_backend() {
+                DbBackend::Sqlite => (
+                    "CREATE TRIGGER fail_vector_delete BEFORE DELETE ON entity_embeddings \
+                     BEGIN SELECT RAISE(ABORT, 'injected vector delete failure'); END",
+                    "DROP TRIGGER fail_vector_delete",
+                ),
+                DbBackend::Postgres => (
+                    "CREATE FUNCTION fail_vector_delete() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                     BEGIN RAISE EXCEPTION 'injected vector delete failure'; END; $$; \
+                     CREATE TRIGGER fail_vector_delete BEFORE DELETE ON entity_embeddings \
+                     FOR EACH ROW EXECUTE FUNCTION fail_vector_delete()",
+                    "DROP TRIGGER fail_vector_delete ON entity_embeddings",
+                ),
+                backend => panic!("unexpected test backend: {backend:?}"),
+            };
+            ctx.db.execute_unprepared(install).await.unwrap();
+            request
+                .put(&format!("/api/entities/{entity_id}"))
+                .add_header("Authorization", &auth)
+                .json(&json!({"data": {}}))
+                .await
+                .assert_status_ok();
+            wait_until("failed deletion to gate search", Duration::from_secs(15), || async {
+                let response = search().await;
+                is_generation_change(response.status_code(), &response.text()).then_some(())
+            })
+            .await;
+            ctx.db.execute_unprepared(remove).await.unwrap();
+            yorishiro::tasks::reindex_scheduler::ReindexScheduler
+                .run(&ctx, &Vars::default())
+                .await
+                .unwrap();
+            let repaired = wait_until("repaired index", Duration::from_secs(15), || async {
+                let response = search().await;
+                if is_generation_change(response.status_code(), &response.text()) {
+                    return None;
+                }
+                response.assert_status_ok();
+                Some(response.json::<Value>())
+            })
+            .await;
+            assert_eq!(repaired["hits"], json!([]));
+        },
+        |_| async {},
+    )
+    .await;
+}
+
 /// `YORISHIRO_EMBEDDING_PROVIDER=none` on the worker is an accurate, immediate answer, not a timeout.
 #[tokio::test]
 async fn a_disabled_embedding_provider_is_reported_by_the_worker() {

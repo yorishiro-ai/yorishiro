@@ -83,11 +83,15 @@ fn search_generation_changed() -> YorishiroError {
 async fn search_revisions(
     db: &impl ConnectionTrait,
     workspace_id: Uuid,
-) -> Result<(i64, i64), YorishiroError> {
+) -> Result<(i64, i64, Option<String>), YorishiroError> {
     use super::_entities::workspace_workspaces::{Column, Entity};
     Entity::find_by_id(workspace_id)
         .select_only()
-        .columns([Column::EmbeddingRevision, Column::EmbeddingContentRevision])
+        .columns([
+            Column::EmbeddingRevision,
+            Column::EmbeddingContentRevision,
+            Column::EmbeddingModel,
+        ])
         .into_tuple()
         .one(db)
         .await
@@ -100,7 +104,7 @@ async fn search_text(
     actor: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
-    deployment_vector: &mut Option<Vec<f32>>,
+    deployment_vector: &mut Option<crate::workers::query_embedding::QueryEmbeddingResult>,
 ) -> Result<(Vec<SearchHit>, SearchIndex), YorishiroError> {
     let tenant_id = actor.tenant_id;
     let workspace_id = actor.require_workspace()?;
@@ -127,17 +131,25 @@ async fn search_text(
             if revisions.0 != revision {
                 return Err(search_generation_changed());
             }
-            let vector = embedded?;
+            let embedded = embedded?;
+            if revisions
+                .2
+                .as_ref()
+                .is_some_and(|expected| expected != &embedded.model)
+            {
+                return Err(search_generation_changed());
+            }
             if uses_deployment_provider && deployment_vector.is_none() {
-                *deployment_vector = Some(vector.clone());
+                *deployment_vector = Some(embedded.clone());
             }
             let indexing =
                 super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
                     .await
                     .internal()?;
             let started = std::time::Instant::now();
-            let hits = search_by_vector(txn, workspace_id, vector, query).await?;
+            let hits = search_by_vector(txn, workspace_id, embedded.vector, query).await?;
             let elapsed = started.elapsed();
+            ensure_available(txn, workspace_id).await?;
             if search_revisions(txn, workspace_id).await? != revisions {
                 return Err(search_generation_changed());
             }

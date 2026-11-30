@@ -30,6 +30,65 @@ fn note_definition() -> serde_json::Value {
     crate::requests::fixtures::note_schema("library-note", false)
 }
 
+#[tokio::test]
+async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused() {
+    use serde_json::Value;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        let library_key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
+                .await;
+        let mut definition = note_definition();
+        definition["entity_types"]["topic"] = definition["entity_types"]["note"].clone();
+        let template = create_template(&request, &library_key, definition.clone()).await;
+        let created = request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"template_id": template}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let schema = created.json::<Value>()["schema"]["schema_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        definition["relation_types"] = json!({"about": {"source": "note", "target": "topic"}});
+        request
+            .put(&format!("/api/template-library/{template}"))
+            .add_header("Authorization", format!("Bearer {library_key}"))
+            .json(&json!({"definition": definition}))
+            .await
+            .assert_status_ok();
+        for _ in 0..2 {
+            let preview = request
+                .get(&format!("/api/schemas/{schema}/merge-preview"))
+                .add_header("Authorization", &auth)
+                .await;
+            preview.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+            assert!(preview.text().contains("changes relation types"));
+            request
+                .post(&format!("/api/schemas/{schema}/merge"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let active = request
+            .get("/api/schemas/active/library-note")
+            .add_header("Authorization", &auth)
+            .await;
+        active.assert_status_ok();
+        assert_eq!(active.json::<Value>()["schema_id"], schema);
+        let pending = request
+            .get("/api/schemas/upstream-changes")
+            .add_header("Authorization", &auth)
+            .await;
+        pending.assert_status_ok();
+        assert_eq!(pending.json::<Vec<Value>>().len(), 1);
+    })
+    .await;
+}
+
 /// A schema with no origin template reports nothing to follow, and merge-preview/merge both refuse it: the whole point of the origin/merge chain only applies to a schema copied from a template.
 #[tokio::test]
 async fn a_schema_with_no_origin_is_never_reported_or_mergeable() {

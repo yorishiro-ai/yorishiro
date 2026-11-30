@@ -12,6 +12,7 @@ use super::{
 };
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
+use crate::models::schema_schemas;
 
 /// Checks the workspace's `max_entities` cap before an insert.
 /// `NULL` means unlimited.
@@ -73,10 +74,57 @@ pub async fn create(
     create_with_quota(conn, workspace_id, input, created_by, None).await
 }
 
-pub(crate) async fn create_with_quota(
+async fn create_with_quota(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     input: CreateEntityInput,
+    created_by: Option<Uuid>,
+    quota: Option<i32>,
+) -> Result<EntityRecord, YorishiroError> {
+    insert_entity(
+        conn,
+        workspace_id,
+        SchemaVersion::Active(&input.schema_name),
+        input.entity_type,
+        input.data,
+        created_by,
+        quota,
+    )
+    .await
+}
+
+pub(crate) async fn create_at_schema_version(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    schema_id: Uuid,
+    entity_type: String,
+    data: serde_json::Value,
+    created_by: Option<Uuid>,
+    quota: Option<i32>,
+) -> Result<EntityRecord, YorishiroError> {
+    insert_entity(
+        conn,
+        workspace_id,
+        SchemaVersion::Exact(schema_id),
+        entity_type,
+        data,
+        created_by,
+        quota,
+    )
+    .await
+}
+
+enum SchemaVersion<'a> {
+    Active(&'a str),
+    Exact(Uuid),
+}
+
+async fn insert_entity(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    version: SchemaVersion<'_>,
+    entity_type: String,
+    data: serde_json::Value,
     created_by: Option<Uuid>,
     quota: Option<i32>,
 ) -> Result<EntityRecord, YorishiroError> {
@@ -100,19 +148,22 @@ pub(crate) async fn create_with_quota(
         });
     }
 
-    crate::models::schema_schemas::lock_version(conn, workspace_id, &input.schema_name).await?;
-    let schema =
-        crate::models::schema_schemas::get_active_schema(conn, workspace_id, &input.schema_name)
-            .await?;
-    let entity_type_def = resolve_entity_type(&schema.definition, &input.entity_type)?;
-    validate_data(entity_type_def, &input.data)?;
+    let schema = match version {
+        SchemaVersion::Active(name) => {
+            schema_schemas::lock_version(conn, workspace_id, name).await?;
+            schema_schemas::get_active_schema(conn, workspace_id, name).await?
+        }
+        SchemaVersion::Exact(id) => schema_schemas::get_by_id(conn, workspace_id, id).await?,
+    };
+    let entity_type_def = resolve_entity_type(&schema.definition, &entity_type)?;
+    validate_data(entity_type_def, &data)?;
 
     let active = ActiveModel {
         workspace_id: ActiveValue::Set(workspace_id),
         schema_id: ActiveValue::Set(schema.id),
         schema_version: ActiveValue::Set(schema.version),
-        entity_type: ActiveValue::Set(input.entity_type),
-        data: ActiveValue::Set(input.data),
+        entity_type: ActiveValue::Set(entity_type),
+        data: ActiveValue::Set(data),
         created_by: ActiveValue::Set(created_by),
         ..Default::default()
     };
@@ -166,8 +217,7 @@ pub async fn update(
             ),
         });
     }
-    let schema =
-        crate::models::schema_schemas::get_by_id(conn, workspace_id, existing.schema_id).await?;
+    let schema = schema_schemas::get_by_id(conn, workspace_id, existing.schema_id).await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
     validate_data(entity_type_def, &input.data)?;
 

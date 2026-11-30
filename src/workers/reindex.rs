@@ -19,6 +19,8 @@ use crate::YorishiroError;
 use crate::services::embedding::EmbeddingProviderAvailability;
 use crate::workers::embedding_sync::WorkerClass;
 
+const MAX_REINDEX_ATTEMPTS: usize = 3;
+
 /// `worker_class` determines which tag the job lands under in the queue, so that
 /// tag-restricted worker processes dequeue only their own jobs.
 #[derive(Clone, Serialize, Deserialize)]
@@ -92,7 +94,7 @@ async fn perform_reindex(ctx: &AppContext, args: &ReindexArgs) -> loco_rs::Resul
         .map_err(loco_rs::Error::wrap)?;
     crate::models::entity_embeddings::with_reindex_lock(ctx, args.workspace_id, async || {
         // A provider change or entity write can invalidate a reindex even while it holds the reindex lock.
-        for _ in 0..2 {
+        for _ in 1..MAX_REINDEX_ATTEMPTS {
             let result = reindex_current_assignment(ctx, args, actor.as_ref()).await;
             if !matches!(result, Err(YorishiroError::Conflict { .. })) {
                 return result;

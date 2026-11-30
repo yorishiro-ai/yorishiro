@@ -7,6 +7,29 @@ use crate::requests::fixtures::{TenantArgs, TestTenant};
 
 mod deletion;
 
+#[tokio::test]
+async fn introducing_an_enum_is_reported_as_breaking() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut schema = json!({
+            "name": "enum-revision",
+            "entity_types": {"note": {"fields": {"status": {"type": "string"}}}}
+        });
+        create_schema_version(&request, &tenant.api_key, &schema).await;
+        schema["entity_types"]["note"]["fields"]["status"]["enum"] = json!(["open"]);
+        let response = request
+            .post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .json(&schema)
+            .await;
+        response.assert_status(StatusCode::CREATED);
+        assert_eq!(response.json::<Value>()["diff"]["is_breaking"], true);
+    })
+    .await;
+}
+
 /// Creates the next schema version from the definition and returns its id.
 #[expect(
     clippy::future_not_send,

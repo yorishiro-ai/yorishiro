@@ -230,8 +230,8 @@ async fn the_worker_stores_a_vector_of_the_width_the_workspace_holds() {
         let vector = yorishiro::workers::query_embedding::embed_query(&ctx, tenant, ws, "beta")
             .await
             .unwrap();
-        assert_eq!(vector.len(), 768);
-        assert_eq!(vector[1], 1.0, "beta is the second axis");
+        assert_eq!(vector.vector.len(), 768);
+        assert_eq!(vector.vector[1], 1.0, "beta is the second axis");
     })
     .await;
 }

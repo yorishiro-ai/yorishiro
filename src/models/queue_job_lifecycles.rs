@@ -128,6 +128,12 @@ impl LifecycleStatus {
     }
 }
 
+impl Model {
+    pub(crate) fn retry_waiting(&self, now: DateTimeWithTimeZone) -> bool {
+        self.retry_at.is_some_and(|retry_at| retry_at > now)
+    }
+}
+
 #[loco_rs::prelude::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
@@ -204,7 +210,6 @@ impl Entity {
                 Column::ProviderJobId,
                 Expr::value(Some(provider_job_id.to_owned())),
             )
-            .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
             .filter(Column::Id.eq(id))
             .exec(db)
             .await?;
@@ -256,13 +261,31 @@ impl Entity {
         attempt: Option<i32>,
         error: &str,
     ) -> Result<(), DbErr> {
-        let now = crate::data::time::database_instant(crate::data::time::now());
+        Self::defer_for(db, id, attempt, error, std::time::Duration::ZERO).await
+    }
+
+    pub(crate) async fn defer_for(
+        db: &impl ConnectionTrait,
+        id: Uuid,
+        attempt: Option<i32>,
+        error: &str,
+        delay: std::time::Duration,
+    ) -> Result<(), DbErr> {
+        let now = crate::data::time::now();
+        let retry_at = (!delay.is_zero()).then(|| {
+            let deadline = chrono::TimeDelta::from_std(delay)
+                .ok()
+                .and_then(|delay| now.checked_add_signed(delay))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+            crate::data::time::database_instant(deadline)
+        });
+        let now = crate::data::time::database_instant(now);
         let result = Self::update_many()
             .col_expr(
                 Column::Status,
                 Expr::value(LifecycleStatus::Retrying.as_db_str()),
             )
-            .col_expr(Column::RetryAt, Expr::value(now))
+            .col_expr(Column::RetryAt, Expr::value(retry_at))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .col_expr(Column::ProviderJobId, Expr::value(None::<String>))
             .col_expr(
@@ -349,7 +372,8 @@ impl Entity {
                 Column::Status,
                 Expr::value(LifecycleStatus::Retrying.as_db_str()),
             )
-            .col_expr(Column::RetryAt, Expr::value(now))
+            .col_expr(Column::RetryAt, Expr::value(None::<DateTimeWithTimeZone>))
+            .col_expr(Column::ProviderJobId, Expr::value(None::<String>))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .col_expr(
                 Column::LeaseUntil,
@@ -490,7 +514,8 @@ impl Entity {
                 update = update.col_expr(Column::FailedAt, Expr::value(now));
             }
             LifecycleStatus::Retrying => {
-                update = update.col_expr(Column::RetryAt, Expr::value(now));
+                update =
+                    update.col_expr(Column::RetryAt, Expr::value(None::<DateTimeWithTimeZone>));
             }
             LifecycleStatus::Cancelled => {
                 update = update.col_expr(Column::CancelledAt, Expr::value(now));
@@ -588,6 +613,9 @@ async fn admit(
     let status = LifecycleStatus::from_row(&row.status)?;
     match status {
         LifecycleStatus::Completed | LifecycleStatus::Cancelled => return Ok(Admission::Terminal),
+        LifecycleStatus::Retrying if row.retry_waiting(now) => {
+            return Ok(Admission::NotDue);
+        }
         LifecycleStatus::Running if running_lease_is_live(row.lease_until, now) => {
             return Ok(Admission::Duplicate {
                 attempt: row.attempt,
@@ -742,10 +770,20 @@ pub(crate) type Heartbeat = tokio_util::task::AbortOnDropHandle<()>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admission {
-    Started { attempt: i32 },
-    Recovered { attempt: i32 },
-    Duplicate { attempt: i32 },
-    Saturated { attempt: Option<i32> },
+    /// The durable retry deadline has not arrived.
+    NotDue,
+    Started {
+        attempt: i32,
+    },
+    Recovered {
+        attempt: i32,
+    },
+    Duplicate {
+        attempt: i32,
+    },
+    Saturated {
+        attempt: Option<i32>,
+    },
     Terminal,
 }
 

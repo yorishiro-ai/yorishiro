@@ -1,13 +1,13 @@
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set, TransactionTrait};
 use uuid::Uuid;
-use yorishiro::models::queue_job_dispatch_outbox::{due, record};
+use yorishiro::models::queue_job_dispatch_outbox::{claim_dispatch, due_ids, record};
 use yorishiro::models::queue_job_lifecycles::{Enqueue, Entity as Lifecycles, LifecycleStatus};
 use yorishiro::workers::embedding_sync::WorkerClass;
 
 #[tokio::test]
 async fn acknowledgement_preserves_correlation_after_consumer_starts() {
-    use yorishiro::models::queue_job_dispatch_outbox::{acknowledge_dispatch, claim_dispatch};
+    use yorishiro::models::queue_job_dispatch_outbox::acknowledge_dispatch;
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
         let id = Uuid::now_v7();
         record(
@@ -30,7 +30,12 @@ async fn acknowledgement_preserves_correlation_after_consumer_starts() {
         .unwrap();
         let claim = Uuid::now_v7();
         let provider_id = format!("provider-ack-race-{id}");
-        assert!(claim_dispatch(&ctx.db, id, claim, 60).await.unwrap());
+        assert!(
+            claim_dispatch(&ctx.db, id, claim, 60)
+                .await
+                .unwrap()
+                .is_some()
+        );
         let admission = Lifecycles::start_at(&ctx.db, id, Utc::now().fixed_offset())
             .await
             .unwrap();
@@ -106,12 +111,15 @@ async fn record_is_recoverable_until_attempted() {
         .await
         .unwrap();
 
-        let rows = due(&db).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].lifecycle_id, Some(id));
-        assert_eq!(rows[0].payload["lifecycle_id"], id.to_string());
-        assert_eq!(rows[0].worker_name, "TestWorker");
-        assert_eq!(rows[0].tags, Some(vec!["test-tag".into()]));
+        assert_eq!(due_ids(&db).await.unwrap(), [id]);
+        let dispatch = claim_dispatch(&db, id, Uuid::now_v7(), 30)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(dispatch.lifecycle_id, Some(id));
+        assert_eq!(dispatch.payload["lifecycle_id"], id.to_string());
+        assert_eq!(dispatch.worker_name, "TestWorker");
+        assert_eq!(dispatch.tags, Some(vec!["test-tag".into()]));
         let stored =
             yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(id)
                 .one(&db)
@@ -151,16 +159,8 @@ async fn durable_claim_excludes_a_second_relay_and_requires_matching_ack_token()
         .unwrap();
         let first = Uuid::now_v7();
         let second = Uuid::now_v7();
-        assert!(
-            yorishiro::models::queue_job_dispatch_outbox::claim_dispatch(&db, id, first, 30)
-                .await
-                .unwrap()
-        );
-        assert!(
-            !yorishiro::models::queue_job_dispatch_outbox::claim_dispatch(&db, id, second, 30)
-                .await
-                .unwrap()
-        );
+        assert!(claim_dispatch(&db, id, first, 30).await.unwrap().is_some());
+        assert!(claim_dispatch(&db, id, second, 30).await.unwrap().is_none());
         assert!(
             !yorishiro::models::queue_job_dispatch_outbox::acknowledge_dispatch(
                 &db,
@@ -276,12 +276,7 @@ async fn recovery_eligibility_uses_lifecycle_status_and_retry_at() {
             }
         }
 
-        let mut actual: Vec<_> = due(&db)
-            .await
-            .unwrap()
-            .into_iter()
-            .filter_map(|dispatch| dispatch.lifecycle_id)
-            .collect();
+        let mut actual = due_ids(&db).await.unwrap();
         expected.sort();
         actual.sort();
         let missing: Vec<_> = expected
@@ -370,13 +365,7 @@ async fn ordinary_retry_eligibility_uses_retry_at_not_provider_job_id() {
                 .into_active_model();
         late_outbox.published_at = Set(Some(now));
         late_outbox.update(&db).await.unwrap();
-        let due_ids: Vec<_> = due(&db)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| row.lifecycle_id.unwrap())
-            .collect();
-        assert_eq!(due_ids, vec![due_id]);
+        assert_eq!(due_ids(&db).await.unwrap(), [due_id]);
     })
     .await;
 }
@@ -384,7 +373,7 @@ async fn ordinary_retry_eligibility_uses_retry_at_not_provider_job_id() {
 #[tokio::test]
 async fn requeue_updates_the_existing_outbox_and_clears_provider_ack() {
     use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
-    use yorishiro::models::queue_job_dispatch_outbox::{acknowledge_dispatch, claim_dispatch};
+    use yorishiro::models::queue_job_dispatch_outbox::acknowledge_dispatch;
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
         let db = ctx.db.clone();
@@ -417,7 +406,7 @@ async fn requeue_updates_the_existing_outbox_and_clears_provider_ack() {
         dispatch.priority = Set(Some(250));
         dispatch.update(&db).await.unwrap();
         let claim = Uuid::now_v7();
-        assert!(claim_dispatch(&db, id, claim, 60).await.unwrap());
+        assert!(claim_dispatch(&db, id, claim, 60).await.unwrap().is_some());
         assert!(
             acknowledge_dispatch(&db, id, claim, &id.to_string())
                 .await
@@ -458,7 +447,7 @@ async fn requeue_updates_the_existing_outbox_and_clears_provider_ack() {
         assert_eq!(row.priority, Some(250));
         assert_eq!(row.published_at, None);
         let lifecycle = Lifecycles::find_by_id(id).one(&db).await.unwrap().unwrap();
-        assert_eq!(lifecycle.status, "queued");
+        assert_eq!(lifecycle.status, "retrying");
         assert_eq!(lifecycle.attempt, 3);
         assert!(matches!(
             Lifecycles::start_at(&db, id, Utc::now().fixed_offset())

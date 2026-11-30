@@ -114,7 +114,7 @@ async fn store_answer(
 ) -> Result<bool, YorishiroError> {
     let workspace_id = request.workspace_id;
     match embed(ctx, workspace_id, &request.query_text, request.deadline_at).await {
-        Ok((vector, model)) => {
+        Ok(QueryEmbeddingResult { vector, model }) => {
             let stored = Requests::complete(&ctx.db, workspace_id, request.id, &vector, &model)
                 .await
                 .internal()?;
@@ -139,7 +139,7 @@ async fn embed(
     workspace_id: Uuid,
     query_text: &str,
     deadline_at: chrono::DateTime<chrono::FixedOffset>,
-) -> Result<(Vec<f32>, String), YorishiroError> {
+) -> Result<QueryEmbeddingResult, YorishiroError> {
     let provider = crate::models::workspace_workspaces::embedding_provider(ctx, workspace_id)
         .await?
         .ok_or_else(|| YorishiroError::BackendUnavailable {
@@ -167,7 +167,17 @@ async fn embed(
     );
     let vector = vector?;
     search::check_query_width(&ctx.db, workspace_id, vector.len()).await?;
-    Ok((vector, provider.model_name()))
+    Ok(QueryEmbeddingResult {
+        vector,
+        model: provider.model_name(),
+    })
+}
+
+/// A query vector paired with the model that produced it.
+#[derive(Clone, Debug)]
+pub struct QueryEmbeddingResult {
+    pub vector: Vec<f32>,
+    pub model: String,
 }
 
 /// `tenant_id` and `workspace_id` come from the verified access key.
@@ -184,7 +194,7 @@ pub async fn embed_query(
     tenant_id: Uuid,
     workspace_id: Uuid,
     query_text: &str,
-) -> Result<Vec<f32>, YorishiroError> {
+) -> Result<QueryEmbeddingResult, YorishiroError> {
     let configured = crate::data::settings::configured(ctx).internal()?;
     let settings = configured.query_embedding;
     let queue = ctx
@@ -201,6 +211,7 @@ pub async fn embed_query(
     };
 
     let caller_started = Instant::now();
+    let deadline = caller_started + Duration::from_millis(settings.timeout_ms);
     let deadline_at = crate::data::time::now()
         + chrono::Duration::milliseconds(i64::try_from(settings.timeout_ms).unwrap_or(i64::MAX));
     let request_id = scope
@@ -217,7 +228,6 @@ pub async fn embed_query(
         invoked_by: crate::controllers::middleware::access_log::current_invoker(),
     };
     let dispatch_started = Instant::now();
-    let deadline = caller_started + Duration::from_millis(settings.timeout_ms);
     let dispatch_deadline = deadline
         .min(dispatch_started + Duration::from_millis(configured.dispatch.enqueue_timeout_ms));
     let delivery = tokio::time::timeout_at(
@@ -283,7 +293,7 @@ pub async fn embed_query(
         return Err(YorishiroError::BackendUnavailable { message });
     }
 
-    let result = wait(&scope, request_id, settings, caller_started).await;
+    let result = wait(&scope, request_id, settings, deadline).await;
     tracing::info!(job_id = %request_id, %workspace_id, elapsed_ms = caller_started.elapsed().as_millis(), "query embedding wait finished");
     result
 }
@@ -293,20 +303,19 @@ async fn wait(
     scope: &Scope<'_>,
     request_id: Uuid,
     settings: QueryEmbedding,
-    caller_started: Instant,
-) -> Result<Vec<f32>, YorishiroError> {
+    deadline: Instant,
+) -> Result<QueryEmbeddingResult, YorishiroError> {
     let interval = Duration::from_millis(settings.poll_interval_ms);
-    let deadline = caller_started + Duration::from_millis(settings.timeout_ms);
     loop {
         match scope.read(request_id).await? {
             Some(QueryOutcome::Pending) => {}
             finished => return finished_result(finished),
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        let now = Instant::now();
+        if now >= deadline {
             break;
         }
-        tokio::time::sleep(interval.min(remaining)).await;
+        tokio::time::sleep_until((now + interval).min(deadline)).await;
     }
 
     // Fence the timeout: a worker that completed the row between the last read and now wins, and its result is read instead of discarded.
@@ -323,9 +332,9 @@ async fn wait(
     finished_result(scope.read(request_id).await?)
 }
 
-fn finished_result(outcome: Option<QueryOutcome>) -> Result<Vec<f32>, YorishiroError> {
+fn finished_result(outcome: Option<QueryOutcome>) -> Result<QueryEmbeddingResult, YorishiroError> {
     match outcome {
-        Some(QueryOutcome::Ready { vector, .. }) => Ok(vector),
+        Some(QueryOutcome::Ready { vector, model }) => Ok(QueryEmbeddingResult { vector, model }),
         Some(QueryOutcome::Failed(message)) => Err(YorishiroError::BackendUnavailable {
             message: format!("the query could not be embedded: {message}"),
         }),

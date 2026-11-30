@@ -41,7 +41,7 @@ where
         .map_err(|error| message(&error))?
     {
         Admission::Started { attempt } | Admission::Recovered { attempt } => attempt,
-        Admission::Duplicate { .. } | Admission::Terminal => return Ok(()),
+        Admission::Duplicate { .. } | Admission::NotDue | Admission::Terminal => return Ok(()),
         Admission::Saturated { attempt } => {
             return defer_and_requeue(ctx, id, attempt, class, workspace_id, &worker_name).await;
         }

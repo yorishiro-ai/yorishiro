@@ -128,21 +128,9 @@ fn diff_fields(
             );
         }
 
-        // Dropping the enum constraint widens the field, so only a removed value is breaking.
-        if let Some(old_enum) = &old_field.enum_values
-            && let Some(new_enum) = &new_field.enum_values
-        {
-            for value in old_enum {
-                if !new_enum.contains(value) {
-                    reasons.push(format!(
-                        "field '{path}.{field_name}' enum value '{value}' was removed"
-                    ));
-                }
-            }
-        }
-
         // Narrowing a constraint can invalidate data that was valid before.
         let fp = |attr: &str| format!("field '{path}.{field_name}' {attr}");
+        diff_enum(old_field, new_field, fp, reasons);
 
         if old_field.format.is_none() && new_field.format.is_some() {
             reasons.push(fp("added a format constraint"));
@@ -194,5 +182,23 @@ fn diff_fields(
                 "new field '{path}.{field_name}' was added as required"
             ));
         }
+    }
+}
+
+fn diff_enum(
+    old: &FieldDef,
+    new: &FieldDef,
+    field_reason: impl Fn(&str) -> String,
+    reasons: &mut Vec<String>,
+) {
+    let Some(new) = &new.enum_values else {
+        return;
+    };
+    let Some(old) = &old.enum_values else {
+        reasons.push(field_reason("added an enum constraint"));
+        return;
+    };
+    for value in old.iter().filter(|value| !new.contains(value)) {
+        reasons.push(field_reason(&format!("enum value '{value}' was removed")));
     }
 }

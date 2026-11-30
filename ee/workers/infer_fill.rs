@@ -150,7 +150,7 @@ async fn perform_infer_fill(
         let answers = client
             .propose_fields(&row.data, &missing)
             .await
-            .map_err(|e| Error::Message(format!("LLM propose_fields failed: {e}")))?;
+            .map_err(Error::wrap)?;
 
         if answers.is_empty() {
             skipped += 1;
@@ -264,6 +264,7 @@ impl InferFillWorker {
                     already_reconciled = true;
                     Admission::Started { attempt }
                 }
+                Ok(Admission::NotDue) => return Ok(()),
                 Ok(Admission::Terminal) => {
                     inference_jobs::fail_abandoned(
                         &self.ctx.db,
@@ -291,7 +292,10 @@ impl InferFillWorker {
         };
         let attempt = match admission {
             Admission::Started { attempt } | Admission::Recovered { attempt } => Some(attempt),
-            Admission::Duplicate { .. } | Admission::Saturated { .. } | Admission::Terminal => None,
+            Admission::Duplicate { .. }
+            | Admission::NotDue
+            | Admission::Saturated { .. }
+            | Admission::Terminal => None,
         };
         let admitted = attempt.is_some();
         let job_id = args.job_id;
@@ -412,7 +416,21 @@ impl InferFillWorker {
                 txn.commit().await?;
                 return Err(error);
             }
-            defer_and_enqueue(&self.ctx, args, Deferral::Retry(attempt), &diagnostic).await?;
+            let delay = if let Error::Any(inner) = &error
+                && let Some(crate::YorishiroError::ProviderBusy { retry_after, .. }) =
+                    inner.downcast_ref::<crate::YorishiroError>()
+            {
+                *retry_after
+            } else {
+                std::time::Duration::ZERO
+            };
+            defer_and_enqueue(
+                &self.ctx,
+                args,
+                Deferral::Retry(attempt, delay),
+                &diagnostic,
+            )
+            .await?;
             return Ok(());
         }
         inference_jobs::fail_attempt(&self.ctx.db, args.job_id, attempt, &error.to_string())
@@ -425,7 +443,7 @@ impl InferFillWorker {
 enum Deferral {
     Capacity(Option<i32>),
     Unclaimed(i32),
-    Retry(i32),
+    Retry(i32, std::time::Duration),
 }
 
 async fn defer_and_enqueue(
@@ -458,11 +476,11 @@ async fn defer_and_enqueue(
         Deferral::Unclaimed(attempt) => {
             Lifecycle::release_admission(&txn, lifecycle_id, attempt, error).await?;
         }
-        Deferral::Retry(attempt) => {
+        Deferral::Retry(attempt, delay) => {
             inference_jobs::retry(&txn, args.job_id, error, attempt)
                 .await
                 .internal()?;
-            Lifecycle::defer(&txn, lifecycle_id, Some(attempt), error).await?;
+            Lifecycle::defer_for(&txn, lifecycle_id, Some(attempt), error, delay).await?;
         }
     }
     crate::models::queue_job_dispatch_outbox::rearm(&txn, lifecycle_id, target.job_tag()).await?;

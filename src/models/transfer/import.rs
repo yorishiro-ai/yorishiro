@@ -8,7 +8,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::entity_entities::{self, CreateEntityInput};
+use crate::models::entity_entities;
 use crate::models::entity_relations::{self, CreateRelationInput};
 use crate::models::schema_schemas;
 
@@ -29,7 +29,7 @@ pub struct ImportResult {
 /// Imports a JSON Lines document produced by `export::export_jsonl` (or hand-written in the same shape): one `{"kind":"schema"|"entity"|"relation","record":{...}}` object per line.
 ///
 /// Records are re-inserted with freshly generated IDs.
-/// An entity line resolves its schema by name, preferring a schema line this import already processed over the exported `schema_id`.
+/// An entity line uses the exact destination schema version mapped from its exported `schema_id`, or that ID itself if it already exists in the destination.
 /// A relation line's `source_id` and `target_id` are remapped through the entity lines already processed.
 /// A schema or entity line must therefore appear before anything that references it, which is the order `export::export_jsonl` produces.
 ///
@@ -56,10 +56,7 @@ pub(crate) async fn import_with_quota(
 ) -> Result<ImportResult, YorishiroError> {
     let mut result = ImportResult::default();
     let mut entity_id_map: HashMap<Uuid, Uuid> = HashMap::new();
-    // Exported schema ids belong to the source workspace, so map the old id to the name of each schema line processed here.
-    let mut schema_name_by_old_id: HashMap<Uuid, String> = HashMap::new();
-    // Memoizes lookups of schemas that already existed in the destination workspace.
-    let mut schema_name_by_id: HashMap<Uuid, String> = HashMap::new();
+    let mut schema_id_map: HashMap<Uuid, Uuid> = HashMap::new();
 
     for (line_no, line) in reader.lines().enumerate() {
         let line_no = line_no + 1;
@@ -81,8 +78,7 @@ pub(crate) async fn import_with_quota(
         match record {
             ExportRecord::Schema(schema) => {
                 let old_id = schema.id;
-                let name = schema.definition.name.clone();
-                schema_schemas::create_schema(
+                let (created, _) = schema_schemas::create_schema(
                     conn,
                     tenant_id,
                     workspace_id,
@@ -92,39 +88,22 @@ pub(crate) async fn import_with_quota(
                 )
                 .await
                 .map_err(|err| annotate_line(line_no, err))?;
-                schema_name_by_old_id.insert(old_id, name);
+                schema_id_map.insert(old_id, created.id);
                 result.schemas += 1;
             }
             ExportRecord::Entity(entity) => {
                 let old_id = entity.id;
 
-                // `create` takes a schema name: use the schema line from this import, else look the id up in the destination workspace.
-                let schema_name = match schema_name_by_old_id.get(&entity.schema_id) {
-                    Some(name) => name.clone(),
-                    None => {
-                        if let Some(name) = schema_name_by_id.get(&entity.schema_id) {
-                            name.clone()
-                        } else {
-                            let name =
-                                schema_schemas::get_by_id(conn, workspace_id, entity.schema_id)
-                                    .await
-                                    .map_err(|err| annotate_line(line_no, err))?
-                                    .name;
-                            schema_name_by_id.insert(entity.schema_id, name.clone());
-                            name
-                        }
-                    }
-                };
-
-                let input = CreateEntityInput {
-                    schema_name,
-                    entity_type: entity.entity_type,
-                    data: entity.data,
-                };
-                let created = entity_entities::create_with_quota(
+                let schema_id = schema_id_map
+                    .get(&entity.schema_id)
+                    .copied()
+                    .unwrap_or(entity.schema_id);
+                let created = entity_entities::create_at_schema_version(
                     conn,
                     workspace_id,
-                    input,
+                    schema_id,
+                    entity.entity_type,
+                    entity.data,
                     imported_by,
                     entity_quota,
                 )

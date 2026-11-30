@@ -22,7 +22,7 @@ pub struct EntityTypeDef {
     pub fields: BTreeMap<String, FieldDef>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RelationTypeDef {
     pub source: String,
     pub target: String,
