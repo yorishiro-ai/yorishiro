@@ -4,7 +4,15 @@ set -euo pipefail
 # Install the pinned sea-orm-cli with --features postgres-vector to retain vector column types.
 cd "$(dirname "$0")/.."
 container=
+staging=
+generated=src/models/_entities
 cleanup() {
+    if [[ -n "$staging" ]]; then
+        if [[ -d "$staging/previous" && ! -e "$generated" ]]; then
+            mv -- "$staging/previous" "$generated"
+        fi
+        rm -rf -- "$staging"
+    fi
     if [[ -n "$container" ]]; then
         docker rm --force --volumes "$container" >/dev/null
     fi
@@ -45,6 +53,25 @@ export LOCO_ENV=test
 
 cli="${CARGO_TARGET_DIR:-target}/debug/yorishiro"
 "$cli" db migrate
-rm -f src/models/_entities/*.rs
-"$cli" db entities
-python3 scripts/harden_generated_entities.py
+cli=$(realpath "$cli")
+# Loco runs post-processing relative to its working directory and may create model extensions.
+staging=$(mktemp -d src/models/.entities.XXXXXXXX)
+mkdir -p "$staging/src/models/_entities"
+cp Cargo.toml Cargo.lock "$staging/"
+cp -R config "$staging/"
+cp src/models/*.rs "$staging/src/models/"
+harden="$PWD/scripts/harden_generated_entities.py"
+(
+    cd "$staging"
+    "$cli" db entities
+    python3 "$harden"
+)
+test -s "$staging/src/models/_entities/mod.rs"
+for extension in "$staging"/src/models/*.rs; do
+    destination="src/models/${extension##*/}"
+    if [[ ! -e "$destination" || "$destination" == src/models/mod.rs ]] && ! cmp -s "$extension" "$destination"; then
+        cp -- "$extension" "$destination"
+    fi
+done
+mv -- "$generated" "$staging/previous"
+mv -- "$staging/src/models/_entities" "$generated"

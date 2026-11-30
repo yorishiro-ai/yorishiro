@@ -81,6 +81,6 @@ USER yorishiro
 EXPOSE 5150
 # Probe process liveness without touching the database.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s \
-    CMD curl -sf http://localhost:5150/_ping || exit 1
+    CMD curl -sf "http://localhost:${PORT:-5150}/_ping" || exit 1
 ENTRYPOINT ["yorishiro"]
 CMD ["start"]
