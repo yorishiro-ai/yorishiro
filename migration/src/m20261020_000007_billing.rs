@@ -77,6 +77,7 @@ async fn up_billing(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .col(ColumnDef::new(Alias::new("customer_id")).text())
                 .col(helpers::ts_tz_col(manager, Alias::new("stripe_created")).not_null())
                 .col(helpers::created_at(manager))
+                .col(ColumnDef::new(Alias::new("subscription_id")).text())
                 .to_owned(),
         )
         .await?;

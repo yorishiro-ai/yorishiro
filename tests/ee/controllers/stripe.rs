@@ -449,6 +449,84 @@ async fn a_stale_subscription_event_is_not_reapplied() {
     .await;
 }
 
+#[tokio::test]
+async fn a_same_second_cancellation_cannot_be_reversed_by_a_delayed_update() {
+    boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
+        crate::requests::fixtures::install_licence(&ctx, "pro");
+        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
+            .await
+            .tenant_id;
+        let customer = "cus_same_second";
+        tenant_billing::link_stripe_customer(&ctx.db, tenant_id, customer)
+            .await
+            .unwrap();
+        let cancellation = subscription_deleted_body("evt_cancel", 1_000, customer);
+        let mut first = subscription_object(999, customer);
+        first["id"] = json!("sub_first");
+        let first_update = event_body(
+            "evt_first_update",
+            "customer.subscription.updated",
+            999,
+            &first,
+        );
+        first["status"] = json!("canceled");
+        let first_cancel = event_body(
+            "evt_first_cancel",
+            "customer.subscription.deleted",
+            999,
+            &first,
+        );
+        for (body, plan) in [
+            (first_update, "pro"),
+            (first_cancel, "free"),
+            (cancellation.clone(), "free"),
+            (
+                subscription_updated_body("evt_late_update", 1_000, customer),
+                "free",
+            ),
+            (
+                {
+                    let mut replacement = subscription_object(1_000, customer);
+                    replacement["id"] = json!("sub_replacement");
+                    event_body(
+                        "evt_replacement",
+                        "customer.subscription.created",
+                        1_000,
+                        &replacement,
+                    )
+                },
+                "pro",
+            ),
+            (cancellation, "pro"),
+            (
+                subscription_deleted_body("evt_distinct_cancel", 1_000, customer),
+                "pro",
+            ),
+        ] {
+            let now = Utc::now().timestamp();
+            request
+                .post("/api/stripe/webhook")
+                .add_header(
+                    "stripe-signature",
+                    format!("t={now},v1={}", sign(WEBHOOK_SECRET, now, &body)),
+                )
+                .bytes(body.into())
+                .await
+                .assert_status_ok();
+            assert_eq!(
+                tenant_billing::get_billing(&ctx.db, tenant_id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .plan
+                    .as_deref(),
+                Some(plan),
+            );
+        }
+    })
+    .await;
+}
+
 /// Checkout completion links the Stripe customer so a later subscription event can resolve its tenant.
 #[tokio::test]
 async fn checkout_completion_links_the_stripe_customer() {

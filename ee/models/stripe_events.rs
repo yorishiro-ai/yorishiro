@@ -3,7 +3,7 @@
 //! Stripe retries deliveries and does not guarantee ordering, so the same event can arrive twice and an older one can arrive after a newer one.
 //! These functions make applying an event idempotent and monotonic, and the controller asks here whether an event should be applied at all.
 
-use sea_orm::SelectExt;
+use sea_orm::{QuerySelect, QueryTrait, SelectExt};
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::stripe_events::{ActiveModel, Column, Entity};
@@ -38,22 +38,64 @@ pub async fn is_stale_for_customer(
     Ok(latest.is_some_and(|row| created < row.stripe_created))
 }
 
+pub(super) async fn was_canceled(
+    conn: &impl ConnectionTrait,
+    customer_id: &str,
+    subscription_id: &str,
+) -> Result<bool, YorishiroError> {
+    Entity::find()
+        .filter(Column::CustomerId.eq(customer_id))
+        .filter(Column::SubscriptionId.eq(subscription_id))
+        .filter(Column::EventType.eq("customer.subscription.deleted"))
+        .exists(conn)
+        .await
+        .internal()
+}
+
+/// A cancellation must not clear a different subscription that took effect in the same second.
+pub(super) async fn has_other_subscription(
+    conn: &impl ConnectionTrait,
+    customer_id: &str,
+    subscription_id: &str,
+    created: DateTime<Utc>,
+) -> Result<bool, YorishiroError> {
+    let canceled = Entity::find()
+        .select_only()
+        .column(Column::SubscriptionId)
+        .filter(Column::CustomerId.eq(customer_id))
+        .filter(Column::SubscriptionId.is_not_null())
+        .filter(Column::EventType.eq("customer.subscription.deleted"));
+    Entity::find()
+        .filter(Column::CustomerId.eq(customer_id))
+        .filter(Column::SubscriptionId.ne(subscription_id))
+        .filter(Column::StripeCreated.eq(created))
+        .filter(Column::EventType.is_in([
+            "customer.subscription.created",
+            "customer.subscription.updated",
+        ]))
+        .filter(Column::SubscriptionId.not_in_subquery(canceled.into_query()))
+        .exists(conn)
+        .await
+        .internal()
+}
+
 /// Records that `event_id` has been applied, so a later retry or older event for `customer_id` is rejected by [`is_event_processed`] and [`is_stale_for_customer`].
 ///
 /// `ON CONFLICT (event_id) DO NOTHING` tolerates duplicate inserts, and event application owns the surrounding transaction and customer lock.
 ///
-/// `event_type` is never read back here, but it stays because this table is the billing audit trail.
 pub async fn record_processed_event(
     conn: &impl ConnectionTrait,
     event_id: &str,
     event_type: &str,
     customer_id: Option<&str>,
+    subscription_id: Option<&str>,
     created: DateTime<Utc>,
 ) -> Result<(), YorishiroError> {
     let active = ActiveModel {
         event_id: ActiveValue::Set(event_id.to_string()),
         event_type: ActiveValue::Set(event_type.to_string()),
         customer_id: ActiveValue::Set(customer_id.map(str::to_string)),
+        subscription_id: ActiveValue::Set(subscription_id.map(str::to_string)),
         stripe_created: ActiveValue::Set(created.into()),
         ..Default::default()
     };
