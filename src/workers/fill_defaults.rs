@@ -111,64 +111,46 @@ pub(crate) async fn enqueue_for_actor(
     actor: crate::models::access_keys::AuthContext,
     schema_name: String,
 ) -> Result<Uuid, crate::YorishiroError> {
+    use crate::error::ResultExt;
+    use crate::models::iam::{access::WorkspaceTarget, policy::Action};
+    let action = Action::FillEntityDefaults;
     WorkspaceSession::run(
         ctx,
         actor,
-        crate::models::iam::access::WorkspaceTarget::Permission(
-            crate::models::iam::policy::Action::FillEntityDefaults,
-        ),
-        None,
-        async |session| enqueue(ctx, session.txn(), &session.ctx, schema_name).await,
-    )
-    .await
-}
-
-pub(crate) async fn enqueue(
-    ctx: &AppContext,
-    txn: &sea_orm::DatabaseTransaction,
-    auth: &crate::models::access_keys::AuthContext,
-    schema_name: String,
-) -> Result<Uuid, crate::YorishiroError> {
-    use crate::error::ResultExt;
-    let authorization = crate::db::begin_authorization(&ctx.db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        authorization.as_ref().unwrap_or(txn),
-        auth,
-        crate::models::iam::policy::Action::FillEntityDefaults,
-        crate::models::iam::policy::Resource::Workspace {
-            tenant_id: auth.tenant_id,
-            workspace_id: auth.require_workspace()?,
+        WorkspaceTarget::Permission(action),
+        Some(action),
+        async |session| {
+            let txn = session.txn();
+            let auth = &session.ctx;
+            let workspace_id = session.workspace_id()?;
+            // Validate against the caller's scoped transaction before accepting a durable request.
+            crate::models::schema_schemas::get_active_schema(txn, workspace_id, &schema_name)
+                .await?;
+            let worker_class =
+                crate::workers::target::resolve_worker_class(ctx, workspace_id).await?;
+            let args = FillDefaultsArgs {
+                lifecycle_id: None,
+                actor: job_results::JobActor::from_auth(auth)?,
+                schema_name,
+                worker_class,
+            };
+            let id = dispatch_job(
+                ctx,
+                JobSpec {
+                    job_name: "fill_defaults",
+                    workspace_id,
+                    class: worker_class,
+                    worker_name: FillDefaultsWorker::class_name(),
+                    dispatch_payload: serde_json::to_value(args).internal()?,
+                    use_queue_concurrency: true,
+                },
+                Some(txn),
+            )
+            .await
+            .internal()?;
+            id.parse()
+                .map_err(|error| crate::YorishiroError::Internal(Box::new(error)))
         },
     )
-    .await?;
-    // Validate against the caller's scoped transaction before accepting a durable request.
-    crate::models::schema_schemas::get_active_schema(txn, auth.require_workspace()?, &schema_name)
-        .await?;
-    let worker_class =
-        crate::workers::target::resolve_worker_class(ctx, auth.require_workspace()?).await?;
-    let args = FillDefaultsArgs {
-        lifecycle_id: None,
-        actor: job_results::JobActor::from_auth(auth)?,
-        schema_name,
-        worker_class,
-    };
-    let id = dispatch_job(
-        ctx,
-        JobSpec {
-            job_name: "fill_defaults",
-            workspace_id: auth.require_workspace()?,
-            class: worker_class,
-            worker_name: FillDefaultsWorker::class_name(),
-            dispatch_payload: serde_json::to_value(args).internal()?,
-            use_queue_concurrency: true,
-        },
-        Some(txn),
-    )
     .await
-    .internal()?;
-    if let Some(authorization) = authorization {
-        authorization.commit().await.internal()?;
-    }
-    id.parse()
-        .map_err(|error| crate::YorishiroError::Internal(Box::new(error)))
 }
