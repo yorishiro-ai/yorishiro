@@ -11,6 +11,7 @@ use super::{
     ActiveModel, CreateEntityInput, Entity, EntityRecord, ListEntitiesQuery, UpdateEntityInput,
 };
 use crate::error::{ResultExt, YorishiroError};
+use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 
 /// Checks the workspace's `max_entities` cap before an insert.
 /// `NULL` means unlimited.
@@ -265,19 +266,14 @@ pub(crate) async fn get_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<EntityRecord, YorishiroError> {
-    let inferred = actor.workspace_id.is_none();
-    let mut actor = actor.clone();
-    actor.workspace_id = Some(super::workspace_for_actor(&ctx.db, &actor, id).await?);
-    let txn = crate::db::begin_workspace(ctx, actor.tenant_id, actor.require_workspace()?).await?;
-    let _authorization = crate::models::iam::access::authorize_workspace_action(
-        &txn,
-        &ctx.db,
-        &actor,
-        crate::models::iam::policy::Action::GetEntity,
+    WorkspaceSession::read(
+        ctx,
+        actor.clone(),
+        WorkspaceTarget::Entity(id),
+        Action::GetEntity,
+        async |session| get(session.txn(), session.workspace_id()?, id).await,
     )
     .await
-    .map_err(|error| crate::models::iam::access::hide_inferred_resource(inferred, error))?;
-    get(&txn, actor.require_workspace()?, id).await
 }
 
 pub(crate) async fn create_for_actor(
@@ -285,50 +281,57 @@ pub(crate) async fn create_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     input: CreateEntityInput,
 ) -> Result<EntityRecord, YorishiroError> {
-    use crate::models::iam::{access, policy::Action};
     let mut actor = actor.clone();
-    let workspace_id = access::select_workspace(&ctx.db, &actor, Action::CreateEntity).await?;
+    let workspace_id =
+        crate::models::iam::access::select_workspace(&ctx.db, &actor, Action::CreateEntity).await?;
     actor.workspace_id = Some(workspace_id);
     let quotas = crate::data::quotas::for_tenant(ctx, actor.tenant_id).await?;
-    let txn = crate::db::begin_workspace_write(ctx, actor.tenant_id, workspace_id).await?;
-    let authorization =
-        access::authorize_workspace_action(&txn, &ctx.db, &actor, Action::CreateEntity).await?;
-    let record =
-        create_with_quota(&txn, workspace_id, input, actor.user_id, quotas.entities).await?;
-    crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, &txn).await?;
-    txn.commit().await.internal()?;
-    if let Some(authorization) = authorization {
-        authorization.commit().await.internal()?;
-    }
-    Ok(record)
+    WorkspaceSession::run(
+        ctx,
+        actor,
+        WorkspaceTarget::Workspace(workspace_id),
+        Some(Action::CreateEntity),
+        async |session| {
+            let txn = session.txn();
+            let user_id = session.ctx.user_id;
+            let record =
+                create_with_quota(txn, workspace_id, input, user_id, quotas.entities).await?;
+            crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, txn)
+                .await?;
+            Ok(record)
+        },
+    )
+    .await
 }
 
 pub(crate) async fn update_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
-    mut input: UpdateEntityInput,
+    id: Uuid,
+    data: serde_json::Value,
+    expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<EntityRecord, YorishiroError> {
-    let inferred = actor.workspace_id.is_none();
-    let mut actor = actor.clone();
-    actor.workspace_id = Some(super::workspace_for_actor(&ctx.db, &actor, input.id).await?);
-    let workspace_id = actor.require_workspace()?;
-    let txn = crate::db::begin_workspace_write(ctx, actor.tenant_id, workspace_id).await?;
-    let authorization = crate::models::iam::access::authorize_workspace_action(
-        &txn,
-        &ctx.db,
-        &actor,
-        crate::models::iam::policy::Action::UpdateEntity,
+    WorkspaceSession::run(
+        ctx,
+        actor.clone(),
+        WorkspaceTarget::Entity(id),
+        Some(Action::UpdateEntity),
+        async |session| {
+            let workspace_id = session.workspace_id()?;
+            let txn = session.txn();
+            let input = UpdateEntityInput {
+                id,
+                data,
+                updated_by: session.ctx.user_id,
+                expected_updated_at,
+            };
+            let record = update(txn, workspace_id, input).await?;
+            crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, txn)
+                .await?;
+            Ok(record)
+        },
     )
     .await
-    .map_err(|error| crate::models::iam::access::hide_inferred_resource(inferred, error))?;
-    input.updated_by = actor.user_id;
-    let record = update(&txn, workspace_id, input).await?;
-    crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, &txn).await?;
-    txn.commit().await.internal()?;
-    if let Some(authorization) = authorization {
-        authorization.commit().await.internal()?;
-    }
-    Ok(record)
 }
 
 pub(crate) async fn delete_for_actor(
@@ -336,25 +339,14 @@ pub(crate) async fn delete_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<(), YorishiroError> {
-    let inferred = actor.workspace_id.is_none();
-    let mut actor = actor.clone();
-    actor.workspace_id = Some(super::workspace_for_actor(&ctx.db, &actor, id).await?);
-    let workspace_id = actor.require_workspace()?;
-    let txn = crate::db::begin_workspace_write(ctx, actor.tenant_id, workspace_id).await?;
-    let authorization = crate::models::iam::access::authorize_workspace_action(
-        &txn,
-        &ctx.db,
-        &actor,
-        crate::models::iam::policy::Action::DeleteEntity,
+    WorkspaceSession::run(
+        ctx,
+        actor.clone(),
+        WorkspaceTarget::Entity(id),
+        Some(Action::DeleteEntity),
+        async |session| delete(session.txn(), session.workspace_id()?, id).await,
     )
     .await
-    .map_err(|error| crate::models::iam::access::hide_inferred_resource(inferred, error))?;
-    delete(&txn, workspace_id, id).await?;
-    txn.commit().await.internal()?;
-    if let Some(authorization) = authorization {
-        authorization.commit().await.internal()?;
-    }
-    Ok(())
 }
 
 async fn list_workspaces(

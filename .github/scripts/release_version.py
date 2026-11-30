@@ -14,9 +14,9 @@ def stable_parts(version):
 
 
 def prerelease_package_version(current, tag):
-    match = re.fullmatch(r"pre-([0-9]{8})-([1-9][0-9]*)", tag)
+    match = re.fullmatch(r"([0-9]{8})-([1-9][0-9]*)", tag)
     if not match:
-        raise ValueError("prerelease tag must be pre-YYYYMMDD-N")
+        raise ValueError("prerelease tag must be YYYYMMDD-N")
     major, minor, patch = stable_parts(current)
     date, sequence = match.groups()
     return f"{major}.{minor}.{patch + 1}~pre.{date}.{sequence}"

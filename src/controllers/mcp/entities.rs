@@ -108,17 +108,13 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        let updated_by = actor.user_id;
         let record = try_tool!(
             entity_entities::update_for_actor(
                 self.app_context(),
                 &actor,
-                entity_entities::UpdateEntityInput {
-                    id: args.entity_id,
-                    data: args.body.data,
-                    updated_by,
-                    expected_updated_at: args.body.expected_updated_at,
-                },
+                args.entity_id,
+                args.body.data,
+                args.body.expected_updated_at,
             )
             .await
         );

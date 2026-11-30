@@ -53,6 +53,7 @@ pub(crate) enum WorkspaceTarget {
     SnapshotJob(Uuid),
     Schema(Uuid),
     Relation(Uuid),
+    Entity(Uuid),
     Permission(crate::models::iam::policy::Action),
 }
 
@@ -121,6 +122,9 @@ impl WorkspaceTarget {
             Self::Relation(id) => {
                 crate::models::entity_relations::workspace_for_actor(db, actor, id).await
             }
+            Self::Entity(id) => {
+                crate::models::entity_entities::workspace_for_actor(db, actor, id).await
+            }
             Self::Permission(action) => select_workspace(db, actor, action).await,
         }
     }
@@ -137,6 +141,28 @@ pub(crate) fn hide_inferred_resource(inferred: bool, error: YorishiroError) -> Y
     } else {
         error
     }
+}
+
+/// Authorizes and completes an ordinary tenant operation on the identity connection.
+pub(crate) async fn run_tenant<T>(
+    db: &sea_orm::DatabaseConnection,
+    actor: &AuthContext,
+    action: crate::models::iam::policy::Action,
+    op: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, YorishiroError>,
+) -> Result<T, YorishiroError> {
+    let txn = crate::db::begin_write(db).await.internal()?;
+    require_iam_action(
+        &txn,
+        actor,
+        action,
+        crate::models::iam::policy::Resource::Tenant {
+            tenant_id: actor.tenant_id,
+        },
+    )
+    .await?;
+    let value = op(&txn).await?;
+    txn.commit().await.internal()?;
+    Ok(value)
 }
 
 pub(crate) async fn require_iam_action(

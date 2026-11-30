@@ -7,7 +7,7 @@ use loco_rs::app::AppContext;
 use uuid::Uuid;
 
 use crate::controllers::ApiError;
-use crate::controllers::extractors::{AuthContext, Verified};
+use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::common::RelationIdPath;
 use crate::dtos::relations::{CreateRelationRequest, ListRelationsParams, UpdateRelationRequest};
@@ -15,30 +15,30 @@ use crate::models::entity_relations::{self, RelationRecord};
 
 pub(crate) async fn create_relation(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Json(body): Json<CreateRelationRequest>,
 ) -> Result<Created<RelationRecord>, ApiError> {
     Ok(Created(
-        entity_relations::create_for_actor(&ctx, verified.ctx, body.into()).await?,
+        entity_relations::create_for_actor(&ctx, actor, body.into()).await?,
     ))
 }
 
 pub(crate) async fn get_relation(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(RelationIdPath { relation_id }): Path<RelationIdPath<Uuid>>,
 ) -> Result<Json<RelationRecord>, ApiError> {
     Ok(Json(
-        entity_relations::get_for_actor(&ctx, verified.ctx, relation_id).await?,
+        entity_relations::get_for_actor(&ctx, actor, relation_id).await?,
     ))
 }
 
 pub(crate) async fn delete_relation(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(RelationIdPath { relation_id }): Path<RelationIdPath<Uuid>>,
 ) -> Result<axum::response::NoContent, ApiError> {
-    entity_relations::delete_for_actor(&ctx, verified.ctx, relation_id).await?;
+    entity_relations::delete_for_actor(&ctx, actor, relation_id).await?;
     Ok(axum::response::NoContent)
 }
 
@@ -55,14 +55,14 @@ pub(crate) async fn list_relations(
 
 pub(crate) async fn update_relation(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(RelationIdPath { relation_id }): Path<RelationIdPath<Uuid>>,
     Json(body): Json<UpdateRelationRequest>,
 ) -> Result<Json<RelationRecord>, ApiError> {
     Ok(Json(
         entity_relations::set_status_for_actor(
             &ctx,
-            verified.ctx,
+            actor,
             entity_relations::SetRelationStatusInput {
                 id: relation_id,
                 status: body.status,

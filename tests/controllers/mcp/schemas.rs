@@ -9,6 +9,42 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+async fn workspace_reads_record_access_key_usage_once_per_request() {
+    use sea_orm::{ConnectionTrait, EntityTrait};
+    use yorishiro::models::access_keys::Entity;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let definition = json!({"name":"usage","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
+        request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await.assert_status(StatusCode::CREATED);
+        let key = crate::requests::fixtures::create_key(&ctx.db, tenant.workspace_id, Some(tenant.owner_id)).await.unwrap();
+        let postgres = ctx.db.get_database_backend() == sea_orm::DbBackend::Postgres;
+        let trigger = if postgres {
+            "CREATE FUNCTION count_usage() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO usage_updates VALUES (1); RETURN NEW; END; $$;
+             CREATE TRIGGER count_usage AFTER UPDATE OF last_used_at ON access_keys FOR EACH ROW EXECUTE FUNCTION count_usage()"
+        } else {
+            "CREATE TRIGGER count_usage AFTER UPDATE OF last_used_at ON access_keys BEGIN INSERT INTO usage_updates VALUES (1); END"
+        };
+        ctx.db.execute_unprepared("CREATE TABLE usage_updates (touch integer)").await.unwrap();
+        if postgres {
+            ctx.db.execute_unprepared("GRANT INSERT ON usage_updates TO yorishiro_app").await.unwrap();
+        }
+        ctx.db.execute_unprepared(trigger).await.unwrap();
+        let count = async || {
+            ctx.db.query_one_raw(sea_orm::Statement::from_string(ctx.db.get_database_backend(), "SELECT COUNT(*) AS total FROM usage_updates"))
+                .await.unwrap().unwrap().try_get::<i64>("", "total").unwrap()
+        };
+        let session = initialize(&request).await;
+        request.get("/api/schemas/active/usage").add_header("Authorization", format!("Bearer {}", key.plaintext)).await.assert_status_ok();
+        assert_eq!(count().await, 1);
+        let read = call_tool(&request, &session, &key.plaintext, "get_active_schema", json!({"schema_name":"usage"})).await;
+        assert_eq!(tool_result_json(&read)["version"], 1);
+        assert_eq!(count().await, 2);
+        assert!(Entity::find_by_id(key.id).one(&ctx.db).await.unwrap().unwrap().last_used_at.is_some());
+    }).await;
+}
+
+#[tokio::test]
 async fn schema_archive_preserves_history_and_version_sequence() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

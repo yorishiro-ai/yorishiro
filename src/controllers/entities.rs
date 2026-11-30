@@ -7,7 +7,7 @@ use loco_rs::app::AppContext;
 use uuid::Uuid;
 
 use crate::controllers::ApiError;
-use crate::controllers::extractors::{AuthContext, Verified};
+use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::entities::{
     CreateEntityRequest, FillDefaultsRequest, FillDefaultsResponse, ListEntitiesParams,
@@ -18,10 +18,10 @@ use crate::workers::reindex;
 
 pub(crate) async fn create_entity(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Json(body): Json<CreateEntityRequest>,
 ) -> Result<Created<EntityRecord>, ApiError> {
-    let record = entity_entities::create_for_actor(&ctx, &verified.ctx, body.into()).await?;
+    let record = entity_entities::create_for_actor(&ctx, &actor, body.into()).await?;
     Ok(Created(record))
 }
 
@@ -38,22 +38,18 @@ async fn get_entity(
 
 pub(crate) async fn update_entity(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
         crate::dtos::common::EntityIdPath<Uuid>,
     >,
     Json(body): Json<UpdateEntityRequest>,
 ) -> Result<Json<EntityRecord>, ApiError> {
-    let actor = verified.ctx;
     let record = entity_entities::update_for_actor(
         &ctx,
         &actor,
-        entity_entities::UpdateEntityInput {
-            id: entity_id,
-            data: body.data,
-            updated_by: actor.user_id,
-            expected_updated_at: body.expected_updated_at,
-        },
+        entity_id,
+        body.data,
+        body.expected_updated_at,
     )
     .await?;
     Ok(Json(record))
@@ -61,12 +57,12 @@ pub(crate) async fn update_entity(
 
 pub(crate) async fn delete_entity(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
         crate::dtos::common::EntityIdPath<Uuid>,
     >,
 ) -> Result<axum::response::NoContent, ApiError> {
-    entity_entities::delete_for_actor(&ctx, &verified.ctx, entity_id).await?;
+    entity_entities::delete_for_actor(&ctx, &actor, entity_id).await?;
     Ok(axum::response::NoContent)
 }
 
@@ -84,14 +80,13 @@ async fn list_entities(
 /// Undoing a batch is a migration operation, authorized by its own IAM action rather than an ordinary entity write.
 pub(crate) async fn undo_migration_job(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::MigrationJobIdPath { migration_job_id }): Path<
         crate::dtos::common::MigrationJobIdPath<String>,
     >,
 ) -> Result<Accepted<UndoResponse>, ApiError> {
     let migration_job_id = super::action_resource_id(&migration_job_id, ":undo")?;
-    let queued_id =
-        crate::workers::undo::enqueue_for_actor(&ctx, verified.ctx, migration_job_id).await?;
+    let queued_id = crate::workers::undo::enqueue_for_actor(&ctx, actor, migration_job_id).await?;
     Ok(Accepted(UndoResponse {
         migration_job_id: queued_id,
         snapshot_job_id: migration_job_id,
@@ -100,7 +95,7 @@ pub(crate) async fn undo_migration_job(
 
 pub(crate) async fn migration_job_status(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::MigrationJobIdPath { migration_job_id }): Path<
         crate::dtos::common::MigrationJobIdPath,
     >,
@@ -109,7 +104,7 @@ pub(crate) async fn migration_job_status(
         migration_job_id,
         status: crate::models::queue_job_lifecycles::migration_job_status_for_actor(
             &ctx,
-            verified.ctx,
+            actor,
             migration_job_id,
         )
         .await?,
@@ -123,9 +118,9 @@ pub(crate) async fn migration_job_status(
 /// Returns 503 when no queue provider is configured, because `perform_later` would otherwise return a job ID and discard the job.
 pub(crate) async fn reindex_workspace(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
 ) -> Result<Json<ReindexResponse>, ApiError> {
-    let job_id = reindex::enqueue_requested_for_actor(&ctx, verified.ctx).await?;
+    let job_id = reindex::enqueue_requested_for_actor(&ctx, actor).await?;
     Ok(Json(ReindexResponse {
         migration_job_id: job_id,
     }))
@@ -134,15 +129,12 @@ pub(crate) async fn reindex_workspace(
 /// The worker records completed counts in the audit log and uses this ID for undo snapshots.
 pub(crate) async fn fill_defaults(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Json(body): Json<FillDefaultsRequest>,
 ) -> Result<Accepted<FillDefaultsResponse>, ApiError> {
-    let job_id = crate::workers::fill_defaults::enqueue_for_actor(
-        &ctx,
-        verified.ctx,
-        body.schema_name.clone(),
-    )
-    .await?;
+    let job_id =
+        crate::workers::fill_defaults::enqueue_for_actor(&ctx, actor, body.schema_name.clone())
+            .await?;
     Ok(Accepted(FillDefaultsResponse {
         schema_name: body.schema_name,
         migration_job_id: job_id,

@@ -16,10 +16,7 @@ use crate::workers::{
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct UndoArgs {
     lifecycle_id: Option<Uuid>,
-    tenant_id: Uuid,
-    workspace_id: Uuid,
-    access_key_id: Uuid,
-    user_id: Option<Uuid>,
+    actor: job_results::JobActor,
     snapshot_job_id: Uuid,
     worker_class: WorkerClass,
 }
@@ -39,7 +36,7 @@ impl BackgroundWorker<UndoArgs> for UndoWorker {
             &self.ctx,
             args.lifecycle_id,
             args.worker_class,
-            args.workspace_id,
+            args.actor.workspace_id,
             Self::class_name(),
             || async { self.restore(&args).await.map_err(loco_rs::Error::wrap) },
         )
@@ -54,15 +51,19 @@ impl UndoWorker {
         let authorization = crate::db::begin_authorization(&self.ctx.db)
             .await
             .internal()?;
-        let txn =
-            crate::db::begin_workspace_write(&self.ctx, args.tenant_id, args.workspace_id).await?;
+        let txn = crate::db::begin_workspace_write(
+            &self.ctx,
+            args.actor.tenant_id,
+            args.actor.workspace_id,
+        )
+        .await?;
         // Concurrent redeliveries serialize with the completion marker and restoration.
         crate::db::lock_for_update(&txn, &format!("undo:{id}"))
             .await
             .internal()?;
         if job_results::job_completed(
             &txn,
-            args.workspace_id,
+            args.actor.workspace_id,
             id,
             job_results::JobKind::UndoMigrationJob,
         )
@@ -73,29 +74,19 @@ impl UndoWorker {
         }
         crate::models::iam::access::require_iam_action(
             authorization.as_ref().unwrap_or(&txn),
-            &AuthContext {
-                tenant_id: args.tenant_id,
-                workspace_id: Some(args.workspace_id),
-                access_key_id: args.access_key_id,
-                user_id: args.user_id,
-            },
+            &args.actor.auth_context(),
             crate::models::iam::policy::Action::UndoMigrationJob,
             crate::models::iam::policy::Resource::Workspace {
-                tenant_id: args.tenant_id,
-                workspace_id: args.workspace_id,
+                tenant_id: args.actor.tenant_id,
+                workspace_id: args.actor.workspace_id,
             },
         )
         .await?;
         let report =
-            entity_entities::undo_job(&txn, args.workspace_id, args.snapshot_job_id).await?;
+            entity_entities::undo_job(&txn, args.actor.workspace_id, args.snapshot_job_id).await?;
         job_results::record(
             &txn,
-            job_results::JobActor {
-                tenant_id: args.tenant_id,
-                workspace_id: args.workspace_id,
-                access_key_id: args.access_key_id,
-                user_id: args.user_id,
-            },
+            args.actor,
             job_results::JobKind::UndoMigrationJob,
             serde_json::json!({"job_id": id, "snapshot_job_id": args.snapshot_job_id,
                 "restored": report.restored, "missing": report.missing}),
@@ -146,10 +137,7 @@ pub(crate) async fn enqueue(
         crate::workers::target::resolve_worker_class(ctx, auth.require_workspace()?).await?;
     let args = UndoArgs {
         lifecycle_id: None,
-        tenant_id: auth.tenant_id,
-        workspace_id: auth.require_workspace()?,
-        access_key_id: auth.access_key_id,
-        user_id: auth.user_id,
+        actor: job_results::JobActor::from_auth(auth)?,
         snapshot_job_id,
         worker_class,
     };

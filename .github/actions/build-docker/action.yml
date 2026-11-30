@@ -40,14 +40,13 @@ runs:
       env:
         DOCKER_BUILD_RECORD_UPLOAD: "false"
         IMAGE: ${{ inputs.image }}
-        TAG: candidate-${{ github.run_id }}
         ARCH: ${{ inputs.arch }}
         BUILD_SHA: ${{ inputs.tag }}
+        RELEASE_PUSH: ${{ inputs.push }}
       with:
         source: .
         files: .github/docker/docker-bake.hcl
         targets: release
-        push: ${{ inputs.push == 'true' }}
 
     - name: Record immutable build digests
       if: ${{ inputs.push == 'true' }}

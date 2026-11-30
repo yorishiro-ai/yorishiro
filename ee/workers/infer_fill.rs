@@ -484,11 +484,7 @@ pub async fn enqueue_infer_fill(
     }
 
     let job_id = Uuid::new_v4();
-    let tenant_id =
-        crate::models::workspace_workspaces::get_workspace_tenant(&ctx.db, workspace_id)
-            .await
-            .internal()?;
-    let txn = db::begin_workspace_write(ctx, tenant_id, workspace_id)
+    let txn = crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
         .await
         .internal()?;
     let authorization = crate::ee::models::iam::access::authorize_job_actor(

@@ -177,7 +177,8 @@ pub(crate) async fn effective_embedding_metadata(
 }
 
 pub(crate) use operations::{
-    delete_workspace, get_workspace, get_workspace_tenant, workspace_count_lock_key,
+    begin_scope, begin_write_scope, delete_workspace, get_workspace, get_workspace_tenant,
+    workspace_count_lock_key,
 };
 
 pub(crate) fn ids_for_tenant(tenant_id: Uuid) -> sea_orm::sea_query::SelectStatement {

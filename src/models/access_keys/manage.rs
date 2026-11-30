@@ -72,25 +72,22 @@ impl Entity {
         actor: &AuthContext,
         access_key_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
+        crate::models::iam::access::run_tenant(
+            db,
             actor,
             crate::models::iam::policy::Action::DeleteAccessKey,
-            crate::models::iam::policy::Resource::Tenant {
-                tenant_id: actor.tenant_id,
+            async |txn| {
+                Self::management_target(txn, actor, access_key_id).await?;
+                Self::delete_for_tenant(txn, actor.tenant_id, access_key_id).await?;
+                crate::models::api_events::record(
+                    actor,
+                    crate::models::iam::policy::Action::DeleteAccessKey,
+                    &serde_json::json!({"access_key_id": access_key_id}),
+                )?;
+                Ok(())
             },
         )
-        .await?;
-        Self::management_target(&txn, actor, access_key_id).await?;
-        Self::delete_for_tenant(&txn, actor.tenant_id, access_key_id).await?;
-        crate::models::api_events::record(
-            actor,
-            crate::models::iam::policy::Action::DeleteAccessKey,
-            &serde_json::json!({"access_key_id": access_key_id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(())
+        .await
     }
 
     /// Changes an access key's name, expiry or enabled flag within the actor's tenant.
@@ -102,60 +99,57 @@ impl Entity {
         access_key_id: Uuid,
         change: AccessKeyChange,
     ) -> Result<(Model, KeyGrant), YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
+        crate::models::iam::access::run_tenant(
+            db,
             actor,
             crate::models::iam::policy::Action::UpdateAccessKey,
-            crate::models::iam::policy::Resource::Tenant {
-                tenant_id: actor.tenant_id,
+            async |txn| {
+                let key = Self::management_target(txn, actor, access_key_id).await?;
+                let mut active: ActiveModel = key.into();
+                if let Some(name) = change.name {
+                    active.name = ActiveValue::Set(validate_key_name(&name)?);
+                }
+                if let Some(enabled) = change.enabled {
+                    active.enabled = ActiveValue::Set(enabled);
+                }
+                if change.replace_expires_at {
+                    let expires_at = change.expires_at;
+                    if expires_at.is_some_and(|expiry| expiry <= crate::data::time::now()) {
+                        return Err(YorishiroError::ValidationFailed {
+                            message: "key expiry must be in the future".into(),
+                            details: vec![],
+                            hint: "choose a future expires_at or clear it".into(),
+                        });
+                    }
+                    let caller = Self::find_by_id(actor.access_key_id)
+                        .one(txn)
+                        .await
+                        .internal()?
+                        .ok_or(YorishiroError::Unauthenticated)?;
+                    if !Model::is_root_credential(txn, actor.access_key_id).await?
+                        && let Some(limit) = caller.expires_at
+                        && expires_at.is_none_or(|expiry| expiry > limit)
+                    {
+                        return Err(YorishiroError::AccessDenied {
+                            message: "requested expiry exceeds the calling key's lifetime".into(),
+                            hint: "set expires_at no later than the calling key's expiry".into(),
+                        });
+                    }
+                    active.expires_at = ActiveValue::Set(expires_at);
+                }
+                let updated = active.update(txn).await.map_err(|error| {
+                    YorishiroError::not_found_on_missing(error, "access key was not found")
+                })?;
+                let grant = updated.grant_metadata();
+                crate::models::api_events::record(
+                    actor,
+                    crate::models::iam::policy::Action::UpdateAccessKey,
+                    &serde_json::json!({"access_key_id": access_key_id}),
+                )?;
+                Ok((updated, grant))
             },
         )
-        .await?;
-        let key = Self::management_target(&txn, actor, access_key_id).await?;
-        let mut active: ActiveModel = key.into();
-        if let Some(name) = change.name {
-            active.name = ActiveValue::Set(validate_key_name(&name)?);
-        }
-        if let Some(enabled) = change.enabled {
-            active.enabled = ActiveValue::Set(enabled);
-        }
-        if change.replace_expires_at {
-            let expires_at = change.expires_at;
-            if expires_at.is_some_and(|expiry| expiry <= crate::data::time::now()) {
-                return Err(YorishiroError::ValidationFailed {
-                    message: "key expiry must be in the future".into(),
-                    details: vec![],
-                    hint: "choose a future expires_at or clear it".into(),
-                });
-            }
-            let caller = Self::find_by_id(actor.access_key_id)
-                .one(&txn)
-                .await
-                .internal()?
-                .ok_or(YorishiroError::Unauthenticated)?;
-            if !Model::is_root_credential(&txn, actor.access_key_id).await?
-                && let Some(limit) = caller.expires_at
-                && expires_at.is_none_or(|expiry| expiry > limit)
-            {
-                return Err(YorishiroError::AccessDenied {
-                    message: "requested expiry exceeds the calling key's lifetime".into(),
-                    hint: "set expires_at no later than the calling key's expiry".into(),
-                });
-            }
-            active.expires_at = ActiveValue::Set(expires_at);
-        }
-        let updated = active.update(&txn).await.map_err(|error| {
-            YorishiroError::not_found_on_missing(error, "access key was not found")
-        })?;
-        let grant = updated.grant_metadata();
-        crate::models::api_events::record(
-            actor,
-            crate::models::iam::policy::Action::UpdateAccessKey,
-            &serde_json::json!({"access_key_id": access_key_id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok((updated, grant))
+        .await
     }
 
     async fn management_target(

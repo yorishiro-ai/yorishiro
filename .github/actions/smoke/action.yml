@@ -29,7 +29,7 @@ runs:
         name: release-manifest-${{ inputs.edition }}
         path: ${{ runner.temp }}/release-images
 
-    - name: Boot the exact candidate digest
+    - name: Boot the recorded amd64 digest
       shell: bash
       env:
         IMAGE: ${{ inputs.image }}

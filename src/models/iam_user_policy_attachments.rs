@@ -28,36 +28,35 @@ impl Model {
         user_id: Uuid,
         params: crate::models::pagination::ListParams,
     ) -> Result<Vec<crate::models::iam_policies::AttachedPolicy>, YorishiroError> {
-        use crate::models::iam::policy::{Action, Resource};
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
+        use crate::models::iam::policy::Action;
+        crate::models::iam::access::run_tenant(
+            db,
             actor,
             Action::ListAttachedUserPolicies,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
+            async |txn| {
+                if !crate::models::tenant_memberships::is_member(txn, actor.tenant_id, user_id)
+                    .await?
+                {
+                    return Err(YorishiroError::not_found("user was not found"));
+                }
+                let ids = Entity::find()
+                    .filter(Column::TenantId.eq(actor.tenant_id))
+                    .filter(Column::UserId.eq(user_id))
+                    .order_by_asc(Column::Id)
+                    .limit(params.limit())
+                    .offset(params.offset())
+                    .all(txn)
+                    .await
+                    .internal()?
+                    .into_iter()
+                    .map(|row| row.policy_id)
+                    .collect();
+                let policies =
+                    crate::models::iam_policies::Model::attached(txn, actor.tenant_id, ids).await?;
+                Ok(policies)
             },
         )
-        .await?;
-        if !crate::models::tenant_memberships::is_member(&txn, actor.tenant_id, user_id).await? {
-            return Err(YorishiroError::not_found("user was not found"));
-        }
-        let ids = Entity::find()
-            .filter(Column::TenantId.eq(actor.tenant_id))
-            .filter(Column::UserId.eq(user_id))
-            .order_by_asc(Column::Id)
-            .limit(params.limit())
-            .offset(params.offset())
-            .all(&txn)
-            .await
-            .internal()?
-            .into_iter()
-            .map(|row| row.policy_id)
-            .collect();
-        let policies =
-            crate::models::iam_policies::Model::attached(&txn, actor.tenant_id, ids).await?;
-        txn.commit().await.internal()?;
-        Ok(policies)
+        .await
     }
 
     pub(crate) async fn add_as(
@@ -66,30 +65,28 @@ impl Model {
         user_id: Uuid,
         policy_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
+        crate::models::iam::access::run_tenant(
+            db,
             actor,
             crate::models::iam::policy::Action::AttachUserPolicy,
-            crate::models::iam::policy::Resource::Tenant {
-                tenant_id: actor.tenant_id,
+            async |txn| {
+                let policy =
+                    crate::models::iam_policies::Model::find(txn, actor.tenant_id, policy_id)
+                        .await?
+                        .or_not_found("user or IAM policy was not found")?;
+                if policy.is_administrator_access() {
+                    crate::models::iam::access::require_administrator(txn, actor).await?;
+                }
+                Self::add(txn, actor.tenant_id, user_id, policy_id).await?;
+                crate::models::api_events::record(
+                    actor,
+                    crate::models::iam::policy::Action::AttachUserPolicy,
+                    &serde_json::json!({"user_id": user_id, "policy_id": policy_id}),
+                )?;
+                Ok(())
             },
         )
-        .await?;
-        let policy = crate::models::iam_policies::Model::find(&txn, actor.tenant_id, policy_id)
-            .await?
-            .or_not_found("user or IAM policy was not found")?;
-        if policy.is_administrator_access() {
-            crate::models::iam::access::require_administrator(&txn, actor).await?;
-        }
-        Self::add(&txn, actor.tenant_id, user_id, policy_id).await?;
-        crate::models::api_events::record(
-            actor,
-            crate::models::iam::policy::Action::AttachUserPolicy,
-            &serde_json::json!({"user_id": user_id, "policy_id": policy_id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(())
+        .await
     }
 
     pub(crate) async fn remove_as(
@@ -98,32 +95,24 @@ impl Model {
         user_id: Uuid,
         policy_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        use crate::models::iam::policy::{Action, Resource};
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::DetachUserPolicy,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        crate::models::iam_policies::Model::find(&txn, actor.tenant_id, policy_id)
-            .await?
-            .or_not_found("user policy attachment was not found")?;
-        if !Self::remove(&txn, actor.tenant_id, user_id, policy_id).await? {
-            return Err(YorishiroError::not_found(
-                "user policy attachment was not found",
-            ));
-        }
-        crate::models::api_events::record(
-            actor,
-            Action::DetachUserPolicy,
-            &serde_json::json!({"user_id": user_id, "policy_id": policy_id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(())
+        use crate::models::iam::policy::Action;
+        crate::models::iam::access::run_tenant(db, actor, Action::DetachUserPolicy, async |txn| {
+            crate::models::iam_policies::Model::find(txn, actor.tenant_id, policy_id)
+                .await?
+                .or_not_found("user policy attachment was not found")?;
+            if !Self::remove(txn, actor.tenant_id, user_id, policy_id).await? {
+                return Err(YorishiroError::not_found(
+                    "user policy attachment was not found",
+                ));
+            }
+            crate::models::api_events::record(
+                actor,
+                Action::DetachUserPolicy,
+                &serde_json::json!({"user_id": user_id, "policy_id": policy_id}),
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) async fn add(

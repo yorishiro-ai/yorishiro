@@ -98,6 +98,28 @@ pub(crate) struct JobActor {
     pub user_id: Option<Uuid>,
 }
 
+impl JobActor {
+    pub(crate) fn from_auth(
+        actor: &super::access_keys::AuthContext,
+    ) -> Result<Self, YorishiroError> {
+        Ok(Self {
+            workspace_id: actor.require_workspace()?,
+            tenant_id: actor.tenant_id,
+            access_key_id: actor.access_key_id,
+            user_id: actor.user_id,
+        })
+    }
+
+    pub(crate) const fn auth_context(self) -> super::access_keys::AuthContext {
+        super::access_keys::AuthContext {
+            workspace_id: Some(self.workspace_id),
+            tenant_id: self.tenant_id,
+            access_key_id: self.access_key_id,
+            user_id: self.user_id,
+        }
+    }
+}
+
 /// Appends one row.
 ///
 /// Record on the transaction the operation's effect lands on, so a rollback loses both together.

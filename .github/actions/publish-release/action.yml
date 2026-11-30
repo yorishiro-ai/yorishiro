@@ -133,7 +133,7 @@ runs:
           dist/*.rpm
           dist/checksums.txt
         body: |
-          Release ${{ inputs.tag }} built from `${{ github.ref_name }}`.
+          ${{ inputs.prerelease == 'true' && 'Prerelease' || 'Release' }} ${{ inputs.tag }} built from `${{ github.ref_name }}`.
 
           Commit: ${{ inputs.commit }}
 

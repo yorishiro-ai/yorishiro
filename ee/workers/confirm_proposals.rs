@@ -18,10 +18,7 @@ use crate::workers::{
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ConfirmProposalsArgs {
     lifecycle_id: Option<Uuid>,
-    tenant_id: Uuid,
-    workspace_id: Uuid,
-    access_key_id: Uuid,
-    user_id: Option<Uuid>,
+    actor: JobActor,
     inference_job_id: Uuid,
     worker_class: WorkerClass,
 }
@@ -41,7 +38,7 @@ impl BackgroundWorker<ConfirmProposalsArgs> for ConfirmProposalsWorker {
             &self.ctx,
             args.lifecycle_id,
             args.worker_class,
-            args.workspace_id,
+            args.actor.workspace_id,
             Self::class_name(),
             || async { self.confirm(&args).await.map_err(loco_rs::Error::wrap) },
         )
@@ -54,38 +51,39 @@ impl ConfirmProposalsWorker {
         let id = args
             .lifecycle_id
             .or_internal("confirmation lifecycle missing")?;
-        let txn =
-            crate::db::begin_workspace_write(&self.ctx, args.tenant_id, args.workspace_id).await?;
+        let txn = crate::db::begin_workspace_write(
+            &self.ctx,
+            args.actor.tenant_id,
+            args.actor.workspace_id,
+        )
+        .await?;
         crate::db::lock_for_update(&txn, &format!("confirm-proposals:{id}"))
             .await
             .internal()?;
         let mut authorization = None;
-        if !job_results::job_completed(&txn, args.workspace_id, id, JobKind::BackgroundJobCompleted)
-            .await?
+        if !job_results::job_completed(
+            &txn,
+            args.actor.workspace_id,
+            id,
+            JobKind::BackgroundJobCompleted,
+        )
+        .await?
         {
             authorization = crate::ee::models::iam::access::authorize_job_actor(
                 &txn,
                 &self.ctx.db,
-                &JobActor {
-                    tenant_id: args.tenant_id,
-                    workspace_id: args.workspace_id,
-                    access_key_id: args.access_key_id,
-                    user_id: args.user_id,
-                },
+                &args.actor,
                 crate::models::iam::policy::Action::ConfirmInferenceProposals,
             )
             .await?;
             let report = crate::edition::ee::models::inference_proposals::confirm(
                 &txn,
-                args.workspace_id,
+                args.actor.workspace_id,
                 args.inference_job_id,
-                args.user_id,
+                args.actor.user_id,
             )
             .await?;
-            job_results::record(&txn, JobActor {
-                tenant_id: args.tenant_id, workspace_id: args.workspace_id,
-                access_key_id: args.access_key_id, user_id: args.user_id,
-            }, JobKind::BackgroundJobCompleted, serde_json::json!({"job_id": id, "inference_job_id": args.inference_job_id, "confirmed": report.confirmed, "stale": report.stale, "invalid": report.invalid})).await?;
+            job_results::record(&txn, args.actor, JobKind::BackgroundJobCompleted, serde_json::json!({"job_id": id, "inference_job_id": args.inference_job_id, "confirmed": report.confirmed, "stale": report.stale, "invalid": report.invalid})).await?;
         }
         txn.commit().await.internal()?;
         if let Some(authorization) = authorization {
@@ -130,10 +128,7 @@ pub(crate) async fn enqueue(
         crate::workers::target::resolve_worker_class(ctx, auth.require_workspace()?).await?;
     let args = ConfirmProposalsArgs {
         lifecycle_id: None,
-        tenant_id: auth.tenant_id,
-        workspace_id: auth.require_workspace()?,
-        access_key_id: auth.access_key_id,
-        user_id: auth.user_id,
+        actor: JobActor::from_auth(auth)?,
         inference_job_id,
         worker_class,
     };
