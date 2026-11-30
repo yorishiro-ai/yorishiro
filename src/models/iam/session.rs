@@ -32,8 +32,6 @@ impl WorkspaceSession {
         write: bool,
     ) -> Result<Self, YorishiroError> {
         let workspace_id = ctx.require_workspace()?;
-        // Touch independently: read handlers roll their workspace transaction back on drop.
-        crate::models::access_keys::Entity::touch_authenticated(app, &ctx).await?;
         Self::begin_scoped(app, ctx, workspace_id, write).await
     }
 
