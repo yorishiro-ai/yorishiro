@@ -801,6 +801,11 @@ async fn search_rejects_a_different_model_of_the_same_width() {
     .await;
 }
 
+fn is_generation_change(status: StatusCode, body: &str) -> bool {
+    status == StatusCode::SERVICE_UNAVAILABLE
+        && body.contains("workspace embeddings are changing; retry semantic search")
+}
+
 #[tokio::test]
 async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
     use loco_rs::bgworker::BackgroundWorker;
@@ -873,22 +878,17 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
                 .json(&json!({"data": {"title": "restored alpha"}}))
                 .await
                 .assert_status_ok();
-            let search = || async {
+            let search = || {
                 request
                     .get("/api/search?query_text=alpha")
                     .add_header("Authorization", &auth)
-                    .await
             };
             crate::requests::jobs::wait_until(
                 "restored vector to be published",
                 Duration::from_secs(15),
                 || async {
                     let res = search().await;
-                    if res.status_code() == StatusCode::SERVICE_UNAVAILABLE
-                        && res
-                            .text()
-                            .contains("workspace embeddings are changing; retry semantic search")
-                    {
+                    if is_generation_change(res.status_code(), &res.text()) {
                         return None;
                     }
                     res.assert_status_ok();
@@ -956,13 +956,9 @@ async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
                     .add_header("Authorization", &auth)
                     .await
             };
-            let is_reindexing = |status, body: &str| {
-                status == StatusCode::SERVICE_UNAVAILABLE
-                    && body.contains("workspace embeddings are changing; retry semantic search")
-            };
             wait_until("initial vector", Duration::from_secs(15), || async {
                 let response = search().await;
-                if is_reindexing(response.status_code(), &response.text()) {
+                if is_generation_change(response.status_code(), &response.text()) {
                     return None;
                 }
                 response.assert_status_ok();
@@ -993,7 +989,7 @@ async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
                 .assert_status_ok();
             wait_until("failed deletion to gate search", Duration::from_secs(15), || async {
                 let response = search().await;
-                is_reindexing(response.status_code(), &response.text()).then_some(())
+                is_generation_change(response.status_code(), &response.text()).then_some(())
             })
             .await;
             ctx.db.execute_unprepared(remove).await.unwrap();
@@ -1003,7 +999,7 @@ async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
                 .unwrap();
             let repaired = wait_until("repaired index", Duration::from_secs(15), || async {
                 let response = search().await;
-                if is_reindexing(response.status_code(), &response.text()) {
+                if is_generation_change(response.status_code(), &response.text()) {
                     return None;
                 }
                 response.assert_status_ok();
