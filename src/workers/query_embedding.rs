@@ -185,6 +185,17 @@ pub async fn embed_query(
     workspace_id: Uuid,
     query_text: &str,
 ) -> Result<Vec<f32>, YorishiroError> {
+    embed_query_with_model(ctx, tenant_id, workspace_id, query_text)
+        .await
+        .map(|(vector, _)| vector)
+}
+
+pub(crate) async fn embed_query_with_model(
+    ctx: &AppContext,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    query_text: &str,
+) -> Result<(Vec<f32>, String), YorishiroError> {
     let configured = crate::data::settings::configured(ctx).internal()?;
     let settings = configured.query_embedding;
     let queue = ctx
@@ -294,7 +305,7 @@ async fn wait(
     request_id: Uuid,
     settings: QueryEmbedding,
     caller_started: Instant,
-) -> Result<Vec<f32>, YorishiroError> {
+) -> Result<(Vec<f32>, String), YorishiroError> {
     let interval = Duration::from_millis(settings.poll_interval_ms);
     let deadline = caller_started + Duration::from_millis(settings.timeout_ms);
     loop {
@@ -323,9 +334,9 @@ async fn wait(
     finished_result(scope.read(request_id).await?)
 }
 
-fn finished_result(outcome: Option<QueryOutcome>) -> Result<Vec<f32>, YorishiroError> {
+fn finished_result(outcome: Option<QueryOutcome>) -> Result<(Vec<f32>, String), YorishiroError> {
     match outcome {
-        Some(QueryOutcome::Ready { vector, .. }) => Ok(vector),
+        Some(QueryOutcome::Ready { vector, model }) => Ok((vector, model)),
         Some(QueryOutcome::Failed(message)) => Err(YorishiroError::BackendUnavailable {
             message: format!("the query could not be embedded: {message}"),
         }),

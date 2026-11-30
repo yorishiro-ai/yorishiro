@@ -142,6 +142,7 @@ async fn perform_embedding_with_lifecycle(
         crate::models::queue_job_lifecycles::Admission::Started { attempt }
         | crate::models::queue_job_lifecycles::Admission::Recovered { attempt } => attempt,
         crate::models::queue_job_lifecycles::Admission::Duplicate { .. }
+        | crate::models::queue_job_lifecycles::Admission::NotDue
         | crate::models::queue_job_lifecycles::Admission::Terminal => return Ok(()),
         crate::models::queue_job_lifecycles::Admission::Saturated { .. } => {
             unreachable!("capacity is non-authoritative for embedding workers")

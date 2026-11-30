@@ -40,6 +40,42 @@ pub(super) fn compose_embedding_text(
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
+/// Removes a vector only while the entity still matches the no-text snapshot.
+async fn remove_embedding(
+    conn: &DatabaseConnection,
+    workspace_id: Uuid,
+    record: &EmbeddingSnapshot,
+) -> Result<(), YorishiroError> {
+    use crate::models::_entities::{entity_embeddings as vectors, entity_entities as entities};
+    use sea_orm::sea_query::{Expr, ExprTrait, Query};
+
+    let txn = crate::db::begin_write(conn).await.internal()?;
+    let revision =
+        crate::models::workspace_workspaces::embedding_revision(&txn, workspace_id).await?;
+    crate::models::workspace_workspaces::fence_embedding(&txn, workspace_id, revision).await?;
+    let current = Query::select()
+        .expr(Expr::val(1))
+        .from(entities::Entity)
+        .and_where(Expr::col(entities::Column::WorkspaceId).eq(workspace_id))
+        .and_where(Expr::col(entities::Column::Id).eq(record.id))
+        .and_where(Expr::col(entities::Column::EmbeddingSyncToken).eq(&record.embedding_sync_token))
+        .to_owned();
+    let deleted = vectors::Entity::delete_many()
+        .filter(vectors::Column::WorkspaceId.eq(workspace_id))
+        .filter(vectors::Column::EntityId.eq(record.id))
+        .filter(Expr::exists(current))
+        .exec(&txn)
+        .await
+        .internal()?;
+    if deleted.rows_affected != 0 {
+        entity_entities::touch_content_revision(&txn, workspace_id)
+            .await
+            .internal()?;
+    }
+    txn.commit().await.internal()?;
+    Ok(())
+}
+
 /// Generates and stores one entity's embedding, checking it against what the workspace already holds.
 async fn sync_embedding(
     conn: &DatabaseConnection,
@@ -49,6 +85,7 @@ async fn sync_embedding(
     provider: &dyn EmbeddingProvider,
 ) -> Result<EmbeddingWriteOutcome, YorishiroError> {
     let Some(text) = compose_embedding_text(entity_type_def, &record.data) else {
+        remove_embedding(conn, workspace_id, record).await?;
         return Ok(EmbeddingWriteOutcome::Noop);
     };
 

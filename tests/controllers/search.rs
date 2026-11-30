@@ -650,6 +650,245 @@ async fn a_width_the_workspace_does_not_hold_is_refused_by_the_worker() {
     .await;
 }
 
+#[tokio::test]
+async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search() {
+    use serde_json::{Value, json};
+
+    let (provider, _server, _) = keyword_provider(768).await;
+    boot_with_query_worker(provider.clone(), |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "optional-embed",
+                "entity_types": {"note": {"fields": {"title": {"type": "string", "x-embed": true}}}}
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "schema_name": "optional-embed", "entity_type": "note", "data": {"title": "alpha"}
+            }))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let record = created.json::<entity_entities::EntityRecord>();
+        entity_embeddings::sync_embedding_for_record(
+            &ctx.db,
+            tenant.workspace_id,
+            &record,
+            provider.as_ref(),
+        )
+        .await
+        .unwrap();
+        let search_path = "/api/search?query_text=alpha";
+        let before = request
+            .get(search_path)
+            .add_header("Authorization", &auth)
+            .await;
+        before.assert_status_ok();
+        assert_eq!(titles(&before.json()), ["alpha"]);
+        request
+            .put(&format!("/api/entities/{}", record.id))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {}}))
+            .await
+            .assert_status_ok();
+        let after = crate::requests::jobs::wait_until(
+            "embedding sync to finish",
+            Duration::from_secs(15),
+            || async {
+                let res = request
+                    .get(search_path)
+                    .add_header("Authorization", &auth)
+                    .await;
+                res.assert_status_ok();
+                let body = res.json::<Value>();
+                (body["indexes"][0]["indexing"] == false).then_some(body)
+            },
+        )
+        .await;
+        assert_eq!(after["hits"], json!([]));
+        request
+            .put(&format!("/api/entities/{}", record.id))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "restored alpha"}}))
+            .await
+            .assert_status_ok();
+        crate::requests::jobs::wait_until(
+            "restored embedding",
+            Duration::from_secs(15),
+            || async {
+                let res = request
+                    .get(search_path)
+                    .add_header("Authorization", &auth)
+                    .await;
+                res.assert_status_ok();
+                (titles(&res.json()) == ["restored alpha"]).then_some(())
+            },
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_rejects_a_different_model_of_the_same_width() {
+    use loco_rs::bgworker::BackgroundWorker;
+    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+    use yorishiro::workers::embedding_sync::WorkerClass;
+    use yorishiro::workers::reindex::{ReindexArgs, ReindexWorker};
+
+    let (query_provider, server, _) = keyword_provider(768).await;
+    let document_provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+        base_url: server.url.clone(),
+        api_key: "test-key".into(),
+        model: "previous-document-model".into(),
+        dimensions: 768,
+        send_dimensions_param: false,
+        query_instruction: String::new(),
+        document_prefix: String::new(),
+    });
+    boot_with_query_worker(query_provider.clone(), |request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let document_provider = Arc::new(document_provider) as Arc<dyn EmbeddingProvider>;
+        embedded_notes(&ctx, &setup, document_provider.as_ref(), &["alpha plan"]).await;
+        let path = "/api/search?query_text=alpha";
+        let auth = format!("Bearer {}", setup.api_key);
+        ctx.shared_store.insert(document_provider);
+        let before = request.get(path).add_header("Authorization", &auth).await;
+        before.assert_status_ok();
+        assert_eq!(titles(&before.json()), ["alpha plan"]);
+        ctx.shared_store.insert(query_provider);
+        request
+            .get(path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        ReindexWorker::build(&ctx)
+            .perform(ReindexArgs {
+                lifecycle_id: None,
+                workspace_id: setup.workspace_id,
+                worker_class: WorkerClass::Shared,
+                startup: false,
+                actor: None,
+            })
+            .await
+            .unwrap();
+        let after = request.get(path).add_header("Authorization", &auth).await;
+        after.assert_status_ok();
+        assert_eq!(titles(&after.json()), ["alpha plan"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
+    use loco_rs::bgworker::BackgroundWorker;
+    use serde_json::{Value, json};
+    use yorishiro::workers::embedding_sync::{EmbeddingSyncArgs, EmbeddingSyncWorker, WorkerClass};
+
+    let (provider, _server, _) = keyword_provider(768).await;
+    boot_with_query_worker_and_drain(
+        provider,
+        &[("settings.embedding.provider_concurrency", 2.into())],
+        |request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", tenant.api_key);
+            request
+                .post("/api/schemas")
+                .add_header("Authorization", &auth)
+                .json(&json!({
+                    "name": "optional-embed", "entity_types": {"note": {"fields": {
+                        "title": {"type": "string", "x-embed": true}
+                    }}}
+                }))
+                .await
+                .assert_status(StatusCode::CREATED);
+            let created = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"schema_name": "optional-embed", "entity_type": "note", "data": {}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            let entity_id = created.json::<entity_entities::EntityRecord>().id;
+
+            // Pause only this delivery after SQL has returned the old snapshot.
+            let (read, snapshot_read) = tokio::sync::oneshot::channel();
+            let read = std::sync::Mutex::new(Some(read));
+            let (resume, released) = std::sync::mpsc::channel();
+            let released = std::sync::Mutex::new(released);
+            let mut stale_ctx = ctx.clone();
+            stale_ctx.db.set_metric_callback(move |metric| {
+                let sql = &metric.statement.sql;
+                if !metric.failed
+                    && sql.starts_with("SELECT")
+                    && sql.contains("\"entity_entities\".\"embedding_sync_token\"")
+                    && let Some(read) = read.lock().unwrap().take()
+                    && read.send(()).is_ok()
+                {
+                    released
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(30))
+                        .unwrap();
+                }
+            });
+            let args = EmbeddingSyncArgs {
+                lifecycle_id: None,
+                workspace_id: tenant.workspace_id,
+                entity_id,
+                worker_class: WorkerClass::Shared,
+            };
+            let runtime = tokio::runtime::Handle::current();
+            let stale = tokio::task::spawn_blocking(move || {
+                runtime.block_on(EmbeddingSyncWorker::build(&stale_ctx).perform(args))
+            });
+            tokio::time::timeout(Duration::from_secs(10), snapshot_read)
+                .await
+                .expect("stale worker read the no-text entity")
+                .unwrap();
+            request
+                .put(&format!("/api/entities/{entity_id}"))
+                .add_header("Authorization", &auth)
+                .json(&json!({"data": {"title": "restored alpha"}}))
+                .await
+                .assert_status_ok();
+            let search = || async {
+                let res = request
+                    .get("/api/search?query_text=alpha")
+                    .add_header("Authorization", &auth)
+                    .await;
+                res.assert_status_ok();
+                res.json::<Value>()
+            };
+            crate::requests::jobs::wait_until(
+                "restored vector to be published",
+                Duration::from_secs(15),
+                || async {
+                    let body = search().await;
+                    (body["indexes"][0]["indexing"] == false && titles(&body) == ["restored alpha"])
+                        .then_some(())
+                },
+            )
+            .await;
+
+            resume.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(10), stale)
+                .await
+                .expect("stale worker finished")
+                .unwrap()
+                .unwrap();
+            assert_eq!(titles(&search().await), ["restored alpha"]);
+        },
+        |_| async {},
+    )
+    .await;
+}
+
 /// `YORISHIRO_EMBEDDING_PROVIDER=none` on the worker is an accurate, immediate answer, not a timeout.
 #[tokio::test]
 async fn a_disabled_embedding_provider_is_reported_by_the_worker() {

@@ -83,11 +83,15 @@ fn search_generation_changed() -> YorishiroError {
 async fn search_revisions(
     db: &impl ConnectionTrait,
     workspace_id: Uuid,
-) -> Result<(i64, i64), YorishiroError> {
+) -> Result<(i64, i64, Option<String>), YorishiroError> {
     use super::_entities::workspace_workspaces::{Column, Entity};
     Entity::find_by_id(workspace_id)
         .select_only()
-        .columns([Column::EmbeddingRevision, Column::EmbeddingContentRevision])
+        .columns([
+            Column::EmbeddingRevision,
+            Column::EmbeddingContentRevision,
+            Column::EmbeddingModel,
+        ])
         .into_tuple()
         .one(db)
         .await
@@ -100,7 +104,7 @@ async fn search_text(
     actor: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
-    deployment_vector: &mut Option<Vec<f32>>,
+    deployment_vector: &mut Option<(Vec<f32>, String)>,
 ) -> Result<(Vec<SearchHit>, SearchIndex), YorishiroError> {
     let tenant_id = actor.tenant_id;
     let workspace_id = actor.require_workspace()?;
@@ -109,13 +113,15 @@ async fn search_text(
         .await?
         .is_none();
     // Matching model names are not enough to share a vector across independently configured providers.
-    let embedded =
-        if let (true, Some(vector)) = (uses_deployment_provider, deployment_vector.as_ref()) {
-            Ok(vector.clone())
-        } else {
-            // Wait for the worker without holding a workspace connection.
-            crate::workers::query_embedding::embed_query(ctx, tenant_id, workspace_id, text).await
-        };
+    let embedded = if let (true, Some(vector)) =
+        (uses_deployment_provider, deployment_vector.as_ref())
+    {
+        Ok(vector.clone())
+    } else {
+        // Wait for the worker without holding a workspace connection.
+        crate::workers::query_embedding::embed_query_with_model(ctx, tenant_id, workspace_id, text)
+            .await
+    };
     super::iam::session::WorkspaceSession::read(
         ctx,
         actor.clone(),
@@ -127,9 +133,16 @@ async fn search_text(
             if revisions.0 != revision {
                 return Err(search_generation_changed());
             }
-            let vector = embedded?;
+            let (vector, model) = embedded?;
+            if revisions
+                .2
+                .as_ref()
+                .is_some_and(|expected| expected != &model)
+            {
+                return Err(search_generation_changed());
+            }
             if uses_deployment_provider && deployment_vector.is_none() {
-                *deployment_vector = Some(vector.clone());
+                *deployment_vector = Some((vector.clone(), model));
             }
             let indexing =
                 super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
