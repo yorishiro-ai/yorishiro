@@ -1,8 +1,15 @@
 name: Cache Cleanup
 
+# Branch and pull request caches are never restored by develop, so they are deleted when the branch or pull request ends.
+# On develop, every dependency change leaves the previous cache behind, so a weekly job keeps only the newest cache of each kind.
+
 on:
   pull_request_target:
     types: [closed]
+  delete:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   actions: write
@@ -11,9 +18,10 @@ permissions:
 jobs:
   cleanup:
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Delete caches for this PR
+      - name: Delete caches of a closed pull request
+        if: github.event_name == 'pull_request_target'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -24,3 +32,39 @@ jobs:
             exit 1
           fi
           gh cache delete --all --ref "refs/pull/$PR_NUMBER/merge" --repo "$REPO" --succeed-on-no-caches
+
+      - name: Delete caches of a deleted branch
+        if: github.event_name == 'delete' && github.event.ref_type == 'branch' && github.event.ref != github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.ref }}
+        run: gh cache delete --all --ref "refs/heads/$BRANCH" --repo "$REPO" --succeed-on-no-caches
+
+      - name: Keep the newest cache of each kind on the default branch
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          # A kind is the key without its hash segments, for example `v0-rust-test-build-ee-Linux-x64` for `v0-rust-test-build-ee-Linux-x64-ba9b6ab1-94bf6e61`.
+          # The Dockerfile hash inside a package key is also dropped, so each Dockerfile generation competes for the same slot.
+          gh api --paginate "repos/$REPO/actions/caches?ref=$REF&per_page=100" --jq '.actions_caches[] | [.id, .key, .created_at] | @tsv' |
+            python3 -c '
+          import re, sys
+          newest = {}
+          rows = [line.rstrip("\n").split("\t") for line in sys.stdin if line.strip()]
+          for cache_id, key, created in rows:
+              kind = re.sub(r"-[0-9a-f]{8,}", "", key)
+              if kind not in newest or created > newest[kind][1]:
+                  newest[kind] = (cache_id, created)
+          keep = {cache_id for cache_id, _ in newest.values()}
+          for cache_id, key, _ in rows:
+              if cache_id not in keep:
+                  print(cache_id)
+          ' |
+            while read -r id; do
+              gh cache delete "$id" --repo "$REPO"
+            done

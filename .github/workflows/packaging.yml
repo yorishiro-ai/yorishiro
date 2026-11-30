@@ -2,7 +2,8 @@ name: Packaging
 
 # Installability checks for the deb/rpm packages and the Docker image.
 # They take far longer than the code checks and only depend on how the package is assembled,
-# so a pull request runs them when one of those inputs changes; `develop` always runs them.
+# so a pull request runs them when one of those inputs changes.
+# Nothing runs on a push to `develop`: the prerelease and release pipelines build and package from it and save the build cache.
 
 on:
   pull_request:
@@ -22,19 +23,15 @@ on:
       - Makefile
       - Dockerfile
       - docker-compose.yaml
-      - docker-compose.test.yaml
-      - docker-compose.dev.yaml
-      - init-extensions.sql
-      - scripts/init-test-postgres.sql
+      - dev/**
+      - tests/docker-compose.yaml
+      - tests/postgres-init.sql
       - .dockerignore
       - patches/**
       - migration/Cargo.toml
       - rust-toolchain.toml
       - config/production.yaml
-      - scripts/release_version.py
-      - scripts/release_images.py
-  push:
-    branches: [develop]
+      - .github/scripts/**
   workflow_dispatch:
 
 concurrency:

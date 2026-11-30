@@ -78,7 +78,7 @@ A test file sits at the same path as the source file it covers; not every source
 - `tests/integration/`: real child processes
 - `tests/ee/`: mirrors `ee/`, including REST and MCP tests under `ee/controllers/`; compiled only with the `enterprise` feature
 
-There is no `tests/lib.rs` and no `tests/test_helpers.rs`, and no Python test suite: Python only runs the repository checks under `scripts/`.
+There is no `tests/lib.rs` and no `tests/test_helpers.rs`, and no Python test suite: Python only runs the repository checks under `scripts/` and `.github/scripts/`.
 
 ## Where tests live
 

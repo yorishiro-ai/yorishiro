@@ -15,17 +15,14 @@ These limits apply per independent pool, so aggregate database connections are t
 
 ## Tests
 
-Run the local development stack with `docker compose -f docker-compose.dev.yaml up --build`.
-The Makefile starts only test dependencies from `docker-compose.test.yaml` when using the default local URLs.
+Run the local development stack with `docker compose -f dev/docker-compose.yaml up --build`.
+The Makefile starts only test dependencies from `tests/docker-compose.yaml` when using the default local URLs.
 The separate `docker-compose.yaml` deploys published images and requires a release `TAG` and a production `DATABASE_URL`.
 
 Use `make test-postgres` or `make test-sqlite` to run the suite against either backend; `EDITION=ce` selects the community edition.
 See the [testing guide](.agents/rules/testing.md) for database requirements, request teardown, and licence checks.
 
 Stripe tests run in the ordinary EE suite, install their own test licence state and require no Stripe account.
-Run the optional SQLite search benchmark with `cargo bench --bench sqlite_ann -- sqlite:///path/to/database.sqlite3 WORKSPACE_UUID`; it opens the database read-only.
-Run the PostgreSQL benchmark with `cargo bench --bench postgres_search -- DATABASE_URL TENANT_UUID WORKSPACE_UUID QUERY_VECTOR_FILE`, using a JSON file of vector coordinates and an existing populated workspace.
-The connection role must be allowed to assume `yorishiro_app`; the benchmark applies that restricted role and transaction-local tenant/workspace scope inside a read-only transaction.
 
 ## Before you push
 

@@ -19,8 +19,8 @@ test "$(find "$PKG_DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' \)
 check_prerelease_version_order() {
   local current earlier later stable
   current="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["package"]["version"])' "$REPO/Cargo.toml")"
-  earlier="$(cd "$REPO" && python3 scripts/release_version.py pre-20261104-2)"
-  later="$(cd "$REPO" && python3 scripts/release_version.py pre-20261104-10)"
+  earlier="$(cd "$REPO" && python3 .github/scripts/release_version.py pre-20261104-2)"
+  later="$(cd "$REPO" && python3 .github/scripts/release_version.py pre-20261104-10)"
   stable="${earlier%%~*}"
   dpkg --compare-versions "$current" lt "$earlier"
   dpkg --compare-versions "$earlier" lt "$later"

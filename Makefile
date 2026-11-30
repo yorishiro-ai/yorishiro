@@ -2,7 +2,7 @@
 
 # Set DATABASE_URL to use a different PostgreSQL database for tests or local tasks.
 DATABASE_URL ?= postgres://yorishiro:yorishiro@localhost:15432/yorishiro
-TEST_COMPOSE := docker compose -f docker-compose.test.yaml
+TEST_COMPOSE := docker compose -f tests/docker-compose.yaml
 # Select the edition for the test targets.
 EDITION ?= ee
 TEST_FEATURES = $(if $(filter ce,$(EDITION)),--no-default-features --features community,--features enterprise)
@@ -52,7 +52,7 @@ fmt-check: patch-check
 	cargo fmt --all -- --check
 
 python-lint:
-	uv run ruff check scripts patches/loco-rs/verify.py
+	uv run ruff check scripts .github/scripts patches/loco-rs/verify.py
 
 shell-lint:
 	@for script in scripts/*.sh .github/packaging/test-*.sh; do bash -n "$$script" || exit; done
@@ -141,4 +141,4 @@ docker-image:
 
 # Builds both editions concurrently for one architecture, e.g. `make docker-release ARCH=arm64`.
 docker-release:
-	$(BAKE) release --set '*.cache-from=' --set '*.cache-to='
+	$(BAKE) release

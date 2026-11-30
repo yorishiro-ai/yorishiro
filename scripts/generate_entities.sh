@@ -17,7 +17,7 @@ container=$(docker run --detach \
     --env POSTGRES_USER=yorishiro \
     --env POSTGRES_PASSWORD=yorishiro \
     --env POSTGRES_DB=yorishiro \
-    --mount "type=bind,source=$PWD/init-extensions.sql,target=/docker-entrypoint-initdb.d/init-extensions.sql,readonly" \
+    --mount "type=bind,source=$PWD/dev/init-extensions.sql,target=/docker-entrypoint-initdb.d/init-extensions.sql,readonly" \
     --publish 127.0.0.1::5432 \
     --health-cmd 'pg_isready -U yorishiro -h 127.0.0.1' \
     --health-interval 1s --health-timeout 3s --health-retries 60 \

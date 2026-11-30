@@ -24,7 +24,7 @@ runs:
         GIT_COMMITTER_NAME: github-actions[bot]
         GIT_COMMITTER_EMAIL: github-actions[bot]@users.noreply.github.com
       run: |
-        python3 scripts/release_version.py --set-stable "$VERSION"
+        python3 .github/scripts/release_version.py --set-stable "$VERSION"
         git add -- Cargo.toml Cargo.lock
         commit=$(git rev-parse HEAD)
         if ! git diff --cached --quiet; then

@@ -17,4 +17,4 @@ runs:
       run: |
         docker exec -i "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 \
           -v "test_database=$TEST_DATABASE" -U postgres -d postgres -f - \
-          < scripts/init-test-postgres.sql
+          < tests/postgres-init.sql
