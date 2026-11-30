@@ -43,19 +43,21 @@ jobs:
 
       - name: Keep the newest cache of each kind on the default branch
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: refs/heads/${{ github.event.repository.default_branch }}
         run: |
-          # A key is a kind followed by hash segments, for example `v0-rust-test-build-ee-Linux-x64-ba9b6ab1-94bf6e61`.
+          # A kind is the key without its hash segments, for example `v0-rust-test-build-ee-Linux-x64` for `v0-rust-test-build-ee-Linux-x64-ba9b6ab1-94bf6e61`.
+          # The Dockerfile hash inside a package key is also dropped, so each Dockerfile generation competes for the same slot.
           gh api --paginate "repos/$REPO/actions/caches?ref=$REF&per_page=100" --jq '.actions_caches[] | [.id, .key, .created_at] | @tsv' |
             python3 -c '
           import re, sys
           newest = {}
           rows = [line.rstrip("\n").split("\t") for line in sys.stdin if line.strip()]
           for cache_id, key, created in rows:
-              kind = re.sub(r"(-[0-9a-f]{8,})+$", "", key)
+              kind = re.sub(r"-[0-9a-f]{8,}", "", key)
               if kind not in newest or created > newest[kind][1]:
                   newest[kind] = (cache_id, created)
           keep = {cache_id for cache_id, _ in newest.values()}
