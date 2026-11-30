@@ -48,7 +48,7 @@ Squash a single mechanical change, such as a dependency bump or a CI action upda
 
 - The root `Cargo.toml` package version is the source of truth.
 - 0.x: minor bump = breaking change, patch bump = compatible addition/fix.
-- Prerelease tags and asset filenames use `pre-YYYYMMDD-N` (e.g. `pre-20260830-1`).
+- Prerelease tags and asset filenames use `YYYYMMDD-N` (e.g. `20260830-1`).
 - The `Release (prerelease)` workflow takes only a `dry_run` boolean.
 - `Release (SemVer)` creates `vX.Y.Z` releases and pushes the verified version bump and tag together.
 - Prereleases leave `Cargo.toml` unchanged; `yorishiro version` reports both the SemVer version and the prerelease tag.
