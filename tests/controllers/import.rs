@@ -6,6 +6,131 @@ use yorishiro::App;
 use crate::requests::fixtures::{self, TenantArgs, TestTenant};
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the round trip keeps the REST setup, import job, and endpoint assertions together"
+)]
+async fn importing_an_export_preserves_relation_status_and_remaps_endpoints() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", source.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"template_id": "general-notes"}))
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        let mut original_ids = std::collections::HashMap::new();
+        for title in ["source", "archived target", "active target"] {
+            let response = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({
+                    "schema_name": "general-notes", "entity_type": "note", "data": {"title": title}
+                }))
+                .await;
+            response.assert_status(StatusCode::CREATED);
+            original_ids.insert(title, response.json::<Value>()["entity_id"].clone());
+        }
+        for target in ["archived target", "active target"] {
+            let response = request
+                .post("/api/relations")
+                .add_header("Authorization", &auth)
+                .json(&json!({
+                    "source_id": original_ids["source"], "target_id": original_ids[target],
+                    "relation_type": "references"
+                }))
+                .await;
+            response.assert_status(StatusCode::CREATED);
+            let relation = response.json::<Value>();
+            assert_eq!(relation["status"], "active");
+            if target == "archived target" {
+                let id = relation["relation_id"].as_str().unwrap();
+                let response = request
+                    .patch(&format!("/api/relations/{id}"))
+                    .add_header("Authorization", &auth)
+                    .json(&json!({"status": "archived"}))
+                    .await;
+                response.assert_status_ok();
+                assert_eq!(response.json::<Value>()["status"], "archived");
+            }
+        }
+        let export = request
+            .get("/api/export")
+            .add_header("Authorization", auth)
+            .await;
+        export.assert_status_ok();
+
+        let txn = ctx.db.begin().await.unwrap();
+        let destination =
+            yorishiro::models::tenancy::create_workspace(&txn, source.tenant_id, "restored", None)
+                .await
+                .unwrap();
+        txn.commit().await.unwrap();
+        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
+        let auth = format!("Bearer {key}");
+        let accepted = request
+            .post("/api/import-jobs")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string())
+            .text(export.text())
+            .await;
+        accepted.assert_status(StatusCode::ACCEPTED);
+        let id = accepted.json::<Value>()["import_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        crate::requests::jobs::finish_via_api(
+            &request,
+            &ctx,
+            id,
+            &key,
+            &format!("/api/import-jobs/{id}"),
+        )
+        .await;
+
+        let entities = request
+            .get("/api/entities?entity_type=note")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string())
+            .await;
+        entities.assert_status_ok();
+        let entities = entities.json::<Vec<Value>>();
+        assert_eq!(entities.len(), original_ids.len());
+        let imported_id = |title: &str| {
+            let entity = entities
+                .iter()
+                .find(|row| row["data"]["title"] == title)
+                .unwrap();
+            let id = &entity["entity_id"];
+            assert_ne!(id, &original_ids[title]);
+            id
+        };
+        let relations = request
+            .get("/api/relations")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string())
+            .await;
+        relations.assert_status_ok();
+        let relations = relations.json::<Vec<Value>>();
+        assert_eq!(relations.len(), 2);
+        for (target, status) in [("archived target", "archived"), ("active target", "active")] {
+            let relation = relations
+                .iter()
+                .find(|row| &row["target_id"] == imported_id(target))
+                .unwrap();
+            assert_eq!(&relation["source_id"], imported_id("source"));
+            assert_eq!(relation["status"], status);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn importing_an_export_preserves_each_entity_schema_version() {
     for required in [true, false] {
         assert_import_preserves_schema_versions(required).await;

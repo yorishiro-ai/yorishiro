@@ -145,6 +145,15 @@ pub async fn create(
     workspace_id: Uuid,
     input: CreateRelationInput,
 ) -> Result<RelationRecord, YorishiroError> {
+    create_with_status(conn, workspace_id, input, RelationStatus::Active).await
+}
+
+pub(crate) async fn create_with_status(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    input: CreateRelationInput,
+    status: RelationStatus,
+) -> Result<RelationRecord, YorishiroError> {
     let source = entity_entities::get(conn, workspace_id, input.source_id).await?;
     let target = entity_entities::get(conn, workspace_id, input.target_id).await?;
     validate_relation_type(conn, workspace_id, &source, &target, &input.relation_type).await?;
@@ -161,6 +170,7 @@ pub async fn create(
         target_id: ActiveValue::Set(input.target_id),
         relation_type: ActiveValue::Set(input.relation_type.clone()),
         properties: ActiveValue::Set(properties),
+        status: ActiveValue::Set(status.as_db_str().to_string()),
         ..Default::default()
     };
     active

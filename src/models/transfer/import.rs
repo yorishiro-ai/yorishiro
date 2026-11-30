@@ -30,7 +30,7 @@ pub struct ImportResult {
 ///
 /// Records are re-inserted with freshly generated IDs.
 /// An entity line uses the exact destination schema version mapped from its exported `schema_id`, or that ID itself if it already exists in the destination.
-/// A relation line's `source_id` and `target_id` are remapped through the entity lines already processed.
+/// A relation line preserves its exported status and remaps `source_id` and `target_id` through the entity lines already processed.
 /// A schema or entity line must therefore appear before anything that references it, which is the order `export::export_jsonl` produces.
 ///
 /// `tenant_id` comes from the authenticated request, not the export, because an exported `tenant_id` is only meaningful in its source tenant.
@@ -129,7 +129,7 @@ pub(crate) async fn import_with_quota(
                     relation_type: relation.relation_type,
                     properties: relation.properties,
                 };
-                entity_relations::create(conn, workspace_id, input)
+                entity_relations::create_with_status(conn, workspace_id, input, relation.status)
                     .await
                     .map_err(|err| annotate_line(line_no, err))?;
                 result.relations += 1;
