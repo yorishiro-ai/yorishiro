@@ -4,7 +4,7 @@ use axum::{Json, extract::State};
 use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
-use crate::controllers::extractors::Verified;
+use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::jobs::{ImportJobAccepted, ImportJobStatus};
 
@@ -13,10 +13,10 @@ use crate::dtos::jobs::{ImportJobAccepted, ImportJobStatus};
 /// Poll `/api/import-jobs/{import_job_id}` for completion.
 pub(crate) async fn import_jsonl(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     body: String,
 ) -> Result<Accepted<ImportJobAccepted>, ApiError> {
-    let import_job_id = crate::workers::import::enqueue_for_actor(&ctx, verified.ctx, body).await?;
+    let import_job_id = crate::workers::import::enqueue_for_actor(&ctx, actor, body).await?;
     Ok(Accepted(ImportJobAccepted { import_job_id }))
 }
 
@@ -35,7 +35,7 @@ pub fn routes() -> Routes {
 
 async fn import_job_status(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::ImportJobIdPath { import_job_id }): Path<
         crate::dtos::common::ImportJobIdPath,
     >,
@@ -44,7 +44,7 @@ async fn import_job_status(
         import_job_id,
         status: crate::models::queue_job_lifecycles::import_job_status_for_actor(
             &ctx,
-            verified.ctx,
+            actor,
             import_job_id,
         )
         .await?,

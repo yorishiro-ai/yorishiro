@@ -1,6 +1,6 @@
 //! Request extractors that authenticate a caller.
 //!
-//! `Authorized` also opens the RLS-scoped transaction, so a handler cannot reach tenant data without passing through it.
+//! Model operations open and authorize their own scoped transactions.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -72,33 +72,6 @@ where
     }
 }
 
-/// Handlers that do slow work before touching the database should use this instead and call `TenantDb::acquire_for_workspace` afterward.
-pub struct Verified {
-    pub ctx: access_keys::AuthContext,
-}
-
-impl<S> FromRequestParts<S> for Verified
-where
-    AppContext: FromRef<S>,
-    S: Send + Sync,
-{
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let presented_key = extract_bearer_key(parts)?;
-        let headers = auth::header_pairs(&parts.headers).map_err(ApiError)?;
-
-        let app_ctx = AppContext::from_ref(state);
-
-        let ctx = auth::RequestAuth::new(&app_ctx)
-            .authenticate(presented_key, &headers)
-            .await
-            .inspect_err(|err| log_auth_rejection(parts, err))?;
-
-        Ok(Self { ctx })
-    }
-}
-
 pub(crate) fn document_authentication(
     _: &mut aide::generate::GenContext,
     operation: &mut aide::openapi::Operation,
@@ -110,15 +83,6 @@ pub(crate) fn document_authentication(
 }
 
 impl aide::OperationInput for AuthContext {
-    fn operation_input(
-        ctx: &mut aide::generate::GenContext,
-        operation: &mut aide::openapi::Operation,
-    ) {
-        document_authentication(ctx, operation);
-    }
-}
-
-impl aide::OperationInput for Verified {
     fn operation_input(
         ctx: &mut aide::generate::GenContext,
         operation: &mut aide::openapi::Operation,

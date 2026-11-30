@@ -5,7 +5,7 @@
 //! Reading needs `read`, writing needs `write`: this is a display preference, not schema state, so a key that may create entities may also decide how they are listed.
 
 use crate::controllers::ApiError;
-use crate::controllers::extractors::Verified;
+use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -17,38 +17,36 @@ use crate::edition::ee::models::entity_column_preferences::{self, ColumnPreferen
 /// `GET /api/workspace/entity-columns`
 async fn list_columns(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<ColumnPreference>>, ApiError> {
-    let stored =
-        entity_column_preferences::list_for_actor(&ctx, &verified.ctx, page.try_into()?).await?;
+    let stored = entity_column_preferences::list_for_actor(&ctx, &actor, page.try_into()?).await?;
     Ok(Json(stored))
 }
 
 /// `PUT /api/workspace/entity-columns/{entity_type}`
 async fn set_columns(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::EntityTypePath { entity_type }): Path<
         crate::dtos::common::EntityTypePath<String>,
     >,
     Json(body): Json<SetColumnsRequest>,
 ) -> Result<Json<ColumnPreference>, ApiError> {
     Ok(Json(
-        entity_column_preferences::set_for_actor(&ctx, verified.ctx, &entity_type, &body.columns)
-            .await?,
+        entity_column_preferences::set_for_actor(&ctx, actor, &entity_type, &body.columns).await?,
     ))
 }
 
 /// `DELETE /api/workspace/entity-columns/{entity_type}`
 async fn reset_columns(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::EntityTypePath { entity_type }): Path<
         crate::dtos::common::EntityTypePath<String>,
     >,
 ) -> Result<axum::response::NoContent, ApiError> {
-    entity_column_preferences::clear_for_actor(&ctx, verified.ctx, &entity_type).await?;
+    entity_column_preferences::clear_for_actor(&ctx, actor, &entity_type).await?;
     Ok(axum::response::NoContent)
 }
 

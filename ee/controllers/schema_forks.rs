@@ -2,7 +2,7 @@
 
 use crate::controllers::ApiError;
 use crate::controllers::Created;
-use crate::controllers::extractors::Verified;
+use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -13,51 +13,47 @@ use crate::edition::ee::models::workspace_schema_forks as model;
 
 async fn list(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<model::ForkRecord>>, ApiError> {
     Ok(Json(
-        model::list_for_actor(&ctx, &verified.ctx, page.try_into()?).await?,
+        model::list_for_actor(&ctx, &actor, page.try_into()?).await?,
     ))
 }
 
 async fn get(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
 ) -> Result<Json<model::ForkRecord>, ApiError> {
-    Ok(Json(
-        model::get_for_actor(&ctx, verified.ctx, fork_id).await?,
-    ))
+    Ok(Json(model::get_for_actor(&ctx, actor, fork_id).await?))
 }
 
 async fn create(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Json(input): Json<model::CreateInput>,
 ) -> Result<Created<model::ForkRecord>, ApiError> {
-    Ok(Created(
-        model::create_for_actor(&ctx, verified.ctx, input).await?,
-    ))
+    Ok(Created(model::create_for_actor(&ctx, actor, input).await?))
 }
 
 async fn update(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
     Json(input): Json<model::UpdateInput>,
 ) -> Result<Json<model::ForkRecord>, ApiError> {
     Ok(Json(
-        model::update_for_actor(&ctx, verified.ctx, fork_id, input).await?,
+        model::update_for_actor(&ctx, actor, fork_id, input).await?,
     ))
 }
 
 async fn delete(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
 ) -> Result<axum::response::NoContent, ApiError> {
-    model::delete_for_actor(&ctx, verified.ctx, fork_id).await?;
+    model::delete_for_actor(&ctx, actor, fork_id).await?;
     Ok(axum::response::NoContent)
 }
 

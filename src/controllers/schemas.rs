@@ -8,7 +8,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::controllers::ApiError;
-use crate::controllers::extractors::{AuthContext, Verified};
+use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::data::templates::{self, TemplateSummary};
 use crate::dtos::schemas::{CreateSchemaRequest, CreateSchemaResponse};
@@ -17,25 +17,25 @@ use crate::models::schema_schemas::{self, SchemaRecord, SchemaSummary};
 
 pub(crate) async fn archive_schema(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
         crate::dtos::common::SchemaIdPath<String>,
     >,
 ) -> Result<Json<SchemaRecord>, ApiError> {
     let schema_id = super::action_resource_id(&schema_id, ":archive")?;
     Ok(Json(
-        schema_schemas::archive_for_actor(&ctx, verified.ctx, schema_id).await?,
+        schema_schemas::archive_for_actor(&ctx, actor, schema_id).await?,
     ))
 }
 
 pub(crate) async fn delete_schema(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
         crate::dtos::common::SchemaIdPath<Uuid>,
     >,
 ) -> Result<axum::response::NoContent, ApiError> {
-    schema_schemas::delete_for_actor(&ctx, verified.ctx, schema_id).await?;
+    schema_schemas::delete_for_actor(&ctx, actor, schema_id).await?;
     Ok(axum::response::NoContent)
 }
 
@@ -50,45 +50,45 @@ pub(crate) async fn list_schemas(
 
 async fn create_schema(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Json(body): Json<CreateSchemaRequest>,
 ) -> Result<Created<CreateSchemaResponse>, ApiError> {
     Ok(Created(
-        schema_schemas::create_for_actor(&ctx, verified.ctx, body).await?,
+        schema_schemas::create_for_actor(&ctx, actor, body).await?,
     ))
 }
 
 async fn get_active_schema(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::SchemaNamePath { schema_name }): Path<
         crate::dtos::common::SchemaNamePath,
     >,
 ) -> Result<Json<SchemaRecord>, ApiError> {
     Ok(Json(
-        schema_schemas::get_active_for_actor(&ctx, verified.ctx, &schema_name).await?,
+        schema_schemas::get_active_for_actor(&ctx, actor, &schema_name).await?,
     ))
 }
 
 pub(crate) async fn get_schema_by_id(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
         crate::dtos::common::SchemaIdPath<Uuid>,
     >,
 ) -> Result<Json<SchemaRecord>, ApiError> {
     Ok(Json(
-        schema_schemas::get_by_id_for_actor(&ctx, verified.ctx, schema_id).await?,
+        schema_schemas::get_by_id_for_actor(&ctx, actor, schema_id).await?,
     ))
 }
 
 pub(crate) async fn list_templates(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
 ) -> Result<Json<Vec<TemplateSummary>>, ApiError> {
     crate::models::template_templates::authorize_builtin(
         &ctx.db,
-        &verified.ctx,
+        &actor,
         crate::models::iam::policy::Action::ListBuiltinTemplates,
     )
     .await?;
@@ -97,14 +97,14 @@ pub(crate) async fn list_templates(
 
 async fn get_template(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::TemplateIdPath { template_id }): Path<
         crate::dtos::common::TemplateIdPath<String>,
     >,
 ) -> Result<Json<MetaSchemaDefinition>, ApiError> {
     crate::models::template_templates::authorize_builtin(
         &ctx.db,
-        &verified.ctx,
+        &actor,
         crate::models::iam::policy::Action::GetBuiltinTemplate,
     )
     .await?;
@@ -114,20 +114,15 @@ async fn get_template(
 
 pub(crate) async fn get_entity_type_json_schema(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::SchemaNameEntityTypePath {
         schema_name,
         entity_type,
     }): Path<crate::dtos::common::SchemaNameEntityTypePath>,
 ) -> Result<Json<Value>, ApiError> {
     Ok(Json(
-        schema_schemas::entity_type_json_schema_for_actor(
-            &ctx,
-            verified.ctx,
-            &schema_name,
-            &entity_type,
-        )
-        .await?,
+        schema_schemas::entity_type_json_schema_for_actor(&ctx, actor, &schema_name, &entity_type)
+            .await?,
     ))
 }
 

@@ -3,15 +3,14 @@ use axum::extract::{Query, State};
 use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
-use crate::controllers::extractors::{Verified, search_token_limiter};
+use crate::controllers::extractors::{AuthContext, search_token_limiter};
 use crate::controllers::openapi::Routes;
 use crate::dtos::search::SearchEntitiesParams;
 use crate::models::search::{self, SearchResponse};
 
 pub(crate) async fn search_entities(
     State(ctx): State<AppContext>,
-    // `Verified`, not `Authorized`: no connection is acquired here until after the slow embedding call below.
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Query(params): Query<SearchEntitiesParams>,
 ) -> Result<Json<SearchResponse>, ApiError> {
     let default = search::SearchQuery::default();
@@ -22,8 +21,7 @@ pub(crate) async fn search_entities(
     };
 
     let limiter = search_token_limiter(&ctx)?;
-    let hits =
-        search::search_for_actor(&ctx, &verified.ctx, &params.query_text, query, &limiter).await?;
+    let hits = search::search_for_actor(&ctx, &actor, &params.query_text, query, &limiter).await?;
     Ok(Json(hits))
 }
 

@@ -4,7 +4,7 @@
 
 use crate::controllers::ApiError;
 use crate::controllers::Created;
-use crate::controllers::extractors::Verified;
+use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::models::schema_schemas::UpstreamChange;
 use axum::Json;
@@ -19,36 +19,36 @@ use crate::edition::ee::models::schema_schemas::MergePlan;
 /// `GET /api/schemas/upstream-changes`: schemas whose origin template has moved on.
 async fn list_upstream_changes(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<UpstreamChange>>, ApiError> {
-    let changes = origin::list_for_actor(&ctx, &verified.ctx, page.try_into()?).await?;
+    let changes = origin::list_for_actor(&ctx, &actor, page.try_into()?).await?;
     Ok(Json(changes))
 }
 
 /// `GET /api/schemas/{schema_id}/merge-preview`: what following the template would do.
 async fn merge_preview(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
         crate::dtos::common::SchemaIdPath<Uuid>,
     >,
 ) -> Result<Json<MergePlan>, ApiError> {
     Ok(Json(
-        origin::merge_preview_for_actor(&ctx, verified.ctx, schema_id).await?,
+        origin::merge_preview_for_actor(&ctx, actor, schema_id).await?,
     ))
 }
 
 /// `POST /api/schemas/{schema_id}/merge`: write the merged definition as the next version.
 async fn merge_apply(
     State(ctx): State<AppContext>,
-    verified: Verified,
+    AuthContext(actor): AuthContext,
     Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
         crate::dtos::common::SchemaIdPath<Uuid>,
     >,
 ) -> Result<Created<MergeResponse>, ApiError> {
     Ok(Created(
-        origin::merge_apply_for_actor(&ctx, verified.ctx, schema_id).await?,
+        origin::merge_apply_for_actor(&ctx, actor, schema_id).await?,
     ))
 }
 
