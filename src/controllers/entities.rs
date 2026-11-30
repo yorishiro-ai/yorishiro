@@ -47,12 +47,9 @@ pub(crate) async fn update_entity(
     let record = entity_entities::update_for_actor(
         &ctx,
         &actor,
-        entity_entities::UpdateEntityInput {
-            id: entity_id,
-            data: body.data,
-            updated_by: actor.user_id,
-            expected_updated_at: body.expected_updated_at,
-        },
+        entity_id,
+        body.data,
+        body.expected_updated_at,
     )
     .await?;
     Ok(Json(record))

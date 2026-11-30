@@ -39,12 +39,7 @@ impl YorishiroMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let auth_ctx = verified!(self, parts);
 
-        let default = search::SearchQuery::default();
-        let query = search::SearchQuery {
-            entity_type: args.entity_type,
-            filter: args.filter,
-            limit: args.limit.unwrap_or(default.limit),
-        };
+        let query = search::SearchQuery::new(args.entity_type, args.filter, args.limit);
 
         let limiter = try_tool!(search_token_limiter(self.app_context()).map_err(|err| err.0));
         let hits = try_tool!(

@@ -307,17 +307,24 @@ pub(crate) async fn create_for_actor(
 pub(crate) async fn update_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
-    mut input: UpdateEntityInput,
+    id: Uuid,
+    data: serde_json::Value,
+    expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<EntityRecord, YorishiroError> {
     WorkspaceSession::run(
         ctx,
         actor.clone(),
-        WorkspaceTarget::Entity(input.id),
+        WorkspaceTarget::Entity(id),
         Some(Action::UpdateEntity),
         async |session| {
             let workspace_id = session.workspace_id()?;
             let txn = session.txn();
-            input.updated_by = session.ctx.user_id;
+            let input = UpdateEntityInput {
+                id,
+                data,
+                updated_by: session.ctx.user_id,
+                expected_updated_at,
+            };
             let record = update(txn, workspace_id, input).await?;
             crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, txn)
                 .await?;

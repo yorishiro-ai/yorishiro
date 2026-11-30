@@ -46,10 +46,20 @@ pub struct SearchQuery {
 
 impl Default for SearchQuery {
     fn default() -> Self {
+        Self::new(None, None, None)
+    }
+}
+
+impl SearchQuery {
+    pub(crate) fn new(
+        entity_type: Option<String>,
+        filter: Option<Value>,
+        limit: Option<i64>,
+    ) -> Self {
         Self {
-            entity_type: None,
-            filter: None,
-            limit: DEFAULT_SEARCH_LIMIT,
+            entity_type,
+            filter,
+            limit: limit.unwrap_or(DEFAULT_SEARCH_LIMIT),
         }
     }
 }

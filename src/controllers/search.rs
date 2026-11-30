@@ -13,12 +13,11 @@ pub(crate) async fn search_entities(
     AuthContext(actor): AuthContext,
     Query(params): Query<SearchEntitiesParams>,
 ) -> Result<Json<SearchResponse>, ApiError> {
-    let default = search::SearchQuery::default();
-    let query = search::SearchQuery {
-        entity_type: params.entity_type,
-        filter: crate::dtos::common::parse_filter_param(params.filter)?,
-        limit: params.limit.unwrap_or(default.limit),
-    };
+    let query = search::SearchQuery::new(
+        params.entity_type,
+        crate::dtos::common::parse_filter_param(params.filter)?,
+        params.limit,
+    );
 
     let limiter = search_token_limiter(&ctx)?;
     let hits = search::search_for_actor(&ctx, &actor, &params.query_text, query, &limiter).await?;
