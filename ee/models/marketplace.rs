@@ -179,6 +179,12 @@ crate::models::db_enum::db_enum! {
 }
 
 impl TemplateVersionStatus {
+    fn from_stored(value: &str) -> Result<Self, YorishiroError> {
+        Self::from_db_str(value).ok_or_else(|| {
+            YorishiroError::Internal(format!("unknown template version status: {value}").into())
+        })
+    }
+
     pub fn parse_publish(value: &str) -> Result<Self, YorishiroError> {
         Self::from_db_str(value).ok_or_else(|| YorishiroError::ValidationFailed {
             message: format!("unknown publish status '{value}'"),
@@ -186,6 +192,12 @@ impl TemplateVersionStatus {
             hint: "use one of: draft, pre, stable".into(),
         })
     }
+}
+
+fn stored_visibility(value: &str) -> Result<TemplateVisibility, YorishiroError> {
+    TemplateVisibility::from_db_str(value).ok_or_else(|| {
+        YorishiroError::Internal(format!("unknown template visibility: {value}").into())
+    })
 }
 
 #[derive(FromQueryResult)]
@@ -230,11 +242,7 @@ impl TryFrom<AuthorizedTemplateVersionDbRecord> for TemplateVersionRecord {
     type Error = YorishiroError;
 
     fn try_from(row: AuthorizedTemplateVersionDbRecord) -> Result<Self, Self::Error> {
-        TemplateVisibility::from_db_str(&row.template_visibility).ok_or_else(|| {
-            YorishiroError::Internal(
-                format!("unknown template visibility: {}", row.template_visibility).into(),
-            )
-        })?;
+        stored_visibility(&row.template_visibility)?;
         TemplateVersionDbRecord {
             id: row.id,
             template_id: row.template_id,
@@ -252,11 +260,7 @@ impl TryFrom<TemplateVersionDbRecord> for TemplateVersionRecord {
     type Error = YorishiroError;
 
     fn try_from(row: TemplateVersionDbRecord) -> Result<Self, Self::Error> {
-        let status = TemplateVersionStatus::from_db_str(&row.status).ok_or_else(|| {
-            YorishiroError::Internal(
-                format!("unknown template version status: {}", row.status).into(),
-            )
-        })?;
+        let status = TemplateVersionStatus::from_stored(&row.status)?;
         Ok(Self {
             id: row.id,
             template_id: row.template_id,
@@ -330,11 +334,7 @@ impl TryFrom<AuthorizedTemplateReviewDbRecord> for TemplateReviewRecord {
     type Error = YorishiroError;
 
     fn try_from(row: AuthorizedTemplateReviewDbRecord) -> Result<Self, Self::Error> {
-        TemplateVisibility::from_db_str(&row.template_visibility).ok_or_else(|| {
-            YorishiroError::Internal(
-                format!("unknown template visibility: {}", row.template_visibility).into(),
-            )
-        })?;
+        stored_visibility(&row.template_visibility)?;
         Ok(Self {
             id: row.id,
             template_id: row.template_id,
@@ -387,11 +387,7 @@ impl TryFrom<ForkSourceDbRecord> for ForkSource {
     type Error = YorishiroError;
 
     fn try_from(row: ForkSourceDbRecord) -> Result<Self, Self::Error> {
-        TemplateVisibility::from_db_str(&row.template_visibility).ok_or_else(|| {
-            YorishiroError::Internal(
-                format!("unknown template visibility: {}", row.template_visibility).into(),
-            )
-        })?;
+        stored_visibility(&row.template_visibility)?;
         Ok(Self {
             name: row.name,
             description: row.description,
@@ -817,9 +813,7 @@ pub(crate) async fn find_forkable_definition(
     let Some(row) = row else {
         return Ok(None);
     };
-    let status = TemplateVersionStatus::from_db_str(&row.status).ok_or_else(|| {
-        YorishiroError::Internal(format!("unknown template version status: {}", row.status).into())
-    })?;
+    let status = TemplateVersionStatus::from_stored(&row.status)?;
 
     Ok((version.is_none() || status != TemplateVersionStatus::Draft).then_some(row.definition))
 }
