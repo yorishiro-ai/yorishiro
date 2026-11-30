@@ -16,6 +16,9 @@ for edition in ce ee; do
 done
 test "$(find "$PKG_DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' \) | wc -l)" -eq 8
 
+source "$REPO/.github/packaging/ubuntu-test-image.sh"
+UBUNTU_TEST_IMAGE=$(ubuntu_test_image)
+
 check_prerelease_version_order() {
   local current earlier later stable
   current="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["package"]["version"])' "$REPO/Cargo.toml")"
@@ -34,7 +37,7 @@ check_prerelease_version_order() {
 }
 
 run_deb_colocation_refusal() {
-  docker run --rm -v "$PKG_DIR":/pkg:ro ubuntu:26.04 bash -eu -c "
+  docker run --rm -v "$PKG_DIR":/pkg:ro "$UBUNTU_TEST_IMAGE" bash -eu -c "
     apt-get -o Acquire::Retries=5 update -qq
     apt-get -o Acquire::Retries=5 install -y -qq /pkg/yorishiro-ce-${VERSION}-amd64.deb
     if dpkg --unpack /pkg/yorishiro-ee-${VERSION}-amd64.deb; then
@@ -46,7 +49,7 @@ run_deb_colocation_refusal() {
 }
 
 run_deb_current_remove_preserves_admin_config() {
-  docker run --rm -v "$PKG_DIR":/pkg:ro ubuntu:26.04 bash -eu -c "
+  docker run --rm -v "$PKG_DIR":/pkg:ro "$UBUNTU_TEST_IMAGE" bash -eu -c "
     apt-get -o Acquire::Retries=5 update -qq
     apt-get -o Acquire::Retries=5 install -y -qq /pkg/yorishiro-ce-${VERSION}-amd64.deb
     test -f /etc/yorishiro/production.yaml.example
@@ -64,7 +67,7 @@ run_deb_current_remove_preserves_admin_config() {
 }
 
 run_deb_fresh_install_without_admin_config() {
-  docker run --rm -v "$PKG_DIR":/pkg:ro -v "$REPO/config/production.yaml":/canonical-production.yaml:ro ubuntu:26.04 bash -eu -c "
+  docker run --rm -v "$PKG_DIR":/pkg:ro -v "$REPO/config/production.yaml":/canonical-production.yaml:ro "$UBUNTU_TEST_IMAGE" bash -eu -c "
     apt-get -o Acquire::Retries=5 update -qq
     apt-get -o Acquire::Retries=5 install -y -qq systemd-sysv /pkg/yorishiro-ce-${VERSION}-amd64.deb
     test ! -e /etc/yorishiro/production.yaml
