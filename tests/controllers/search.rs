@@ -874,18 +874,25 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
                 .await
                 .assert_status_ok();
             let search = || async {
-                let res = request
+                request
                     .get("/api/search?query_text=alpha")
                     .add_header("Authorization", &auth)
-                    .await;
-                res.assert_status_ok();
-                res.json::<Value>()
+                    .await
             };
             crate::requests::jobs::wait_until(
                 "restored vector to be published",
                 Duration::from_secs(15),
                 || async {
-                    let body = search().await;
+                    let res = search().await;
+                    if res.status_code() == StatusCode::SERVICE_UNAVAILABLE
+                        && res
+                            .text()
+                            .contains("workspace embeddings are changing; retry semantic search")
+                    {
+                        return None;
+                    }
+                    res.assert_status_ok();
+                    let body = res.json::<Value>();
                     (body["indexes"][0]["indexing"] == false && titles(&body) == ["restored alpha"])
                         .then_some(())
                 },
@@ -898,7 +905,9 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
                 .expect("stale worker finished")
                 .unwrap()
                 .unwrap();
-            assert_eq!(titles(&search().await), ["restored alpha"]);
+            let res = search().await;
+            res.assert_status_ok();
+            assert_eq!(titles(&res.json()), ["restored alpha"]);
         },
         |_| async {},
     )
