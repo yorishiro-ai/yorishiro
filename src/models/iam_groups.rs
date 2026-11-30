@@ -69,23 +69,16 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         id: Uuid,
     ) -> Result<GroupView, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::GetGroup,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        let group = Self::find(&txn, actor.tenant_id, id)
-            .await?
-            .or_not_found("IAM group was not found")?;
-        let members =
-            crate::models::iam_group_memberships::Model::members(&txn, actor.tenant_id, id).await?;
-        txn.commit().await.internal()?;
-        Ok(GroupView { group, members })
+        crate::models::iam::access::run_tenant(db, actor, Action::GetGroup, async |txn| {
+            let group = Self::find(txn, actor.tenant_id, id)
+                .await?
+                .or_not_found("IAM group was not found")?;
+            let members =
+                crate::models::iam_group_memberships::Model::members(txn, actor.tenant_id, id)
+                    .await?;
+            Ok(GroupView { group, members })
+        })
+        .await
     }
 
     pub(crate) async fn rename_as(
@@ -167,25 +160,17 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         name: String,
     ) -> Result<Self, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::CreateGroup,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        names::validate_name("group", &name, names::MAX_GROUP_NAME_CHARS)?;
-        let group = Self::create(&txn, actor.tenant_id, name).await?;
-        crate::models::api_events::record(
-            actor,
-            Action::CreateGroup,
-            &serde_json::json!({"group_id": group.id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(group)
+        crate::models::iam::access::run_tenant(db, actor, Action::CreateGroup, async |txn| {
+            names::validate_name("group", &name, names::MAX_GROUP_NAME_CHARS)?;
+            let group = Self::create(txn, actor.tenant_id, name).await?;
+            crate::models::api_events::record(
+                actor,
+                Action::CreateGroup,
+                &serde_json::json!({"group_id": group.id}),
+            )?;
+            Ok(group)
+        })
+        .await
     }
 
     pub(crate) async fn create(
