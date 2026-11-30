@@ -10,6 +10,10 @@ variable "BUILD_SHA" {
   default = "dev"
 }
 
+variable "RELEASE_PUSH" {
+  default = false
+}
+
 variable "EDITION" {
   default = "ee"
   validation {
@@ -61,5 +65,6 @@ target "release" {
     BUILD_SHA = BUILD_SHA
   }
   platforms = ["linux/${ARCH}"]
-  tags = ["${IMAGE}:${TAG}-${edition}-${ARCH}"]
+  tags = RELEASE_PUSH ? [IMAGE] : ["${IMAGE}:${TAG}-${edition}-${ARCH}"]
+  output = RELEASE_PUSH ? ["type=image,push-by-digest=true,name-canonical=true,push=true"] : ["type=cacheonly"]
 }

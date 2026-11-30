@@ -182,7 +182,7 @@ jobs:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-26.04
     permissions:
-      packages: write
+      packages: read
     strategy:
       matrix:
         edition: [ce, ee]

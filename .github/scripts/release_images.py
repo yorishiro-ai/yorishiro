@@ -2,6 +2,7 @@
 """Carry immutable image identities from Bake through smoke and promotion."""
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -42,20 +43,30 @@ def record_build(args):
         write(args.directory / f"{record['edition']}-{args.arch}.json", record)
 
 
+def index_sources(args, architectures):
+    if set(architectures) != {"amd64", "arm64"}:
+        raise ValueError("incomplete architecture provenance")
+    return ("--annotation", "index:org.opencontainers.image.description=An MCP-native, multi-tenant knowledge store with user-defined schemas.",
+            *(f"{args.image}@{digest(architectures[arch])}" for arch in ("amd64", "arm64")))
+
+
+def index_digest(*sources):
+    # Buildx appends one display newline that is not part of the index it pushes.
+    index = docker("create", "--dry-run", *sources).removesuffix("\n")
+    return f"sha256:{hashlib.sha256(index.encode()).hexdigest()}"
+
+
 def join(args):
     records = [load(args.directory / f"{args.edition}-{arch}.json", args, args.edition, arch) for arch in ("amd64", "arm64")]
-    candidate = f"{args.image}:candidate-{args.run_id}-{args.edition}"
-    docker("create", "--annotation", "index:org.opencontainers.image.description=An MCP-native, multi-tenant knowledge store with user-defined schemas.",
-           "-t", candidate, *(f"{args.image}@{record['digest']}" for record in records))
-    actual = json.loads(docker("inspect", candidate, "--format", "{{json .Manifest}}"))
+    architectures = {row["arch"]: row["digest"] for row in records}
     record = {"image": args.image, "source": args.source, "run_id": args.run_id, "edition": args.edition,
-              "digest": digest(actual.get("digest")), "architectures": {row["arch"]: row["digest"] for row in records}}
+              "digest": index_digest(*index_sources(args, architectures)), "architectures": architectures}
     write(args.directory / f"manifest-{args.edition}.json", record)
 
 
 def reference(args):
     record = load(args.directory / f"manifest-{args.edition}.json", args, args.edition)
-    return f"{args.image}@{record['digest']}"
+    return f"{args.image}@{digest(record['architectures']['amd64'])}"
 
 
 def promote(args):
@@ -65,15 +76,13 @@ def promote(args):
         smoke = load(args.directory / f"smoke-{edition}.json", args, edition)
         if smoke != record:
             raise ValueError("smoke did not verify the exact manifest")
-        architectures = record.get("architectures", {})
-        if set(architectures) != {"amd64", "arm64"}:
-            raise ValueError("incomplete architecture provenance")
-        for value in architectures.values():
-            digest(value)
-        records.append(record)
-    for record in records:
+        sources = index_sources(args, record["architectures"])
+        if index_digest(*sources) != record["digest"]:
+            raise ValueError("release index differs from the planned index")
+        records.append((record, sources))
+    for record, sources in records:
         target = f"{args.image}:{args.tag}-{record['edition']}"
-        docker("create", "-t", target, f"{args.image}@{record['digest']}")
+        docker("create", "-t", target, *sources)
         actual = json.loads(docker("inspect", target, "--format", "{{json .Manifest}}"))
         if actual.get("digest") != record["digest"]:
             raise ValueError("promoted manifest changed identity")
