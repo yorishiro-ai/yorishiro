@@ -13,16 +13,13 @@ use super::{
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::{
     access_keys::AuthContext,
-    job_results::{self, JobActor, JobKind},
+    job_results::{self, JobKind},
 };
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ImportArgs {
     lifecycle_id: Option<Uuid>,
-    tenant_id: Uuid,
-    workspace_id: Uuid,
-    access_key_id: Uuid,
-    user_id: Option<Uuid>,
+    actor: job_results::JobActor,
     /// The `import_staging` row that holds the body.
     staging_id: Uuid,
     worker_class: WorkerClass,
@@ -43,7 +40,7 @@ impl BackgroundWorker<ImportArgs> for ImportWorker {
             &self.ctx,
             args.lifecycle_id,
             args.worker_class,
-            args.workspace_id,
+            args.actor.workspace_id,
             Self::class_name(),
             || async { self.import(&args).await.map_err(loco_rs::Error::wrap) },
         )
@@ -58,38 +55,42 @@ impl ImportWorker {
         let authorization = crate::db::begin_authorization(&self.ctx.db)
             .await
             .internal()?;
-        let txn =
-            crate::db::begin_workspace_write(&self.ctx, args.tenant_id, args.workspace_id).await?;
+        let txn = crate::db::begin_workspace_write(
+            &self.ctx,
+            args.actor.tenant_id,
+            args.actor.workspace_id,
+        )
+        .await?;
         crate::db::lock_for_update(&txn, &format!("import:{id}"))
             .await
             .internal()?;
-        if !job_results::job_completed(&txn, args.workspace_id, id, JobKind::BackgroundJobCompleted)
-            .await?
+        if !job_results::job_completed(
+            &txn,
+            args.actor.workspace_id,
+            id,
+            JobKind::BackgroundJobCompleted,
+        )
+        .await?
         {
             crate::models::iam::access::require_iam_action(
                 authorization.as_ref().unwrap_or(&txn),
-                &AuthContext {
-                    tenant_id: args.tenant_id,
-                    workspace_id: Some(args.workspace_id),
-                    access_key_id: args.access_key_id,
-                    user_id: args.user_id,
-                },
+                &args.actor.auth_context(),
                 crate::models::iam::policy::Action::CreateImportJob,
                 crate::models::iam::policy::Resource::Workspace {
-                    tenant_id: args.tenant_id,
-                    workspace_id: args.workspace_id,
+                    tenant_id: args.actor.tenant_id,
+                    workspace_id: args.actor.workspace_id,
                 },
             )
             .await?;
             let body = crate::models::import_staging::body(&txn, args.staging_id)
                 .await?
                 .or_internal("the import body is missing")?;
-            let quotas = crate::data::quotas::for_tenant(&self.ctx, args.tenant_id).await?;
+            let quotas = crate::data::quotas::for_tenant(&self.ctx, args.actor.tenant_id).await?;
             let result = crate::models::transfer::import::import_with_quota(
                 &txn,
-                args.tenant_id,
-                args.workspace_id,
-                args.user_id,
+                args.actor.tenant_id,
+                args.actor.workspace_id,
+                args.actor.user_id,
                 body.as_bytes(),
                 quotas.entities,
             )
@@ -97,17 +98,14 @@ impl ImportWorker {
             for entity in &result.entity_ids {
                 super::embedding_sync::enqueue_after_write(
                     &self.ctx,
-                    args.workspace_id,
+                    args.actor.workspace_id,
                     *entity,
                     &txn,
                 )
                 .await?;
             }
             crate::models::import_staging::remove(&txn, args.staging_id).await?;
-            job_results::record(&txn, JobActor {
-                tenant_id: args.tenant_id, workspace_id: args.workspace_id,
-                access_key_id: args.access_key_id, user_id: args.user_id,
-            }, JobKind::BackgroundJobCompleted, serde_json::json!({"job_id": id, "schemas": result.schemas, "entities": result.entities, "relations": result.relations})).await?;
+            job_results::record(&txn, args.actor, JobKind::BackgroundJobCompleted, serde_json::json!({"job_id": id, "schemas": result.schemas, "entities": result.entities, "relations": result.relations})).await?;
         }
         txn.commit().await.internal()?;
         if let Some(authorization) = authorization {
@@ -157,10 +155,7 @@ pub(crate) async fn enqueue(
     let staging_id = Uuid::now_v7();
     let args = ImportArgs {
         lifecycle_id: None,
-        tenant_id: auth.tenant_id,
-        workspace_id: auth.require_workspace()?,
-        access_key_id: auth.access_key_id,
-        user_id: auth.user_id,
+        actor: job_results::JobActor::from_auth(auth)?,
         staging_id,
         worker_class,
     };

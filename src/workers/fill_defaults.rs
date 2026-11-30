@@ -14,10 +14,7 @@ use crate::workers::{
 #[derive(Clone, Serialize, Deserialize)]
 pub struct FillDefaultsArgs {
     pub(crate) lifecycle_id: Option<Uuid>,
-    pub(crate) tenant_id: Uuid,
-    pub(crate) workspace_id: Uuid,
-    pub(crate) access_key_id: Uuid,
-    pub(crate) user_id: Option<Uuid>,
+    actor: job_results::JobActor,
     pub(crate) schema_name: String,
     pub(crate) worker_class: WorkerClass,
 }
@@ -37,7 +34,7 @@ impl BackgroundWorker<FillDefaultsArgs> for FillDefaultsWorker {
             &self.ctx,
             args.lifecycle_id,
             args.worker_class,
-            args.workspace_id,
+            args.actor.workspace_id,
             Self::class_name(),
             || self.fill(&args),
         )
@@ -52,15 +49,19 @@ impl FillDefaultsWorker {
             .ok_or_else(|| loco_rs::Error::Message("fill-defaults lifecycle missing".into()))?;
         // Keep control-plane authorization fenced until the workspace mutation commits.
         let authorization = crate::db::begin_authorization(&self.ctx.db).await?;
-        let txn = crate::db::begin_workspace_write(&self.ctx, args.tenant_id, args.workspace_id)
-            .await
-            .map_err(loco_rs::Error::wrap)?;
+        let txn = crate::db::begin_workspace_write(
+            &self.ctx,
+            args.actor.tenant_id,
+            args.actor.workspace_id,
+        )
+        .await
+        .map_err(loco_rs::Error::wrap)?;
         crate::db::lock_for_update(&txn, &format!("fill-defaults:{job_id}"))
             .await
             .map_err(loco_rs::Error::wrap)?;
         if job_results::job_completed(
             &txn,
-            args.workspace_id,
+            args.actor.workspace_id,
             job_id,
             job_results::JobKind::FillDefaults,
         )
@@ -72,35 +73,27 @@ impl FillDefaultsWorker {
         }
         crate::models::iam::access::require_iam_action(
             authorization.as_ref().unwrap_or(&txn),
-            &crate::models::access_keys::AuthContext {
-                tenant_id: args.tenant_id,
-                workspace_id: Some(args.workspace_id),
-                access_key_id: args.access_key_id,
-                user_id: args.user_id,
-            },
+            &args.actor.auth_context(),
             crate::models::iam::policy::Action::FillEntityDefaults,
             crate::models::iam::policy::Resource::Workspace {
-                tenant_id: args.tenant_id,
-                workspace_id: args.workspace_id,
+                tenant_id: args.actor.tenant_id,
+                workspace_id: args.actor.workspace_id,
             },
         )
         .await
         .map_err(loco_rs::Error::wrap)?;
         let report = entity_entities::fill_defaults(
             &txn,
-            args.workspace_id,
+            args.actor.workspace_id,
             &args.schema_name,
             job_id,
-            args.user_id,
+            args.actor.user_id,
         )
         .await
         .map_err(loco_rs::Error::wrap)?;
         job_results::record(
             &txn,
-            job_results::JobActor {
-                tenant_id: args.tenant_id, workspace_id: args.workspace_id,
-                access_key_id: args.access_key_id, user_id: args.user_id,
-            },
+            args.actor,
             job_results::JobKind::FillDefaults,
             serde_json::json!({"schema_name": args.schema_name, "job_id": job_id,
                 "entities_updated": report.entities_updated, "fields_filled": report.fields_filled}),
@@ -155,10 +148,7 @@ pub(crate) async fn enqueue(
         crate::workers::target::resolve_worker_class(ctx, auth.require_workspace()?).await?;
     let args = FillDefaultsArgs {
         lifecycle_id: None,
-        tenant_id: auth.tenant_id,
-        workspace_id: auth.require_workspace()?,
-        access_key_id: auth.access_key_id,
-        user_id: auth.user_id,
+        actor: job_results::JobActor::from_auth(auth)?,
         schema_name,
         worker_class,
     };
