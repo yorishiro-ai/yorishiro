@@ -4,7 +4,7 @@ pub use crate::models::_entities::iam_group_memberships::{ActiveModel, Column, E
 use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, QuerySelect, entity::prelude::*};
 
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::iam::policy::{Action, Resource};
+use crate::models::iam::policy::Action;
 
 #[loco_rs::prelude::async_trait]
 impl ActiveModelBehavior for ActiveModel {
@@ -66,39 +66,31 @@ impl Model {
         params: crate::models::pagination::ListParams,
     ) -> Result<Vec<crate::models::iam_groups::Model>, YorishiroError> {
         use crate::models::iam_groups;
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::ListGroupsForUser,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        if !crate::models::tenant_memberships::is_member(&txn, actor.tenant_id, user_id).await? {
-            return Err(YorishiroError::not_found("user was not found"));
-        }
-        let ids: Vec<Uuid> = Entity::find()
-            .filter(Column::TenantId.eq(actor.tenant_id))
-            .filter(Column::UserId.eq(user_id))
-            .all(&txn)
-            .await
-            .internal()?
-            .into_iter()
-            .map(|row| row.group_id)
-            .collect();
-        let groups = iam_groups::Entity::find()
-            .filter(iam_groups::Column::TenantId.eq(actor.tenant_id))
-            .filter(iam_groups::Column::Id.is_in(ids))
-            .order_by_asc(iam_groups::Column::NameKey)
-            .limit(params.limit())
-            .offset(params.offset())
-            .all(&txn)
-            .await
-            .internal()?;
-        txn.commit().await.internal()?;
-        Ok(groups)
+        crate::models::iam::access::run_tenant(db, actor, Action::ListGroupsForUser, async |txn| {
+            if !crate::models::tenant_memberships::is_member(txn, actor.tenant_id, user_id).await? {
+                return Err(YorishiroError::not_found("user was not found"));
+            }
+            let ids: Vec<Uuid> = Entity::find()
+                .filter(Column::TenantId.eq(actor.tenant_id))
+                .filter(Column::UserId.eq(user_id))
+                .all(txn)
+                .await
+                .internal()?
+                .into_iter()
+                .map(|row| row.group_id)
+                .collect();
+            let groups = iam_groups::Entity::find()
+                .filter(iam_groups::Column::TenantId.eq(actor.tenant_id))
+                .filter(iam_groups::Column::Id.is_in(ids))
+                .order_by_asc(iam_groups::Column::NameKey)
+                .limit(params.limit())
+                .offset(params.offset())
+                .all(txn)
+                .await
+                .internal()?;
+            Ok(groups)
+        })
+        .await
     }
 
     pub(crate) async fn add_as(
@@ -107,42 +99,34 @@ impl Model {
         group_id: Uuid,
         user_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::AddUserToGroup,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        if crate::models::iam_groups::Model::find(&txn, actor.tenant_id, group_id)
+        crate::models::iam::access::run_tenant(db, actor, Action::AddUserToGroup, async |txn| {
+            if crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
+                .await?
+                .is_none()
+            {
+                return Err(YorishiroError::not_found("IAM group was not found"));
+            }
+            if !crate::models::tenant_memberships::is_member(txn, actor.tenant_id, user_id).await? {
+                return Err(YorishiroError::not_found("user was not found"));
+            }
+            if crate::models::iam_group_policy_attachments::Model::carries_administrator(
+                txn,
+                actor.tenant_id,
+                group_id,
+            )
             .await?
-            .is_none()
-        {
-            return Err(YorishiroError::not_found("IAM group was not found"));
-        }
-        if !crate::models::tenant_memberships::is_member(&txn, actor.tenant_id, user_id).await? {
-            return Err(YorishiroError::not_found("user was not found"));
-        }
-        if crate::models::iam_group_policy_attachments::Model::carries_administrator(
-            &txn,
-            actor.tenant_id,
-            group_id,
-        )
-        .await?
-        {
-            crate::models::iam::access::require_administrator(&txn, actor).await?;
-        }
-        Self::add(&txn, actor.tenant_id, group_id, user_id).await?;
-        crate::models::api_events::record(
-            actor,
-            Action::AddUserToGroup,
-            &serde_json::json!({"group_id": group_id, "user_id": user_id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(())
+            {
+                crate::models::iam::access::require_administrator(txn, actor).await?;
+            }
+            Self::add(txn, actor.tenant_id, group_id, user_id).await?;
+            crate::models::api_events::record(
+                actor,
+                Action::AddUserToGroup,
+                &serde_json::json!({"group_id": group_id, "user_id": user_id}),
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) async fn remove_as(
@@ -151,35 +135,34 @@ impl Model {
         group_id: Uuid,
         user_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
+        crate::models::iam::access::run_tenant(
+            db,
             actor,
             Action::RemoveUserFromGroup,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
+            async |txn| {
+                if crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(YorishiroError::not_found("IAM group was not found"));
+                }
+                if !crate::models::tenant_memberships::is_member(txn, actor.tenant_id, user_id)
+                    .await?
+                {
+                    return Err(YorishiroError::not_found("user was not found"));
+                }
+                if !Self::remove(txn, actor.tenant_id, group_id, user_id).await? {
+                    return Err(YorishiroError::not_found("group association was not found"));
+                }
+                crate::models::api_events::record(
+                    actor,
+                    Action::RemoveUserFromGroup,
+                    &serde_json::json!({"group_id": group_id, "user_id": user_id}),
+                )?;
+                Ok(())
             },
         )
-        .await?;
-        if crate::models::iam_groups::Model::find(&txn, actor.tenant_id, group_id)
-            .await?
-            .is_none()
-        {
-            return Err(YorishiroError::not_found("IAM group was not found"));
-        }
-        if !crate::models::tenant_memberships::is_member(&txn, actor.tenant_id, user_id).await? {
-            return Err(YorishiroError::not_found("user was not found"));
-        }
-        if !Self::remove(&txn, actor.tenant_id, group_id, user_id).await? {
-            return Err(YorishiroError::not_found("group association was not found"));
-        }
-        crate::models::api_events::record(
-            actor,
-            Action::RemoveUserFromGroup,
-            &serde_json::json!({"group_id": group_id, "user_id": user_id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(())
+        .await
     }
 
     pub(crate) async fn add(

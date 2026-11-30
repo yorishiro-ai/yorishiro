@@ -7,7 +7,7 @@ use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, QuerySelect, entity::pr
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::iam::names;
-use crate::models::iam::policy::{Action, Resource};
+use crate::models::iam::policy::Action;
 
 #[loco_rs::prelude::async_trait]
 impl ActiveModelBehavior for ActiveModel {
@@ -41,27 +41,19 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         params: crate::models::pagination::ListParams,
     ) -> Result<Vec<Self>, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::ListGroups,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        let rows = Entity::find()
-            .filter(Column::TenantId.eq(actor.tenant_id))
-            .order_by_asc(Column::NameKey)
-            .order_by_asc(Column::Id)
-            .limit(params.limit())
-            .offset(params.offset())
-            .all(&txn)
-            .await
-            .internal()?;
-        txn.commit().await.internal()?;
-        Ok(rows)
+        crate::models::iam::access::run_tenant(db, actor, Action::ListGroups, async |txn| {
+            let rows = Entity::find()
+                .filter(Column::TenantId.eq(actor.tenant_id))
+                .order_by_asc(Column::NameKey)
+                .order_by_asc(Column::Id)
+                .limit(params.limit())
+                .offset(params.offset())
+                .all(txn)
+                .await
+                .internal()?;
+            Ok(rows)
+        })
+        .await
     }
 
     pub(crate) async fn get_as(
@@ -87,28 +79,20 @@ impl Model {
         id: Uuid,
         name: String,
     ) -> Result<Self, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::UpdateGroup,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        names::validate_name("group", &name, names::MAX_GROUP_NAME_CHARS)?;
-        Self::rename(&txn, actor.tenant_id, id, name).await?;
-        crate::models::api_events::record(
-            actor,
-            Action::UpdateGroup,
-            &serde_json::json!({"group_id": id}),
-        )?;
-        let group = Self::find(&txn, actor.tenant_id, id)
-            .await?
-            .or_not_found("IAM group was not found")?;
-        txn.commit().await.internal()?;
-        Ok(group)
+        crate::models::iam::access::run_tenant(db, actor, Action::UpdateGroup, async |txn| {
+            names::validate_name("group", &name, names::MAX_GROUP_NAME_CHARS)?;
+            Self::rename(txn, actor.tenant_id, id, name).await?;
+            crate::models::api_events::record(
+                actor,
+                Action::UpdateGroup,
+                &serde_json::json!({"group_id": id}),
+            )?;
+            let group = Self::find(txn, actor.tenant_id, id)
+                .await?
+                .or_not_found("IAM group was not found")?;
+            Ok(group)
+        })
+        .await
     }
 
     /// Deletes a group that has no members and no attached policies.
@@ -117,42 +101,34 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::DeleteGroup,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        Self::find(&txn, actor.tenant_id, id)
-            .await?
-            .or_not_found("IAM group was not found")?;
-        crate::db::lock_for_update(&txn, &format!("tenant-membership:{}", actor.tenant_id))
-            .await
-            .internal()?;
-        let members =
-            crate::models::iam_group_memberships::Model::count(&txn, actor.tenant_id, id).await?;
-        let policies =
-            crate::models::iam_group_policy_attachments::Model::count(&txn, actor.tenant_id, id)
-                .await?;
-        if members > 0 || policies > 0 {
-            return Err(YorishiroError::Conflict {
-                message: format!(
-                    "the group still has {members} member(s) and {policies} attached policy(ies); remove them first"
-                ),
-            });
-        }
-        Self::delete(&txn, actor.tenant_id, id).await?;
-        crate::models::api_events::record(
-            actor,
-            Action::DeleteGroup,
-            &serde_json::json!({"group_id": id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(())
+        crate::models::iam::access::run_tenant(db, actor, Action::DeleteGroup, async |txn| {
+            Self::find(txn, actor.tenant_id, id)
+                .await?
+                .or_not_found("IAM group was not found")?;
+            crate::db::lock_for_update(txn, &format!("tenant-membership:{}", actor.tenant_id))
+                .await
+                .internal()?;
+            let members =
+                crate::models::iam_group_memberships::Model::count(txn, actor.tenant_id, id).await?;
+            let policies =
+                crate::models::iam_group_policy_attachments::Model::count(txn, actor.tenant_id, id)
+                    .await?;
+            if members > 0 || policies > 0 {
+                return Err(YorishiroError::Conflict {
+                    message: format!(
+                        "the group still has {members} member(s) and {policies} attached policy(ies); remove them first"
+                    ),
+                });
+            }
+            Self::delete(txn, actor.tenant_id, id).await?;
+            crate::models::api_events::record(
+                actor,
+                Action::DeleteGroup,
+                &serde_json::json!({"group_id": id}),
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) async fn create_as(

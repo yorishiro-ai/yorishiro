@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::workspace_workspaces;
-use crate::models::iam::policy::{Action, Policy, Resource};
+use crate::models::iam::policy::{Action, Policy};
 use crate::models::iam_policies;
 
 pub(crate) const MAX_VERSIONS: u64 = 5;
@@ -184,28 +184,26 @@ impl Model {
         document: serde_json::Value,
         set_as_default: bool,
     ) -> Result<PolicyVersion, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
+        crate::models::iam::access::run_tenant(
+            db,
             actor,
             Action::CreatePolicyVersion,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
+            async |txn| {
+                Self::require_stored_policy(txn, actor.tenant_id, policy_id).await?;
+                let version =
+                    Self::add(txn, actor.tenant_id, policy_id, document, set_as_default).await?;
+                crate::models::api_events::record(
+                    actor,
+                    Action::CreatePolicyVersion,
+                    &serde_json::json!({
+                        "policy_id": policy_id,
+                        "version_id": version.id,
+                    }),
+                )?;
+                Ok(version.into())
             },
         )
-        .await?;
-        Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
-        let version = Self::add(&txn, actor.tenant_id, policy_id, document, set_as_default).await?;
-        crate::models::api_events::record(
-            actor,
-            Action::CreatePolicyVersion,
-            &serde_json::json!({
-                "policy_id": policy_id,
-                "version_id": version.id,
-            }),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(version.into())
+        .await
     }
 
     pub(crate) async fn list_as(
@@ -213,35 +211,27 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         policy_id: Uuid,
     ) -> Result<Vec<PolicyVersion>, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::ListPolicyVersions,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        let policy = iam_policies::Model::find(&txn, actor.tenant_id, policy_id)
-            .await?
-            .or_not_found("IAM policy was not found")?;
-        let versions = if let Some(virtual_version) = virtual_version(&policy) {
-            vec![virtual_version]
-        } else {
-            Entity::find()
-                .filter(Column::TenantId.eq(actor.tenant_id))
-                .filter(Column::PolicyId.eq(policy_id))
-                .order_by_asc(Column::VersionNumber)
-                .all(&txn)
-                .await
-                .internal()?
-                .into_iter()
-                .map(PolicyVersion::from)
-                .collect()
-        };
-        txn.commit().await.internal()?;
-        Ok(versions)
+        crate::models::iam::access::run_tenant(db, actor, Action::ListPolicyVersions, async |txn| {
+            let policy = iam_policies::Model::find(txn, actor.tenant_id, policy_id)
+                .await?
+                .or_not_found("IAM policy was not found")?;
+            let versions = if let Some(virtual_version) = virtual_version(&policy) {
+                vec![virtual_version]
+            } else {
+                Entity::find()
+                    .filter(Column::TenantId.eq(actor.tenant_id))
+                    .filter(Column::PolicyId.eq(policy_id))
+                    .order_by_asc(Column::VersionNumber)
+                    .all(txn)
+                    .await
+                    .internal()?
+                    .into_iter()
+                    .map(PolicyVersion::from)
+                    .collect()
+            };
+            Ok(versions)
+        })
+        .await
     }
 
     pub(crate) async fn get_as(
@@ -250,29 +240,21 @@ impl Model {
         policy_id: Uuid,
         version_id: Uuid,
     ) -> Result<PolicyVersion, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::GetPolicyVersion,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        let policy = iam_policies::Model::find(&txn, actor.tenant_id, policy_id)
-            .await?
-            .or_not_found("IAM policy was not found")?;
-        let version = if let Some(virtual_version) = virtual_version(&policy) {
-            (virtual_version.id == version_id).then_some(virtual_version)
-        } else {
-            Self::find(&txn, actor.tenant_id, policy_id, version_id)
+        crate::models::iam::access::run_tenant(db, actor, Action::GetPolicyVersion, async |txn| {
+            let policy = iam_policies::Model::find(txn, actor.tenant_id, policy_id)
                 .await?
-                .map(PolicyVersion::from)
-        }
-        .or_not_found("IAM policy version was not found")?;
-        txn.commit().await.internal()?;
-        Ok(version)
+                .or_not_found("IAM policy was not found")?;
+            let version = if let Some(virtual_version) = virtual_version(&policy) {
+                (virtual_version.id == version_id).then_some(virtual_version)
+            } else {
+                Self::find(txn, actor.tenant_id, policy_id, version_id)
+                    .await?
+                    .map(PolicyVersion::from)
+            }
+            .or_not_found("IAM policy version was not found")?;
+            Ok(version)
+        })
+        .await
     }
 
     pub(crate) async fn set_default_as(
@@ -282,41 +264,38 @@ impl Model {
         version_id: Uuid,
     ) -> Result<PolicyVersion, YorishiroError> {
         use sea_orm::sea_query::Expr;
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
+        crate::models::iam::access::run_tenant(
+            db,
             actor,
             Action::SetDefaultPolicyVersion,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
+            async |txn| {
+                Self::require_stored_policy(txn, actor.tenant_id, policy_id).await?;
+                Self::find(txn, actor.tenant_id, policy_id, version_id)
+                    .await?
+                    .or_not_found("IAM policy version was not found")?;
+                Self::clear_default(txn, actor.tenant_id, policy_id).await?;
+                Entity::update_many()
+                    .col_expr(Column::IsDefault, Expr::value(true))
+                    .filter(Column::TenantId.eq(actor.tenant_id))
+                    .filter(Column::Id.eq(version_id))
+                    .exec(txn)
+                    .await
+                    .internal()?;
+                let version = Self::find(txn, actor.tenant_id, policy_id, version_id)
+                    .await?
+                    .or_not_found("IAM policy version was not found")?;
+                crate::models::api_events::record(
+                    actor,
+                    Action::SetDefaultPolicyVersion,
+                    &serde_json::json!({
+                        "policy_id": policy_id,
+                        "version_id": version_id,
+                    }),
+                )?;
+                Ok(version.into())
             },
         )
-        .await?;
-        Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
-        Self::find(&txn, actor.tenant_id, policy_id, version_id)
-            .await?
-            .or_not_found("IAM policy version was not found")?;
-        Self::clear_default(&txn, actor.tenant_id, policy_id).await?;
-        Entity::update_many()
-            .col_expr(Column::IsDefault, Expr::value(true))
-            .filter(Column::TenantId.eq(actor.tenant_id))
-            .filter(Column::Id.eq(version_id))
-            .exec(&txn)
-            .await
-            .internal()?;
-        let version = Self::find(&txn, actor.tenant_id, policy_id, version_id)
-            .await?
-            .or_not_found("IAM policy version was not found")?;
-        crate::models::api_events::record(
-            actor,
-            Action::SetDefaultPolicyVersion,
-            &serde_json::json!({
-                "policy_id": policy_id,
-                "version_id": version_id,
-            }),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(version.into())
+        .await
     }
 
     pub(crate) async fn delete_as(
@@ -325,39 +304,31 @@ impl Model {
         policy_id: Uuid,
         version_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::DeletePolicyVersion,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        Self::require_stored_policy(&txn, actor.tenant_id, policy_id).await?;
-        let version = Self::find(&txn, actor.tenant_id, policy_id, version_id)
-            .await?
-            .or_not_found("IAM policy version was not found")?;
-        if version.is_default {
-            return Err(YorishiroError::Conflict {
-                message: "the default policy version cannot be deleted; set another version as the default first".into(),
-            });
-        }
-        Entity::delete_by_id(version_id)
-            .exec(&txn)
-            .await
-            .internal()?;
-        crate::models::api_events::record(
-            actor,
-            Action::DeletePolicyVersion,
-            &serde_json::json!({
-                "policy_id": policy_id,
-                "version_id": version_id,
-            }),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(())
+        crate::models::iam::access::run_tenant(db, actor, Action::DeletePolicyVersion, async |txn| {
+            Self::require_stored_policy(txn, actor.tenant_id, policy_id).await?;
+            let version = Self::find(txn, actor.tenant_id, policy_id, version_id)
+                .await?
+                .or_not_found("IAM policy version was not found")?;
+            if version.is_default {
+                return Err(YorishiroError::Conflict {
+                    message: "the default policy version cannot be deleted; set another version as the default first".into(),
+                });
+            }
+            Entity::delete_by_id(version_id)
+                .exec(txn)
+                .await
+                .internal()?;
+            crate::models::api_events::record(
+                actor,
+                Action::DeletePolicyVersion,
+                &serde_json::json!({
+                    "policy_id": policy_id,
+                    "version_id": version_id,
+                }),
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     async fn find(

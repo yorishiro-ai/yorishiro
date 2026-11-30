@@ -6,7 +6,7 @@ pub use crate::models::_entities::iam_policies::{ActiveModel, Column, Entity, Mo
 use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, QuerySelect, entity::prelude::*};
 
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::iam::policy::{Action, Policy, Resource};
+use crate::models::iam::policy::{Action, Policy};
 use crate::models::iam_policy_versions;
 
 #[loco_rs::prelude::async_trait]
@@ -112,49 +112,41 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         params: crate::models::pagination::ListParams,
     ) -> Result<Vec<PolicyView>, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::ListPolicies,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        // Managed policies come first, then the tenant's own by name.
-        let managed: Vec<Self> = crate::models::iam::builtin::MANAGED_POLICY_NAMES
-            .iter()
-            .filter_map(|name| {
-                crate::models::iam::builtin::managed_policy_id(name)
-                    .map(|id| Self::managed(actor.tenant_id, id, name))
-            })
-            .collect();
-        let (offset, limit) = (params.offset(), params.limit());
-        let skipped = usize::try_from(offset)
-            .unwrap_or(usize::MAX)
-            .min(managed.len());
-        let taken = usize::try_from(limit).unwrap_or(usize::MAX);
-        let mut rows: Vec<Self> = managed.into_iter().skip(skipped).take(taken).collect();
-        let remaining = limit.saturating_sub(rows.len() as u64);
-        if remaining > 0 {
-            rows.extend(
-                Entity::find()
-                    .filter(Column::TenantId.eq(actor.tenant_id))
-                    .order_by_asc(Column::Name)
-                    .order_by_asc(Column::Id)
-                    .limit(remaining)
-                    .offset(offset.saturating_sub(
-                        crate::models::iam::builtin::MANAGED_POLICY_NAMES.len() as u64,
-                    ))
-                    .all(&txn)
-                    .await
-                    .internal()?,
-            );
-        }
-        let views = Self::views(&txn, actor.tenant_id, rows).await?;
-        txn.commit().await.internal()?;
-        Ok(views)
+        crate::models::iam::access::run_tenant(db, actor, Action::ListPolicies, async |txn| {
+            // Managed policies come first, then the tenant's own by name.
+            let managed: Vec<Self> = crate::models::iam::builtin::MANAGED_POLICY_NAMES
+                .iter()
+                .filter_map(|name| {
+                    crate::models::iam::builtin::managed_policy_id(name)
+                        .map(|id| Self::managed(actor.tenant_id, id, name))
+                })
+                .collect();
+            let (offset, limit) = (params.offset(), params.limit());
+            let skipped = usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(managed.len());
+            let taken = usize::try_from(limit).unwrap_or(usize::MAX);
+            let mut rows: Vec<Self> = managed.into_iter().skip(skipped).take(taken).collect();
+            let remaining = limit.saturating_sub(rows.len() as u64);
+            if remaining > 0 {
+                rows.extend(
+                    Entity::find()
+                        .filter(Column::TenantId.eq(actor.tenant_id))
+                        .order_by_asc(Column::Name)
+                        .order_by_asc(Column::Id)
+                        .limit(remaining)
+                        .offset(offset.saturating_sub(
+                            crate::models::iam::builtin::MANAGED_POLICY_NAMES.len() as u64,
+                        ))
+                        .all(txn)
+                        .await
+                        .internal()?,
+                );
+            }
+            let views = Self::views(txn, actor.tenant_id, rows).await?;
+            Ok(views)
+        })
+        .await
     }
 
     pub(crate) async fn get_as(
@@ -162,24 +154,16 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         id: Uuid,
     ) -> Result<PolicyView, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::GetPolicy,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        let row = Self::find(&txn, actor.tenant_id, id)
-            .await?
-            .or_not_found("IAM policy was not found")?;
-        let view = Self::views(&txn, actor.tenant_id, vec![row])
-            .await?
-            .remove(0);
-        txn.commit().await.internal()?;
-        Ok(view)
+        crate::models::iam::access::run_tenant(db, actor, Action::GetPolicy, async |txn| {
+            let row = Self::find(txn, actor.tenant_id, id)
+                .await?
+                .or_not_found("IAM policy was not found")?;
+            let view = Self::views(txn, actor.tenant_id, vec![row])
+                .await?
+                .remove(0);
+            Ok(view)
+        })
+        .await
     }
 
     pub(crate) async fn delete_as(
@@ -191,49 +175,41 @@ impl Model {
             iam_group_policy_attachments as groups, iam_user_policy_attachments as users,
         };
 
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::DeletePolicy,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        let policy = Self::find(&txn, actor.tenant_id, id)
-            .await?
-            .or_not_found("IAM policy was not found")?;
-        if crate::models::iam::builtin::is_managed_policy_name(&policy.name) {
-            return Err(YorishiroError::Conflict {
-                message: "managed policies cannot be deleted".into(),
-            });
-        }
-        if users::Entity::find()
-            .filter(users::Column::TenantId.eq(actor.tenant_id))
-            .filter(users::Column::PolicyId.eq(id))
-            .exists(&txn)
-            .await
-            .internal()?
-            || groups::Entity::find()
-                .filter(groups::Column::TenantId.eq(actor.tenant_id))
-                .filter(groups::Column::PolicyId.eq(id))
-                .exists(&txn)
+        crate::models::iam::access::run_tenant(db, actor, Action::DeletePolicy, async |txn| {
+            let policy = Self::find(txn, actor.tenant_id, id)
+                .await?
+                .or_not_found("IAM policy was not found")?;
+            if crate::models::iam::builtin::is_managed_policy_name(&policy.name) {
+                return Err(YorishiroError::Conflict {
+                    message: "managed policies cannot be deleted".into(),
+                });
+            }
+            if users::Entity::find()
+                .filter(users::Column::TenantId.eq(actor.tenant_id))
+                .filter(users::Column::PolicyId.eq(id))
+                .exists(txn)
                 .await
                 .internal()?
-        {
-            return Err(YorishiroError::Conflict {
-                message: "detach the policy from users and groups before deletion".into(),
-            });
-        }
-        Self::delete(&txn, actor.tenant_id, id).await?;
-        crate::models::api_events::record(
-            actor,
-            Action::DeletePolicy,
-            &serde_json::json!({"policy_id": id}),
-        )?;
-        txn.commit().await.internal()?;
-        Ok(())
+                || groups::Entity::find()
+                    .filter(groups::Column::TenantId.eq(actor.tenant_id))
+                    .filter(groups::Column::PolicyId.eq(id))
+                    .exists(txn)
+                    .await
+                    .internal()?
+            {
+                return Err(YorishiroError::Conflict {
+                    message: "detach the policy from users and groups before deletion".into(),
+                });
+            }
+            Self::delete(txn, actor.tenant_id, id).await?;
+            crate::models::api_events::record(
+                actor,
+                Action::DeletePolicy,
+                &serde_json::json!({"policy_id": id}),
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) async fn create_as(
@@ -242,37 +218,29 @@ impl Model {
         name: String,
         document: serde_json::Value,
     ) -> Result<PolicyView, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
-            actor,
-            Action::CreatePolicy,
-            Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
-        )
-        .await?;
-        crate::models::iam::names::validate_name(
-            "policy",
-            &name,
-            crate::models::iam::names::MAX_POLICY_NAME_CHARS,
-        )?;
-        if crate::models::iam::builtin::is_managed_policy_name(&name) {
-            return Err(YorishiroError::Conflict {
-                message: "this policy name is reserved for a managed policy".into(),
-            });
-        }
-        let policy = Self::create(&txn, actor.tenant_id, name, document).await?;
-        crate::models::api_events::record(
-            actor,
-            Action::CreatePolicy,
-            &serde_json::json!({"policy_id": policy.id}),
-        )?;
-        let view = Self::views(&txn, actor.tenant_id, vec![policy])
-            .await?
-            .remove(0);
-        txn.commit().await.internal()?;
-        Ok(view)
+        crate::models::iam::access::run_tenant(db, actor, Action::CreatePolicy, async |txn| {
+            crate::models::iam::names::validate_name(
+                "policy",
+                &name,
+                crate::models::iam::names::MAX_POLICY_NAME_CHARS,
+            )?;
+            if crate::models::iam::builtin::is_managed_policy_name(&name) {
+                return Err(YorishiroError::Conflict {
+                    message: "this policy name is reserved for a managed policy".into(),
+                });
+            }
+            let policy = Self::create(txn, actor.tenant_id, name, document).await?;
+            crate::models::api_events::record(
+                actor,
+                Action::CreatePolicy,
+                &serde_json::json!({"policy_id": policy.id}),
+            )?;
+            let view = Self::views(txn, actor.tenant_id, vec![policy])
+                .await?
+                .remove(0);
+            Ok(view)
+        })
+        .await
     }
 
     /// Names the policies in `ids`, keeping their order.
