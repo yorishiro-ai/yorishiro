@@ -504,6 +504,15 @@ pub(crate) async fn detach_origins(
     Ok(())
 }
 
+/// Selects how a new schema version gets its template origin.
+pub enum SchemaOrigin {
+    Inherit,
+    FromTemplate {
+        id: Uuid,
+        snapshot: MetaSchemaDefinition,
+    },
+}
+
 /// Creates the next version of a schema and archives the previous active one.
 ///
 /// # Errors
@@ -513,16 +522,14 @@ pub async fn create_schema(
     tenant_id: Uuid,
     workspace_id: Uuid,
     definition: MetaSchemaDefinition,
-    origin_template_id: Option<Uuid>,
-    origin_snapshot: Option<MetaSchemaDefinition>,
+    origin: SchemaOrigin,
 ) -> Result<(SchemaRecord, VersioningDiff), YorishiroError> {
     create_schema_with_status(
         conn,
         tenant_id,
         workspace_id,
         definition,
-        origin_template_id,
-        origin_snapshot,
+        origin,
         SchemaStatus::Active,
     )
     .await
@@ -533,8 +540,7 @@ pub(crate) async fn create_schema_with_status(
     tenant_id: Uuid,
     workspace_id: Uuid,
     definition: MetaSchemaDefinition,
-    origin_template_id: Option<Uuid>,
-    origin_snapshot: Option<MetaSchemaDefinition>,
+    origin: SchemaOrigin,
     status: SchemaStatus,
 ) -> Result<(SchemaRecord, VersioningDiff), YorishiroError> {
     use crate::models::_entities::schema_schemas::Column;
@@ -557,21 +563,17 @@ pub(crate) async fn create_schema_with_status(
 
     // A later version without an explicit origin inherits its predecessor's origin state, including a pending notification.
     // Creating a local version must not acknowledge an upstream update.
-    let (origin_template_id, origin_snapshot, origin_updated_at) = match &previous {
-        Some(previous) if origin_template_id.is_none() => (
-            previous.origin_template_id,
-            previous.origin_snapshot.clone(),
-            previous.origin_updated_at,
-        ),
-        _ => (
-            origin_template_id,
-            origin_snapshot,
-            if origin_template_id.is_some() {
-                Some(crate::data::time::now())
-            } else {
-                None
-            },
-        ),
+    let (origin_template_id, origin_snapshot, origin_updated_at) = match origin {
+        SchemaOrigin::Inherit => previous.as_ref().map_or((None, None, None), |previous| {
+            (
+                previous.origin_template_id,
+                previous.origin_snapshot.clone(),
+                previous.origin_updated_at,
+            )
+        }),
+        SchemaOrigin::FromTemplate { id, snapshot } => {
+            (Some(id), Some(snapshot), Some(crate::data::time::now()))
+        }
     };
 
     let latest_version = Entity::find()
@@ -695,10 +697,8 @@ pub(crate) async fn create_for_actor(
         Some(crate::models::iam::policy::Action::CreateSchema),
         async |session| {
             let tenant_id = session.ctx.tenant_id;
-            let mut origin_template_id = None;
-            let mut origin_snapshot = None;
-            let definition = match source {
-                CreateSchemaSource::Definition(definition) => definition,
+            let (definition, origin) = match source {
+                CreateSchemaSource::Definition(definition) => (definition, SchemaOrigin::Inherit),
                 CreateSchemaSource::Template { template_id } => {
                     let (definition, origin) =
                         crate::models::template_templates::resolve_template_definition(
@@ -707,9 +707,12 @@ pub(crate) async fn create_for_actor(
                             &template_id,
                         )
                         .await?;
-                    origin_template_id = origin;
-                    origin_snapshot = origin.map(|_| definition.clone());
-                    definition
+                    let origin =
+                        origin.map_or(SchemaOrigin::Inherit, |id| SchemaOrigin::FromTemplate {
+                            id,
+                            snapshot: definition.clone(),
+                        });
+                    (definition, origin)
                 }
             };
             let (schema, diff) = create_schema(
@@ -717,8 +720,7 @@ pub(crate) async fn create_for_actor(
                 tenant_id,
                 session.workspace_id()?,
                 definition,
-                origin_template_id,
-                origin_snapshot,
+                origin,
             )
             .await?;
             Ok(crate::dtos::schemas::CreateSchemaResponse { schema, diff })

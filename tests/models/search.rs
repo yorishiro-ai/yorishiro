@@ -72,8 +72,7 @@ async fn postgres_genuine_recall(dimensions: usize, metadata: &str, bytes: &[u8]
             fixture.tenant_id,
             fixture.workspace_id,
             serde_json::from_value(note_definition()).unwrap(),
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();
@@ -254,7 +253,7 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let fixture = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
         schema_schemas::create_schema(&ctx.db, fixture.tenant_id, fixture.workspace_id,
-            serde_json::from_value(note_definition()).unwrap(), None, None).await.unwrap();
+            serde_json::from_value(note_definition()).unwrap(), schema_schemas::SchemaOrigin::Inherit).await.unwrap();
         let entity = entity_entities::create(&ctx.db, fixture.workspace_id, entity_entities::CreateEntityInput {
             schema_name:"note".into(), entity_type:"note".into(), data:serde_json::json!({"title":"index fixture"})
         }, None).await.unwrap();
@@ -546,17 +545,22 @@ async fn search_by_vector_ranks_by_distance_and_stays_within_the_workspace() {
         txn.commit().await.unwrap();
 
         let def = serde_json::from_value(note_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
-            .await
-            .expect("create schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            def,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create schema");
         let other_def = serde_json::from_value(note_definition()).expect("parse definition");
         schema_schemas::create_schema(
             &ctx.db,
             tenant_id,
             other_workspace.id,
             other_def,
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .expect("create schema in other workspace");
@@ -726,9 +730,15 @@ async fn sync_embedding_refuses_a_vector_that_does_not_match_the_workspace_stamp
             .await
             .expect("stamp workspace through reindex");
         let def = serde_json::from_value(note_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
-            .await
-            .expect("create schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            def,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create schema");
 
         let entity = entity_entities::create(
             &ctx.db,
@@ -840,9 +850,15 @@ async fn sync_embedding_refuses_a_vector_from_a_different_model_than_the_workspa
             .await
             .expect("stamp workspace through reindex");
         let def = serde_json::from_value(note_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
-            .await
-            .expect("create schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            def,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create schema");
 
         let entity = entity_entities::create(
             &ctx.db,
@@ -906,7 +922,7 @@ async fn concurrent_reindex_runs_serialize_and_consistent_after_lock() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let crate::requests::fixtures::TestTenant { tenant_id, workspace_id, .. } = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
         let def = serde_json::from_value(note_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
+        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, schema_schemas::SchemaOrigin::Inherit)
             .await
             .expect("create schema");
 
@@ -1075,7 +1091,7 @@ async fn reindex_overwrites_existing_entity_embeddings() {
             ..
         } = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
         let def = serde_json::from_value(note_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
+        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, schema_schemas::SchemaOrigin::Inherit)
             .await
             .expect("create schema");
 
@@ -1211,9 +1227,15 @@ async fn sqlite_document_embed_persist_and_search() {
         .await;
 
         let def = serde_json::from_value(note_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
-            .await
-            .expect("create schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            def,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create schema");
 
         let entity = entity_entities::create(
             &ctx.db,
@@ -1299,8 +1321,7 @@ async fn reindex_switches_between_arbitrary_widths() {
             fixture.tenant_id,
             fixture.workspace_id,
             serde_json::from_value(note_definition()).unwrap(),
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();
@@ -1331,8 +1352,7 @@ async fn reindex_switches_between_arbitrary_widths() {
             fixture.tenant_id,
             other_workspace.id,
             serde_json::from_value(note_definition()).unwrap(),
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();

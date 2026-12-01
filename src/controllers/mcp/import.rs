@@ -28,7 +28,8 @@ impl YorishiroMcpServer {
     #[tool(
         description = "Bulk-import schemas/entities/relations from a JSON Lines document in the \
                            export format. Poll the returned job ID with get_import_job. \
-                           The worker applies every record in one transaction or rolls everything back."
+                           The worker applies every record in one transaction or rolls everything back. \
+                           If the encoded MCP request exceeds the HTTP body limit, send raw JSONL to POST /api/import-jobs instead."
     )]
     pub async fn create_import_job(
         &self,

@@ -24,8 +24,7 @@ async fn migration_diagnostics_inspect_each_stored_body_and_nested_required_fiel
                 serde_json::json!({"name":"note", "entity_types":{"note":{"fields":fields}}}),
             )
             .unwrap(),
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();
@@ -79,8 +78,7 @@ async fn migration_diagnostics_inspect_each_stored_body_and_nested_required_fiel
                 serde_json::json!({"name":"note", "entity_types":{"note":{"fields":fields}}}),
             )
             .unwrap(),
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();

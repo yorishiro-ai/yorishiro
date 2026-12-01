@@ -35,9 +35,15 @@ async fn insert_workspace(
         .await
         .expect("stamp the previous deployed model");
     let def = serde_json::from_value(note_definition()).expect("parse definition");
-    schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, def, None, None)
-        .await
-        .expect("create schema");
+    schema_schemas::create_schema(
+        &ctx.db,
+        tenant_id,
+        workspace_id,
+        def,
+        schema_schemas::SchemaOrigin::Inherit,
+    )
+    .await
+    .expect("create schema");
     workspace_id
 }
 

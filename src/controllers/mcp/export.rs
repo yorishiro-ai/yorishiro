@@ -12,7 +12,7 @@ use crate::models::transfer::export;
 #[tool_router(vis = "pub(crate)", router = tool_router_export)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Export schemas, entities, and relations as newline-delimited JSON for create_import_job. Limited to 8 MiB and 10,000 records."
+        description = "Export schemas, entities, and relations as newline-delimited JSON. If the document does not fit in an encoded create_import_job request, send it raw to POST /api/import-jobs."
     )]
     pub(crate) async fn export_workspace(
         &self,

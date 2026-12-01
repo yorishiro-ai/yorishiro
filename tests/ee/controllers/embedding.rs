@@ -261,8 +261,7 @@ async fn a_dimension_mismatch_against_the_workspace_stamp_stores_and_triggers_re
             setup.tenant_id,
             setup.workspace_id,
             definition,
-            None,
-            None,
+            yorishiro::models::schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .expect("create schema");

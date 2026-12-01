@@ -259,8 +259,7 @@ async fn retirement_inventory_preserves_cross_tenant_fork_integrity() {
             source.tenant_id,
             source.workspace_id,
             definition.clone(),
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();
@@ -269,8 +268,7 @@ async fn retirement_inventory_preserves_cross_tenant_fork_integrity() {
             target.tenant_id,
             target.workspace_id,
             definition,
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();

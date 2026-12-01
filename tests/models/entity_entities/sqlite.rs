@@ -24,8 +24,7 @@ async fn seed_schema(request: &loco_rs::TestServer, ctx: &loco_rs::app::AppConte
         tenant.tenant_id,
         tenant.workspace_id,
         def,
-        None,
-        None,
+        schema_schemas::SchemaOrigin::Inherit,
     )
     .await
     .expect("create schema");

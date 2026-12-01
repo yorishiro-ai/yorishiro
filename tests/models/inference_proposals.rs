@@ -23,9 +23,15 @@ async fn prepare(
         "entity_types": {"note": {"fields": {"title": {"type": "string", "required": true}}}}
     }))
     .expect("parse v1");
-    schema_schemas::create_schema(db, fixture.tenant_id, fixture.workspace_id, v1, None, None)
-        .await
-        .expect("create v1");
+    schema_schemas::create_schema(
+        db,
+        fixture.tenant_id,
+        fixture.workspace_id,
+        v1,
+        schema_schemas::SchemaOrigin::Inherit,
+    )
+    .await
+    .expect("create v1");
     let entity = entity_entities::create(
         db,
         fixture.workspace_id,
@@ -47,9 +53,15 @@ async fn prepare(
         }}}
     }))
     .expect("parse v2");
-    schema_schemas::create_schema(db, fixture.tenant_id, fixture.workspace_id, v2, None, None)
-        .await
-        .expect("create v2");
+    schema_schemas::create_schema(
+        db,
+        fixture.tenant_id,
+        fixture.workspace_id,
+        v2,
+        schema_schemas::SchemaOrigin::Inherit,
+    )
+    .await
+    .expect("create v2");
 
     (fixture.workspace_id, entity)
 }

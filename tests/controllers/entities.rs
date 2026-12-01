@@ -20,7 +20,7 @@ async fn entity_plan_quota_expires_but_manual_limit_remains() {
         let definition = serde_json::from_value(serde_json::json!({
             "name":"quota-note", "entity_types":{"note":{"fields":{"title":{"type":"string"}}}}
         })).unwrap();
-        let (schema, _) = schema_schemas::create_schema(&ctx.db, tenant.tenant_id, tenant.workspace_id, definition, None, None).await.unwrap();
+        let (schema, _) = schema_schemas::create_schema(&ctx.db, tenant.tenant_id, tenant.workspace_id, definition, schema_schemas::SchemaOrigin::Inherit).await.unwrap();
         // Direct write (a): seeds exactly Free's boundary without hundreds of embedding jobs, which no operation does in bulk.
         entity_entities::Entity::insert_many((0..500).map(|index| entity_entities::ActiveModel {
             id: Set(Uuid::now_v7()), workspace_id: Set(tenant.workspace_id), schema_id: Set(schema.id),
@@ -84,8 +84,7 @@ async fn undo_restores_snapshotted_entities_and_counts_a_deleted_one() {
             setup.tenant_id,
             setup.workspace_id,
             definition,
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .expect("create schema");
@@ -237,8 +236,7 @@ async fn list_entities_with_filter_returns_501_on_sqlite() {
             setup.tenant_id,
             setup.workspace_id,
             definition,
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .expect("create schema");
@@ -295,8 +293,7 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
             setup.tenant_id,
             setup.workspace_id,
             definition,
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .expect("create schema");

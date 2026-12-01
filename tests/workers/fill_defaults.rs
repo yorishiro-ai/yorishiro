@@ -25,7 +25,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         {
             schema_schemas::create_schema(&ctx.db, tenant, workspace,
                 serde_json::from_value(json!({"name": "note", "entity_types": {"note": {"fields": fields}}})).unwrap(),
-                None, None).await.unwrap();
+                schema_schemas::SchemaOrigin::Inherit).await.unwrap();
             if version == 0 {
                 entity_id = Some(entity_entities::create(&ctx.db, workspace, entity_entities::CreateEntityInput {
                     schema_name: "note".into(), entity_type: "note".into(), data: json!({"title": "before"}),

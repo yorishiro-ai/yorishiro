@@ -72,7 +72,7 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
         let destination_name = format!("incoming-fork-target-{}", Uuid::now_v7());
         let destination = tenancy::create_workspace(&txn, tenant.tenant_id, &destination_name, None).await.unwrap();
         let target = schema_schemas::create_schema(&txn, tenant.tenant_id, destination.id,
-            serde_json::from_value(definition).unwrap(), None, None).await.unwrap();
+            serde_json::from_value(definition).unwrap(), schema_schemas::SchemaOrigin::Inherit).await.unwrap();
         // Direct write (a): the fork operation is enterprise-only and creates its own head schema, while this community test needs a fork pointing at `target`.
         workspace_schema_forks::ActiveModel {
             id: Set(Uuid::now_v7()), tenant_id: Set(tenant.tenant_id), workspace_id: Set(destination.id),
