@@ -10,6 +10,8 @@ use serde::Serialize;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::db_enum::db_enum;
 
+pub(crate) mod drain;
+
 #[loco_rs::prelude::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, _insert: bool) -> Result<Self, DbErr>
