@@ -71,6 +71,67 @@ fn chain_definition() -> serde_json::Value {
     })
 }
 
+#[tokio::test]
+async fn recall_self_relation_does_not_hide_another_neighbor() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let fixture = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let ws = fixture.workspace_id;
+        schema_schemas::create_schema(
+            &ctx.db,
+            fixture.tenant_id,
+            ws,
+            serde_json::from_value(chain_definition()).unwrap(),
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
+        let create_node = |title: &str| {
+            entity_entities::create(
+                &ctx.db,
+                ws,
+                entity_entities::CreateEntityInput {
+                    schema_name: "chain".into(),
+                    entity_type: "node".into(),
+                    data: serde_json::json!({"title": title}),
+                },
+                None,
+            )
+        };
+        let root = create_node("root").await.unwrap();
+        let neighbor = create_node("neighbor").await.unwrap();
+        for target_id in [neighbor.id, root.id] {
+            entity_relations::create(
+                &ctx.db,
+                ws,
+                entity_relations::CreateRelationInput {
+                    source_id: root.id,
+                    target_id,
+                    relation_type: "links_to".into(),
+                    properties: serde_json::json!({}),
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        let context = recall::recall_context(
+            &ctx.db,
+            ws,
+            root.id,
+            recall::RecallQuery {
+                limit: 2,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let ids: Vec<_> = context.relations.iter().map(|r| r.neighbor.id).collect();
+        assert_eq!(ids, [neighbor.id]);
+        assert_eq!(serde_json::to_value(context).unwrap()["truncated"], false);
+    })
+    .await;
+}
+
 /// `recall_context` at `depth: 2` must reach a neighbor-of-neighbor (root -> mid -> leaf) but not go further, and a diamond back to an already-visited node must not be reported twice or re-expanded.
 #[tokio::test]
 async fn recall_context_traverses_two_hops_and_dedupes_a_diamond() {

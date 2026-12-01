@@ -482,17 +482,20 @@ async fn neighbor_rows(
         relation::Column::TargetId,
         "out",
     );
-    neighbors.union(
-        UnionType::All,
-        neighbor_branch(
-            workspace_id,
-            pivot_ids,
-            sqlite,
-            relation::Column::TargetId,
-            relation::Column::SourceId,
-            "in",
-        ),
+    let mut inbound = neighbor_branch(
+        workspace_id,
+        pivot_ids,
+        sqlite,
+        relation::Column::TargetId,
+        relation::Column::SourceId,
+        "in",
     );
+    // The outbound branch already counts self-relations against the pivot limit.
+    inbound.and_where(
+        Expr::col((Entity, relation::Column::SourceId))
+            .ne(Expr::col((Entity, relation::Column::TargetId))),
+    );
+    neighbors.union(UnionType::All, inbound);
     if !sqlite {
         neighbors
             .order_by(Alias::new("relation_created_at"), Order::Desc)
