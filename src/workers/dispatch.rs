@@ -46,36 +46,32 @@ pub async fn recover_pending(ctx: &AppContext) {
     recover_pending_while(ctx, || true).await;
 }
 
+pub(crate) async fn recover_pending_once(ctx: &AppContext) -> loco_rs::Result<()> {
+    recover_pending_on_while(ctx, || true).await
+}
+
 pub(crate) async fn recover_pending_while(
     ctx: &AppContext,
     keep_running: impl Fn() -> bool + Send + Sync,
 ) {
-    let db_handle = ctx.shared_store.get::<crate::db::DbHandle>();
-    let db = db_handle
-        .as_ref()
-        .map(crate::db::DbHandle::identity_connection);
-    recover_pending_on_while(ctx, db.as_ref().unwrap_or(&ctx.db), keep_running).await;
+    if let Err(error) = recover_pending_on_while(ctx, keep_running).await {
+        tracing::error!(%error, "dispatch outbox: recovery scan failed");
+    }
 }
 
 async fn recover_pending_on_while(
     ctx: &AppContext,
-    db: &sea_orm::DatabaseConnection,
     keep_running: impl Fn() -> bool + Send + Sync,
-) {
-    let timing = match crate::data::settings::configured(ctx) {
-        Ok(settings) => settings.dispatch,
-        Err(error) => {
-            tracing::error!(error = %error, "dispatch outbox: invalid application settings");
-            return;
-        }
-    };
-    let pending = match crate::models::queue_job_dispatch_outbox::due_ids(db).await {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::error!(error = %error, "dispatch outbox: recovery scan failed");
-            return;
-        }
-    };
+) -> loco_rs::Result<()> {
+    let db_handle = ctx.shared_store.get::<crate::db::DbHandle>();
+    let db = db_handle
+        .as_ref()
+        .map(crate::db::DbHandle::identity_connection);
+    let db = db.as_ref().unwrap_or(&ctx.db);
+    let timing = crate::data::settings::configured(ctx)?.dispatch;
+    let pending = crate::models::queue_job_dispatch_outbox::due_ids(db)
+        .await
+        .map_err(loco_rs::Error::wrap)?;
     // Bound provider pressure while letting unrelated deliveries pass a slow publish.
     let keep_running = &keep_running;
     stream::iter(pending).for_each_concurrent(timing.publish_concurrency, |id| async move {
@@ -143,6 +139,7 @@ async fn recover_pending_on_while(
             ),
         }
     }).await;
+    Ok(())
 }
 
 async fn enqueue_pending(
