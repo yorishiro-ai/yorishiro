@@ -168,33 +168,25 @@ pub(crate) async fn reindex_workspace_as(
     else {
         return Ok(ReindexOutcome::default());
     };
-    let candidate_ids = crate::models::entity_entities::ids_for_workspace(conn, workspace_id)
+    let records = crate::models::entity_entities::workspace_embedding_snapshots(conn, workspace_id)
         .await
         .internal()?;
-    let records =
-        crate::models::entity_entities::get_batch_with_tokens(conn, workspace_id, &candidate_ids)
-            .await
-            .internal()?;
-
-    let records: std::collections::HashMap<_, _> = records.into_iter().map(|r| (r.id, r)).collect();
+    let total = records.len();
 
     let mut reindexed = 0;
     let mut failures = Vec::new();
     // shortcut: prepared vectors use workspace-sized memory; stage them durably when large workspaces exceed the worker memory budget.
     let mut prepared = Vec::new();
     let mut schemas = std::collections::HashMap::new();
-    for &entity_id in &candidate_ids {
-        let Some(record) = records.get(&entity_id) else {
-            failures.push(ReindexFailure {
-                entity_id,
-                error: YorishiroError::not_found(format!("entity {entity_id} no longer exists")),
-            });
-            continue;
-        };
-        match reindex_embedding_for_record(conn, workspace_id, record, provider, &mut schemas).await
+    for record in records {
+        match reindex_embedding_for_record(conn, workspace_id, &record, provider, &mut schemas)
+            .await
         {
-            Ok(vector) => prepared.push((record, vector)),
-            Err(error) => failures.push(ReindexFailure { entity_id, error }),
+            Ok(vector) => prepared.push((record.id, record.embedding_sync_token, vector)),
+            Err(error) => failures.push(ReindexFailure {
+                entity_id: record.id,
+                error,
+            }),
         }
     }
 
@@ -211,14 +203,14 @@ pub(crate) async fn reindex_workspace_as(
             });
         }
         clear_workspace_vectors(&txn, workspace_id).await?;
-        for (record, vector) in prepared {
+        for (entity_id, embedding_sync_token, vector) in prepared {
             if let Some(vector) = vector {
                 let written = embed_and_write(
                     &txn,
                     VectorWriteInput {
                         workspace_id,
-                        entity_id: record.id,
-                        embedding_sync_token: record.embedding_sync_token.clone(),
+                        entity_id,
+                        embedding_sync_token,
                         vector,
                     },
                 )
@@ -252,7 +244,7 @@ pub(crate) async fn reindex_workspace_as(
     }
 
     Ok(ReindexOutcome {
-        total: candidate_ids.len(),
+        total,
         reindexed,
         failures,
     })
