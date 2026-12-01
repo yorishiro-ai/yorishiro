@@ -70,19 +70,6 @@ pub use snapshots::undo_job;
 pub use snapshots::{delete_snapshot, snapshot};
 pub use validation::validate_data;
 
-pub(crate) async fn ids_for_workspace(
-    db: &impl ConnectionTrait,
-    workspace_id: Uuid,
-) -> Result<Vec<Uuid>, DbErr> {
-    Entity::find()
-        .select_only()
-        .column(Column::Id)
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .into_tuple()
-        .all(db)
-        .await
-}
-
 /// Reads a single entity with its embedding-sync token.
 pub(crate) async fn get_with_token(
     db: &impl ConnectionTrait,
@@ -98,18 +85,13 @@ pub(crate) async fn get_with_token(
         .ok_or_else(|| DbErr::RecordNotFound(Entity.table_name().to_string()))
 }
 
-/// Reads the given entities with their embedding-sync tokens, whether or not they already have a vector.
-pub(crate) async fn get_batch_with_tokens(
+/// Reads the workspace's entities with their embedding-sync tokens in one snapshot.
+pub(crate) async fn workspace_embedding_snapshots(
     db: &impl ConnectionTrait,
     workspace_id: Uuid,
-    ids: &[Uuid],
 ) -> Result<Vec<EmbeddingSnapshot>, DbErr> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
     snapshot_select()
         .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Id.is_in(ids.iter().copied()))
         .into_model::<EmbeddingSnapshot>()
         .all(db)
         .await
