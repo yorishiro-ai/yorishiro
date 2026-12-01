@@ -39,6 +39,7 @@ pub struct SeedOutcome {
 /// Idempotent: a new version is published only when the built-in definition differs from the latest one already published.
 /// Calls `ensure_official_tenant` itself, so this still works standalone.
 pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, YorishiroError> {
+    super::marketplace::require_postgres(&ctx.db, "publishing a template version")?;
     ensure_official_tenant(&ctx.db).await?;
 
     let mut outcome = SeedOutcome::default();
