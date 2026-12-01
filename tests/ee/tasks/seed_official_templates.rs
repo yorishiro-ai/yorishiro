@@ -10,6 +10,43 @@ use yorishiro::edition::ee::models::template_templates::{
 use yorishiro::models::_entities::template_versions;
 use yorishiro::models::pagination::ListParams;
 
+#[tokio::test]
+async fn sqlite_seed_rejects_publication_without_writing() {
+    use sea_orm::{EntityTrait, PaginatorTrait};
+    use yorishiro::YorishiroError;
+    use yorishiro::models::_entities::{template_templates, tenant_tenants};
+
+    if !crate::require_sqlite_backend() {
+        return;
+    }
+    boot_request::<App, _, _>(|_request, ctx| async move {
+        let counts = async || {
+            (
+                tenant_tenants::Entity::find().count(&ctx.db).await.unwrap(),
+                template_templates::Entity::find()
+                    .count(&ctx.db)
+                    .await
+                    .unwrap(),
+                template_versions::Entity::find()
+                    .count(&ctx.db)
+                    .await
+                    .unwrap(),
+            )
+        };
+        let before = counts().await;
+        assert!(matches!(
+            official_templates::seed_official_templates(&ctx).await,
+            Err(YorishiroError::BackendUnsupported { .. })
+        ));
+        assert_eq!(
+            counts().await,
+            before,
+            "SQLite refusal leaves all tables unchanged"
+        );
+    })
+    .await;
+}
+
 /// A first run publishes every built-in template and creates the official tenant; a second run republishes nothing.
 #[tokio::test]
 async fn seeding_is_idempotent_and_creates_the_official_tenant() {
