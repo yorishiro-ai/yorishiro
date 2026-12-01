@@ -14,18 +14,40 @@ grep -q '^queue:' "$repo/config/production.yaml"
 grep -q '^workers:' "$repo/config/production.yaml"
 
 if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
-  TAG=v0.0.0 EDITION=ce DATABASE_URL=postgres://example.invalid/yorishiro \
-    docker compose -f "$repo/docker-compose.yaml" config --format json |
-    python3 -c '
+  (
+    export TAG=v0.0.0 EDITION=ce DATABASE_URL=postgres://example.invalid/yorishiro
+    unset DB_AUTO_MIGRATE YORISHIRO_OAUTH_ISSUER_URL YORISHIRO_OAUTH_CLIENT_ID \
+      YORISHIRO_OAUTH_CLIENT_SECRET YORISHIRO_OAUTH_REDIRECT_URI
+    docker compose --env-file /dev/null -f "$repo/docker-compose.yaml" config --format json
+    export DB_AUTO_MIGRATE=false YORISHIRO_OAUTH_ISSUER_URL=https://issuer.example.invalid
+    export YORISHIRO_OAUTH_CLIENT_ID=test-client YORISHIRO_OAUTH_CLIENT_SECRET=test-secret
+    export YORISHIRO_OAUTH_REDIRECT_URI=https://app.example.invalid/auth/oauth/callback
+    docker compose --env-file /dev/null -f "$repo/docker-compose.yaml" config --format json
+  ) | python3 -c '
 import json
 import sys
 
-services = json.load(sys.stdin)["services"]
-assert set(services) == {"app", "worker", "jobs", "scheduler", "redis"}
-for role in {"app", "worker", "jobs", "scheduler"}:
-    assert services[role]["image"] == "ghcr.io/yorishiro-ai/yorishiro:v0.0.0-ce"
-    assert "build" not in services[role]
-    assert services[role]["environment"]["BINDING"] == "0.0.0.0"
+expected = {
+    "DB_AUTO_MIGRATE": "false",
+    "YORISHIRO_OAUTH_ISSUER_URL": "https://issuer.example.invalid",
+    "YORISHIRO_OAUTH_CLIENT_ID": "test-client",
+    "YORISHIRO_OAUTH_CLIENT_SECRET": "test-secret",
+    "YORISHIRO_OAUTH_REDIRECT_URI": "https://app.example.invalid/auth/oauth/callback",
+}
+decoder = json.JSONDecoder()
+text = sys.stdin.read().lstrip()
+defaults, end = decoder.raw_decode(text)
+configured = json.loads(text[end:])
+for config, configured_env in ((defaults, False), (configured, True)):
+    services = config["services"]
+    assert set(services) == {"app", "worker", "jobs", "scheduler", "redis"}
+    for role in {"app", "worker", "jobs", "scheduler"}:
+        assert services[role]["image"] == "ghcr.io/yorishiro-ai/yorishiro:v0.0.0-ce"
+        assert "build" not in services[role]
+        env = services[role]["environment"]
+        assert env["BINDING"] == "0.0.0.0"
+        for key, value in expected.items():
+            assert env.get(key) == (value if configured_env else None), (role, key)
 '
   docker compose -f "$repo/tests/docker-compose.yaml" config --format json |
     python3 -c '
