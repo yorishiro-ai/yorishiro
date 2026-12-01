@@ -95,11 +95,13 @@ A module that needs `ee/` is declared with `#[cfg(feature = "enterprise")]`, and
 `Cargo.toml` (`[workspace.lints]`) sets the lint levels for the Rust compiler and Clippy.
 Clippy enables `all`, `pedantic`, and `nursery`, plus selected restriction lints, with its settings and banned APIs in `clippy.toml`.
 The generated SeaORM entities are exempt at their module declaration.
-`rust-analyzer.toml` runs `cargo check` on every target with the `enterprise` feature, so the editor shows rustc errors and warnings; Clippy lints appear in `make clippy-ce` and `make clippy-ee`.
+The [editor settings](../../CONTRIBUTING.md#editor-diagnostics) run strict Clippy on save for every target with the `enterprise` feature, matching `make analyzer` and CI.
 CI and those targets add `-D warnings`, so a warning in the editor is an error in CI.
 Do not dismiss an editor diagnostic because a narrower command omits its target.
 After each Rust or Rust build configuration change, run `make analyzer`, inspect its warnings and errors, and fix confirmed diagnostics before reporting completion or pushing.
-When rust-analyzer reports a type error that `cargo check --all-targets` and strict Clippy do not reproduce for that edition, report it as analyzer-only and keep the diagnostic visible.
+Use `make analyzer-native` to investigate rust-analyzer's own diagnostics.
+The native CLI does not read `rust-analyzer.toml` and can report false `E0282` on Axum and rmcp handlers.
+Editor settings suppress only native `E0282`; Clippy still reports compiler `E0282`.
 
 - Suppress a lint with `#[expect(lint, reason = "...")]`, never a bare `#[allow]`: a stale `expect` is reported.
 - `std::env::var*` is banned outside `src/data/env.rs`; Loco's `get_env` in `config/*.yaml` is the way to read settings.
