@@ -1,6 +1,6 @@
 //! The authenticated workspace transaction shared by REST handlers, MCP tools and model operations.
 
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, IsolationLevel};
 
 use crate::error::ResultExt;
 use crate::error::YorishiroError;
@@ -31,11 +31,21 @@ impl WorkspaceSession {
         ctx: AuthContext,
         write: bool,
     ) -> Result<Self, YorishiroError> {
+        Self::begin_with_isolation(app, ctx, write, None).await
+    }
+
+    async fn begin_with_isolation(
+        app: &loco_rs::app::AppContext,
+        ctx: AuthContext,
+        write: bool,
+        isolation: Option<IsolationLevel>,
+    ) -> Result<Self, YorishiroError> {
         let workspace_id = ctx.require_workspace()?;
         let txn = if write {
             crate::db::begin_workspace_write(app, ctx.tenant_id, workspace_id).await?
         } else {
-            crate::db::begin_workspace(app, ctx.tenant_id, workspace_id).await?
+            crate::db::begin_workspace_with_isolation(app, ctx.tenant_id, workspace_id, isolation)
+                .await?
         };
         Ok(Self {
             ctx,
@@ -47,11 +57,12 @@ impl WorkspaceSession {
     }
 
     /// Resolves the target workspace and opens a write or read transaction.
-    pub(crate) async fn open(
+    async fn open(
         app: &loco_rs::app::AppContext,
         mut actor: AuthContext,
         write: bool,
         target: WorkspaceTarget,
+        isolation: Option<IsolationLevel>,
     ) -> Result<Self, YorishiroError> {
         let inferred_resource = target.inferred_resource(&actor);
         actor.workspace_id = Some(
@@ -60,7 +71,7 @@ impl WorkspaceSession {
                 .await
                 .map_err(|error| hide_inferred_resource(inferred_resource, error))?,
         );
-        let mut session = Self::begin(app, actor, write).await?;
+        let mut session = Self::begin_with_isolation(app, actor, write, isolation).await?;
         session.inferred_resource = inferred_resource;
         Ok(session)
     }
@@ -75,7 +86,7 @@ impl WorkspaceSession {
         action: Option<Action>,
         op: impl AsyncFnOnce(&Self) -> Result<T, YorishiroError>,
     ) -> Result<T, YorishiroError> {
-        let mut session = Self::open(app, actor, true, target).await?;
+        let mut session = Self::open(app, actor, true, target, None).await?;
         if let Some(action) = action {
             session.require_action(action).await?;
         }
@@ -92,7 +103,18 @@ impl WorkspaceSession {
         action: Action,
         op: impl AsyncFnOnce(&Self) -> Result<T, YorishiroError>,
     ) -> Result<T, YorishiroError> {
-        let mut session = Self::open(app, actor, false, target).await?;
+        Self::read_with_isolation(app, actor, target, action, None, op).await
+    }
+
+    pub(crate) async fn read_with_isolation<T>(
+        app: &loco_rs::app::AppContext,
+        actor: AuthContext,
+        target: WorkspaceTarget,
+        action: Action,
+        isolation: Option<IsolationLevel>,
+        op: impl AsyncFnOnce(&Self) -> Result<T, YorishiroError>,
+    ) -> Result<T, YorishiroError> {
+        let mut session = Self::open(app, actor, false, target, isolation).await?;
         session.require_action(action).await?;
         op(&session).await
     }

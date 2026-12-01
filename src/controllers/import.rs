@@ -1,5 +1,5 @@
 use crate::controllers::Accepted;
-use axum::extract::Path;
+use axum::extract::{DefaultBodyLimit, Path};
 use axum::{Json, extract::State};
 use loco_rs::app::AppContext;
 
@@ -25,7 +25,9 @@ pub fn routes() -> Routes {
         .tag("community")
         .add(
             "/api/import-jobs",
-            aide::axum::routing::post_with(import_jsonl, |op| op.id("CreateImportJob")),
+            aide::axum::routing::post_with(import_jsonl, |op| op.id("CreateImportJob")).layer(
+                DefaultBodyLimit::max(crate::models::transfer::MAX_EXPORT_BYTES),
+            ),
         )
         .add(
             "/api/import-jobs/{import_job_id}",

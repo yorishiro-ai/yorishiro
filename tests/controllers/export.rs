@@ -13,6 +13,56 @@ use crate::requests::{
 };
 
 #[tokio::test]
+async fn export_uses_one_postgres_snapshot_across_schema_and_entity_reads() {
+    use sea_orm::{ConnectionTrait, TransactionTrait};
+    use std::time::Duration;
+    use yorishiro::models::schema_schemas;
+
+    if !crate::require_postgres_backend() {
+        return;
+    }
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let writer = ctx.db.begin().await.unwrap();
+        // Pause the real export at its entity read, after it has read the schemas.
+        writer.execute_unprepared("LOCK TABLE entity_entities IN ACCESS EXCLUSIVE MODE").await.unwrap();
+        let schema_id = Uuid::now_v7();
+        let write = async {
+            crate::requests::jobs::wait_until("the export entity read to reach the table lock", Duration::from_secs(5), || async {
+                ctx.db.query_one_raw(sea_orm::Statement::from_string(sea_orm::DatabaseBackend::Postgres,
+                    "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT % FROM \"entity_entities\"%'"))
+                    .await.unwrap().map(|_| ())
+            }).await;
+            schema_schemas::Entity::insert(schema_schemas::ActiveModel {
+                id: Set(schema_id), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
+                name: Set("new-note".into()), version: Set(1), status: Set("active".into()),
+                origin_status: Set("detached".into()),
+                definition: Set(json!({"name":"new-note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})),
+                created_at: Set(chrono::Utc::now().into()),
+                ..Default::default()
+            }).exec(&writer).await.unwrap();
+            entity_entities::Entity::insert(entity_entities::ActiveModel {
+                id: Set(Uuid::now_v7()), workspace_id: Set(tenant.workspace_id), schema_id: Set(schema_id),
+                schema_version: Set(1), entity_type: Set("note".into()), data: Set(json!({"title":"new"})),
+                embedding_sync_token: Set(Uuid::now_v7().to_string()),
+                created_at: Set(chrono::Utc::now().into()), updated_at: Set(chrono::Utc::now().into()),
+                ..Default::default()
+            }).exec(&writer).await.unwrap();
+            writer.commit().await.unwrap();
+        };
+        let auth = format!("Bearer {}", tenant.api_key);
+        let (export, ()) = tokio::join!(async { request.get("/api/export").add_header("Authorization", &auth).await }, write);
+        export.assert_status_ok();
+        assert!(!export.text().contains(&schema_id.to_string()), "the in-flight export must not include an entity whose schema it did not see");
+
+        let next = request.get("/api/export").add_header("Authorization", &auth).await;
+        next.assert_status_ok();
+        assert_eq!(next.text().matches(&schema_id.to_string()).count(), 2);
+    }).await;
+}
+
+#[tokio::test]
 async fn export_orders_schema_history_by_name_and_version_across_pages() {
     use yorishiro::models::schema_schemas;
 
