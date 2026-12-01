@@ -26,7 +26,7 @@ pub fn routes() -> Routes {
         .add(
             "/api/import-jobs",
             aide::axum::routing::post_with(import_jsonl, |op| op.id("CreateImportJob")).layer(
-                DefaultBodyLimit::max(crate::models::transfer::MAX_EXPORT_BYTES),
+                DefaultBodyLimit::max(crate::models::transfer::MAX_JSONL_BYTES),
             ),
         )
         .add(

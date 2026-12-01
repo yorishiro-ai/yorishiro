@@ -141,8 +141,7 @@ async fn worker_uses_workspace_provider_and_keeps_key_out_of_payload() {
         tenant_id,
         workspace_id,
         serde_json::from_value(serde_json::json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string","required":true,"x-embed":true}}}}})).expect("definition"),
-        None,
-        None,
+        schema_schemas::SchemaOrigin::Inherit,
     ).await.expect("schema");
     let entity = entity_entities::create(
         &ctx.db,

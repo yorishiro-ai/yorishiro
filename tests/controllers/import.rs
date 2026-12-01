@@ -6,6 +6,67 @@ use yorishiro::App;
 use crate::requests::fixtures::{self, TenantArgs, TestTenant};
 
 #[tokio::test]
+async fn duplicate_source_ids_fail_the_import_without_persisting_records() {
+    use serde_json::{Value, json};
+    use uuid::Uuid;
+    use yorishiro::models::{queue_job_lifecycles, schema_schemas};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let schema_id = Uuid::new_v4();
+        let now = chrono::Utc::now();
+        let schema = json!({"kind":"schema", "record":{
+            "id":schema_id, "tenant_id":tenant.tenant_id, "workspace_id":tenant.workspace_id,
+            "name":"duplicate-test", "version":1,
+            "definition":{"name":"duplicate-test","entity_types":{"note":{
+                "fields":{"title":{"type":"string"}}
+            }},"relation_types":{}},
+            "status":"active", "origin_template_id":null, "origin_status":"detached",
+            "origin_snapshot":null, "origin_updated_at":null, "created_at":now
+        }});
+        let entity = json!({"kind":"entity", "record":{
+            "id":Uuid::new_v4(), "workspace_id":tenant.workspace_id, "schema_id":schema_id,
+            "schema_version":1, "entity_type":"note", "data":{"title":"first"},
+            "created_at":now, "updated_at":now
+        }});
+        for (kind, line, body) in [
+            ("schema", 2, format!("{schema}\n{schema}\n")),
+            ("entity", 3, format!("{schema}\n{entity}\n{entity}\n")),
+        ] {
+            let accepted = request
+                .post("/api/import-jobs")
+                .add_header("Authorization", &auth)
+                .text(body)
+                .await;
+            accepted.assert_status(StatusCode::ACCEPTED);
+            let id: Uuid = accepted.json::<Value>()["import_job_id"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            crate::requests::jobs::finish_job(&ctx, id, "failed", None).await;
+            let job = queue_job_lifecycles::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap();
+            let error = job.error.unwrap();
+            assert!(
+                error.contains(&format!("line {line}: duplicate source {kind} ID")),
+                "{error}"
+            );
+            assert!(matches!(
+                schema_schemas::get_active_schema(&ctx.db, tenant.workspace_id, "duplicate-test")
+                    .await,
+                Err(yorishiro::YorishiroError::NotFound { .. })
+            ));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the round trip keeps the REST setup, import job, and endpoint assertions together"

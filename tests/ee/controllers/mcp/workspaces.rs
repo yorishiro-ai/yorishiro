@@ -23,9 +23,9 @@ async fn workspace_deletion_reports_fork_references_without_exposing_destination
         let destination = tenancy::create_workspace(&txn, tenant.tenant_id,
             &format!("workspace-fork-{}", Uuid::now_v7()), None).await.unwrap();
         let source = schema_schemas::create_schema(&txn, tenant.tenant_id, tenant.workspace_id,
-            serde_json::from_value(definition.clone()).unwrap(), None, None).await.unwrap().0;
+            serde_json::from_value(definition.clone()).unwrap(), schema_schemas::SchemaOrigin::Inherit).await.unwrap().0;
         let target = schema_schemas::create_schema(&txn, tenant.tenant_id, destination.id,
-            serde_json::from_value(definition).unwrap(), None, None).await.unwrap().0;
+            serde_json::from_value(definition).unwrap(), schema_schemas::SchemaOrigin::Inherit).await.unwrap().0;
         // Direct write (a): no operation creates a fork onto a schema the test names; the fork operation makes its own, and fails on PostgreSQL inside this transaction.
         let fork = workspace_schema_forks::ActiveModel {
             id: Set(Uuid::now_v7()), tenant_id: Set(tenant.tenant_id), workspace_id: Set(destination.id),

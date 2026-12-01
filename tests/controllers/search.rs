@@ -33,8 +33,7 @@ async fn embedded_notes(
         setup.tenant_id,
         setup.workspace_id,
         definition,
-        None,
-        None,
+        schema_schemas::SchemaOrigin::Inherit,
     )
     .await
     .expect("create schema");

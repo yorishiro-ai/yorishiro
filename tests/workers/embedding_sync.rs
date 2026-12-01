@@ -478,9 +478,15 @@ mod conflict {
             } } }
         }))
         .expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, definition, None, None)
-            .await
-            .expect("create schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            definition,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create schema");
         let entity = entity_entities::create(
             &ctx.db,
             workspace_id,
@@ -529,9 +535,15 @@ mod conflict {
             } } }
         }))
         .expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, definition, None, None)
-            .await
-            .expect("create schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            definition,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create schema");
         let entity = entity_entities::create(
             &ctx.db,
             workspace_id,

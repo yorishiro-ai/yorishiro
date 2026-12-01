@@ -106,9 +106,15 @@ async fn deployment_document_prefix_change_queues_and_restamps_after_publication
             }}}
         }))
         .unwrap();
-        schema_schemas::create_schema(&ctx.db, tenant.tenant_id, workspace, definition, None, None)
-            .await
-            .unwrap();
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            workspace,
+            definition,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
         entity_entities::create(
             &ctx.db,
             workspace,

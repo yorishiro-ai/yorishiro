@@ -35,9 +35,15 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             }
         }))
         .expect("parse v1 definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, v1, None, None)
-            .await
-            .expect("create v1 schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            v1,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create v1 schema");
         let entity = entity_entities::create(
             &ctx.db,
             workspace_id,
@@ -60,9 +66,15 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             }
         }))
         .expect("parse v2 definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, v2, None, None)
-            .await
-            .expect("create v2 schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            v2,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create v2 schema");
 
         let session = initialize(&request).await;
         let tools = mcp_call(&request, &session, &read_key, 2, "tools/list", json!({})).await;

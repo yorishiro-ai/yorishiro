@@ -10,12 +10,12 @@ use uuid::Uuid;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::{entity_entities, entity_relations, schema_schemas};
 
-use super::{EntityRecord, ExportRecord, MAX_EXPORT_BYTES};
+use super::{EntityRecord, ExportRecord, MAX_JSONL_BYTES, MAX_JSONL_MIB};
 
-const MAX_EXPORT_RECORDS: usize = 10_000;
+pub(crate) const MAX_EXPORT_RECORDS: usize = 10_000;
 const PAGE_SIZE: u64 = 64;
 
-/// Reads bounded pages and returns at most 8 MiB and 10,000 records, with schemas before their references.
+/// Reads bounded pages and writes schemas before their references.
 pub(crate) async fn export_jsonl(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -124,7 +124,7 @@ impl ExportBuffer {
 
 impl Write for ExportBuffer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_EXPORT_BYTES.saturating_sub(self.bytes.len()) {
+        if bytes.len() > MAX_JSONL_BYTES.saturating_sub(self.bytes.len()) {
             return Err(io::Error::other("export byte limit reached"));
         }
         self.bytes.extend_from_slice(bytes);
@@ -138,7 +138,9 @@ impl Write for ExportBuffer {
 
 fn export_too_large() -> YorishiroError {
     YorishiroError::ValidationFailed {
-        message: "workspace export exceeds the limit of 8 MiB or 10,000 records".into(),
+        message: format!(
+            "workspace export exceeds the limit of {MAX_JSONL_MIB} MiB or {MAX_EXPORT_RECORDS} records"
+        ),
         details: vec![],
         hint: "use the paginated schema, entity and relation list APIs for larger workspaces"
             .into(),
@@ -150,14 +152,13 @@ pub(crate) async fn export_jsonl_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
 ) -> Result<String, YorishiroError> {
-    crate::models::iam::session::WorkspaceSession::read_with_isolation(
+    crate::models::iam::session::WorkspaceSession::snapshot_read(
         ctx,
         actor,
         crate::models::iam::access::WorkspaceTarget::Permission(
             crate::models::iam::policy::Action::ExportWorkspace,
         ),
         crate::models::iam::policy::Action::ExportWorkspace,
-        Some(sea_orm::IsolationLevel::RepeatableRead),
         async |session| export_jsonl(session.txn(), session.workspace_id()?).await,
     )
     .await

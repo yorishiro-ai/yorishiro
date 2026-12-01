@@ -5,7 +5,7 @@ use loco_rs::app::AppContext;
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
-use crate::models::transfer::export;
+use crate::models::transfer::{MAX_JSONL_MIB, export};
 
 /// Line-delimited JSON export of every schema, entity, and relation belonging to the workspace, one `{"kind":"schema"|"entity"|"relation","record":{...}}` object per line.
 pub(crate) async fn export_jsonl(
@@ -23,9 +23,10 @@ pub fn routes() -> Routes {
         aide::axum::routing::get_with(export_jsonl, |op| {
             op.id("ExportWorkspace")
                 .response_with::<200, String, _>(|op| {
-                    op.description(
-                        "Newline-delimited JSON export, at most 8 MiB and 10,000 records",
-                    )
+                    op.description(&format!(
+                        "Newline-delimited JSON export, at most {MAX_JSONL_MIB} MiB and {} records",
+                        export::MAX_EXPORT_RECORDS
+                    ))
                     .with(|mut op| {
                         let response = op.inner();
                         if let Some(media) =

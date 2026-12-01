@@ -16,8 +16,7 @@ async fn recall_context_depth_two_no_relations_returns_empty_without_hanging() {
             fixture.tenant_id,
             fixture.workspace_id,
             def,
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .expect("create schema");
@@ -78,7 +77,7 @@ async fn recall_context_traverses_two_hops_and_dedupes_a_diamond() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let fixture = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let def = serde_json::from_value(chain_definition()).expect("parse definition");
-        schema_schemas::create_schema(&ctx.db, fixture.tenant_id, fixture.workspace_id, def, None, None)
+        schema_schemas::create_schema(&ctx.db, fixture.tenant_id, fixture.workspace_id, def, schema_schemas::SchemaOrigin::Inherit)
             .await
             .expect("create schema");
 
@@ -181,8 +180,7 @@ async fn recall_reports_truncation_at_the_maximum_limit() {
             fixture.tenant_id,
             ws,
             serde_json::from_value(chain_definition()).unwrap(),
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();
@@ -260,8 +258,7 @@ async fn recall_context_shallow_copy_keeps_only_x_embed_fields() {
             fixture.tenant_id,
             fixture.workspace_id,
             def,
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .expect("create schema");

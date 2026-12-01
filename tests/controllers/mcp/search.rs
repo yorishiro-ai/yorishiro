@@ -34,8 +34,7 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
             setup.tenant_id,
             setup.workspace_id,
             definition,
-            None,
-            None,
+            schema_schemas::SchemaOrigin::Inherit,
         )
         .await
         .unwrap();
@@ -168,9 +167,15 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
             } } }
         }))
         .expect("definition");
-        schema_schemas::create_schema(&ctx.db, tenant_id, workspace_id, definition, None, None)
-            .await
-            .expect("create schema");
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant_id,
+            workspace_id,
+            definition,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create schema");
         let mut candidates = Vec::new();
         for title in ["alpha plan", "beta plan"] {
             let record = entity_entities::create(

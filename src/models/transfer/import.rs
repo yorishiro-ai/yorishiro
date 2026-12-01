@@ -29,6 +29,7 @@ pub struct ImportResult {
 /// Imports a JSON Lines document produced by `export::export_jsonl` (or hand-written in the same shape): one `{"kind":"schema"|"entity"|"relation","record":{...}}` object per line.
 ///
 /// Records are re-inserted with freshly generated IDs.
+/// Source schema IDs and source entity IDs must each be unique within the document.
 /// A schema line preserves its exported status.
 /// An entity line uses the exact destination schema version mapped from its exported `schema_id`, or that ID itself if it already exists in the destination.
 /// A relation line preserves its exported status and remaps `source_id` and `target_id` through the entity lines already processed.
@@ -79,13 +80,13 @@ pub(crate) async fn import_with_quota(
         match record {
             ExportRecord::Schema(schema) => {
                 let old_id = schema.id;
+                reject_duplicate(&schema_id_map, old_id, "schema", line_no)?;
                 let (created, _) = schema_schemas::create_schema_with_status(
                     conn,
                     tenant_id,
                     workspace_id,
                     schema.definition,
-                    None,
-                    None,
+                    schema_schemas::SchemaOrigin::Inherit,
                     schema.status,
                 )
                 .await
@@ -95,6 +96,7 @@ pub(crate) async fn import_with_quota(
             }
             ExportRecord::Entity(entity) => {
                 let old_id = entity.id;
+                reject_duplicate(&entity_id_map, old_id, "entity", line_no)?;
 
                 let schema_id = schema_id_map
                     .get(&entity.schema_id)
@@ -140,6 +142,22 @@ pub(crate) async fn import_with_quota(
     }
 
     Ok(result)
+}
+
+fn reject_duplicate(
+    ids: &HashMap<Uuid, Uuid>,
+    id: Uuid,
+    kind: &str,
+    line_no: usize,
+) -> Result<(), YorishiroError> {
+    if ids.contains_key(&id) {
+        return Err(YorishiroError::ValidationFailed {
+            message: format!("line {line_no}: duplicate source {kind} ID {id}"),
+            details: vec![],
+            hint: "each source schema or entity ID may appear only once per record kind".into(),
+        });
+    }
+    Ok(())
 }
 
 fn annotate_line(line_no: usize, err: YorishiroError) -> YorishiroError {

@@ -146,8 +146,10 @@ pub(crate) async fn merge_apply(
         tenant_id,
         workspace_id,
         merged,
-        Some(sides.template_id),
-        Some(sides.upstream),
+        schema_schemas::SchemaOrigin::FromTemplate {
+            id: sides.template_id,
+            snapshot: sides.upstream,
+        },
     )
     .await?;
 

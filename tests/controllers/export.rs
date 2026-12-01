@@ -143,6 +143,6 @@ async fn export_pages_all_rows_and_rejects_byte_and_record_overflow() {
         let overflow = request.get("/api/export")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
         overflow.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(overflow.text().contains("10,000 records"));
+        assert!(overflow.text().contains("10000 records"));
     }).await;
 }

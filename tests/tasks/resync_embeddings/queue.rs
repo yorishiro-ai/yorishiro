@@ -55,9 +55,15 @@ async fn workspace_with_notes(
         } } }
     }))
     .unwrap();
-    schema_schemas::create_schema(&ctx.db, tenant, workspace, definition, None, None)
-        .await
-        .unwrap();
+    schema_schemas::create_schema(
+        &ctx.db,
+        tenant,
+        workspace,
+        definition,
+        schema_schemas::SchemaOrigin::Inherit,
+    )
+    .await
+    .unwrap();
     let mut ids = Vec::new();
     for index in 0..notes {
         let record = entity_entities::create(
