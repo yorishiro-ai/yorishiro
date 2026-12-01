@@ -24,6 +24,13 @@ See the [testing guide](.agents/rules/testing.md) for database requirements, req
 
 Stripe tests run in the ordinary EE suite, install their own test licence state and require no Stripe account.
 
+## Editor diagnostics
+
+`make analyzer` runs the same strict Enterprise Clippy check as CI.
+VS Code and Zed load the repository's check-on-save settings automatically.
+For other editors, use the rust-analyzer initialization options in [`.zed/settings.json`](.zed/settings.json).
+Rust-analyzer 1.100.0 reads local diagnostic settings from `rust-analyzer.toml`, but takes check-on-save settings from the editor.
+
 ## Before you push
 
 Linux builds use the repository `.cargo/config.toml`, which requires `mold`.

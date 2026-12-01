@@ -1,16 +1,4 @@
-# Editor clients can override these settings through LSP configuration.
-
-[cargo]
-# Analyze the base and the enterprise overlay together.
-features = ["enterprise"]
-extraArgs = ["--locked"]
-# Include integration tests in editor checks.
-allTargets = true
-
-[check]
-# Run `cargo check` on save: rustc errors and warnings appear as you type.
-# Clippy runs in `make check-all`, `make check-all-ee` and CI.
-command = "check"
+# Check-on-save uses client configuration; see CONTRIBUTING.md.
 
 [imports]
 # Group auto-imports by module and use `crate::` for local paths.
@@ -22,3 +10,6 @@ granularity.enforce = true
 [diagnostics]
 # Report rust-analyzer's own style lints in the editor.
 styleLints.enable = true
+# Native type inference reports false E0282 on Axum and rmcp handlers.
+# Clippy still publishes genuine compiler E0282 through check-on-save.
+disabled = ["E0282"]

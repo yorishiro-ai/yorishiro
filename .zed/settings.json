@@ -1,0 +1,17 @@
+{
+  "lsp": {
+    "rust-analyzer": {
+      "initialization_options": {
+        "cargo": {
+          "features": ["enterprise"],
+          "extraArgs": ["--locked"]
+        },
+        "check": {
+          "allTargets": true,
+          "command": "clippy",
+          "extraArgs": ["--", "-D", "warnings"]
+        }
+      }
+    }
+  }
+}
