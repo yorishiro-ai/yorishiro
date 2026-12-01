@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Verify installed services under systemd as PID 1 in a privileged Ubuntu container.
-#   ./.github/packaging/test-systemd.sh <exact deb package file>
+# Verify installed services under systemd as PID 1 in a disposable container.
+#   ./.github/packaging/test-systemd.sh <exact deb or rpm package file>
 
 set -uo pipefail
 
-PKG_FILE="${1:?usage: test-systemd.sh <exact deb package file>}"
+PKG_FILE="${1:?usage: test-systemd.sh <exact deb or rpm package file>}"
 PKG_FILE="$(cd "$(dirname "$PKG_FILE")" && pwd)/$(basename "$PKG_FILE")"
 case "$(basename "$PKG_FILE")" in
-  yorishiro-ce-*-amd64.deb|yorishiro-ee-*-amd64.deb|yorishiro-ce-*-arm64.deb|yorishiro-ee-*-arm64.deb) ;;
+  yorishiro-ce-*-amd64.*|yorishiro-ee-*-amd64.*|yorishiro-ce-*-arm64.*|yorishiro-ee-*-arm64.*) ;;
   *) echo "package filename is not edition-first: $(basename "$PKG_FILE")" >&2; exit 2 ;;
 esac
 PKG_DIR="$(dirname "$PKG_FILE")"
@@ -22,7 +22,11 @@ note() { printf '\n== %s ==\n' "$1"; }
 # The container's PID 1 is systemd, so `docker logs` never carries the service's output.
 dump_logs() { docker exec "$APP" journalctl -u yorishiro -u yorishiro-worker -u yorishiro-jobs -u yorishiro-scheduler -n 40 --no-pager >&2; }
 
-DEB="$(basename "$PKG_FILE")"
+PACKAGE="$(basename "$PKG_FILE")"
+case "$PACKAGE" in
+  yorishiro-ce-*) package_name=yorishiro-ce ;;
+  yorishiro-ee-*) package_name=yorishiro-ee ;;
+esac
 NET="ysr-sd-$$" APP="ysr-sd-app-$$" PG="ysr-sd-pg-$$"
 SYSTEMD_IMAGE="yorishiro-systemd-test:$$"
 
@@ -34,9 +38,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Keep network-dependent package preparation outside the systemd boot deadline.
-source "$REPO/.github/packaging/ubuntu-test-image.sh"
-UBUNTU_TEST_IMAGE=$(ubuntu_test_image) || exit 1
-docker build --build-arg "UBUNTU_TEST_IMAGE=$UBUNTU_TEST_IMAGE" -t "$SYSTEMD_IMAGE" - <<'DOCKERFILE' || exit 1
+case "$PACKAGE" in
+  *.deb)
+    source "$REPO/.github/packaging/ubuntu-test-image.sh"
+    UBUNTU_TEST_IMAGE=$(ubuntu_test_image) || exit 1
+    docker build --build-arg "UBUNTU_TEST_IMAGE=$UBUNTU_TEST_IMAGE" -t "$SYSTEMD_IMAGE" - <<'DOCKERFILE' || exit 1
 ARG UBUNTU_TEST_IMAGE
 FROM ${UBUNTU_TEST_IMAGE}
 RUN apt-get -o Acquire::Retries=5 update -qq \
@@ -44,6 +50,22 @@ RUN apt-get -o Acquire::Retries=5 update -qq \
     && rm -rf /var/lib/apt/lists/*
 CMD ["/lib/systemd/systemd"]
 DOCKERFILE
+    install_package=(sh -ec 'apt-get -o Acquire::Retries=5 update -qq; apt-get -o Acquire::Retries=5 install -y -qq "$1"' sh "/pkg/$PACKAGE")
+    reinstall_package=(dpkg --install "/pkg/$PACKAGE")
+    remove_package=(apt-get remove -y -qq "$package_name")
+    ;;
+  *.rpm)
+    docker build -t "$SYSTEMD_IMAGE" - <<'DOCKERFILE' || exit 1
+FROM almalinux:10
+RUN dnf install -y -q systemd curl-minimal procps-ng diffutils && dnf clean all
+CMD ["/usr/lib/systemd/systemd"]
+DOCKERFILE
+    install_package=(dnf install -y -q "/pkg/$PACKAGE")
+    reinstall_package=(rpm --upgrade --replacepkgs "/pkg/$PACKAGE")
+    remove_package=(dnf remove -y -q "$package_name")
+    ;;
+  *) echo "expected a deb or rpm package: $PACKAGE" >&2; exit 2 ;;
+esac
 
 docker network create "$NET" >/dev/null 2>&1
 docker run -d --name "$PG" --network "$NET" \
@@ -72,7 +94,7 @@ fi
 # --------------------------------------------------------------------------------------------
 note "a packaged SQLite start succeeds (default database)"
 # --------------------------------------------------------------------------------------------
-docker exec "$APP" bash -ec "apt-get -o Acquire::Retries=5 update -qq && apt-get -o Acquire::Retries=5 install -y -qq /pkg/$DEB" >/dev/null || {
+docker exec "$APP" "${install_package[@]}" >/dev/null || {
   echo "installing the package failed" >&2; exit 1
 }
 
@@ -331,6 +353,56 @@ if [ -n "$owner" ] && [ "$owner" != 0 ]; then
 else
   bad "the service has no main PID to inspect"
 fi
+
+note "reinstalling the package leaves its units running and enabled"
+units=(yorishiro.service yorishiro-worker.service yorishiro-jobs.service yorishiro-scheduler.service)
+docker exec "$APP" sh -ec '
+  cp /etc/yorishiro/production.yaml.example /etc/yorishiro/production.yaml
+  printf "\n# administrator-owned\n" >>/etc/yorishiro/production.yaml
+  test -s /var/lib/yorishiro/yorishiro.sqlite3
+  sha256sum /etc/yorishiro/production.yaml /var/lib/yorishiro/yorishiro.sqlite3 >/tmp/package-files.before
+' || exit 1
+check_local_files() {
+  docker exec "$APP" sha256sum --check /tmp/package-files.before
+}
+declare -A original_pids
+for unit in "${units[@]}"; do
+  original_pids["$unit"]=$(docker exec "$APP" systemctl show "$unit" -p MainPID --value)
+done
+docker exec "$APP" "${reinstall_package[@]}" || exit 1
+for unit in "${units[@]}"; do
+  if docker exec "$APP" sh -ec '
+    systemctl is-active --quiet "$1"
+    systemctl is-enabled --quiet "$1"
+    test "$2" != 0
+    test "$(systemctl show "$1" -p MainPID --value)" = "$2"
+  ' sh "$unit" "${original_pids[$unit]}"; then
+    ok "$unit keeps running and stays enabled"
+  else
+    bad "$unit stops, restarts or is disabled during reinstall"
+  fi
+done
+check_local_files && ok "administrator configuration and state survive reinstall" \
+  || bad "reinstall changes administrator configuration or removes state"
+
+note "removing the package stops and disables its units"
+docker exec "$APP" "${remove_package[@]}" || exit 1
+for unit in "${units[@]}"; do
+  if docker exec "$APP" sh -ec '
+    load=$(systemctl show "$1" -p LoadState --value)
+    pid=$(systemctl show "$1" -p MainPID --value)
+    if [ "$load" != not-found ] || [ "$pid" != 0 ] || [ -L "/etc/systemd/system/multi-user.target.wants/$1" ]; then
+      printf "LoadState=%s MainPID=%s\n" "$load" "$pid" >&2
+      exit 1
+    fi
+  ' sh "$unit"; then
+    ok "$unit is stopped and disabled"
+  else
+    bad "$unit remains loaded, running or enabled"
+  fi
+done
+check_local_files && ok "administrator configuration and state survive removal" \
+  || bad "removal changes administrator configuration or removes state"
 
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
