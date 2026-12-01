@@ -6,11 +6,12 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    ActiveModel, DriftField, DryRunByType, Entity, EntityDrift, EntityRecord, FillDefaultsReport,
-    MigrationDryRun,
+    ActiveModel, DriftField, DryRunByType, Entity, EntityDrift, FillDefaultsReport, MigrationDryRun,
 };
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::schema_schemas::metaschema;
+
+pub(crate) const FILL_UNDO_TOKENS: &str = "undo_tokens";
 
 /// Reports how `entity_id` stands against the active version of its schema.
 pub async fn drift(
@@ -180,7 +181,14 @@ pub(crate) async fn fill_defaults(
     let active =
         crate::models::schema_schemas::get_active_schema(conn, workspace_id, schema_name).await?;
 
-    let rows: Vec<EntityRecord> = Entity::find()
+    let rows = Entity::find()
+        .select_only()
+        .columns([
+            Column::Id,
+            Column::EntityType,
+            Column::Data,
+            Column::EmbeddingSyncToken,
+        ])
         .filter(Column::WorkspaceId.eq(workspace_id))
         .join(
             sea_orm::JoinType::InnerJoin,
@@ -188,21 +196,12 @@ pub(crate) async fn fill_defaults(
         )
         .filter(crate::models::_entities::schema_schemas::Column::Name.eq(schema_name))
         .filter(Column::SchemaId.ne(active.id))
-        .into_model::<EntityRecord>()
+        .into_model::<FillCandidate>()
         .all(conn)
         .await
         .internal()?;
 
-    if rows.is_empty() {
-        return Ok(FillDefaultsReport {
-            schema_name: schema_name.to_string(),
-            job_id,
-            entities_updated: 0,
-            fields_filled: 0,
-        });
-    }
-
-    let mut entities_updated = 0i64;
+    let mut updated_tokens = std::collections::BTreeMap::new();
     let mut fields_filled = 0i64;
 
     for record in rows {
@@ -213,6 +212,12 @@ pub(crate) async fn fill_defaults(
             continue;
         };
 
+        let mut data = record.data;
+        let filled = fill_fields_in_value(&mut data, &active_entity.fields);
+        if filled == 0 {
+            continue;
+        }
+
         if let Err(error) = super::snapshots::snapshot(conn, workspace_id, record.id, job_id).await
         {
             if matches!(error, YorishiroError::NotFound { .. }) {
@@ -221,32 +226,43 @@ pub(crate) async fn fill_defaults(
             return Err(error);
         }
 
-        let mut data = record.data.clone();
-        let filled = fill_fields_in_value(&mut data, &active_entity.fields);
-        if filled > 0 {
-            let active = ActiveModel {
-                id: ActiveValue::Unchanged(record.id),
-                data: ActiveValue::Set(data),
-                updated_by: ActiveValue::Set(updated_by),
-                ..Default::default()
-            };
-            match active.update_without_returning(conn).await {
-                Ok(_) => {
-                    entities_updated += 1;
-                    fields_filled += filled;
-                }
-                Err(DbErr::RecordNotUpdated) => {}
-                Err(err) => return Err(err).internal(),
-            }
+        let update = ActiveModel {
+            id: ActiveValue::Unchanged(record.id),
+            data: ActiveValue::Set(data),
+            updated_by: ActiveValue::Set(updated_by),
+            ..Default::default()
+        };
+        if let Some(updated) = super::operations::update_if_token_matches(
+            conn,
+            workspace_id,
+            record.id,
+            record.embedding_sync_token,
+            update,
+        )
+        .await?
+        {
+            updated_tokens.insert(record.id, updated.embedding_sync_token);
+            fields_filled += filled;
+        } else {
+            super::snapshots::delete_snapshot(conn, workspace_id, record.id, job_id).await?;
         }
     }
 
     Ok(FillDefaultsReport {
         schema_name: schema_name.to_string(),
         job_id,
-        entities_updated,
+        entities_updated: i64::try_from(updated_tokens.len()).internal()?,
         fields_filled,
+        updated_tokens,
     })
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct FillCandidate {
+    id: Uuid,
+    entity_type: String,
+    data: Value,
+    embedding_sync_token: String,
 }
 
 /// Recursively fill missing required fields in a JSON value.
