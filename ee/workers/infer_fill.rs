@@ -111,7 +111,7 @@ async fn perform_infer_fill(
     args: &InferFillArgs,
     job_id: Uuid,
     attempt: i32,
-) -> Result<(i64, i64)> {
+) -> Result<i64> {
     check_actor(ctx, args).await.map_err(Error::wrap)?;
     let config = workspace_llm_keys::get(&ctx.db, args.workspace_id)
         .await
@@ -125,7 +125,6 @@ async fn perform_infer_fill(
         .http_timeouts;
     let client = InferenceClient::with_timeouts(config, timeouts);
 
-    let mut proposed = 0i64;
     let mut skipped = 0i64;
     let mut batches = Vec::new();
 
@@ -182,7 +181,7 @@ async fn perform_infer_fill(
             ));
         }
         for (entity_id, answers) in batches {
-            let written = inference_proposals::record_batch_attempt(
+            inference_proposals::record_batch_attempt(
                 &proposal_txn,
                 args.workspace_id,
                 job_id,
@@ -195,12 +194,6 @@ async fn perform_infer_fill(
             )
             .await
             .map_err(Error::wrap)?;
-
-            if written == 0 {
-                skipped += 1;
-            } else {
-                proposed += written;
-            }
         }
         proposal_txn.commit().await.internal()?;
         if let Some(authorization) = authorization {
@@ -208,7 +201,7 @@ async fn perform_infer_fill(
         }
     }
 
-    Ok((proposed, skipped))
+    Ok(skipped)
 }
 
 pub struct InferFillWorker {
@@ -337,11 +330,11 @@ impl InferFillWorker {
             .map(|id| Lifecycle::heartbeat(self.ctx.db.clone(), id, attempt));
 
         match perform_infer_fill(&self.ctx, &args, job_id, attempt).await {
-            Ok((proposed, skipped)) => {
+            Ok(skipped) => {
                 if let Some(heartbeat) = heartbeat {
                     heartbeat.abort();
                 }
-                self.complete_attempt(&args, attempt, admitted, proposed, skipped)
+                self.complete_attempt(&args, attempt, admitted, skipped)
                     .await
             }
             Err(e) => {
@@ -358,11 +351,14 @@ impl InferFillWorker {
         args: &InferFillArgs,
         attempt: i32,
         admitted: bool,
-        proposed: i64,
         skipped: i64,
     ) -> Result<()> {
+        let txn = db::begin_write(&self.ctx.db).await?;
+        let proposed = inference_proposals::count_for_job(&txn, args.workspace_id, args.job_id)
+            .await
+            .internal()?;
         let owned = inference_jobs::complete_proposals_attempt(
-            &self.ctx.db,
+            &txn,
             args.job_id,
             attempt,
             proposed,
@@ -374,15 +370,9 @@ impl InferFillWorker {
             && admitted
             && let Some(id) = args.lifecycle_id
         {
-            let _ = Lifecycle::finish(
-                &self.ctx.db,
-                id,
-                Some(attempt),
-                LifecycleStatus::Completed,
-                None,
-            )
-            .await;
+            Lifecycle::finish(&txn, id, Some(attempt), LifecycleStatus::Completed, None).await?;
         }
+        txn.commit().await?;
         Ok(())
     }
 

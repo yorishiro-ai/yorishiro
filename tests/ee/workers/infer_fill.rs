@@ -536,6 +536,93 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
 }
 
 #[tokio::test]
+async fn inference_completion_counts_saved_proposals_after_redelivery() {
+    check_inference_completion(true).await;
+}
+
+#[tokio::test]
+async fn inference_completion_rolls_back_when_the_queue_lease_is_lost() {
+    check_inference_completion(false).await;
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "the REST test client is thread-local"
+)]
+async fn check_inference_completion(replay: bool) {
+    use axum::http::StatusCode;
+    use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
+    use yorishiro::edition::ee::models::{inference_jobs, inference_proposals};
+    use yorishiro::models::{queue_job_lifecycles as lifecycle, schema_schemas};
+
+    let (llm, entered, release) = gated_llm().await;
+    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        use crate::requests::fixtures::{TenantArgs, TestTenant, rest_create_entity};
+        use yorishiro::models::_entities::queue_job_dispatch_outbox::Entity as Outbox;
+
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let entity_id = rest_create_entity(&request, &setup).await;
+        request.post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"name": "note", "entity_types": {"note": {"fields": {
+                "title": {"type": "string", "required": true},
+                "summary": {"type": "string"}
+            }}}}))
+            .await.assert_status(StatusCode::CREATED);
+        request.put("/api/workspace/llm-provider")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"base_url": llm.url, "model": "test-model", "api_key": "sk-test"}))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+            .await.unwrap().parse::<Uuid>().unwrap();
+        let dispatch = Outbox::find().all(&ctx.db).await.unwrap().into_iter()
+            .find(|row| row.payload["job_id"] == job_id.to_string()).unwrap();
+        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
+        if replay {
+            let admission = lifecycle::Entity::start_at(&ctx.db, dispatch.id, chrono::Utc::now().fixed_offset()).await.unwrap();
+            assert!(matches!(admission, lifecycle::Admission::Started { attempt: 1 }));
+            assert!(inference_jobs::reconcile_attempt(&ctx.db, job_id, 1).await.unwrap());
+            let schema = schema_schemas::get_active_schema(&ctx.db, setup.workspace_id, "note").await.unwrap();
+            let inserted = inference_proposals::record_batch_attempt(
+                &ctx.db, setup.workspace_id, job_id, 1, schema.id, schema.version,
+                [(entity_id, "summary".into(), serde_json::json!("saved before redelivery"))],
+            ).await.unwrap();
+            assert_eq!(inserted, 1);
+            lifecycle::Entity::update_many()
+                .col_expr(lifecycle::Column::LeaseUntil, Expr::value(chrono::Utc::now() - chrono::Duration::minutes(5)))
+                .filter(lifecycle::Column::Id.eq(dispatch.id))
+                .exec(&ctx.db).await.unwrap();
+        }
+        let worker = InferFillWorker::build(&ctx);
+        let unblock = async {
+            tokio::time::timeout(Duration::from_secs(5), entered.notified()).await.unwrap();
+            if !replay {
+                lifecycle::Entity::finish(&ctx.db, dispatch.id, Some(1), lifecycle::LifecycleStatus::Cancelled, None)
+                    .await.unwrap();
+            }
+            release.add_permits(1);
+        };
+        let (result, ()) = tokio::join!(worker.perform(args), unblock);
+        let job = inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap();
+        let queue = lifecycle::Entity::find_by_id(dispatch.id).one(&ctx.db).await.unwrap().unwrap();
+        if replay {
+            result.unwrap();
+            assert_eq!(job.attempt, 2);
+            assert_eq!(job.status, inference_jobs::InferenceJobStatus::Completed);
+            assert_eq!(queue.status, "completed");
+            assert_eq!((job.proposed, job.skipped), (1, 0));
+            let proposals = inference_proposals::for_job(&ctx.db, setup.workspace_id, job_id).await.unwrap();
+            assert_eq!(proposals.len(), 1);
+            assert_eq!(proposals[0].proposed, "saved before redelivery");
+        } else {
+            assert!(result.is_err(), "the delivery must not report success without its queue lease");
+            assert_eq!(job.status, inference_jobs::InferenceJobStatus::Running);
+            assert_eq!(queue.status, "cancelled");
+        }
+    }).await;
+}
+
+#[tokio::test]
 async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
     use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
     use yorishiro::edition::ee::models::inference_jobs::{self, InferenceJobStatus};

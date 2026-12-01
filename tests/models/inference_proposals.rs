@@ -1,6 +1,7 @@
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 use loco_rs::app::AppContext;
+use sea_orm::TransactionTrait;
 use serde_json::json;
 use uuid::Uuid;
 use yorishiro::App;
@@ -54,6 +55,10 @@ async fn prepare(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the transaction replay and confirmation check use the same persisted proposal"
+)]
 async fn proposals_are_idempotent_and_confirmation_is_validated_and_undoable() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (workspace_id, entity) = prepare(&request, &ctx).await;
@@ -76,8 +81,9 @@ async fn proposals_are_idempotent_and_confirmation_is_validated_and_undoable() {
         )
         .await
         .expect("record proposal");
+        let replay = db.begin().await.unwrap();
         let retry = crate::ee::inference_fixtures::record_batch(
-            &db,
+            &replay,
             workspace_id,
             job_id,
             active.id,
@@ -86,6 +92,14 @@ async fn proposals_are_idempotent_and_confirmation_is_validated_and_undoable() {
         )
         .await
         .expect("retry proposal");
+        assert_eq!(
+            inference_proposals::for_job(&replay, workspace_id, job_id)
+                .await
+                .expect("replay leaves the transaction usable")
+                .len(),
+            1
+        );
+        replay.commit().await.unwrap();
         assert_eq!(first, 1);
         assert_eq!(retry, 0);
         let attempt = inference_jobs::get(&db, job_id)
@@ -124,7 +138,7 @@ async fn proposals_are_idempotent_and_confirmation_is_validated_and_undoable() {
             json!({"title": "original"})
         );
 
-        let txn = sea_orm::TransactionTrait::begin(&db).await.unwrap();
+        let txn = db.begin().await.unwrap();
         let report = inference_proposals::confirm(&txn, workspace_id, job_id, None)
             .await
             .expect("confirm proposals");
