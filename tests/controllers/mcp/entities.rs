@@ -10,6 +10,95 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 
 use super::*;
 
+#[tokio::test]
+async fn migration_previews_and_fills_required_array_item_fields() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut schema = json!({"name": "order", "entity_types": {"order": {"fields": {
+            "lines": {"type": "array", "items": {"type": "object", "properties": {
+                "sku": {"type": "string", "required": true}, "qty": {"type": "integer"}
+            }}}
+        }}}});
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&schema)
+            .await
+            .assert_status(StatusCode::CREATED);
+        let response = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(
+                &json!({"schema_name":"order", "entity_type":"order", "data": {
+                    "lines": [{"sku":"A"}, {"sku":"B", "qty":3}, {"sku":"C"}]
+                }}),
+            )
+            .await;
+        response.assert_status(StatusCode::CREATED);
+        let id: Uuid =
+            serde_json::from_value(response.json::<Value>()["entity_id"].clone()).unwrap();
+        schema["entity_types"]["order"]["fields"]["lines"]["items"]["properties"]["qty"] =
+            json!({"type":"integer", "required":true, "default":1});
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&schema)
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        let session = initialize(&request).await;
+        let preview = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "preview_migration",
+            json!({"schema_name":"order"}),
+        )
+        .await;
+        let preview = tool_result_json(&preview);
+        let fill = request
+            .post("/api/migration-jobs/fill-defaults")
+            .add_header("Authorization", &auth)
+            .json(&json!({"schema_name":"order"}))
+            .await;
+        fill.assert_status(StatusCode::ACCEPTED);
+        let job_id = fill.json::<Value>()["migration_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        crate::requests::jobs::finish_via_api(
+            &request,
+            &ctx,
+            job_id,
+            &tenant.api_key,
+            &format!("/api/migration-jobs/{job_id}"),
+        )
+        .await;
+        let after = request
+            .get(&format!("/api/entities/{id}"))
+            .add_header("Authorization", &auth)
+            .await;
+        after.assert_status_ok();
+        let lines = &after.json::<Value>()["data"]["lines"];
+        assert_eq!(
+            (preview["needs_values"].clone(), lines.clone()),
+            (
+                json!(1),
+                json!([
+                    {"sku":"A", "qty":1}, {"sku":"B", "qty":3}, {"sku":"C", "qty":1}
+                ])
+            )
+        );
+        assert_eq!(
+            preview["by_entity_type"][0]["missing_required"],
+            json!(["/lines/0/qty", "/lines/2/qty"])
+        );
+    })
+    .await;
+}
+
 /// The `fill_defaults` MCP path must be discoverable, execute with Migration scope, persist its
 #[tokio::test]
 #[expect(
