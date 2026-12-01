@@ -276,6 +276,67 @@ async fn list_entities_with_filter_returns_501_on_sqlite() {
     .await;
 }
 
+#[tokio::test]
+async fn entity_writes_enforce_date_format_and_allow_legacy_correction() {
+    use axum::http::StatusCode;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", auth.clone())
+            .json(&json!({
+                "name": "calendar",
+                "entity_types": { "note": { "fields": {
+                    "day": { "type": "string", "format": "date", "required": true }
+                } } }
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        let create = async |day: &str| {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", auth.clone())
+                .json(&json!({ "schema_name": "calendar", "entity_type": "note", "data": { "day": day } }))
+                .await
+        };
+        let invalid = create("not-a-date").await;
+        invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(invalid.json::<Value>()["error"]["details"][0]["field"], "/day");
+
+        let created = create("2024-02-29").await;
+        created.assert_status(StatusCode::CREATED);
+        let body = created.json::<Value>();
+        let id = body["entity_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        let path = format!("/api/entities/{id}");
+        let update = async |day: &str| {
+            request
+                .put(&path)
+                .add_header("Authorization", auth.clone())
+                .json(&json!({ "data": { "day": day } }))
+                .await
+        };
+        update("2025-02-29").await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(request.get(&path).add_header("Authorization", auth.clone()).await.json::<Value>()["data"]["day"], "2024-02-29");
+
+        // Direct write (a): after the fix, only an existing database can contain this invalid value.
+        entity_entities::ActiveModel {
+            workspace_id: Set(tenant.workspace_id),
+            id: Set(id),
+            data: Set(json!({ "day": "not-a-date" })),
+            ..Default::default()
+        }.update(&ctx.db).await.unwrap();
+        let corrected = update("2025-03-01").await;
+        corrected.assert_status(StatusCode::OK);
+        assert_eq!(corrected.json::<Value>()["data"]["day"], "2025-03-01");
+    })
+    .await;
+}
+
 /// A writer that passes the `updated_at` it read is refused with a conflict when another write lands in between, and a retry with the fresh value succeeds.
 #[tokio::test]
 async fn entity_update_refuses_a_stale_expected_updated_at() {

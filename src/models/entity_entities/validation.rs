@@ -24,7 +24,10 @@ pub fn validate_data(
     data: &Value,
 ) -> Result<(), YorishiroError> {
     let schema = metaschema::entity_type_to_json_schema(entity_type_def);
-    let validator = jsonschema::validator_for(&schema).internal()?;
+    let validator = jsonschema::options()
+        .should_validate_formats(true)
+        .build(&schema)
+        .internal()?;
 
     let details: Vec<ValidationDetail> = validator
         .iter_errors(data)
