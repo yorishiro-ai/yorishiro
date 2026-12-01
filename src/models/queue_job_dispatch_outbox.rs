@@ -219,6 +219,7 @@ pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroEr
     };
     let retry_at = instant(Expr::col((lifecycle::Entity, lifecycle::Column::RetryAt)));
     let last_attempt = instant(Expr::col((outbox::Entity, outbox::Column::LastAttemptAt)));
+    let claim_until = instant(Expr::col((outbox::Entity, outbox::Column::ClaimUntil)));
     outbox::Entity::find()
         .join(
             JoinType::LeftJoin,
@@ -260,6 +261,11 @@ pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroEr
                         .add(outbox::Column::WorkerName.eq(QueryEmbeddingWorker::class_name()))
                         .add(outbox::Column::DeadlineAt.is_not_null()),
                 ),
+        )
+        .filter(
+            Condition::any()
+                .add(outbox::Column::ClaimUntil.is_null())
+                .add(claim_until.lte(instant(Expr::val(now)))),
         )
         .filter(
             Condition::any()
