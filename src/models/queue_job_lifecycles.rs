@@ -72,10 +72,14 @@ pub(crate) async fn bulk_job_status(
         JobKind::BackgroundJobCompleted
     };
     let status = LifecycleStatus::from_row(&row.status).internal()?;
+    let mut result = job_results::job_result(db, workspace_id, id, action).await?;
+    if let Some(object) = result.as_mut().and_then(serde_json::Value::as_object_mut) {
+        object.remove(crate::models::entity_entities::FILL_UNDO_TOKENS);
+    }
     Ok(BulkJobStatus {
         job_name: row.job_name,
         status,
-        result: job_results::job_result(db, workspace_id, id, action).await?,
+        result,
         error: (status == LifecycleStatus::Failed).then(|| public_job_error(row.error.as_deref())),
     })
 }

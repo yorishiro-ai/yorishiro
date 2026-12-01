@@ -1,7 +1,7 @@
 //! Per-job entity snapshots and the undo that restores them.
 
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue, QueryOrder, SelectExt};
+use sea_orm::{ActiveValue, QueryOrder, QuerySelect, SelectExt};
 use uuid::Uuid;
 
 use super::{ActiveModel, EntitySnapshot, UndoReport};
@@ -82,6 +82,20 @@ pub async fn undo_job(
     job_id: Uuid,
 ) -> Result<UndoReport, YorishiroError> {
     use crate::models::_entities::entity_snapshots;
+    use crate::models::job_results::{self, JobKind};
+
+    let fill_tokens = job_results::job_result(conn, workspace_id, job_id, JobKind::FillDefaults)
+        .await?
+        .map(|result| {
+            result
+                .get(super::FILL_UNDO_TOKENS)
+                .map_or_else(
+                    || Ok(std::collections::BTreeMap::<Uuid, String>::new()),
+                    |tokens| serde_json::from_value(tokens.clone()),
+                )
+                .internal()
+        })
+        .transpose()?;
 
     let snapshots: Vec<EntitySnapshot> = entity_snapshots::Entity::find()
         .filter(entity_snapshots::Column::WorkspaceId.eq(workspace_id))
@@ -100,11 +114,32 @@ pub async fn undo_job(
         )));
     }
 
-    let mut restored = 0i64;
+    let mut restored_ids = Vec::new();
     let mut missing = 0i64;
+    let mut changed_since_job = 0i64;
 
     for snap in &snapshots {
-        // `snap.entity_id` is already workspace-scoped by the query above, so no extra filter is needed on the write.
+        use crate::models::_entities::entity_entities::Column;
+        let current = super::Entity::find_by_id(snap.entity_id)
+            .filter(Column::WorkspaceId.eq(workspace_id))
+            .select_only()
+            .column(Column::EmbeddingSyncToken)
+            .into_tuple::<String>()
+            .one(conn)
+            .await
+            .internal()?;
+        let Some(current) = current else {
+            missing += 1;
+            continue;
+        };
+        // Older fill jobs have no proof of what they wrote and may even have no-op snapshots.
+        if fill_tokens
+            .as_ref()
+            .is_some_and(|tokens| tokens.get(&snap.entity_id) != Some(&current))
+        {
+            changed_since_job += 1;
+            continue;
+        }
         let active = ActiveModel {
             id: ActiveValue::Unchanged(snap.entity_id),
             data: ActiveValue::Set(snap.data.clone()),
@@ -112,18 +147,27 @@ pub async fn undo_job(
             schema_version: ActiveValue::Set(snap.schema_version),
             ..Default::default()
         };
-        // `update_without_returning` still runs `before_save` and reports a missing row as `RecordNotUpdated`.
-        let result = active.update_without_returning(conn).await.map(|_| ());
-        match result {
-            Ok(()) => restored += 1,
-            Err(DbErr::RecordNotUpdated) => missing += 1,
-            Err(err) => return Err(err).internal(),
+        if super::operations::update_if_token_matches(
+            conn,
+            workspace_id,
+            snap.entity_id,
+            current,
+            active,
+        )
+        .await?
+        .is_some()
+        {
+            restored_ids.push(snap.entity_id);
+        } else {
+            changed_since_job += 1;
         }
     }
 
     Ok(UndoReport {
         job_id,
-        restored,
+        restored: i64::try_from(restored_ids.len()).internal()?,
         missing,
+        changed_since_job,
+        restored_ids,
     })
 }

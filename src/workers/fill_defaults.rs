@@ -91,13 +91,26 @@ impl FillDefaultsWorker {
         )
         .await
         .map_err(loco_rs::Error::wrap)?;
+        for &entity_id in report.updated_tokens.keys() {
+            super::embedding_sync::enqueue_after_write(
+                &self.ctx,
+                args.actor.workspace_id,
+                entity_id,
+                &txn,
+            )
+            .await
+            .map_err(loco_rs::Error::wrap)?;
+        }
         job_results::record(
             &txn,
             args.actor,
             job_results::JobKind::FillDefaults,
             serde_json::json!({"schema_name": args.schema_name, "job_id": job_id,
-                "entities_updated": report.entities_updated, "fields_filled": report.fields_filled}),
-        ).await.map_err(loco_rs::Error::wrap)?;
+                "entities_updated": report.entities_updated, "fields_filled": report.fields_filled,
+                (entity_entities::FILL_UNDO_TOKENS): report.updated_tokens}),
+        )
+        .await
+        .map_err(loco_rs::Error::wrap)?;
         txn.commit().await?;
         if let Some(authorization) = authorization {
             authorization.commit().await?;

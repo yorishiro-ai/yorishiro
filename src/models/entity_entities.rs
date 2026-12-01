@@ -40,6 +40,7 @@ impl std::fmt::Debug for Model {
     }
 }
 
+pub(crate) use migration::FILL_UNDO_TOKENS;
 pub(crate) use migration::fill_defaults;
 pub use migration::{drift, migration_dry_run};
 pub(crate) use migration::{drift_for_actor, migration_dry_run_for_actor};
@@ -352,6 +353,7 @@ pub(crate) struct FillDefaultsReport {
     pub job_id: Uuid,
     pub entities_updated: i64,
     pub fields_filled: i64,
+    pub updated_tokens: std::collections::BTreeMap<Uuid, String>,
 }
 
 /// An entity's data as it stood before something overwrote it.
@@ -376,4 +378,8 @@ pub struct UndoReport {
     /// Snapshots whose entity no longer exists.
     /// Counted rather than treated as an error: a batch partially undone leaves a workspace in a state nobody chose, and an entity deleted since is not a reason to refuse the rest.
     pub missing: i64,
+    /// Entities edited after the fill or whose original fill write cannot be verified.
+    pub changed_since_job: i64,
+    #[serde(skip)]
+    pub(crate) restored_ids: Vec<Uuid>,
 }

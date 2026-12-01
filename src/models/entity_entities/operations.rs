@@ -228,19 +228,8 @@ pub async fn update(
         ..Default::default()
     };
     if input.expected_updated_at.is_some() {
-        // `update_many` skips model hooks, so run `before_save` explicitly for the timestamp, sync token and content revision.
-        let active = active.before_save(conn, false).await.internal()?;
-        let mut rows = Entity::update_many()
-            .set(active)
-            .filter(Column::WorkspaceId.eq(workspace_id))
-            .filter(Column::Id.eq(input.id))
-            // The sync token compares exactly where timestamp text formats differ across backends.
-            .filter(Column::EmbeddingSyncToken.eq(current_token))
-            .exec_with_returning(conn)
-            .await
-            .internal()?;
-        return rows
-            .pop()
+        return update_if_token_matches(conn, workspace_id, input.id, current_token, active)
+            .await?
             .map(EntityRecord::from)
             .ok_or_else(|| YorishiroError::Conflict {
                 message: format!(
@@ -254,6 +243,29 @@ pub async fn update(
         .await
         .map_err(|error| YorishiroError::not_found_on_missing(error, "entity was not found"))
         .map(EntityRecord::from)
+}
+
+/// A conditional write also uses the model hooks for timestamps and embedding invalidation.
+pub(super) async fn update_if_token_matches(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    id: Uuid,
+    token: String,
+    active: ActiveModel,
+) -> Result<Option<super::Model>, YorishiroError> {
+    use crate::models::_entities::entity_entities::Column;
+
+    let active = active.before_save(conn, false).await.internal()?;
+    let mut rows = Entity::update_many()
+        .set(active)
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::Id.eq(id))
+        // Unlike timestamp text, this value compares identically on both backends.
+        .filter(Column::EmbeddingSyncToken.eq(token))
+        .exec_with_returning(conn)
+        .await
+        .internal()?;
+    Ok(rows.pop())
 }
 
 pub async fn delete(
