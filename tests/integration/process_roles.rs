@@ -116,6 +116,34 @@ fn combined(output: &Output) -> String {
     )
 }
 
+#[test]
+#[serial_test::serial(process_environment)]
+fn maintenance_reports_the_persisted_retry_after_at_the_storage_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let migrated = yorishiro(dir.path(), &["db", "migrate"]);
+    assert!(migrated.status.success(), "{}", combined(&migrated));
+
+    for input in ["retry_after:2147483647", "retry_after:2147483648"] {
+        let set = yorishiro(
+            dir.path(),
+            &["task", "maintenance", "mode:read_only", input],
+        );
+        assert!(set.status.success(), "{}", combined(&set));
+        let status = yorishiro(dir.path(), &["task", "maintenance_status"]);
+        assert!(status.status.success(), "{}", combined(&status));
+        assert!(
+            combined(&status).contains("retry_after=2147483647s"),
+            "{}",
+            combined(&status)
+        );
+        assert!(
+            combined(&set).contains("Retry-After 2147483647s"),
+            "{input}: {}",
+            combined(&set)
+        );
+    }
+}
+
 /// An accepted worker start reaches provider construction, which fails on this test's unknown model.
 fn assert_accepted(dir: &std::path::Path, args: &[&str]) {
     let output = yorishiro(dir, args);
