@@ -59,6 +59,7 @@ runs:
       run: |
         ./.github/packaging/test-install.sh "dist/yorishiro-ce-${FILE_VERSION}-amd64.deb"
         ./.github/packaging/test-systemd.sh "dist/yorishiro-ee-${FILE_VERSION}-amd64.deb"
+        ./.github/packaging/test-systemd.sh "dist/yorishiro-ee-${FILE_VERSION}-amd64.rpm"
 
     - name: Write release checksums
       shell: bash

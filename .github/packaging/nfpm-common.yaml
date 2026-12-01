@@ -30,3 +30,5 @@
   scripts:
     preinstall: ./.github/packaging/preinstall.sh
     postinstall: ./.github/packaging/postinstall.sh
+    preremove: ./.github/packaging/preremove.sh
+    postremove: ./.github/packaging/postremove.sh
