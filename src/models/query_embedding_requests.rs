@@ -38,6 +38,17 @@ pub enum QueryOutcome {
     Expired,
 }
 
+pub(crate) fn retention_expiry(retention_seconds: u64) -> Result<DateTimeWithTimeZone, DbErr> {
+    i64::try_from(retention_seconds)
+        .ok()
+        .and_then(Duration::try_seconds)
+        .and_then(|ttl| crate::data::time::now().checked_add_signed(ttl))
+        .map(crate::data::time::database_instant)
+        .ok_or_else(|| {
+            DbErr::Custom("settings.query_embedding.retention_seconds is out of range".into())
+        })
+}
+
 #[loco_rs::prelude::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
@@ -63,15 +74,12 @@ impl Entity {
         deadline_at: DateTimeWithTimeZone,
     ) -> Result<Uuid, DbErr> {
         let id = Uuid::now_v7();
-        let ttl = Duration::seconds(i64::try_from(retention_seconds).unwrap_or(i64::MAX / 1000));
         ActiveModel {
             id: Set(id),
             workspace_id: Set(workspace_id),
             query_text: Set(query_text.to_owned()),
             status: Set(QueryEmbeddingStatus::Pending.as_db_str().to_owned()),
-            expires_at: Set(crate::data::time::database_instant(
-                crate::data::time::now() + ttl,
-            )),
+            expires_at: Set(retention_expiry(retention_seconds)?),
             deadline_at: Set(deadline_at),
             ..Default::default()
         }

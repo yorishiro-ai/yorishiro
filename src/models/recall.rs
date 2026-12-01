@@ -9,10 +9,11 @@ use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::entity_entities::{self, EntityRecord};
-use crate::models::entity_relations::{self, DEFAULT_NEIGHBORS_LIMIT};
+use crate::models::entity_relations;
 use crate::models::schema_schemas::{self, SchemaRecord};
 
-pub(crate) const DEFAULT_RECALL_LIMIT: i64 = DEFAULT_NEIGHBORS_LIMIT;
+pub(crate) const DEFAULT_RECALL_LIMIT: i64 = 20;
+const MAX_RECALL_LIMIT: i64 = 200;
 
 /// Default number of hops `recall_context` traverses when `depth` is omitted.
 pub(crate) const DEFAULT_RECALL_DEPTH: i64 = 1;
@@ -37,12 +38,13 @@ pub struct RecallContext {
     /// Flat list of every neighbor found within `depth` hops, each tagged with its `hop_distance`.
     /// A neighbor reachable via more than one path is only reported once, at the shortest `hop_distance` it was found at.
     pub relations: Vec<RecallRelation>,
-    /// `true` when more neighbors exist at some hop than `limit` allowed to be included there.
+    /// `true` when an expanded node has more relations than the per-node limit.
     pub(crate) truncated: bool,
 }
 
 #[derive(Clone, Copy)]
 pub struct RecallQuery {
+    /// Per-node relation limit, clamped to `[1, MAX_RECALL_LIMIT]`.
     pub limit: i64,
     pub full: bool,
     /// Clamped to `[1, MAX_RECALL_DEPTH]`.
@@ -91,10 +93,7 @@ pub async fn recall_context(
     entity_id: Uuid,
     query: RecallQuery,
 ) -> Result<RecallContext, YorishiroError> {
-    let limit = query.limit.clamp(
-        entity_relations::MIN_NEIGHBORS_LIMIT,
-        entity_relations::MAX_NEIGHBORS_LIMIT,
-    );
+    let limit = query.limit.clamp(1, MAX_RECALL_LIMIT);
     let depth = query.depth.clamp(1, MAX_RECALL_DEPTH);
     let neighbor_limit = usize::try_from(limit).internal()?;
     let full = query.full;

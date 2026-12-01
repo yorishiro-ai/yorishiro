@@ -10,6 +10,7 @@ use super::super::data::provider::{check_client, check_error, validate_credentia
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::workspace_embedding_keys::{ActiveModel, Column, Entity};
 use crate::models::access_keys::AuthContext;
+use crate::models::entity_embeddings::MAX_EMBEDDING_DIMENSIONS;
 use crate::models::iam::policy::Action;
 use crate::services::embedding::{
     EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
@@ -117,14 +118,14 @@ pub(crate) struct EmbeddingKeyDescription {
 }
 
 fn dimension_count(dimensions: i32) -> Result<usize, YorishiroError> {
-    if !(1..=4096).contains(&dimensions) {
-        return Err(YorishiroError::ValidationFailed {
-            message: "dimensions must be between 1 and 4096".into(),
+    usize::try_from(dimensions)
+        .ok()
+        .filter(|width| (1..=MAX_EMBEDDING_DIMENSIONS).contains(width))
+        .ok_or_else(|| YorishiroError::ValidationFailed {
+            message: format!("dimensions must be between 1 and {MAX_EMBEDDING_DIMENSIONS}"),
             details: vec![],
             hint: "set it to the embedding model's own output width".into(),
-        });
-    }
-    usize::try_from(dimensions).internal()
+        })
 }
 
 async fn save(

@@ -5,15 +5,15 @@
 logger:
   enable: true
   pretty_backtrace: true
-  level: <%= get_env(name="LOG_LEVEL", default="info") %>
+  level: '<%= get_env(name="LOG_LEVEL", default="info") | replace(from="'", to="''") %>'
   format: compact
 
 server:
   port: <%= get_env(name="PORT", default="5150") %>
   # Explicit 0.0.0.0 or :: enables network access and accepts any MCP Host.
-  binding: <%= get_env(name="BINDING", default="localhost") %>
+  binding: '<%= get_env(name="BINDING", default="localhost") | replace(from="'", to="''") %>'
   # Defaults to localhost for an unconfigured trial instance.
-  host: <%= get_env(name="HOST", default="http://localhost") %>
+  host: '<%= get_env(name="HOST", default="http://localhost") | replace(from="'", to="''") %>'
   middlewares:
     cors:
       enable: true
@@ -58,7 +58,13 @@ scheduler:
 
 # Queue providers need different fields, so each branch renders a complete configuration.
 # External providers require an explicit URI; SQLite defaults to a separate local file.
-<% if get_env(name="YORISHIRO_QUEUE_KIND", default=(get_env(name="DATABASE_URL", default="sqlite://") | split(pat=":") | first | replace(from="postgres", to="Postgres") | replace(from="sqlite", to="Sqlite"))) == "Redis" %>
+<% set database_scheme = get_env(name="DATABASE_URL", default="sqlite://") | split(pat=":") | first %>
+<% set inferred_kind = "Postgres" %>
+<% if database_scheme == "sqlite" %>
+<% set_global inferred_kind = "Sqlite" %>
+<% endif %>
+<% set queue_kind = get_env(name="YORISHIRO_QUEUE_KIND", default=inferred_kind) %>
+<% if queue_kind == "Redis" %>
 queue:
   kind: Redis
   uri: '<%= get_env(name="QUEUE_URL", default="redis://localhost:6379") | replace(from="'", to="''") %>'
@@ -67,7 +73,7 @@ queue:
   reaper:
     age_minutes: <%= get_env(name="YORISHIRO_QUEUE_REAPER_AGE_MINUTES", default="30") %>
     interval_seconds: 60
-<% elif get_env(name="YORISHIRO_QUEUE_KIND", default=(get_env(name="DATABASE_URL", default="sqlite://") | split(pat=":") | first | replace(from="postgres", to="Postgres") | replace(from="sqlite", to="Sqlite"))) == "Sqlite" %>
+<% elif queue_kind == "Sqlite" %>
 queue:
   kind: Sqlite
 
@@ -75,7 +81,7 @@ queue:
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
-<% if (get_env(name="DATABASE_URL", default="sqlite://") | split(pat=":") | first) == "sqlite" %>
+<% if database_scheme == "sqlite" %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
 <% else %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
@@ -92,7 +98,7 @@ queue:
     cancelled_days: 7
     failed_days: 30
     interval_seconds: 3600
-<% else %>
+<% elif queue_kind == "Postgres" %>
 queue:
   kind: Postgres
 
@@ -100,7 +106,7 @@ queue:
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
-<% if (get_env(name="DATABASE_URL", default="sqlite://") | split(pat=":") | first) == "sqlite" %>
+<% if database_scheme == "sqlite" %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
 <% else %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
@@ -124,6 +130,8 @@ queue:
     cancelled_days: 7
     failed_days: 30
     interval_seconds: 3600
+<% else %>
+<%= throw(message="YORISHIRO_QUEUE_KIND must be Redis, Sqlite, or Postgres") %>
 <% endif %>
 
 workers:
@@ -133,20 +141,26 @@ settings:
   http_allowed_networks: <%= get_env(name="YORISHIRO_HTTP_ALLOWED_NETWORKS", default="[]") %>
   # Deployment routing declaration, not live worker discovery.
   worker_targets: <%= get_env(name="YORISHIRO_WORKER_TARGETS", default='["worker-target:shared"]') %>
-  timezone: <%= get_env(name="YORISHIRO_TIMEZONE", default="UTC") %>
+  timezone: '<%= get_env(name="YORISHIRO_TIMEZONE", default="UTC") | replace(from="'", to="''") %>'
   max_tenants: <%= get_env(name="YORISHIRO_MAX_TENANTS", default="1") %>
   mcp:
-    allowed_hosts: "<%= get_env(name="YORISHIRO_MCP_ALLOWED_HOSTS", default="") %>"
+    allowed_hosts: '<%= get_env(name="YORISHIRO_MCP_ALLOWED_HOSTS", default="") | replace(from="'", to="''") %>'
   embedding:
-    provider: <%= get_env(name="YORISHIRO_EMBEDDING_PROVIDER", default="local") %>
+    provider: '<%= get_env(name="YORISHIRO_EMBEDDING_PROVIDER", default="local") | replace(from="'", to="''") %>'
     dimensions: <%= get_env(name="YORISHIRO_EMBEDDING_DIMENSIONS", default="768") %>
-    base_url: <%= get_env(name="YORISHIRO_EMBEDDING_BASE_URL", default="") %>
-    api_key: '<%= get_env(name="YORISHIRO_EMBEDDING_API_KEY", default="") %>'
-    model: <%= get_env(name="YORISHIRO_EMBEDDING_MODEL", default="") %>
+<% set embedding_base_url = get_env(name="YORISHIRO_EMBEDDING_BASE_URL", default="") %>
+<% if embedding_base_url != "" %>
+    base_url: '<%= embedding_base_url | replace(from="'", to="''") %>'
+<% endif %>
+    api_key: '<%= get_env(name="YORISHIRO_EMBEDDING_API_KEY", default="") | replace(from="'", to="''") %>'
+<% set embedding_model = get_env(name="YORISHIRO_EMBEDDING_MODEL", default="") %>
+<% if embedding_model != "" %>
+    model: '<%= embedding_model | replace(from="'", to="''") %>'
+<% endif %>
     query_instruction: '<%= get_env(name="YORISHIRO_EMBEDDING_QUERY_INSTRUCTION", default="") | replace(from="'", to="''") %>'
     document_prefix: '<%= get_env(name="YORISHIRO_EMBEDDING_DOCUMENT_PREFIX", default="") | replace(from="'", to="''") %>'
     send_dimensions_param: <%= get_env(name="YORISHIRO_EMBEDDING_SEND_DIMENSIONS_PARAM", default="false") %>
-    local_model: <%= get_env(name="YORISHIRO_LOCAL_MODEL", default="multilingual-e5-base") %>
+    local_model: '<%= get_env(name="YORISHIRO_LOCAL_MODEL", default="multilingual-e5-base") | replace(from="'", to="''") %>'
   rate_limit:
     auth_max_requests: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_MAX", default="10") %>
   query_embedding:
@@ -161,7 +175,7 @@ database:
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
   # Maximum number of connections for a pool. SQLite has a single writer, so it defaults to 10 rather than 100.
-<% if (get_env(name="DATABASE_URL", default="sqlite://") | split(pat=":") | first) == "sqlite" %>
+<% if database_scheme == "sqlite" %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
 <% else %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
@@ -179,18 +193,18 @@ database:
 initializers:
   # Set a deployment-wide UTC cron schedule with an active licence, e.g. "0 0 3 * * *".
   reindex_schedule: '<%= get_env(name="YORISHIRO_REINDEX_SCHEDULE", default="") | replace(from="'", to="''") %>'
-  plan_policy_enabled: '<%= get_env(name="YORISHIRO_PLAN_POLICY_ENABLED", default="false") %>'
+  plan_policy_enabled: '<%= get_env(name="YORISHIRO_PLAN_POLICY_ENABLED", default="false") | replace(from="'", to="''") %>'
   worker_admission:
-    shared: '<%= get_env(name="YORISHIRO_WORKER_CLASS_SHARED_LIMIT", default="") %>'
-    tenant_private: '<%= get_env(name="YORISHIRO_WORKER_CLASS_TENANT_PRIVATE_LIMIT", default="") %>'
-    official: '<%= get_env(name="YORISHIRO_WORKER_OFFICIAL_LIMIT", default="") %>'
+    shared: '<%= get_env(name="YORISHIRO_WORKER_CLASS_SHARED_LIMIT", default="") | replace(from="'", to="''") %>'
+    tenant_private: '<%= get_env(name="YORISHIRO_WORKER_CLASS_TENANT_PRIVATE_LIMIT", default="") | replace(from="'", to="''") %>'
+    official: '<%= get_env(name="YORISHIRO_WORKER_OFFICIAL_LIMIT", default="") | replace(from="'", to="''") %>'
   stripe:
     webhook_secret: '<%= get_env(name="YORISHIRO_STRIPE_WEBHOOK_SECRET", default="") %>'
     price_pro: '<%= get_env(name="YORISHIRO_STRIPE_PRICE_PRO", default="") %>'
     price_team: '<%= get_env(name="YORISHIRO_STRIPE_PRICE_TEAM", default="") %>'
   oauth:
-    issuer_url: '<%= get_env(name="YORISHIRO_OAUTH_ISSUER_URL", default="") %>'
-    client_id: '<%= get_env(name="YORISHIRO_OAUTH_CLIENT_ID", default="") %>'
-    client_secret: '<%= get_env(name="YORISHIRO_OAUTH_CLIENT_SECRET", default="") %>'
-    redirect_uri: '<%= get_env(name="YORISHIRO_OAUTH_REDIRECT_URI", default="") %>'
-  licence_key: '<%= get_env(name="YORISHIRO_LICENSE_KEY", default="") %>'
+    issuer_url: '<%= get_env(name="YORISHIRO_OAUTH_ISSUER_URL", default="") | replace(from="'", to="''") %>'
+    client_id: '<%= get_env(name="YORISHIRO_OAUTH_CLIENT_ID", default="") | replace(from="'", to="''") %>'
+    client_secret: '<%= get_env(name="YORISHIRO_OAUTH_CLIENT_SECRET", default="") | replace(from="'", to="''") %>'
+    redirect_uri: '<%= get_env(name="YORISHIRO_OAUTH_REDIRECT_URI", default="") | replace(from="'", to="''") %>'
+  licence_key: '<%= get_env(name="YORISHIRO_LICENSE_KEY", default="") | replace(from="'", to="''") %>'

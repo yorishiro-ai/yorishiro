@@ -132,6 +132,7 @@ fn validate_settings(config: &Config) -> Result<()> {
         ));
     }
     validate_query_embedding(&settings.query_embedding)?;
+    settings.limits.audit_cutoff()?;
     let dispatch = settings.dispatch;
     if dispatch.poll_interval_ms == 0
         || dispatch.enqueue_timeout_ms == 0
@@ -175,6 +176,7 @@ fn validate_query_embedding(settings: &crate::data::settings::QueryEmbedding) ->
             "settings.query_embedding.retention_seconds must cover timeout_ms".into(),
         ));
     }
+    crate::models::query_embedding_requests::retention_expiry(settings.retention_seconds)?;
     Ok(())
 }
 

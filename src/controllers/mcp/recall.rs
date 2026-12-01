@@ -16,7 +16,7 @@ use crate::models::recall::{self, DEFAULT_RECALL_DEPTH, DEFAULT_RECALL_LIMIT};
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct RecallContextArgs {
     pub entity_id: Uuid,
-    /// Maximum number of relations/neighbors to include per hop (defaults to 20 if omitted).
+    /// Maximum number of relations to consider per node (defaults to 20, capped at 200).
     pub limit: Option<i64>,
     /// When true, neighbor entities include every field instead of only `x-embed` fields (defaults to false).
     pub full: Option<bool>,

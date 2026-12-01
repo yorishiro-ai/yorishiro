@@ -13,45 +13,52 @@ pub struct EmbeddingMetadata {
     pub document_prefix: String,
 }
 
+enum ResolvedProvider<'a> {
+    Disabled,
+    External { base_url: &'a str, model: &'a str },
+    Local(&'static model_fetch::LocalModelDef),
+}
+
+fn resolve_provider(
+    config: &crate::data::settings::Embedding,
+) -> crate::error::BoxResult<ResolvedProvider<'_>> {
+    use crate::data::settings::EmbeddingProvider as Provider;
+    use crate::models::entity_embeddings::MAX_EMBEDDING_DIMENSIONS;
+
+    if !(1..=MAX_EMBEDDING_DIMENSIONS).contains(&config.dimensions) {
+        return Err(format!(
+            "embedding dimensions must be between 1 and {MAX_EMBEDDING_DIMENSIONS}"
+        )
+        .into());
+    }
+    // A complete external endpoint takes precedence over the provider setting.
+    if let (Some(base_url), Some(model)) = (config.base_url.as_deref(), config.model.as_deref()) {
+        return Ok(ResolvedProvider::External { base_url, model });
+    }
+    match config.provider {
+        Provider::None => Ok(ResolvedProvider::Disabled),
+        Provider::Openai => Err("embedding provider openai requires base_url and model".into()),
+        Provider::Local => local::resolve_local_model(config).map(ResolvedProvider::Local),
+    }
+}
+
 pub fn deployment_embedding_metadata(
     settings: &crate::data::settings::Settings,
 ) -> crate::error::BoxResult<Option<EmbeddingMetadata>> {
     let config = &settings.embedding;
-    if !((1..=4096).contains(&config.dimensions)) {
-        return Err("embedding dimensions must be between 1 and 4096".into());
-    }
-    if let (Some(_), Some(model)) = (&config.base_url, &config.model) {
-        return Ok(Some(EmbeddingMetadata {
-            model: model.clone(),
+    Ok(match resolve_provider(config)? {
+        ResolvedProvider::Disabled => None,
+        ResolvedProvider::External { model, .. } => Some(EmbeddingMetadata {
+            model: model.to_owned(),
             dimensions: config.dimensions,
             document_prefix: config.document_prefix.clone(),
-        }));
-    }
-    match config.provider {
-        crate::data::settings::EmbeddingProvider::None => Ok(None),
-        crate::data::settings::EmbeddingProvider::Openai => {
-            Err("embedding provider openai requires base_url and model".into())
-        }
-        crate::data::settings::EmbeddingProvider::Local => {
-            let def = if config.local_model == model_fetch::DEFAULT_MODEL.short_id {
-                model_fetch::DEFAULT_MODEL
-            } else {
-                return Err(
-                    format!("unknown local embedding model {:?}", config.local_model).into(),
-                );
-            };
-            if config.dimensions != def.dimensions {
-                return Err(
-                    "configured embedding dimensions do not match local model output width".into(),
-                );
-            }
-            Ok(Some(EmbeddingMetadata {
-                model: def.id.to_owned(),
-                dimensions: def.dimensions,
-                document_prefix: String::new(),
-            }))
-        }
-    }
+        }),
+        ResolvedProvider::Local(def) => Some(EmbeddingMetadata {
+            model: def.id.to_owned(),
+            dimensions: def.dimensions,
+            document_prefix: String::new(),
+        }),
+    })
 }
 
 pub use openai::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
@@ -164,51 +171,30 @@ impl EmbeddingProvider for UnconfiguredEmbeddingProvider {
     }
 }
 
-/// Priority order:
-///
-/// 1. `YORISHIRO_EMBEDDING_BASE_URL` + `YORISHIRO_EMBEDDING_MODEL` both set: the OpenAI-compatible provider.
-///    This is the documented shape for an external embedding backend (LM Studio, Ollama, vLLM, or real `OpenAI`).
-/// 2. `YORISHIRO_EMBEDDING_PROVIDER=none`: explicitly disabled, returns [`UnconfiguredEmbeddingProvider`].
-/// 3. `YORISHIRO_EMBEDDING_PROVIDER=local`: the local in-process provider (candle-based safetensors).
-///
-/// The configured default is the local provider; an explicit `OpenAI` provider requires both URL and model.
-///
-/// `YORISHIRO_EMBEDDING_DIMENSIONS` defaults to 768.
-///
+/// Builds the provider selected by the same rules as deployment metadata.
 pub async fn build_embedding_provider(
     settings: &crate::data::settings::Settings,
 ) -> crate::error::BoxResult<std::sync::Arc<dyn EmbeddingProvider>> {
     let config = &settings.embedding;
     let dimensions = config.dimensions;
-    if !((1..=4096).contains(&dimensions)) {
-        return Err("embedding dimensions must be between 1 and 4096".into());
-    }
-
-    // Check base_url/model presence before PROVIDER so that the documented
-    // shape (PROVIDER unset, base_url+model set) reaches the OpenAI-compatible
-    // path rather than flowing into the local provider.
-    let base_url = config.base_url.clone();
-    let model = config.model.clone();
-
-    if let (Some(base_url), Some(model)) = (base_url, model) {
-        let provider = OpenAiCompatibleProvider::with_timeouts(
-            OpenAiCompatibleConfig {
-                base_url: base_url.clone(),
-                api_key: config.api_key.clone(),
-                model: model.clone(),
-                dimensions,
-                send_dimensions_param: config.send_dimensions_param,
-                query_instruction: config.query_instruction.clone(),
-                document_prefix: config.document_prefix.clone(),
-            },
-            settings.http_timeouts,
-        );
-        tracing::info!(provider = "openai", %base_url, %model, dimensions, "embedding provider configured");
-        return Ok(std::sync::Arc::new(provider));
-    }
-
-    match config.provider {
-        crate::data::settings::EmbeddingProvider::None => {
+    match resolve_provider(config)? {
+        ResolvedProvider::External { base_url, model } => {
+            let provider = OpenAiCompatibleProvider::with_timeouts(
+                OpenAiCompatibleConfig {
+                    base_url: base_url.to_owned(),
+                    api_key: config.api_key.clone(),
+                    model: model.to_owned(),
+                    dimensions,
+                    send_dimensions_param: config.send_dimensions_param,
+                    query_instruction: config.query_instruction.clone(),
+                    document_prefix: config.document_prefix.clone(),
+                },
+                settings.http_timeouts,
+            );
+            tracing::info!(provider = "openai", %base_url, %model, dimensions, "embedding provider configured");
+            Ok(std::sync::Arc::new(provider))
+        }
+        ResolvedProvider::Disabled => {
             tracing::info!(
                 "embedding provider explicitly disabled (YORISHIRO_EMBEDDING_PROVIDER=none)"
             );
@@ -217,14 +203,13 @@ pub async fn build_embedding_provider(
                 remedy: "YORISHIRO_EMBEDDING_PROVIDER is set to \"none\"; unset it or set YORISHIRO_EMBEDDING_PROVIDER=local or YORISHIRO_EMBEDDING_BASE_URL/YORISHIRO_EMBEDDING_MODEL to enable embeddings",
             }))
         }
-        crate::data::settings::EmbeddingProvider::Local => {
-            local::build_local_provider(config, &settings.http_timeouts).await
-        }
-        crate::data::settings::EmbeddingProvider::Openai => {
-            tracing::info!(
-                "no explicit embedding configuration (YORISHIRO_EMBEDDING_BASE_URL/YORISHIRO_EMBEDDING_MODEL/YORISHIRO_EMBEDDING_PROVIDER unset); defaulting to local provider with recommended model"
-            );
-            Err("embedding provider openai requires base_url and model".into())
+        ResolvedProvider::Local(def) => {
+            local::build_local_provider(
+                def,
+                config.local_max_sequence_length,
+                &settings.http_timeouts,
+            )
+            .await
         }
     }
 }

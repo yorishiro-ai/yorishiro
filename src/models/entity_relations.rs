@@ -325,10 +325,6 @@ pub async fn count(conn: &impl ConnectionTrait, workspace_id: Uuid) -> Result<i6
         .and_then(|count| i64::try_from(count).internal())
 }
 
-pub(crate) const MIN_NEIGHBORS_LIMIT: i64 = 1;
-pub(crate) const MAX_NEIGHBORS_LIMIT: i64 = 200;
-pub(crate) const DEFAULT_NEIGHBORS_LIMIT: i64 = 20;
-
 /// A relation together with the entity on the other end of it, relative to the entity `neighbors_batch` was called for.
 /// `direction` is `"out"` when the queried entity is the relation's source (the neighbor is the target) and `"in"` when it's the target (the neighbor is the source).
 #[derive(Clone, Serialize)]
@@ -374,7 +370,6 @@ pub(crate) async fn neighbors_batch(
     pivot_ids: &[Uuid],
     limit: i64,
 ) -> Result<std::collections::HashMap<Uuid, Vec<Neighbor>>, YorishiroError> {
-    let limit = limit.clamp(MIN_NEIGHBORS_LIMIT, MAX_NEIGHBORS_LIMIT);
     let pivot_ids: Vec<Uuid> = pivot_ids
         .iter()
         .copied()

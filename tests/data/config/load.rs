@@ -108,6 +108,13 @@ async fn environments_follow_the_database_and_queue_kind() {
         ),
         ("sqlite://db.sqlite3?mode=rwc", None, "sqlite::memory:"),
         ("postgres://db/app", Some("Redis"), "redis://redis:6379/15"),
+        ("postgresql://db/app", None, "postgresql://db/queue"),
+        ("postgres://db/app", Some("Postgres"), "postgres://db/queue"),
+        (
+            "sqlite://db.sqlite3?mode=rwc",
+            Some("Sqlite"),
+            "sqlite::memory:",
+        ),
         (
             "sqlite://db.sqlite3?mode=rwc",
             Some("Redis"),
@@ -130,13 +137,13 @@ async fn environments_follow_the_database_and_queue_kind() {
             assert_eq!(config.server.port, 5151);
             match config.queue.unwrap() {
                 QueueConfig::Postgres(actual) => {
-                    assert!(database.starts_with("postgres") && kind.is_none());
+                    assert!(database.starts_with("postgres") && kind != Some("Redis"));
                     assert_eq!(actual.uri, queue);
                     assert_eq!(actual.connect_timeout, config.database.connect_timeout);
                     assert_eq!(actual.max_connections, config.database.max_connections);
                 }
                 QueueConfig::Sqlite(actual) => {
-                    assert!(database.starts_with("sqlite") && kind.is_none());
+                    assert!(database.starts_with("sqlite") && kind != Some("Redis"));
                     assert_eq!(actual.uri, queue);
                     assert_eq!(actual.connect_timeout, config.database.connect_timeout);
                     assert_eq!(actual.max_connections, config.database.max_connections);
@@ -148,6 +155,44 @@ async fn environments_follow_the_database_and_queue_kind() {
                 other => panic!("unexpected queue provider: {other:?}"),
             }
         }
+    }
+}
+
+#[tokio::test]
+#[serial(process_environment)]
+async fn shipped_configs_reject_queue_typos_and_preserve_quoted_strings() {
+    let guard = EnvGuard::capture(&[
+        "DATABASE_URL",
+        "QUEUE_URL",
+        "YORISHIRO_QUEUE_KIND",
+        "YORISHIRO_EMBEDDING_API_KEY",
+        "YORISHIRO_OAUTH_CLIENT_SECRET",
+    ]);
+    guard.set("DATABASE_URL", "postgres://db/app");
+    guard.remove("QUEUE_URL");
+    let quoted = "o'brien: \"test\" # value";
+    guard.set("YORISHIRO_EMBEDDING_API_KEY", quoted);
+    guard.set("YORISHIRO_OAUTH_CLIENT_SECRET", quoted);
+    for environment in [
+        Environment::Development,
+        Environment::Test,
+        Environment::Production,
+    ] {
+        for invalid in ["Rdeis", ""] {
+            guard.set("YORISHIRO_QUEUE_KIND", invalid);
+            let error = load(&environment).unwrap_err().to_string();
+            assert!(error.contains("YORISHIRO_QUEUE_KIND"), "{error}");
+        }
+        guard.remove("YORISHIRO_QUEUE_KIND");
+        let config = load(&environment).unwrap();
+        assert_eq!(
+            config.settings::<serde_json::Value>().unwrap()["embedding"]["api_key"],
+            quoted
+        );
+        assert_eq!(
+            config.initializers.unwrap()["oauth"]["client_secret"],
+            quoted
+        );
     }
 }
 
@@ -495,6 +540,18 @@ async fn query_embedding_settings_are_validated() {
         ("200000", "100", "300", "must not exceed 120000"),
         ("1000", "2000", "300", "poll_interval_ms must not exceed"),
         ("15000", "100", "5", "retention_seconds must cover"),
+        (
+            "15000",
+            "100",
+            "9223372036854775807",
+            "retention_seconds is out of range",
+        ),
+        (
+            "15000",
+            "100",
+            "10000000000000",
+            "retention_seconds is out of range",
+        ),
     ] {
         guard.set("YORISHIRO_QUERY_EMBEDDING_TIMEOUT_MS", timeout);
         guard.set("YORISHIRO_QUERY_EMBEDDING_POLL_INTERVAL_MS", poll);
@@ -505,6 +562,16 @@ async fn query_embedding_settings_are_validated() {
             "{timeout}/{poll}/{retention}: {error}"
         );
     }
+    let mut config = defaults;
+    config.settings.as_mut().unwrap()["limits"] =
+        serde_json::json!({"audit_retention_days": u32::MAX});
+    let error = yorishiro::data::config::validate(&config)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("audit_retention_days is out of range"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

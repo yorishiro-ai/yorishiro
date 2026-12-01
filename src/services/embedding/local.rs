@@ -350,25 +350,19 @@ impl EmbeddingProvider for LocalEmbeddingProvider {
 }
 
 /// An unrecognized value fails startup rather than silently falling back to the default: a typo in this variable is exactly the kind of "this deployment thinks it configured one model but got another" mistake the whole write-time model check exists to catch, and catching the typo at boot is strictly better than catching the resulting stamp mismatch on the first write.
-fn resolve_local_model(requested: &str) -> crate::error::BoxResult<&'static LocalModelDef> {
-    if requested == model_fetch::DEFAULT_MODEL.short_id {
-        Ok(model_fetch::DEFAULT_MODEL)
-    } else {
-        Err(format!(
-            "YORISHIRO_LOCAL_MODEL={requested:?} is not a known local model; valid values are: {}",
-            model_fetch::DEFAULT_MODEL.short_id
-        )
-        .into())
-    }
-}
-
-/// There is no pooling variable: every model this provider can load is mean-pooled (see `LocalEmbeddingProvider`'s own doc comment for why that stays a fact rather than a config surface).
-pub(super) async fn build_local_provider(
+pub(super) fn resolve_local_model(
     config: &crate::data::settings::Embedding,
-    timeouts: &crate::data::settings::HttpTimeouts,
-) -> crate::error::BoxResult<Arc<dyn EmbeddingProvider>> {
+) -> crate::error::BoxResult<&'static LocalModelDef> {
+    let requested = &config.local_model;
+    let def = model_fetch::DEFAULT_MODEL;
+    if requested != def.short_id {
+        return Err(format!(
+            "YORISHIRO_LOCAL_MODEL={requested:?} is not a known local model; valid values are: {}",
+            def.short_id
+        )
+        .into());
+    }
     let dimensions = config.dimensions;
-    let def = resolve_local_model(&config.local_model)?;
     if dimensions != def.dimensions {
         return Err(format!(
             "YORISHIRO_EMBEDDING_DIMENSIONS={dimensions} does not match {}'s own output width \
@@ -378,7 +372,16 @@ pub(super) async fn build_local_provider(
         )
         .into());
     }
-    let max_sequence_length = config.local_max_sequence_length;
+    Ok(def)
+}
+
+/// Loads the resolved mean-pooled model.
+pub(super) async fn build_local_provider(
+    def: &'static LocalModelDef,
+    max_sequence_length: usize,
+    timeouts: &crate::data::settings::HttpTimeouts,
+) -> crate::error::BoxResult<Arc<dyn EmbeddingProvider>> {
+    let dimensions = def.dimensions;
     let (model_path, tokenizer_path) = model_fetch::ensure_model_files(def, timeouts).await?;
     let model_path = model_path.display().to_string();
     let tokenizer_path = tokenizer_path.display().to_string();

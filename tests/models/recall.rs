@@ -171,6 +171,71 @@ async fn recall_context_traverses_two_hops_and_dedupes_a_diamond() {
     .await;
 }
 
+#[tokio::test]
+async fn recall_reports_truncation_at_the_maximum_limit() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let fixture = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let ws = fixture.workspace_id;
+        schema_schemas::create_schema(
+            &ctx.db,
+            fixture.tenant_id,
+            ws,
+            serde_json::from_value(chain_definition()).unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let make_node = || {
+            entity_entities::create(
+                &ctx.db,
+                ws,
+                entity_entities::CreateEntityInput {
+                    schema_name: "chain".into(),
+                    entity_type: "node".into(),
+                    data: serde_json::json!({"title": "node"}),
+                },
+                None,
+            )
+        };
+        let root = make_node().await.unwrap();
+        for count in 1..=201 {
+            let target = make_node().await.unwrap();
+            entity_relations::create(
+                &ctx.db,
+                ws,
+                entity_relations::CreateRelationInput {
+                    source_id: root.id,
+                    target_id: target.id,
+                    relation_type: "links_to".into(),
+                    properties: serde_json::json!({}),
+                },
+            )
+            .await
+            .unwrap();
+            if count >= 200 {
+                let context = recall::recall_context(
+                    &ctx.db,
+                    ws,
+                    root.id,
+                    recall::RecallQuery {
+                        limit: 200,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(context.relations.len(), 200);
+                assert_eq!(
+                    serde_json::to_value(context).unwrap()["truncated"],
+                    count > 200
+                );
+            }
+        }
+    })
+    .await;
+}
+
 /// `full: false` (the default) must reduce a neighbor's `data` to only its `x-embed` fields.
 #[tokio::test]
 async fn recall_context_shallow_copy_keeps_only_x_embed_fields() {
