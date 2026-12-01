@@ -96,12 +96,11 @@ impl Plan {
         }
         let billing =
             crate::edition::ee::models::tenant_billing::get_billing(&ctx.db, tenant_id).await?;
-        match billing {
-            None => Ok(Self::Free),
-            Some(billing) => Self::from_db_str(billing.plan.as_deref().ok_or_else(|| {
-                crate::YorishiroError::Internal("billing plan is missing".into())
-            })?),
-        }
+        // Checkout can link the customer before the subscription sets a plan.
+        billing
+            .and_then(|billing| billing.plan)
+            .as_deref()
+            .map_or(Ok(Self::Free), Self::from_db_str)
     }
 
     pub(crate) const fn as_str(self) -> &'static str {
