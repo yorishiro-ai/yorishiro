@@ -109,7 +109,9 @@ async fn expired_attempt_recovers_and_stale_completion_is_rejected() {
         let db = ctx.db.clone();
         let id = uuid::Uuid::now_v7();
         enqueue(&db, id, None, &concurrency_key).await;
-        let first = Utc.timestamp_opt(4_000, 0).single().unwrap().fixed_offset();
+        let queued = Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        assert_eq!(queued.first_admitted_at, None);
+        let first = queued.enqueue_at + chrono::Duration::seconds(3);
         assert_eq!(
             Entity::start_at(&db, id, first).await.unwrap(),
             Admission::Started { attempt: 1 }
@@ -119,6 +121,9 @@ async fn expired_attempt_recovers_and_stale_completion_is_rejected() {
             Entity::start_at(&db, id, second).await.unwrap(),
             Admission::Recovered { attempt: 2 }
         );
+        let recovered = Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        assert_eq!(recovered.first_admitted_at, Some(first));
+        assert_eq!(recovered.admitted_at, Some(second));
         assert!(
             Entity::finish(&db, id, Some(1), LifecycleStatus::Completed, None)
                 .await
