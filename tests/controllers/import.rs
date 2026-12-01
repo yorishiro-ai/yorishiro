@@ -133,15 +133,24 @@ async fn importing_an_export_preserves_relation_status_and_remaps_endpoints() {
 #[tokio::test]
 async fn importing_an_export_preserves_each_entity_schema_version() {
     for required in [true, false] {
-        assert_import_preserves_schema_versions(required).await;
+        assert_import_preserves_schema_versions(required, false).await;
     }
+}
+
+#[tokio::test]
+async fn importing_an_export_preserves_an_archived_schema_head() {
+    assert_import_preserves_schema_versions(true, true).await;
 }
 
 #[expect(
     clippy::future_not_send,
     reason = "the REST test client is thread-local"
 )]
-async fn assert_import_preserves_schema_versions(required: bool) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "the round trip verifies the restored schema states and entity references together"
+)]
+async fn assert_import_preserves_schema_versions(required: bool, archive_head: bool) {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(move |request, ctx| async move {
@@ -155,18 +164,27 @@ async fn assert_import_preserves_schema_versions(required: bool) {
             if version == 2 {
                 fields["body"] = json!({"type": "string", "required": required});
             }
-            request
+            let schema = request
                 .post("/api/schemas")
                 .add_header("Authorization", &auth)
                 .json(&json!({"name": "note", "entity_types": {"note": {"fields": fields}}}))
-                .await
-                .assert_status(StatusCode::CREATED);
+                .await;
+            schema.assert_status(StatusCode::CREATED);
             request
                 .post("/api/entities")
                 .add_header("Authorization", &auth)
                 .json(&json!({"schema_name": "note", "entity_type": "note", "data": data}))
                 .await
                 .assert_status(StatusCode::CREATED);
+            if version == 2 && archive_head {
+                let schema = schema.json::<Value>();
+                let id = schema["schema"]["schema_id"].as_str().unwrap();
+                request
+                    .post(&format!("/api/schemas/{id}:archive"))
+                    .add_header("Authorization", &auth)
+                    .await
+                    .assert_status_ok();
+            }
         }
         let export = request
             .get("/api/export")
@@ -211,8 +229,69 @@ async fn assert_import_preserves_schema_versions(required: bool) {
             rows[1]["data"],
             json!({"title": "second", "body": "added in v2"})
         );
+        let restored = request
+            .get("/api/export")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string())
+            .await;
+        restored.assert_status_ok();
+        let schemas: Vec<Value> = restored
+            .text()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["kind"] == "schema")
+            .map(|row| row["record"].clone())
+            .collect();
+        assert_eq!(schemas.len(), 2);
+        for (schema, entity) in schemas.iter().zip(rows.iter()) {
+            assert_eq!(schema["schema_id"], entity["schema_id"]);
+        }
+        assert_eq!(schemas[0]["status"], "archived");
+        assert_eq!(
+            schemas[1]["status"],
+            if archive_head { "archived" } else { "active" }
+        );
     })
     .await;
+}
+
+#[tokio::test]
+async fn rest_import_accepts_a_large_workspace_export() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", source.api_key);
+        request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}))
+            .await.assert_status(StatusCode::CREATED);
+        for _ in 0..3 {
+            request.post("/api/entities").add_header("Authorization", &auth)
+                .json(&json!({"schema_name":"note","entity_type":"note","data":{"title":"x".repeat(700_000)}}))
+                .await.assert_status(StatusCode::CREATED);
+        }
+        let export = request.get("/api/export").add_header("Authorization", &auth).await;
+        export.assert_status_ok();
+        let export = export.text();
+        assert!((2_000_001..=8 * 1024 * 1024).contains(&export.len()));
+        let txn = ctx.db.begin().await.unwrap();
+        let destination = yorishiro::models::tenancy::create_workspace(&txn, source.tenant_id, "restored", None).await.unwrap();
+        txn.commit().await.unwrap();
+        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
+        let auth = format!("Bearer {key}");
+        let accepted = request.post("/api/import-jobs").add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string()).text(export).await;
+        accepted.assert_status(StatusCode::ACCEPTED);
+        let id = accepted.json::<Value>()["import_job_id"].as_str().unwrap().parse().unwrap();
+        crate::requests::jobs::finish_via_api(&request, &ctx, id, &key, &format!("/api/import-jobs/{id}")).await;
+        let restored = request.get("/api/entities?entity_type=note").add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string()).await;
+        restored.assert_status_ok();
+        assert_eq!(restored.json::<Vec<Value>>().len(), 3);
+        request.post("/api/import-jobs").add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string()).text(" ".repeat(8 * 1024 * 1024 + 1))
+            .await.assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+    }).await;
 }
 
 #[test]

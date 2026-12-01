@@ -29,6 +29,7 @@ pub struct ImportResult {
 /// Imports a JSON Lines document produced by `export::export_jsonl` (or hand-written in the same shape): one `{"kind":"schema"|"entity"|"relation","record":{...}}` object per line.
 ///
 /// Records are re-inserted with freshly generated IDs.
+/// A schema line preserves its exported status.
 /// An entity line uses the exact destination schema version mapped from its exported `schema_id`, or that ID itself if it already exists in the destination.
 /// A relation line preserves its exported status and remaps `source_id` and `target_id` through the entity lines already processed.
 /// A schema or entity line must therefore appear before anything that references it, which is the order `export::export_jsonl` produces.
@@ -78,13 +79,14 @@ pub(crate) async fn import_with_quota(
         match record {
             ExportRecord::Schema(schema) => {
                 let old_id = schema.id;
-                let (created, _) = schema_schemas::create_schema(
+                let (created, _) = schema_schemas::create_schema_with_status(
                     conn,
                     tenant_id,
                     workspace_id,
                     schema.definition,
                     None,
                     None,
+                    schema.status,
                 )
                 .await
                 .map_err(|err| annotate_line(line_no, err))?;

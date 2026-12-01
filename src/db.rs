@@ -206,7 +206,17 @@ impl TenantDb {
         tenant_id: Uuid,
         workspace_id: Uuid,
     ) -> Result<DatabaseTransaction, DbErr> {
-        let txn = self.orm.begin().await?;
+        self.begin_for_workspace_with_isolation(tenant_id, workspace_id, None)
+            .await
+    }
+
+    async fn begin_for_workspace_with_isolation(
+        &self,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        isolation: Option<sea_orm::IsolationLevel>,
+    ) -> Result<DatabaseTransaction, DbErr> {
+        let txn = self.orm.begin_with_config(isolation, None).await?;
         set_workspace_scope(&txn, tenant_id, workspace_id).await?;
 
         Ok(txn)
@@ -279,6 +289,15 @@ pub async fn begin_workspace(
     tenant_id: Uuid,
     workspace_id: Uuid,
 ) -> Result<DatabaseTransaction, crate::YorishiroError> {
+    begin_workspace_with_isolation(ctx, tenant_id, workspace_id, None).await
+}
+
+pub(crate) async fn begin_workspace_with_isolation(
+    ctx: &loco_rs::app::AppContext,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    isolation: Option<sea_orm::IsolationLevel>,
+) -> Result<DatabaseTransaction, crate::YorishiroError> {
     use crate::error::ResultExt;
 
     if is_sqlite(&ctx.db) {
@@ -287,7 +306,7 @@ pub async fn begin_workspace(
     let handle = DbHandle::of(ctx)?;
     handle
         .tenant
-        .begin_for_workspace(tenant_id, workspace_id)
+        .begin_for_workspace_with_isolation(tenant_id, workspace_id, isolation)
         .await
         .internal()
 }

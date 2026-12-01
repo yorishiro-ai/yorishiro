@@ -516,6 +516,27 @@ pub async fn create_schema(
     origin_template_id: Option<Uuid>,
     origin_snapshot: Option<MetaSchemaDefinition>,
 ) -> Result<(SchemaRecord, VersioningDiff), YorishiroError> {
+    create_schema_with_status(
+        conn,
+        tenant_id,
+        workspace_id,
+        definition,
+        origin_template_id,
+        origin_snapshot,
+        SchemaStatus::Active,
+    )
+    .await
+}
+
+pub(crate) async fn create_schema_with_status(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    definition: MetaSchemaDefinition,
+    origin_template_id: Option<Uuid>,
+    origin_snapshot: Option<MetaSchemaDefinition>,
+    status: SchemaStatus,
+) -> Result<(SchemaRecord, VersioningDiff), YorishiroError> {
     use crate::models::_entities::schema_schemas::Column;
 
     validate_definition(&definition)?;
@@ -571,7 +592,7 @@ pub async fn create_schema(
         |previous| metaschema::diff(&previous.definition, &definition),
     );
 
-    if previous.is_some() {
+    if status == SchemaStatus::Active && previous.is_some() {
         // `update_many` skips `before_save`, so `updated_at` is set explicitly.
         Entity::update_many()
             .col_expr(
@@ -604,7 +625,7 @@ pub async fn create_schema(
         name: ActiveValue::Set(name.clone()),
         version: ActiveValue::Set(next_version),
         definition: ActiveValue::Set(definition_json),
-        status: ActiveValue::Set(SchemaStatus::Active.as_db_str().to_string()),
+        status: ActiveValue::Set(status.as_db_str().to_string()),
         origin_template_id: ActiveValue::Set(origin_template_id),
         origin_status: ActiveValue::Set(origin_status.to_string()),
         origin_snapshot: ActiveValue::Set(origin_snapshot_json),

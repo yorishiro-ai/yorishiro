@@ -10,9 +10,8 @@ use uuid::Uuid;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::{entity_entities, entity_relations, schema_schemas};
 
-use super::{EntityRecord, ExportRecord};
+use super::{EntityRecord, ExportRecord, MAX_EXPORT_BYTES};
 
-const MAX_EXPORT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EXPORT_RECORDS: usize = 10_000;
 const PAGE_SIZE: u64 = 64;
 
@@ -54,7 +53,6 @@ pub(crate) async fn export_jsonl(
             schema_cursor = Some(cursor);
         }
     }
-    // Keyset pages do not shift when an earlier row is deleted between reads.
     let mut entity_cursor = None;
     loop {
         let mut query = entity_entities::Entity::find()
@@ -152,13 +150,14 @@ pub(crate) async fn export_jsonl_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
 ) -> Result<String, YorishiroError> {
-    crate::models::iam::session::WorkspaceSession::read(
+    crate::models::iam::session::WorkspaceSession::read_with_isolation(
         ctx,
         actor,
         crate::models::iam::access::WorkspaceTarget::Permission(
             crate::models::iam::policy::Action::ExportWorkspace,
         ),
         crate::models::iam::policy::Action::ExportWorkspace,
+        Some(sea_orm::IsolationLevel::RepeatableRead),
         async |session| export_jsonl(session.txn(), session.workspace_id()?).await,
     )
     .await
