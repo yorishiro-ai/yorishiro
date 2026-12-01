@@ -403,6 +403,51 @@ async fn malformed_json_is_rejected_after_signature_verification() {
     .await;
 }
 
+#[tokio::test]
+async fn subscription_update_uses_the_plan_after_an_add_on() {
+    boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
+        crate::requests::fixtures::install_licence(&ctx, "pro");
+        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
+            .await
+            .tenant_id;
+        let customer = "cus_add_on";
+        tenant_billing::link_stripe_customer(&ctx.db, tenant_id, customer)
+            .await
+            .unwrap();
+
+        let now = Utc::now().timestamp();
+        let mut subscription = subscription_object(now, customer);
+        let items = subscription["items"]["data"].as_array_mut().unwrap();
+        let mut add_on = items[0].clone();
+        add_on["id"] = json!("si_add_on");
+        add_on["price"]["id"] = json!("price_add_on");
+        items.insert(0, add_on);
+        let body = event_body(
+            "evt_add_on",
+            "customer.subscription.updated",
+            now,
+            &subscription,
+        );
+        let signature = sign(WEBHOOK_SECRET, now, &body);
+
+        request
+            .post("/api/stripe/webhook")
+            .add_header("stripe-signature", format!("t={now},v1={signature}"))
+            .bytes(body.into())
+            .await
+            .assert_status(StatusCode::OK);
+        assert_eq!(
+            tenant_billing::get_billing(&ctx.db, tenant_id)
+                .await
+                .unwrap()
+                .and_then(|record| record.plan)
+                .as_deref(),
+            Some("pro")
+        );
+    })
+    .await;
+}
+
 /// A delayed subscription event is accepted but cannot undo a newer applied event.
 #[tokio::test]
 async fn a_stale_subscription_event_is_not_reapplied() {
