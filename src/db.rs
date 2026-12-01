@@ -1,6 +1,6 @@
 //! Separate identity and tenant pools isolate PostgreSQL session state.
 //!
-//! `SeaORM` installs per-connection role, timezone, and release callbacks.
+//! `SeaORM` installs per-connection role and release callbacks.
 //! RLS session state cannot cross control-plane and tenant operations.
 //!
 //! Requests reach the database through `TenantDb::begin_for_workspace`, whose returned `DatabaseTransaction` carries both the entity API and raw SQL the entity layer can't express (JSONB containment, pgvector search, advisory locks).

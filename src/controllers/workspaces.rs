@@ -22,10 +22,7 @@ pub(crate) async fn list_workspaces(
     let records = workspace_workspaces::list_for_actor(&ctx.db, &actor)
         .await?
         .into_iter()
-        .map(|record| WorkspaceRecord {
-            created_at: crate::data::time::render(&ctx, &record.created_at).fixed_offset(),
-            ..record
-        })
+        .map(|record| record.in_display_timezone(&ctx))
         .collect();
     Ok(Json(records))
 }
@@ -37,7 +34,9 @@ async fn create_workspace(
 ) -> Result<Created<WorkspaceRecord>, ApiError> {
     let workspace =
         tenancy::create_workspace_in_context(&ctx, &auth, &body.name, body.max_entities).await?;
-    Ok(Created(WorkspaceRecord::try_from(workspace)?))
+    Ok(Created(
+        WorkspaceRecord::try_from(workspace)?.in_display_timezone(&ctx),
+    ))
 }
 
 async fn get_workspace(
@@ -57,7 +56,9 @@ async fn update_workspace(
     Json(body): Json<crate::dtos::workspaces::UpdateWorkspaceRequest>,
 ) -> Result<Json<WorkspaceRecord>, ApiError> {
     Ok(Json(
-        workspace_workspaces::update_as(&ctx.db, &actor, workspace_id, body).await?,
+        workspace_workspaces::update_as(&ctx.db, &actor, workspace_id, body)
+            .await?
+            .in_display_timezone(&ctx),
     ))
 }
 

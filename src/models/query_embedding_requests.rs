@@ -80,7 +80,7 @@ impl Entity {
             query_text: Set(query_text.to_owned()),
             status: Set(QueryEmbeddingStatus::Pending.as_db_str().to_owned()),
             expires_at: Set(retention_expiry(retention_seconds)?),
-            deadline_at: Set(deadline_at),
+            deadline_at: Set(crate::data::time::database_instant(deadline_at.to_utc())),
             ..Default::default()
         }
         .insert(db)
@@ -94,13 +94,14 @@ impl Entity {
         workspace_id: Uuid,
         id: Uuid,
     ) -> Result<Option<Model>, DbErr> {
-        Self::find_by_id(id)
+        let request = Self::find_by_id(id)
             .filter(Column::WorkspaceId.eq(workspace_id))
             .filter(Column::Status.eq(QueryEmbeddingStatus::Pending.as_db_str()))
-            .filter(Column::ExpiresAt.gt(crate::data::time::now()))
-            .filter(Column::DeadlineAt.gt(crate::data::time::now()))
             .one(db)
-            .await
+            .await?;
+        // This is a primary-key lookup. Compare decoded instants to preserve precision on SQLite.
+        let now = crate::data::time::now();
+        Ok(request.filter(|row| row.expires_at > now && row.deadline_at > now))
     }
 
     /// Stores `vector` for a request that is still `pending`.

@@ -96,9 +96,7 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
             .config
             .settings::<yorishiro::data::settings::Settings>()
             .unwrap()
-            .timezone
-            .parse::<chrono_tz::Tz>()
-            .unwrap();
+            .timezone;
         assert_ne!(
             timezone,
             chrono_tz::UTC,
@@ -123,6 +121,12 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
         let body: serde_json::Value = response.json();
         assert_eq!(body["name"], "staging");
         assert_eq!(body["tenant_id"], tenant_id.to_string());
+        let created =
+            chrono::DateTime::parse_from_rfc3339(body["created_at"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            created.offset().fix(),
+            created.with_timezone(&timezone).offset().fix()
+        );
         let staging_id = body["workspace_id"].as_str().unwrap().to_string();
 
         let response = request
@@ -179,6 +183,50 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
             .add_header("Authorization", &owner_auth)
             .await;
         assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn mcp_workspace_mutations_use_the_configured_timezone() {
+    use crate::controllers::mcp::{initialize, mcp_call, tool_result_json};
+    use serde_json::json;
+
+    boot_request_with_timezone::<App, _, _>("Asia/Tokyo", |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let session = initialize(&request).await;
+        let created = mcp_call(
+            &request,
+            &session,
+            &key,
+            2,
+            "tools/call",
+            json!({
+                "name": "create_workspace", "arguments": {"name": "local-time"}
+            }),
+        )
+        .await;
+        let created = tool_result_json(&created);
+        let updated = mcp_call(
+            &request,
+            &session,
+            &key,
+            3,
+            "tools/call",
+            json!({
+                "name": "update_workspace",
+                "arguments": {"workspace_id": created["workspace_id"], "name": "renamed"}
+            }),
+        )
+        .await;
+        let updated = tool_result_json(&updated);
+        assert_eq!(updated["name"], "renamed");
+        let timestamp = created["created_at"].as_str().unwrap();
+        assert!(timestamp.ends_with("+09:00"), "{timestamp}");
+        assert_eq!(updated["created_at"], created["created_at"]);
     })
     .await;
 }

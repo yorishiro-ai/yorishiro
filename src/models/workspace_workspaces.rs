@@ -569,6 +569,13 @@ pub(crate) struct WorkspaceRecord {
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
+impl WorkspaceRecord {
+    pub(crate) fn in_display_timezone(mut self, ctx: &loco_rs::app::AppContext) -> Self {
+        self.created_at = crate::data::time::render(ctx, &self.created_at).fixed_offset();
+        self
+    }
+}
+
 impl TryFrom<Model> for WorkspaceRecord {
     type Error = YorishiroError;
 
