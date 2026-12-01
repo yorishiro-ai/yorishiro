@@ -13,6 +13,7 @@ fn refusal_preserves_operator_reasons_and_only_blocks_the_intended_operations() 
                     mode,
                     retry_after: 17,
                     reason: reason.clone(),
+                    guard_owned: false,
                 };
                 let refusal = state.refusal(is_write);
                 if mode == MaintenanceMode::Off || (mode == MaintenanceMode::ReadOnly && !is_write)

@@ -1,7 +1,7 @@
 //! Deployment-wide maintenance state.
 //!
-//! One row, read on every request that could be refused and written only by an operator.
-//! The request role has SELECT only on this table, so `set` runs on `ctx.db` (the migration-role connection), never the RLS-scoped tenant transaction.
+//! One row, read on every request that could be refused and written by operators or the load guard.
+//! The request role has SELECT only on this table, so writes use `ctx.db` (the migration-role connection).
 
 pub use crate::models::_entities::system_maintenance::{ActiveModel, Column, Entity, Model};
 use sea_orm::entity::prelude::*;
@@ -23,7 +23,6 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 /// The reason recorded when the database load guard, not an operator, enables read-only mode.
-/// Its absence is how the guard knows it must not lift a read-only mode someone else set.
 pub const AUTO_REASON: &str = "database load (automatic)";
 
 db_enum! {
@@ -44,6 +43,8 @@ pub struct MaintenanceState {
     pub mode: MaintenanceMode,
     pub retry_after: u32,
     pub reason: Option<String>,
+    #[serde(skip)]
+    pub guard_owned: bool,
 }
 
 impl MaintenanceState {
@@ -85,6 +86,7 @@ pub async fn get(conn: &impl ConnectionTrait) -> Result<MaintenanceState, Yorish
             mode: MaintenanceMode::Off,
             retry_after: crate::data::settings::Limits::default().maintenance_retry_after_seconds,
             reason: None,
+            guard_owned: false,
         });
     };
 
@@ -102,6 +104,7 @@ pub async fn get(conn: &impl ConnectionTrait) -> Result<MaintenanceState, Yorish
         mode,
         retry_after: row.retry_after.max(1).cast_unsigned(),
         reason: row.reason,
+        guard_owned: row.guard_owned,
     })
 }
 
@@ -118,6 +121,7 @@ pub async fn set(
         mode: sea_orm::ActiveValue::Set(mode.as_db_str().to_string()),
         retry_after: sea_orm::ActiveValue::Set(retry_after),
         reason: sea_orm::ActiveValue::Set(reason.clone()),
+        guard_owned: sea_orm::ActiveValue::Set(false),
         ..Default::default()
     };
     active.update(conn).await.internal()?;
@@ -126,6 +130,7 @@ pub async fn set(
         mode,
         retry_after: retry_after.cast_unsigned(),
         reason,
+        guard_owned: false,
     })
 }
 
@@ -149,9 +154,14 @@ pub async fn set_if_current(
             Expr::value(i32::try_from(retry_after.max(1)).unwrap_or(i32::MAX)),
         )
         .col_expr(Column::Reason, Expr::value(reason))
+        .col_expr(
+            Column::GuardOwned,
+            Expr::value(mode == MaintenanceMode::ReadOnly),
+        )
         .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
         .filter(Column::Id.eq(true))
         .filter(Column::Mode.eq(expected.mode.as_db_str()))
+        .filter(Column::GuardOwned.eq(expected.guard_owned))
         .filter(Column::RetryAfter.eq(i32::try_from(expected.retry_after).unwrap_or(i32::MAX)));
 
     update = match expected.reason.as_deref() {
