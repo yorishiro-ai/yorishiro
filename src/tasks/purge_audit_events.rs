@@ -13,11 +13,9 @@ impl Task for PurgeAuditEvents {
     }
 
     async fn run(&self, ctx: &AppContext, _vars: &Vars) -> Result<()> {
-        let days = crate::data::settings::configured(ctx)?
+        let cutoff = crate::data::settings::configured(ctx)?
             .limits
-            .audit_retention_days;
-        let cutoff =
-            (crate::data::time::now() - chrono::Duration::days(i64::from(days))).fixed_offset();
+            .audit_cutoff()?;
         let deleted = crate::models::api_events::purge_before(&ctx.db, cutoff).await?;
         // Keep an old body while its import can still run.
         let abandoned = crate::models::import_staging::purge_before(

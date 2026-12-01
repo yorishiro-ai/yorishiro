@@ -87,6 +87,19 @@ impl Default for Limits {
     }
 }
 
+impl Limits {
+    pub(crate) fn audit_cutoff(&self) -> loco_rs::Result<chrono::DateTime<chrono::FixedOffset>> {
+        crate::data::time::now()
+            .checked_sub_days(chrono::Days::new(u64::from(self.audit_retention_days)))
+            .map(crate::data::time::database_instant)
+            .ok_or_else(|| {
+                loco_rs::Error::Message(
+                    "settings.limits.audit_retention_days is out of range".into(),
+                )
+            })
+    }
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 #[expect(
