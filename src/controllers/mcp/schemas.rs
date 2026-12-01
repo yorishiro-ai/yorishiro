@@ -17,6 +17,7 @@ use super::{YorishiroMcpServer, ok_json};
 use crate::error::YorishiroError;
 use crate::models::schema_schemas;
 use crate::models::schema_schemas::CreateSchemaSource;
+use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct GetActiveSchemaArgs {
@@ -56,6 +57,7 @@ pub(crate) struct CreateSchemaArgs {
     /// JSON object conforming to `MetaSchemaDefinition` (name/description/entity_types/relation_types).
     /// If a schema with the same name already exists, whether the change is breaking or non-breaking is detected automatically and it is registered as a new version.
     /// Mutually exclusive with `template_id`; exactly one of the two must be set.
+    #[schemars(with = "Option<MetaSchemaDefinition>")]
     pub definition: Option<Value>,
     /// ID of a template to use as the definition instead of supplying one inline.
     /// A UUID names a template library item (see `list_template_library_items`).

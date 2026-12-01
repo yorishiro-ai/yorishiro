@@ -9,6 +9,36 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+async fn create_schema_advertises_the_inline_definition_contract() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let inventory = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            2,
+            "tools/list",
+            json!({}),
+        )
+        .await;
+        let create_schema = tool_inventory(&inventory)
+            .iter()
+            .find(|tool| tool["name"] == "create_schema")
+            .expect("create_schema tool");
+        let validator = jsonschema::validator_for(&create_schema["inputSchema"]).unwrap();
+        assert!(!validator.is_valid(&json!({"definition": 42})));
+        assert!(!validator.is_valid(&json!({"definition": {"name": "notes"}})));
+        assert!(!validator.is_valid(&json!({"definition": {"entity_types": {}}})));
+        assert!(validator.is_valid(&json!({"definition": {
+            "name": "notes", "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
+        }})));
+        assert!(validator.is_valid(&json!({"template_id": "task-management"})));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn workspace_reads_record_access_key_usage_once_per_request() {
     use sea_orm::{ConnectionTrait, EntityTrait};
     use yorishiro::models::access_keys::Entity;
