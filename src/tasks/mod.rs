@@ -3,6 +3,7 @@
 pub(crate) mod delete_due_tenants;
 pub mod delete_tenant;
 pub mod disable_tenant;
+pub(crate) mod inspect_queue_job;
 pub mod inspect_tenant_retirement;
 
 pub(crate) mod delete_user;

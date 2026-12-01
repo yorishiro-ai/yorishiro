@@ -8,6 +8,8 @@ use sea_orm::{DatabaseTransaction, ExprTrait, PaginatorTrait, QuerySelect};
 
 use crate::models::db_enum::db_enum;
 
+pub(crate) mod diagnostics;
+
 const HEARTBEAT_INTERVAL_SECONDS: u64 = 60;
 const LEASE_DURATION_MINUTES: i64 = 5;
 
