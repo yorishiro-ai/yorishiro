@@ -1,4 +1,5 @@
 mod purge_audit_events;
+mod recover_worker_dispatches;
 mod reindex_scheduler;
 mod resync_embeddings;
 

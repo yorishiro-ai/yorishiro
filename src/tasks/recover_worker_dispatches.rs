@@ -13,7 +13,6 @@ impl Task for RecoverWorkerDispatches {
     }
 
     async fn run(&self, ctx: &AppContext, _vars: &Vars) -> Result<()> {
-        crate::workers::dispatch::recover_pending(ctx).await;
-        Ok(())
+        crate::workers::dispatch::recover_pending_once(ctx).await
     }
 }
