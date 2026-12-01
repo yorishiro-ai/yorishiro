@@ -6,6 +6,74 @@ use yorishiro::models::queue_job_lifecycles::{Enqueue, Entity as Lifecycles, Lif
 use yorishiro::workers::embedding_sync::WorkerClass;
 
 #[tokio::test]
+async fn recovery_batch_ignores_unexpired_claims_even_after_cooldown() {
+    use yorishiro::models::_entities::queue_job_dispatch_outbox::Entity as Outbox;
+
+    crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
+        for _ in 0..100 {
+            let id = Uuid::now_v7();
+            let job = Enqueue {
+                id,
+                job_name: "leased",
+                worker_class: WorkerClass::Shared,
+                workspace_id: None,
+                plan: None,
+                concurrency_key: None,
+                concurrency_limit: None,
+            };
+            record(
+                &ctx.db,
+                job,
+                serde_json::json!({}),
+                "TestWorker".into(),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(
+                claim_dispatch(&ctx.db, id, Uuid::now_v7(), 600)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            let mut row = Outbox::find_by_id(id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into_active_model();
+            row.last_attempt_at = Set(Some(
+                (Utc::now() - chrono::Duration::minutes(2)).fixed_offset(),
+            ));
+            row.update(&ctx.db).await.unwrap();
+        }
+
+        let fresh = Uuid::now_v7();
+        record(
+            &ctx.db,
+            Enqueue {
+                id: fresh,
+                job_name: "fresh",
+                worker_class: WorkerClass::Shared,
+                workspace_id: None,
+                plan: None,
+                concurrency_key: None,
+                concurrency_limit: None,
+            },
+            serde_json::json!({}),
+            "TestWorker".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(due_ids(&ctx.db).await.unwrap(), [fresh]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn acknowledgement_preserves_correlation_after_consumer_starts() {
     use yorishiro::models::queue_job_dispatch_outbox::acknowledge_dispatch;
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {

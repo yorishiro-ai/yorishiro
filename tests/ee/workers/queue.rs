@@ -192,12 +192,21 @@ async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() 
                 .is_empty(),
             "the dispatch cooldown temporarily hides the accepted job"
         );
+        let expired = Utc.timestamp_opt(1_000, 0).unwrap().fixed_offset();
         let mut outbox = outbox.into_active_model();
-        outbox.last_attempt_at = Set(Some(
-            Utc.timestamp_opt(1_000, 0).unwrap().fixed_offset(),
-        ));
+        outbox.last_attempt_at = Set(Some(expired));
         let outbox = outbox.update(&ctx.db).await.expect("age attempt timestamp");
+        assert!(
+            yorishiro::models::queue_job_dispatch_outbox::due_ids(&ctx.db)
+                .await
+                .expect("read outbox while the lease remains active")
+                .is_empty(),
+            "an active lease prevents recovery after the cooldown"
+        );
 
+        let mut outbox = outbox.into_active_model();
+        outbox.claim_until = Set(Some(expired));
+        let outbox = outbox.update(&ctx.db).await.expect("expire the claim lease");
         let due = yorishiro::models::queue_job_dispatch_outbox::due_ids(&ctx.db)
             .await
             .expect("read recovered outbox");
