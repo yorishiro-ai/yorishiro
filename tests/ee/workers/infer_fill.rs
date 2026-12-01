@@ -541,7 +541,7 @@ async fn inference_completion_counts_saved_proposals_after_redelivery() {
 }
 
 #[tokio::test]
-async fn inference_completion_rolls_back_when_the_queue_lease_is_lost() {
+async fn cancelled_inference_completion_does_not_block_the_next_job() {
     check_inference_completion(false).await;
 }
 
@@ -616,8 +616,16 @@ async fn check_inference_completion(replay: bool) {
             assert_eq!(proposals[0].proposed, "saved before redelivery");
         } else {
             assert!(result.is_err(), "the delivery must not report success without its queue lease");
-            assert_eq!(job.status, inference_jobs::InferenceJobStatus::Running);
+            assert_eq!(job.status, inference_jobs::InferenceJobStatus::Failed);
             assert_eq!(queue.status, "cancelled");
+            let next_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+                .await.unwrap().parse::<Uuid>().unwrap();
+            let next = Outbox::find().all(&ctx.db).await.unwrap().into_iter()
+                .find(|row| row.payload["job_id"] == next_id.to_string()).unwrap();
+            release.add_permits(1);
+            worker.perform(serde_json::from_value(next.payload).unwrap()).await.unwrap();
+            let next_job = inference_jobs::get(&ctx.db, next_id).await.unwrap().unwrap();
+            assert_eq!(next_job.status, inference_jobs::InferenceJobStatus::Completed);
         }
     }).await;
 }

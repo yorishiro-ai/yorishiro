@@ -369,8 +369,29 @@ impl InferFillWorker {
         if owned
             && admitted
             && let Some(id) = args.lifecycle_id
+            && let Err(error) =
+                Lifecycle::finish(&txn, id, Some(attempt), LifecycleStatus::Completed, None).await
         {
-            Lifecycle::finish(&txn, id, Some(attempt), LifecycleStatus::Completed, None).await?;
+            txn.rollback().await?;
+            if matches!(error, DbErr::RecordNotFound(_))
+                && Lifecycle::find_by_id(id)
+                    .one(&self.ctx.db)
+                    .await?
+                    .is_some_and(|job| {
+                        job.attempt == attempt
+                            && job.status == LifecycleStatus::Cancelled.as_db_str()
+                    })
+            {
+                inference_jobs::fail_attempt(
+                    &self.ctx.db,
+                    args.job_id,
+                    attempt,
+                    "the queue lifecycle was cancelled before inference completed",
+                )
+                .await
+                .internal()?;
+            }
+            return Err(error.into());
         }
         txn.commit().await?;
         Ok(())
