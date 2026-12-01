@@ -403,8 +403,14 @@ pub async fn update_template(
             YorishiroError::not_found(format!("template '{template_id}' was not found"))
         })?;
 
-    let definition_changed = input.definition.is_some();
     let name = input.name.as_ref().unwrap_or(&existing.name).clone();
+    let definition = input
+        .definition
+        .map(serde_json::to_value)
+        .transpose()
+        .internal()?;
+    let changed_definition = definition.filter(|value| *value != existing.definition);
+    let definition_changed = changed_definition.is_some();
 
     let mut active: ActiveModel = existing.into();
     if let Some(name) = input.name {
@@ -413,8 +419,8 @@ pub async fn update_template(
     if let Some(description) = input.description {
         active.description = ActiveValue::Set(Some(description));
     }
-    if let Some(definition) = input.definition {
-        active.definition = ActiveValue::Set(serde_json::to_value(&definition).internal()?);
+    if let Some(definition) = changed_definition {
+        active.definition = ActiveValue::Set(definition);
     }
     if let Some(tags) = input.tags {
         active.tags = ActiveValue::Set(tags_to_json(&tags));
