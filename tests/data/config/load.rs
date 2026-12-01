@@ -160,6 +160,10 @@ async fn environments_follow_the_database_and_queue_kind() {
 
 #[tokio::test]
 #[serial(process_environment)]
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "environment overrides remain active across all template loads"
+)]
 async fn shipped_configs_reject_queue_typos_and_preserve_quoted_strings() {
     let guard = EnvGuard::capture(&[
         "DATABASE_URL",
