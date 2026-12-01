@@ -47,19 +47,21 @@ fn provider_is_typed_and_unknown_settings_are_rejected() {
 #[test]
 fn timezone_defaults_to_utc_and_accepts_strict_iana_names() {
     let parsed: Settings = serde_json::from_value(settings()).unwrap();
-    assert_eq!(parsed.timezone, "UTC");
+    assert_eq!(parsed.timezone, chrono_tz::UTC);
 
     let mut tokyo = settings();
     tokyo["timezone"] = "Asia/Tokyo".into();
     assert_eq!(
         serde_json::from_value::<Settings>(tokyo).unwrap().timezone,
-        "Asia/Tokyo"
+        chrono_tz::Asia::Tokyo
     );
 
     let mut invalid = settings();
     invalid["timezone"] = "Not/A_Zone".into();
-    let invalid: Settings = serde_json::from_value(invalid).unwrap();
-    assert!(yorishiro::data::time::parse_timezone(&invalid.timezone).is_err());
+    let Err(error) = serde_json::from_value::<Settings>(invalid) else {
+        panic!("invalid time zone was accepted");
+    };
+    assert!(error.to_string().contains("settings.timezone"));
 }
 
 #[test]

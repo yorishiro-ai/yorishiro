@@ -20,8 +20,12 @@ pub struct Settings {
     /// Deployment-declared worker target tags, not a live worker inventory.
     #[serde(default = "default_worker_targets")]
     pub worker_targets: Vec<String>,
-    #[serde(default = "default_timezone")]
-    pub timezone: String,
+    /// Time zone for API responses that render local timestamps.
+    #[serde(
+        default = "default_timezone",
+        deserialize_with = "super::time::deserialize_timezone"
+    )]
+    pub timezone: super::time::Timezone,
     #[serde(default = "default_max_tenants")]
     pub(crate) max_tenants: i32,
     #[serde(default)]
@@ -157,8 +161,8 @@ impl Default for HttpTimeouts {
     }
 }
 
-fn default_timezone() -> String {
-    "UTC".into()
+const fn default_timezone() -> super::time::Timezone {
+    chrono_tz::UTC
 }
 
 const fn default_max_tenants() -> i32 {

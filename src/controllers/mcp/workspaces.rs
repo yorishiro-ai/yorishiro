@@ -43,14 +43,7 @@ impl YorishiroMcpServer {
             Ok(records) => ok_json(
                 records
                     .into_iter()
-                    .map(|record| workspace_workspaces::WorkspaceRecord {
-                        created_at: crate::data::time::render(
-                            self.app_context(),
-                            &record.created_at,
-                        )
-                        .fixed_offset(),
-                        ..record
-                    })
+                    .map(|record| record.in_display_timezone(self.app_context()))
                     .collect::<Vec<_>>(),
             ),
             Err(error) => Ok(err_to_tool_result(error)),
@@ -89,7 +82,10 @@ impl YorishiroMcpServer {
         )
         .await
         {
-            Ok(workspace) => render(workspace_workspaces::WorkspaceRecord::try_from(workspace)),
+            Ok(workspace) => render(
+                workspace_workspaces::WorkspaceRecord::try_from(workspace)
+                    .map(|record| record.in_display_timezone(self.app_context())),
+            ),
             Err(error) => Ok(err_to_tool_result(error)),
         }
     }
@@ -114,7 +110,8 @@ impl YorishiroMcpServer {
                     max_entities: args.max_entities,
                 },
             )
-            .await,
+            .await
+            .map(|record| record.in_display_timezone(self.app_context())),
         )
     }
 

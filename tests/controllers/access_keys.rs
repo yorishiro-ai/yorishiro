@@ -90,8 +90,11 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .settings::<yorishiro::data::settings::Settings>()
             .unwrap()
             .timezone;
-        assert_ne!(timezone, "UTC", "test must boot with a non-default zone");
-        let timezone = timezone.parse::<chrono_tz::Tz>().unwrap();
+        assert_ne!(
+            timezone,
+            chrono_tz::UTC,
+            "test must boot with a non-default zone"
+        );
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
         let owner_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;

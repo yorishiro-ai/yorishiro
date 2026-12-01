@@ -17,6 +17,39 @@ use yorishiro::workers::target::WorkerTarget;
 
 use crate::requests::boot_request;
 
+#[tokio::test]
+async fn pending_queries_compare_deadlines_as_instants() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let workspace_id = workspace(&request, &ctx).await;
+        let now = chrono::Utc::now();
+        for (hours, minutes, pending) in [(9, -5, false), (-5, 5, true)] {
+            let offset = chrono::FixedOffset::east_opt(hours * 3600).unwrap();
+            let deadline = (now + chrono::Duration::minutes(minutes)).with_timezone(&offset);
+            let id = Requests::open(&ctx.db, workspace_id, "test", 600, deadline)
+                .await
+                .unwrap();
+            // Preserve the original offset as a pre-fix row would on SQLite.
+            let mut row = yorishiro::models::query_embedding_requests::ActiveModel {
+                id: sea_orm::ActiveValue::Unchanged(id),
+                ..Default::default()
+            };
+            row.deadline_at = sea_orm::ActiveValue::Set(deadline);
+            sea_orm::ActiveModelTrait::update(row, &ctx.db)
+                .await
+                .unwrap();
+            assert_eq!(
+                Requests::find_pending(&ctx.db, workspace_id, id)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                pending,
+                "deadline offset: {offset}"
+            );
+        }
+    })
+    .await;
+}
+
 #[expect(
     clippy::future_not_send,
     reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"

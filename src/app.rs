@@ -273,17 +273,9 @@ pub(crate) async fn on_shutdown(ctx: &AppContext) {
 /// Loco builds a context twice for `yorishiro start`, so anything built here would be built twice.
 fn install_services(ctx: AppContext) -> Result<AppContext> {
     let settings = ctx.config.settings::<crate::data::settings::Settings>()?;
-    // The pools install before this hook and already parse the zone; `config::validate` accepted it at load.
-    let zone = crate::data::time::parse_timezone(&settings.timezone).map_err(|error| {
-        loco_rs::Error::Message(format!(
-            "settings.timezone '{}': {error}",
-            settings.timezone
-        ))
-    })?;
     initializers::auth::install(&ctx);
     initializers::embedding::install(&ctx, &settings);
     initializers::rate_limit::install(&ctx, &settings);
-    // One zone parse per boot: per-record timestamp rendering takes the installed copy.
-    ctx.shared_store.insert(zone);
+    ctx.shared_store.insert(settings.timezone);
     Ok(ctx)
 }
