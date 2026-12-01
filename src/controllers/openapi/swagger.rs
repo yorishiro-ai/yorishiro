@@ -23,11 +23,11 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
     }))
     .expect("workspace header parameter is valid");
     for (_, _, operation) in super::operations_mut(api) {
-        if operation
-            .operation_id
-            .as_deref()
-            .and_then(Action::from_name)
-            .is_some_and(|action| action.applies_to(workspace))
+        let id = operation.operation_id.as_deref();
+        if id == Some("GetCallerIdentity")
+            || id
+                .and_then(Action::from_name)
+                .is_some_and(|action| action.applies_to(workspace))
         {
             operation
                 .parameters
