@@ -5,10 +5,10 @@ use crate::models::_entities::inference_proposals::Column;
 use crate::models::_entities::inference_proposals::{ActiveModel, Entity, Model};
 use crate::models::schema_schemas::SchemaStatus;
 use crate::models::{entity_entities, schema_schemas};
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, SelectExt, Set, SqlErr,
+    ActiveModelBehavior, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, SelectExt, Set,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -148,7 +148,7 @@ pub async fn record_batch_attempt(
     }
     let mut inserted = 0;
     for (entity_id, source_field, proposed) in fields {
-        let result = ActiveModel {
+        let active = ActiveModel {
             job_id: Set(job_id),
             workspace_id: Set(workspace_id),
             entity_id: Set(entity_id),
@@ -158,16 +158,41 @@ pub async fn record_batch_attempt(
             proposed: Set(proposed),
             status: Set(ProposalStatus::Pending.as_db_str().to_string()),
             ..Default::default()
-        }
-        .insert(conn)
-        .await;
-        match result {
-            Ok(_) => inserted += 1,
-            Err(err) if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {}
-            Err(err) => return Err(err).internal(),
-        }
+        };
+        let active = active.before_save(conn, true).await.internal()?;
+        let written = Entity::insert(active)
+            .on_conflict(
+                OnConflict::columns([
+                    Column::WorkspaceId,
+                    Column::JobId,
+                    Column::EntityId,
+                    Column::SchemaId,
+                    Column::SchemaVersion,
+                    Column::SourceField,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .exec_without_returning(conn)
+            .await
+            .internal()?;
+        inserted += i64::try_from(written).internal()?;
     }
     Ok(inserted)
+}
+
+pub(crate) async fn count_for_job(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    job_id: Uuid,
+) -> Result<i64, YorishiroError> {
+    let count = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::JobId.eq(job_id))
+        .count(conn)
+        .await
+        .internal()?;
+    i64::try_from(count).internal()
 }
 
 pub async fn for_job(
