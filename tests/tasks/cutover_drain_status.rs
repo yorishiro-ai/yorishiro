@@ -12,7 +12,12 @@ fn assert_drain_conflict(error: loco_rs::Error, expected: &str) {
     let loco_rs::Error::CustomError(StatusCode::CONFLICT, detail) = error else {
         panic!("expected a cutover drain conflict: {error:?}");
     };
-    assert!(detail.errors.unwrap()["error"]["message"].as_str().unwrap().contains(expected));
+    assert!(
+        detail.errors.unwrap()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(expected)
+    );
 }
 
 #[tokio::test]
@@ -54,7 +59,10 @@ async fn cutover_drain_status_waits_for_accepted_jobs() {
             .await;
         refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(refused.headers()["retry-after"], "30");
-        assert_drain_conflict(check().await.unwrap_err(), "application drain not confirmed");
+        assert_drain_conflict(
+            check().await.unwrap_err(),
+            "application drain not confirmed",
+        );
         let bounded = Vars::from_cli_args(vec![("timeout_seconds".into(), "1".into())]);
         let error = loco_rs::boot::run_task::<App>(&ctx, Some(&task), &bounded)
             .await
