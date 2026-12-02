@@ -3,51 +3,54 @@ use crate::requests::fixtures::{TenantArgs, TestTenant};
 
 #[tokio::test]
 async fn provider_settings_reject_invalid_base_urls_before_saving() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let auth = format!("Bearer {}", tenant.api_key);
-        for (path, mut body) in [
-            (
-                "/api/workspace/embedding-provider",
-                serde_json::json!({"model":"test", "api_key":"test-key", "dimensions":32}),
-            ),
-            (
-                "/api/workspace/llm-provider",
-                serde_json::json!({"model":"test", "api_key":"test-key"}),
-            ),
-        ] {
-            for base_url in [
-                "https://",
-                "https://u:p@example.invalid/v1",
-                "https://example.invalid/v1?token=x",
+    crate::requests::boot_request_with::<App, _, _>(
+        &[("settings.http_timeouts.provider_check_seconds", 1.into())],
+        |request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", tenant.api_key);
+            for (path, mut body) in [
+                (
+                    "/api/workspace/embedding-provider",
+                    serde_json::json!({"model":"test", "api_key":"test-key", "dimensions":32}),
+                ),
+                (
+                    "/api/workspace/llm-provider",
+                    serde_json::json!({"model":"test", "api_key":"test-key"}),
+                ),
             ] {
-                body["base_url"] = serde_json::json!(base_url);
-                request
-                    .put(path)
-                    .add_header("Authorization", &auth)
-                    .json(&body)
-                    .await
-                    .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-            }
-            let closed = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                for base_url in [
+                    "https://",
+                    "https://u:p@example.invalid/v1",
+                    "https://example.invalid/v1?token=x",
+                ] {
+                    body["base_url"] = serde_json::json!(base_url);
+                    request
+                        .put(path)
+                        .add_header("Authorization", &auth)
+                        .json(&body)
+                        .await
+                        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+                }
+                let provider = crate::http_stub::HttpStub::stalled().await;
+                body["base_url"] = serde_json::json!(provider.url);
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    request
+                        .put(path)
+                        .add_header("Authorization", &auth)
+                        .json(&body)
+                        .await
+                })
                 .await
-                .unwrap();
-            body["base_url"] =
-                serde_json::json!(format!("http://{}", closed.local_addr().unwrap()));
-            drop(closed);
-            request
-                .put(path)
-                .add_header("Authorization", &auth)
-                .json(&body)
-                .await
+                .expect("configured provider check timeout")
                 .assert_status(StatusCode::BAD_GATEWAY);
-            request
-                .get(path)
-                .add_header("Authorization", &auth)
-                .await
-                .assert_status(StatusCode::NOT_FOUND);
-        }
-    })
+                request
+                    .get(path)
+                    .add_header("Authorization", &auth)
+                    .await
+                    .assert_status(StatusCode::NOT_FOUND);
+            }
+        },
+    )
     .await;
 }
 use axum::http::StatusCode;

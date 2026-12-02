@@ -41,7 +41,7 @@ pub(crate) async fn configure(
         query_instruction: request.query_instruction,
         document_prefix: request.document_prefix,
     };
-    let sample = OpenAiCompatibleProvider::with_client(config.clone(), check_client()?)
+    let sample = OpenAiCompatibleProvider::with_client(config.clone(), check_client(ctx)?)
         .embed_as(
             crate::services::embedding::EmbedKind::Document,
             "Provider check",

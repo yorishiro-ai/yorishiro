@@ -32,14 +32,14 @@ pub(crate) struct LlmKeyDescription {
 }
 
 pub(crate) async fn set_as(
-    db: &sea_orm::DatabaseConnection,
+    ctx: &loco_rs::app::AppContext,
     actor: &AuthContext,
     base_url: &str,
     model: &str,
     api_key: &str,
 ) -> Result<(), YorishiroError> {
     let action = Action::UpdateWorkspaceLlmProvider;
-    super::iam::access::workspace_transaction(db, actor, action)
+    super::iam::access::workspace_transaction(&ctx.db, actor, action)
         .await?
         .commit()
         .await
@@ -50,11 +50,11 @@ pub(crate) async fn set_as(
         model: model.into(),
         api_key: api_key.into(),
     };
-    InferenceClient::with_client(config.clone(), check_client()?)
+    InferenceClient::with_client(config.clone(), check_client(ctx)?)
         .propose_fields(&serde_json::json!({"sample": "provider check"}), &["label"])
         .await
         .map_err(|error| check_error(base_url, error))?;
-    let txn = super::iam::access::workspace_transaction(db, actor, action).await?;
+    let txn = super::iam::access::workspace_transaction(&ctx.db, actor, action).await?;
     set(&txn, actor.require_workspace()?, config).await?;
     txn.commit().await.internal()
 }
