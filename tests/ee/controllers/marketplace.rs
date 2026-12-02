@@ -386,6 +386,13 @@ async fn publish_list_fork_and_review_round_trip() {
             StatusCode::UNPROCESSABLE_ENTITY
         );
 
+        request
+            .post(&format!("/api/marketplace/{template_id}/versions"))
+            .add_header("Authorization", format!("Bearer {}", owner.api_key))
+            .json(&json!({"definition": 42, "status": "stable"}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+
         let versions_after_invalid: Vec<serde_json::Value> = request
             .get(&format!("/api/marketplace/{template_id}/versions"))
             .add_header("Authorization", format!("Bearer {}", owner.api_key))

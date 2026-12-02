@@ -596,6 +596,7 @@ pub(crate) async fn insert_next_version(
     use crate::models::_entities::template_versions::{Column, Entity};
 
     require_postgres(conn, "publishing a template version")?;
+    validate_version_definition(&request.definition)?;
     let select = Query::select()
         .expr(Expr::val(Uuid::now_v7()))
         .expr(Expr::val(template_id))
@@ -831,6 +832,19 @@ pub(crate) enum InsertForkOutcome {
     NameTaken,
 }
 
+fn validate_version_definition(definition: &Value) -> Result<(), YorishiroError> {
+    use crate::models::schema_schemas::metaschema::{MetaSchemaDefinition, validate_definition};
+
+    let definition = MetaSchemaDefinition::deserialize(definition).map_err(|error| {
+        YorishiroError::ValidationFailed {
+            message: format!("invalid template definition: {error}"),
+            details: Vec::new(),
+            hint: "provide a schema definition with name and entity_types".into(),
+        }
+    })?;
+    validate_definition(&definition)
+}
+
 /// Inserts the caller's own private copy of a forked template.
 /// The copy starts tenant-private, whatever the source's visibility.
 pub(crate) async fn insert_fork(
@@ -843,6 +857,7 @@ pub(crate) async fn insert_fork(
 ) -> Result<InsertForkOutcome, YorishiroError> {
     use crate::models::_entities::template_templates::ActiveModel;
 
+    validate_version_definition(definition)?;
     let active = ActiveModel {
         tenant_id: sea_orm::ActiveValue::Set(tenant_id),
         name: sea_orm::ActiveValue::Set(source.name.clone()),
