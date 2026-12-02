@@ -67,7 +67,7 @@ async fn member_role_cannot_manage_the_template_library() {
 }
 
 #[tokio::test]
-async fn creating_or_forking_onto_a_taken_template_name_conflicts() {
+async fn creating_forking_or_renaming_onto_a_taken_template_name_conflicts() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
@@ -99,6 +99,26 @@ async fn creating_or_forking_onto_a_taken_template_name_conflicts() {
             .await;
         fork.assert_status(StatusCode::CONFLICT);
         assert!(fork.text().contains(&message), "{}", fork.text());
+
+        let other = request
+            .post("/api/template-library")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"name":"other","definition":note_definition()}))
+            .await;
+        other.assert_status(StatusCode::CREATED);
+        let other = other.json::<serde_json::Value>();
+        let other_id = other["template_id"].as_str().unwrap();
+        let path = format!("/api/template-library/{other_id}");
+        let renamed = request
+            .put(&path)
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"name":name}))
+            .await;
+        renamed.assert_status(StatusCode::CONFLICT);
+        assert!(renamed.text().contains(&message), "{}", renamed.text());
+        let saved = request.get(&path).add_header("Authorization", &auth).await;
+        saved.assert_status_ok();
+        assert_eq!(saved.json::<serde_json::Value>()["name"], "other");
     })
     .await;
 }

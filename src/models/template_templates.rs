@@ -404,6 +404,7 @@ pub async fn update_template(
         })?;
 
     let definition_changed = input.definition.is_some();
+    let name = input.name.as_ref().unwrap_or(&existing.name).clone();
 
     let mut active: ActiveModel = existing.into();
     if let Some(name) = input.name {
@@ -425,7 +426,15 @@ pub async fn update_template(
     let record = active
         .update(conn)
         .await
-        .map_err(|error| YorishiroError::not_found_on_missing(error, "template was not found"))?
+        .map_err(|error| match error {
+            DbErr::RecordNotFound(_) | DbErr::RecordNotUpdated => {
+                YorishiroError::not_found("template was not found")
+            }
+            error => YorishiroError::conflict_on_unique(
+                error,
+                format!("a template named '{name}' already exists for this tenant"),
+            ),
+        })?
         .try_into()?;
 
     // Following schemas learn of the upstream edit through a pending origin mark.
