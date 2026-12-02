@@ -123,6 +123,7 @@ pub async fn list_templates(
     let rows = Entity::find()
         .filter(visible_to(tenant_id))
         .order_by_asc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
         .limit(page.limit())
         .offset(page.offset())
         .all(conn)
