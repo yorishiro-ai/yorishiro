@@ -11,7 +11,7 @@ use crate::models::_entities::workspace_workspaces::{Column, Entity};
 use crate::models::entity_entities;
 use crate::models::entity_entities::EmbeddingSnapshot;
 use crate::models::entity_entities::EntityRecord;
-use crate::models::schema_schemas::metaschema::EntityTypeDef;
+use crate::models::schema_schemas::metaschema::{EntityTypeDef, embedding_fields};
 use crate::services::embedding::{EmbedKind, EmbeddingProvider};
 
 use super::persistence::{VectorWriteInput, embed_and_write};
@@ -29,14 +29,12 @@ pub(super) fn compose_embedding_text(
     entity_type_def: &EntityTypeDef,
     data: &Value,
 ) -> Option<String> {
-    let parts: Vec<String> = entity_type_def
-        .fields
-        .iter()
-        .filter(|(_, field_def)| field_def.x_embed)
-        .filter_map(|(name, _)| match data.get(name) {
-            Some(Value::String(s)) => Some(format!("{name}: {s}")),
-            Some(Value::Null) | None => None,
-            Some(other) => Some(format!("{name}: {other}")),
+    let parts: Vec<String> = embedding_fields(&entity_type_def.fields, data)
+        .into_iter()
+        .filter_map(|(name, value)| match value {
+            Value::String(s) => Some(format!("{name}: {s}")),
+            Value::Null => None,
+            other => Some(format!("{name}: {other}")),
         })
         .collect();
 
