@@ -257,6 +257,7 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
     tasks.register(Audited::operator(tasks::maintenance_status::MaintenanceStatus).reading());
     tasks.register(Audited::operator(tasks::cutover_drain_status::CutoverDrainStatus).reading());
     tasks.register(Audited::operator(tasks::cutover_entities::CutoverEntities).reading());
+    tasks.register(Audited::operator(tasks::inspect_queue_job::InspectQueueJob).reading());
     tasks.register(Audited::service(
         tasks::recover_worker_dispatches::RecoverWorkerDispatches,
     ));

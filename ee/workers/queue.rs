@@ -18,6 +18,13 @@ pub(crate) struct PlanQueuePolicy;
 
 #[async_trait]
 impl QueuePolicy for PlanQueuePolicy {
+    fn start_objective_seconds(&self, recorded_plan: &str) -> Option<u32> {
+        Plan::from_db_str(recorded_plan)
+            .ok()?
+            .compute_policy()
+            .queue_start_objective_seconds
+    }
+
     async fn concurrency(
         &self,
         ctx: &AppContext,

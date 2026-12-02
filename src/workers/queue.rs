@@ -25,6 +25,11 @@ pub struct ConcurrencyPolicy {
 /// The error is a diagnostic for the operator, and a job whose policy cannot be determined is refused rather than admitted under a guess.
 #[async_trait]
 pub trait QueuePolicy: Send + Sync {
+    /// Queue-start objective for the plan label captured when the job was accepted.
+    fn start_objective_seconds(&self, _recorded_plan: &str) -> Option<u32> {
+        None
+    }
+
     async fn concurrency(
         &self,
         ctx: &AppContext,
