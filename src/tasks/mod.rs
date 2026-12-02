@@ -16,6 +16,7 @@ pub(crate) mod recover_worker_dispatches;
 pub mod reindex_scheduler;
 pub(crate) mod resync_embeddings;
 
+pub(crate) mod cutover_entities;
 pub(crate) mod db_load_guard;
 pub mod maintenance;
 pub(crate) mod maintenance_status;
