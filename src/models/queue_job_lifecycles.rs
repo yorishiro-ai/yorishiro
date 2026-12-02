@@ -190,6 +190,7 @@ impl Entity {
             failed_at: Set(None),
             cancelled_at: Set(None),
             admitted_at: Set(None),
+            first_admitted_at: Set(None),
             lease_until: Set(None),
             attempt: Set(0),
             concurrency_key: Set(enqueue.concurrency_key.map(str::to_owned)),
@@ -675,7 +676,12 @@ async fn admit(
         });
     }
 
-    if claim(txn, id, recovered, now).await? != 1 {
+    // Older rows with an admission timestamp cannot tell us when their first attempt started.
+    let first_admission = row.admitted_at.is_none() && row.first_admitted_at.is_none();
+    let first_admitted_at = row
+        .first_admitted_at
+        .or_else(|| first_admission.then_some(now));
+    if claim(txn, id, recovered, now, first_admitted_at).await? != 1 {
         return Ok(Admission::Duplicate {
             attempt: row.attempt,
         });
@@ -686,9 +692,17 @@ async fn admit(
         // The claimed row now counts toward its own key.
         active_capacity = ?in_flight.map(|count| count + 1),
         capacity_limit = ?row.concurrency_limit,
-        queue_start_seconds = Ord::max(now.signed_duration_since(row.enqueue_at).num_seconds(), 0),
         "queue job admitted"
     );
+    if first_admission {
+        tracing::info!(
+            lifecycle_id = %id,
+            worker_class = %row.worker_class,
+            plan = ?row.plan,
+            queue_start_seconds = Ord::max(now.signed_duration_since(row.enqueue_at).num_seconds(), 0),
+            "queue job first admitted"
+        );
+    }
     let attempt = row.attempt + 1;
     Ok(if recovered {
         Admission::Recovered { attempt }
@@ -731,6 +745,7 @@ async fn claim(
     id: Uuid,
     recovered: bool,
     now: DateTimeWithTimeZone,
+    first_admitted_at: Option<DateTimeWithTimeZone>,
 ) -> Result<u64, DbErr> {
     let claimable = if recovered {
         Column::Status.eq(LifecycleStatus::Running.as_db_str())
@@ -750,6 +765,7 @@ async fn claim(
         .col_expr(Column::UpdatedAt, Expr::value(now))
         .col_expr(Column::StartAt, Expr::value(now))
         .col_expr(Column::AdmittedAt, Expr::value(now))
+        .col_expr(Column::FirstAdmittedAt, Expr::value(first_admitted_at))
         .col_expr(
             Column::FailedAt,
             Expr::value(Option::<DateTimeWithTimeZone>::None),
