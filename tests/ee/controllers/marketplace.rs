@@ -152,6 +152,7 @@ async fn publish_list_fork_and_review_round_trip() {
             .json(&json!({
                 "name": "crm-starter",
                 "definition": note_definition(),
+                "locale": "ja",
             }))
             .await;
         assert_eq!(
@@ -525,6 +526,12 @@ async fn publish_list_fork_and_review_round_trip() {
             forked_id, template_id,
             "a fork is a new template, not the original"
         );
+        let library_item = request
+            .get(&format!("/api/template-library/{forked_id}"))
+            .add_header("Authorization", &foreign_auth)
+            .await;
+        library_item.assert_status_ok();
+        assert_eq!(library_item.json::<serde_json::Value>()["locale"], "ja");
 
         let listing_after_fork_body = listings(&request, &owner.api_key).await;
         assert!(

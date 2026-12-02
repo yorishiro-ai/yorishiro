@@ -375,6 +375,7 @@ pub(crate) struct ForkSource {
     pub(crate) description: Option<String>,
     pub(crate) tags: Vec<String>,
     pub(crate) author: Option<String>,
+    pub(crate) locale: Option<String>,
 }
 
 #[derive(FromQueryResult)]
@@ -383,6 +384,7 @@ struct ForkSourceDbRecord {
     description: Option<String>,
     tags: Value,
     author: Option<String>,
+    locale: Option<String>,
     template_visibility: String,
 }
 
@@ -396,6 +398,7 @@ impl TryFrom<ForkSourceDbRecord> for ForkSource {
             description: row.description,
             tags: crate::models::template_templates::tags_from_json(row.tags)?,
             author: row.author,
+            locale: row.locale,
         })
     }
 }
@@ -759,6 +762,7 @@ pub(crate) async fn find_fork_source(
         .column(Column::Description)
         .column(Column::Tags)
         .column(Column::Author)
+        .column(Column::Locale)
         .column_as(Column::Visibility, "template_visibility")
         .filter(Column::Id.eq(template_id))
         .filter(
@@ -848,6 +852,7 @@ pub(crate) async fn insert_fork(
             &source.tags,
         )),
         author: sea_orm::ActiveValue::Set(source.author.clone()),
+        locale: sea_orm::ActiveValue::Set(source.locale.clone()),
         visibility: sea_orm::ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),
         fork_of: sea_orm::ActiveValue::Set(Some(fork_of)),
         created_by: sea_orm::ActiveValue::Set(user_id),
