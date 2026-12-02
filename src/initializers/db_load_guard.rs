@@ -83,9 +83,7 @@ pub fn decide(
 ) -> Option<MaintenanceMode> {
     match current.mode {
         MaintenanceMode::Off if busy_for >= sustain => Some(MaintenanceMode::ReadOnly),
-        MaintenanceMode::ReadOnly
-            if current.reason.as_deref() == Some(AUTO_REASON) && quiet_for >= sustain =>
-        {
+        MaintenanceMode::ReadOnly if current.guard_owned && quiet_for >= sustain => {
             Some(MaintenanceMode::Off)
         }
         _ => None,
