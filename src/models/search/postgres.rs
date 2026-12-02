@@ -4,7 +4,8 @@ use super::{ANN_CANDIDATE_LIMIT, SearchQuery, SearchRow, join_embedding, scoped_
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::entity_embeddings::{PGVECTOR_HNSW_VECTOR_MAX_DIMS, hnsw_halfvec_dimensions};
 use sea_orm::sea_query::{
-    Alias, Expr, ExprTrait, Func, JoinType, Order, SelectStatement, extension::postgres::PgBinOper,
+    Alias, Expr, ExprTrait, Func, JoinType, Order, SelectStatement,
+    extension::postgres::{PgBinOper, PgExpr},
 };
 use sea_orm::{ConnectionTrait, FromQueryResult, Statement, TransactionSession, TransactionTrait};
 use uuid::Uuid;
@@ -116,7 +117,15 @@ pub(super) fn vector_candidates(
             .arg(embedding.clone())
             .eq(Expr::cust(dimensions.to_string())),
     );
+    // Project containment so filtering does not change the bounded ANN candidate set.
+    let matches_filter = query.filter.as_ref().map_or_else(
+        || Expr::val(true),
+        |filter| {
+            Expr::col((Alias::new("e"), Alias::new("data"))).contains(Expr::val(filter.clone()))
+        },
+    );
     knn.expr_as(distance, "distance")
+        .expr_as(matches_filter, "matches_filter")
         .and_where(embedding.is_not_null())
         .order_by_expr(order, Order::Asc)
         .limit(ANN_CANDIDATE_LIMIT.cast_unsigned());

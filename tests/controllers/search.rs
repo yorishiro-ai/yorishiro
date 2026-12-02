@@ -80,6 +80,65 @@ fn titles(response: &serde_json::Value) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn postgres_search_and_listing_match_equivalent_numeric_filters() {
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    let (provider, _server, _) = keyword_provider(768).await;
+    boot_with_query_worker(provider.clone(), |request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        let mut definition = crate::requests::fixtures::note_schema("scores", true);
+        definition["entity_types"]["note"]["fields"]["score"] =
+            serde_json::json!({"type":"number"});
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&definition)
+            .await
+            .assert_status(StatusCode::CREATED);
+        let record = entity_entities::create(
+            &ctx.db,
+            setup.workspace_id,
+            entity_entities::CreateEntityInput {
+                schema_name: "scores".into(),
+                entity_type: "note".into(),
+                data: serde_json::json!({"title":"alpha","score":1}),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        entity_embeddings::sync_embedding_for_record(
+            &ctx.db,
+            setup.workspace_id,
+            &record,
+            provider.as_ref(),
+        )
+        .await
+        .unwrap();
+
+        let filter = "filter=%7B%22score%22%3A1.0%7D";
+        let list = request
+            .get(&format!("/api/entities?{filter}"))
+            .add_header("Authorization", &auth)
+            .await;
+        list.assert_status_ok();
+        assert_eq!(
+            list.json::<Vec<entity_entities::EntityRecord>>()[0].id,
+            record.id
+        );
+        let search = request
+            .get(&format!("/api/search?query_text=alpha&{filter}"))
+            .add_header("Authorization", &auth)
+            .await;
+        search.assert_status_ok();
+        assert_eq!(titles(&search.json()), ["alpha"]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pending() {
     use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
 
