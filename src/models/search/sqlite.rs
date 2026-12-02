@@ -41,6 +41,7 @@ pub(super) fn vector_candidates(
     );
     knn.and_where(Expr::col((Alias::new("ee"), Alias::new("workspace_id"))).eq(workspace_id));
     knn.expr_as(distance.clone(), "distance")
+        .expr_as(Expr::val(true), "matches_filter")
         .and_where(embedding.is_not_null())
         .order_by_expr(distance, Order::Asc)
         .limit(ANN_CANDIDATE_LIMIT.cast_unsigned());

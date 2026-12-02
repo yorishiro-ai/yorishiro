@@ -252,6 +252,7 @@ pub(crate) struct SearchRow {
     #[sea_orm(nested)]
     entity: EntityRecord,
     distance: Option<f64>,
+    matches_filter: bool,
 }
 
 impl SearchRow {
@@ -361,7 +362,8 @@ pub async fn search_by_vector(
     super::entity_embeddings::validate_vector(&vector, vector.len())?;
     ensure_available(conn, workspace_id).await?;
     check_query_width(conn, workspace_id, vector.len()).await?;
-    let mut rows = match conn.get_database_backend() {
+    let backend = conn.get_database_backend();
+    let mut rows = match backend {
         sea_orm::DatabaseBackend::Postgres => {
             postgres::candidates(conn, workspace_id, vector, &query).await?
         }
@@ -374,8 +376,10 @@ pub async fn search_by_vector(
             });
         }
     };
-    rows.retain(|row| row.distance.is_some_and(f64::is_finite));
-    if let Some(filter) = &query.filter {
+    rows.retain(|row| row.matches_filter && row.distance.is_some_and(f64::is_finite));
+    if backend == sea_orm::DatabaseBackend::Sqlite
+        && let Some(filter) = &query.filter
+    {
         rows.retain(|row| contains(&row.entity.data, filter));
     }
     rows.sort_by(|a, b| {
