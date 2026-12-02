@@ -112,12 +112,11 @@ pub async fn set(
     retry_after: u32,
     reason: Option<String>,
 ) -> Result<MaintenanceState, YorishiroError> {
+    let retry_after = i32::try_from(retry_after.max(1)).unwrap_or(i32::MAX);
     let active = ActiveModel {
         id: sea_orm::ActiveValue::Unchanged(true),
         mode: sea_orm::ActiveValue::Set(mode.as_db_str().to_string()),
-        retry_after: sea_orm::ActiveValue::Set(
-            i32::try_from(retry_after.max(1)).unwrap_or(i32::MAX),
-        ),
+        retry_after: sea_orm::ActiveValue::Set(retry_after),
         reason: sea_orm::ActiveValue::Set(reason.clone()),
         ..Default::default()
     };
@@ -125,7 +124,7 @@ pub async fn set(
 
     Ok(MaintenanceState {
         mode,
-        retry_after: retry_after.max(1),
+        retry_after: retry_after.cast_unsigned(),
         reason,
     })
 }
