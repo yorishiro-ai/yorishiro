@@ -673,6 +673,7 @@ pub async fn list_reviews(
                 .add(TemplateColumn::Visibility.eq(TemplateVisibility::Community.as_db_str())),
         )
         .order_by_desc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
         .limit(page.limit())
         .offset(page.offset())
         .into_model::<AuthorizedTemplateReviewDbRecord>()

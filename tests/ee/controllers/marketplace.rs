@@ -569,6 +569,37 @@ async fn publish_list_fork_and_review_round_trip() {
         assert_eq!(reviewed["review_count"].as_i64(), Some(1));
         assert_eq!(reviewed["average_rating"].as_f64(), Some(5.0));
 
+        // Give the two reviews identical timestamps to exercise the tie across page boundaries.
+        {
+            use sea_orm::{ActiveValue::Set, EntityTrait};
+            use yorishiro::models::template_reviews::{ActiveModel, Entity};
+
+            let original_id: Uuid = review.json::<serde_json::Value>()["review_id"]
+                .as_str().unwrap().parse().unwrap();
+            let original = Entity::find_by_id(original_id)
+                .one(&ctx.db).await.unwrap().unwrap();
+            let tied_id = Uuid::from_u128(1);
+            Entity::insert(ActiveModel {
+                id: Set(tied_id),
+                template_id: Set(template_id),
+                tenant_id: Set(owner.tenant_id),
+                rating: Set(4),
+                created_at: Set(original.created_at),
+                updated_at: Set(original.updated_at),
+                ..Default::default()
+            }).exec(&ctx.db).await.unwrap();
+            for (page, expected) in [(1, tied_id), (2, original_id)] {
+                let response = request
+                    .get(&format!("{listing_path}/reviews?page={page}&page_size=1"))
+                    .add_header("Authorization", &foreign_auth)
+                    .await;
+                response.assert_status_ok();
+                let reviews = response.json::<Vec<serde_json::Value>>();
+                assert_eq!(reviews.len(), 1);
+                assert_eq!(reviews[0]["review_id"], expected.to_string());
+            }
+        }
+
         let take_down = request
             .put(&format!("/api/marketplace/{template_id}/visibility"))
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
