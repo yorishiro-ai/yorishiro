@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
     str::FromStr,
+    time::Duration,
 };
 
 use loco_rs::{
@@ -128,8 +129,8 @@ fn validate_settings(config: &Config) -> Result<()> {
     validate_query_embedding(&settings.query_embedding)?;
     settings.limits.audit_cutoff()?;
     let dispatch = settings.dispatch;
-    if dispatch.poll_interval_ms == 0
-        || dispatch.enqueue_timeout_ms == 0
+    if dispatch.poll_interval().is_zero()
+        || dispatch.enqueue_timeout().is_zero()
         || dispatch.publish_concurrency == 0
     {
         return Err(Error::Message(
@@ -137,7 +138,7 @@ fn validate_settings(config: &Config) -> Result<()> {
                 .into(),
         ));
     }
-    if u64::from(dispatch.claim_lease_seconds) * 1000 <= dispatch.enqueue_timeout_ms {
+    if Duration::from_secs(dispatch.claim_lease_seconds.into()) <= dispatch.enqueue_timeout() {
         return Err(Error::Message(
             "settings.dispatch.claim_lease_seconds must exceed enqueue_timeout_ms".into(),
         ));
@@ -165,7 +166,8 @@ fn validate_query_embedding(settings: &crate::data::settings::QueryEmbedding) ->
             "settings.query_embedding.poll_interval_ms must not exceed timeout_ms".into(),
         ));
     }
-    if settings.retention_seconds.saturating_mul(1000) < settings.timeout_ms {
+    if Duration::from_secs(settings.retention_seconds) < Duration::from_millis(settings.timeout_ms)
+    {
         return Err(Error::Message(
             "settings.query_embedding.retention_seconds must cover timeout_ms".into(),
         ));
