@@ -47,17 +47,15 @@ async fn subscription_change<'a>(
     let plan = if deleted {
         None
     } else {
-        let price_id = object
-            .pointer("/items/data/0/price/id")
-            .and_then(Value::as_str);
-        let Some(plan) =
-            price_id.and_then(|id| Plan::from_stripe_price_id(id, &config.price_mapping))
+        let Some(plan) = object
+            .pointer("/items/data")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.pointer("/price/id").and_then(Value::as_str))
+            .find_map(|id| Plan::from_stripe_price_id(id, &config.price_mapping))
         else {
-            tracing::warn!(
-                customer_id,
-                ?price_id,
-                "subscription event with an unmapped price id"
-            );
+            tracing::warn!(customer_id, "subscription event without a mapped price id");
             return Ok(None);
         };
         Some(plan)
