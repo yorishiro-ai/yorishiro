@@ -7,8 +7,7 @@ use yorishiro::App;
 #[tokio::main]
 async fn main() -> loco_rs::Result<()> {
     // Register sqlite-vec before any SQLite connection opens: every CLI subcommand
-    // (task, db, scheduler) and the test harness open ctx.db before App::boot runs,
-    // so the registration must happen here as well in boot.
+    // (task, db, scheduler) can open a database without calling App::boot.
     yorishiro::db::register_sqlite_extensions();
 
     cli::main::<App, Migrator>().await

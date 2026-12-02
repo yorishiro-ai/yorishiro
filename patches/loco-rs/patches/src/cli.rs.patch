@@ -1,0 +1,125 @@
+--- a/src/cli.rs
++++ b/src/cli.rs
+@@ -34,8 +34,8 @@
+ use crate::{
+     app::{AppContext, Hooks},
+     boot::{
+-        create_app, create_context, list_middlewares, run_scheduler, run_task, start, RunDbCommand,
+-        ServeParams, StartMode,
++        boot_context, create_context, list_middlewares, open_context, run_scheduler, run_task,
++        start, RunDbCommand, ServeParams, StartMode,
+     },
+     doctor,
+     environment::{resolve_from_env, Environment, DEFAULT_ENVIRONMENT},
+@@ -801,34 +801,20 @@
+         _ => environment,
+     };
+ 
+-    let config = H::load_config(&environment).await?;
+-    let app_context = create_context::<H>(&environment, config).await?;
+-
+-    if !H::init_logger(&app_context)? {
+-        logger::init::<H>(&app_context.config.logger)?;
+-    }
++    let (app_context, start_mode) = cli_context::<H>(&environment, &cli.command).await?;
+ 
+     let task_span = create_root_span(&environment);
+     let _guard = task_span.enter();
+ 
+     match cli.command {
+         Commands::Start {
+-            worker,
+-            server_and_worker,
+-            all,
+-            scheduler,
+             binding,
+             port,
+             no_banner,
++            ..
+         } => {
+-            let start_mode = start_mode_from_flags(all, server_and_worker, worker, scheduler);
+-
+-            let boot_result = Box::pin(create_app::<H, M>(
+-                start_mode,
+-                &environment,
+-                app_context.config,
+-            ))
+-            .await?;
++            let mode = start_mode.expect("start command has a start mode");
++            let boot_result = Box::pin(boot_context::<H, M>(&mode, app_context)).await?;
+             let serve_params = ServeParams {
+                 port: port.unwrap_or(boot_result.app_context.config.server.port),
+                 binding: binding
+@@ -982,29 +968,20 @@
+     let cli = Cli::parse();
+     let environment: Environment = cli.environment.unwrap_or_else(resolve_from_env).into();
+ 
+-    let config = H::load_config(&environment).await?;
+-    let app_context = create_context::<H>(&environment, config).await?;
+-
+-    if !H::init_logger(&app_context)? {
+-        logger::init::<H>(&app_context.config.logger)?;
+-    }
++    let (app_context, start_mode) = cli_context::<H>(&environment, &cli.command).await?;
+ 
+     let task_span = create_root_span(&environment);
+     let _guard = task_span.enter();
+ 
+     match cli.command {
+         Commands::Start {
+-            worker,
+-            server_and_worker,
+-            all,
+-            scheduler,
+             binding,
+             port,
+             no_banner,
++            ..
+         } => {
+-            let start_mode = start_mode_from_flags(all, server_and_worker, worker, scheduler);
+-
+-            let boot_result = create_app::<H>(start_mode, &environment, app_context.config).await?;
++            let mode = start_mode.expect("start command has a start mode");
++            let boot_result = boot_context::<H>(&mode, app_context).await?;
+             let serve_params = ServeParams {
+                 port: port.unwrap_or(boot_result.app_context.config.server.port),
+                 binding: binding
+@@ -1013,6 +990,38 @@
+             start::<H>(boot_result, serve_params, no_banner).await?;
+         }
+         command => dispatch_common::<H>(command, &environment, app_context).await?,
++    }
++    Ok(())
++}
++
++async fn cli_context<H: Hooks>(
++    environment: &Environment,
++    command: &Commands,
++) -> crate::Result<(AppContext, Option<StartMode>)> {
++    let mut config = H::load_config(environment).await?;
++    let Commands::Start {
++        worker,
++        server_and_worker,
++        all,
++        scheduler,
++        ..
++    } = command
++    else {
++        let context = create_context::<H>(environment, config).await?;
++        init_logger::<H>(&context)?;
++        return Ok((context, None));
++    };
++    let mode = start_mode_from_flags(*all, *server_and_worker, worker.clone(), *scheduler);
++    H::configure_start(&mode, &mut config)?;
++    let context = open_context(environment, config).await?;
++    init_logger::<H>(&context)?;
++    let context = H::after_context(context).await?;
++    Ok((context, Some(mode)))
++}
++
++fn init_logger<H: Hooks>(ctx: &AppContext) -> crate::Result<()> {
++    if !H::init_logger(ctx)? {
++        logger::init::<H>(&ctx.config.logger)?;
+     }
+     Ok(())
+ }

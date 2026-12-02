@@ -31,23 +31,11 @@ pub(crate) fn app_version() -> String {
     )
 }
 
-/// `yorishiro start` does not go through `Hooks::boot`, so this is the first point on its path that can still refuse a worker start before anything is built, and the last that can still change the queue configuration the provider is created from.
-pub(crate) fn load_config(env: &Environment) -> Result<Config> {
-    let mut config = crate::data::config::load(env)?;
-    let start = crate::workers::start::worker_start_from_args(std::env::args_os())
-        .map_err(loco_rs::Error::wrap)?;
-    crate::workers::start::configure_start(&mut config, start);
-    Ok(config)
-}
-
-/// The configuration was validated when it was loaded (see [`load_config`]).
-/// The command line does not call this; a caller that boots with a [`StartMode`], such as the test harness, does, and gets the same worker-target checks.
 pub(crate) async fn boot<H: Hooks>(
     mode: StartMode,
     environment: &Environment,
-    mut config: Config,
+    config: Config,
 ) -> Result<BootResult> {
-    crate::workers::start::configure(&mut config, &mode)?;
     // Register sqlite-vec for the test harness path (the test binary never runs main.rs).
     // The call site in main.rs already covers all CLI subcommands.
     crate::db::register_sqlite_extensions();
@@ -207,7 +195,7 @@ pub(crate) fn middlewares(
     stack
 }
 
-/// Loco calls this only for start modes that run workers, and only on the second of the two contexts `start` builds, so the provider is built once per worker process.
+/// Loco calls this only for start modes that run workers.
 /// The check keeps that true if a caller ever connects twice.
 /// With the provider and workers in place, the startup reindex scan runs and a periodic recovery task starts.
 pub(crate) async fn connect_workers(

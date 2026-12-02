@@ -13,3 +13,80 @@
          () = shutdown_signal() => {}
      }
      Ok(())
+@@ -390,6 +394,13 @@
+     environment: &Environment,
+     config: Config,
+ ) -> Result<AppContext> {
++    H::after_context(open_context(environment, config).await?).await
++}
++
++pub(crate) async fn open_context(
++    environment: &Environment,
++    config: Config,
++) -> Result<AppContext> {
+     if config.logger.pretty_backtrace {
+         // SAFETY: `create_context` runs during boot, before the server or any
+         // background-worker threads are spawned, so no other thread is reading
+@@ -446,7 +457,7 @@
+     #[cfg(feature = "auth_session")]
+     crate::auth::session_store::validate(&ctx.config)?;
+ 
+-    H::after_context(ctx).await
++    Ok(ctx)
+ }
+ 
+ #[cfg(feature = "with-db")]
+@@ -458,31 +469,48 @@
+ pub async fn create_app<H: Hooks, M: MigratorTrait>(
+     mode: StartMode,
+     environment: &Environment,
+-    config: Config,
++    mut config: Config,
+ ) -> Result<BootResult> {
++    H::configure_start(&mode, &mut config)?;
+     let app_context = create_context::<H>(environment, config).await?;
++    boot_context::<H, M>(&mode, app_context).await
++}
++
++#[cfg(feature = "with-db")]
++pub(crate) async fn boot_context<H: Hooks, M: MigratorTrait>(
++    mode: &StartMode,
++    app_context: AppContext,
++) -> Result<BootResult> {
+     db::converge::<H, M>(&app_context, &app_context.config.database).await?;
+ 
+     if let (Some(queue), Some(config)) = (&app_context.queue_provider, &app_context.config.queue) {
+         bgworker::converge(queue, config).await?;
+     }
+ 
+-    run_app::<H>(&mode, app_context).await
++    run_app::<H>(mode, app_context).await
+ }
+ 
+ #[cfg(not(feature = "with-db"))]
+ pub async fn create_app<H: Hooks>(
+     mode: StartMode,
+     environment: &Environment,
+-    config: Config,
++    mut config: Config,
+ ) -> Result<BootResult> {
++    H::configure_start(&mode, &mut config)?;
+     let app_context = create_context::<H>(environment, config).await?;
+-
++    boot_context::<H>(&mode, app_context).await
++}
++
++#[cfg(not(feature = "with-db"))]
++pub(crate) async fn boot_context<H: Hooks>(
++    mode: &StartMode,
++    app_context: AppContext,
++) -> Result<BootResult> {
+     if let (Some(queue), Some(config)) = (&app_context.queue_provider, &app_context.config.queue) {
+         bgworker::converge(queue, config).await?;
+     }
+ 
+-    run_app::<H>(&mode, app_context).await
++    run_app::<H>(mode, app_context).await
+ }
+ 
+ /// Run the application with the  given mode
