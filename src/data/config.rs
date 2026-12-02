@@ -289,13 +289,28 @@ fn reject_shared_sqlite_file(config: &Config, queue: &QueueConfig) -> Result<()>
     let Some(queue_file) = sqlite_file_identity(&queue.uri)? else {
         return Ok(());
     };
-    if database_file == queue_file {
+    if database_file == queue_file || same_existing_file(&database_file, &queue_file) {
         return Err(Error::Message(format!(
             "SQLite database and queue resolve to the same file ({}); set QUEUE_URL or queue.uri to a separate SQLite file such as sqlite://yorishiro_queue.sqlite3?mode=rwc",
             database_file.display()
         )));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn same_existing_file(first: &Path, second: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    match (fs::metadata(first), fs::metadata(second)) {
+        (Ok(first), Ok(second)) => first.dev() == second.dev() && first.ino() == second.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_existing_file(_first: &Path, _second: &Path) -> bool {
+    false
 }
 
 fn is_sqlite_uri(uri: &str) -> bool {
