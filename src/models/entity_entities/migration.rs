@@ -134,7 +134,7 @@ pub async fn migration_dry_run(
     })
 }
 
-/// Lists absent fields, descending only into existing objects as fill-defaults does.
+/// Lists absent fields inside existing objects, including objects in arrays, as fill-defaults does.
 /// A present null or a value of the wrong type is not an absent field.
 fn missing_fields_in_value(
     data: &Value,
@@ -160,6 +160,20 @@ fn missing_fields_in_value(
             Some(value) => {
                 if let Some(properties) = &definition.properties {
                     missing.extend(missing_fields_in_value(value, properties, &pointer));
+                }
+                if let Some(items) = value.as_array()
+                    && let Some(properties) = definition
+                        .items
+                        .as_ref()
+                        .and_then(|items| items.properties.as_ref())
+                {
+                    for (index, item) in items.iter().enumerate() {
+                        missing.extend(missing_fields_in_value(
+                            item,
+                            properties,
+                            &format!("{pointer}/{index}"),
+                        ));
+                    }
                 }
             }
         }
@@ -277,11 +291,19 @@ fn fill_fields_in_value(
     };
 
     for (name, prop_def) in fields {
-        if obj.contains_key(name) {
-            if let Some(child) = obj.get_mut(name)
-                && let Some(ref_properties) = &prop_def.properties
+        if let Some(child) = obj.get_mut(name) {
+            if let Some(properties) = &prop_def.properties {
+                count += fill_fields_in_value(child, properties);
+            }
+            if let Some(items) = child.as_array_mut()
+                && let Some(properties) = prop_def
+                    .items
+                    .as_ref()
+                    .and_then(|items| items.properties.as_ref())
             {
-                count += fill_fields_in_value(child, ref_properties);
+                for item in items {
+                    count += fill_fields_in_value(item, properties);
+                }
             }
         } else if prop_def.required {
             if let Some(ref_val) = &prop_def.default {
