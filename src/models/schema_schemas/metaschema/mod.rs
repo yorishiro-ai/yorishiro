@@ -1,10 +1,12 @@
 //! The metaschema: the definition language for entity and relation types, with its validation, JSON Schema projection and compatibility diff.
 
+mod embedding_fields;
 mod projection;
 mod types;
 mod validate;
 mod versioning;
 
+pub(crate) use embedding_fields::embedding_fields;
 pub use projection::entity_type_to_json_schema;
 pub use types::ArrayItemType;
 pub use types::{

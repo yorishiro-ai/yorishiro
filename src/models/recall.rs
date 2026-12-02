@@ -4,12 +4,13 @@ use std::collections::{HashMap, HashSet};
 
 use sea_orm::ConnectionTrait;
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::entity_entities::{self, EntityRecord};
 use crate::models::entity_relations;
+use crate::models::schema_schemas::metaschema::embedding_fields;
 use crate::models::schema_schemas::{self, SchemaRecord};
 
 pub(crate) const DEFAULT_RECALL_LIMIT: i64 = 20;
@@ -68,19 +69,11 @@ fn shallow_copy(schema: &SchemaRecord, mut entity: EntityRecord) -> EntityRecord
         .definition
         .entity_types
         .get(&entity.entity_type)
-        .map(|def| &def.fields);
+        .map_or_else(Default::default, |def| {
+            embedding_fields(&def.fields, &entity.data)
+        });
 
-    let mut shallow = Map::new();
-    if let (Some(fields), Value::Object(data)) = (fields, &entity.data) {
-        for (name, field_def) in fields {
-            if field_def.x_embed
-                && let Some(value) = data.get(name)
-            {
-                shallow.insert(name.clone(), value.clone());
-            }
-        }
-    }
-    entity.data = Value::Object(shallow);
+    entity.data = Value::Object(fields);
     entity
 }
 
