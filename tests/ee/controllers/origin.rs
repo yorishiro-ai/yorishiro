@@ -304,6 +304,13 @@ async fn upstream_changes_preview_and_merge_round_trip() {
         assert_eq!(merge_body["summary"]["total_fields"], 2);
         assert_eq!(merge_body["summary"]["has_conflicts"], false);
 
+        request
+            .put(&format!("/api/template-library/{template}"))
+            .add_header("Authorization", format!("Bearer {library_key}"))
+            .json(&json!({ "definition": updated_definition }))
+            .await
+            .assert_status_ok();
+
         let acknowledged = request
             .get("/api/schemas/upstream-changes")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
