@@ -17,8 +17,12 @@ if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
   (
     export TAG=v0.0.0 EDITION=ce DATABASE_URL=postgres://example.invalid/yorishiro
     unset DB_AUTO_MIGRATE YORISHIRO_OAUTH_ISSUER_URL YORISHIRO_OAUTH_CLIENT_ID \
-      YORISHIRO_OAUTH_CLIENT_SECRET YORISHIRO_OAUTH_REDIRECT_URI
+      YORISHIRO_OAUTH_CLIENT_SECRET YORISHIRO_OAUTH_REDIRECT_URI PORT \
+      YORISHIRO_QUEUE_WORKERS YORISHIRO_LOCAL_MODEL YORISHIRO_WORKER_TARGETS YORISHIRO_ALLOWED_ORIGINS
     docker compose --env-file /dev/null -f "$repo/docker-compose.yaml" config --format json
+    export PORT=5252 YORISHIRO_QUEUE_WORKERS=3 YORISHIRO_LOCAL_MODEL=multilingual-e5-base
+    export YORISHIRO_WORKER_TARGETS='["worker-target:shared","worker-target:official"]'
+    export YORISHIRO_ALLOWED_ORIGINS='["https://app.example.invalid"]'
     export DB_AUTO_MIGRATE=false YORISHIRO_OAUTH_ISSUER_URL=https://issuer.example.invalid
     export YORISHIRO_OAUTH_CLIENT_ID=test-client YORISHIRO_OAUTH_CLIENT_SECRET=test-secret
     export YORISHIRO_OAUTH_REDIRECT_URI=https://app.example.invalid/auth/oauth/callback
@@ -33,6 +37,12 @@ expected = {
     "YORISHIRO_OAUTH_CLIENT_ID": "test-client",
     "YORISHIRO_OAUTH_CLIENT_SECRET": "test-secret",
     "YORISHIRO_OAUTH_REDIRECT_URI": "https://app.example.invalid/auth/oauth/callback",
+    "YORISHIRO_LOCAL_MODEL": "multilingual-e5-base",
+    "YORISHIRO_QUEUE_WORKERS": "3",
+}
+app_only = {
+    "YORISHIRO_ALLOWED_ORIGINS": "[\"https://app.example.invalid\"]",
+    "YORISHIRO_WORKER_TARGETS": "[\"worker-target:shared\",\"worker-target:official\"]",
 }
 decoder = json.JSONDecoder()
 text = sys.stdin.read().lstrip()
@@ -48,6 +58,13 @@ for config, configured_env in ((defaults, False), (configured, True)):
         assert env["BINDING"] == "0.0.0.0"
         for key, value in expected.items():
             assert env.get(key) == (value if configured_env else None), (role, key)
+        for key, value in app_only.items():
+            assert env.get(key) == (value if configured_env and role == "app" else None), (role, key)
+    port = 5252 if configured_env else 5150
+    mapping, = services["app"]["ports"]
+    assert mapping["target"] == port
+    assert mapping["published"] == str(port)
+    assert services["app"]["environment"]["PORT"] == str(port)
 '
   docker compose -f "$repo/tests/docker-compose.yaml" config --format json |
     python3 -c '
@@ -99,6 +116,10 @@ if [[ $# -gt 0 ]]; then
   run_config_case() {
     local name=$1 expected=$2
     shift 2
+    local port=5150
+    if [[ "$name" == merged ]]; then
+      port=5252
+    fi
     rm -rf "$tmp/config" "$tmp/state"
     mkdir -p "$tmp/config" "$tmp/state"
     chmod 0777 "$tmp/state"
@@ -117,13 +138,14 @@ if [[ $# -gt 0 ]]; then
       -e QUEUE_URL='sqlite:///var/lib/yorishiro/runtime-queue.sqlite3?mode=rwc' \
       -e YORISHIRO_EMBEDDING_PROVIDER=none \
       -e BINDING=0.0.0.0 \
+      -e PORT="$port" \
       -v "$tmp/config:/app/config" \
       -v "$tmp/state:/var/lib/yorishiro" \
-      -p 0:5150 \
+      -p "127.0.0.1::$port" \
       --entrypoint yorishiro "$image" start >/dev/null 2>&1
     host_port=""
     if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" = true ]]; then
-      host_port=$(docker port "$container" 5150/tcp 2>/dev/null | sed 's/.*://' | head -1 || true)
+      host_port=$(docker port "$container" "$port/tcp" 2>/dev/null | sed 's/.*://' | head -1 || true)
     fi
     ready=false
     for _ in $(seq 1 20); do
@@ -132,6 +154,7 @@ if [[ $# -gt 0 ]]; then
       sleep 1
     done
     if [[ "$expected" = success && "$ready" = true ]]; then
+      docker exec "$container" sh -ec 'curl -fsS "http://localhost:$PORT/_ping" >/dev/null'
       docker stop "$container" >/dev/null
     fi
     actual=$(docker inspect -f '{{.State.ExitCode}}' "$container")

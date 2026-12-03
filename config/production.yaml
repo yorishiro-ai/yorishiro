@@ -1,6 +1,12 @@
-# An unconfigured start uses local SQLite files and serves a single-tenant trial instance.
-# Set DATABASE_URL to PostgreSQL to use it for application data and the default queue.
-# Set `YORISHIRO_QUEUE_KIND=Redis` and a `redis://` or `rediss://` `QUEUE_URL` to use the Redis-compatible provider independently of the application database.
+# Production defaults and package example.
+# With no configuration files, Yorishiro uses these defaults and starts with single-tenant SQLite.
+# On a package install, copy /etc/yorishiro/production.yaml.example to production.yaml only if you need a file override.
+# Keep local changes in production.local.yaml beside production.yaml; local values win over this file.
+# In Docker Compose, set TAG and DATABASE_URL. Use PORT for the listener, published port, and health check.
+# To use this file in Docker, mount it at /app/config/production.yaml for all four Yorishiro services.
+# Keep server.port and server.binding linked to PORT and BINDING so the listener matches Compose.
+# DATABASE_URL sets application storage. PostgreSQL also becomes the queue default unless a queue provider is selected.
+# Set YORISHIRO_QUEUE_KIND=Redis and QUEUE_URL to use a separate Redis-compatible queue; the supplied Compose stack already does this.
 
 logger:
   enable: true

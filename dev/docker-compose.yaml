@@ -13,9 +13,11 @@ x-yorishiro: &yorishiro
     dockerfile: Dockerfile
     args:
       EDITION: ${EDITION:-ee}
-  environment:
+  environment: &yorishiro-env
     # Mount a complete production.yaml, optionally with production.local.yaml, to replace embedded defaults.
     DATABASE_URL: postgres://yorishiro:yorishiro@db:5432/yorishiro
+    DB_AUTO_MIGRATE:
+    LOG_LEVEL:
     # Select Redis explicitly rather than the database-backed queue default.
     YORISHIRO_QUEUE_KIND: Redis
     QUEUE_URL: redis://redis:6379
@@ -25,6 +27,7 @@ x-yorishiro: &yorishiro
     # Published ports require listening beyond the container loopback interface.
     BINDING: 0.0.0.0
     YORISHIRO_EMBEDDING_PROVIDER:
+    YORISHIRO_LOCAL_MODEL:
     YORISHIRO_EMBEDDING_BASE_URL:
     YORISHIRO_EMBEDDING_MODEL:
     YORISHIRO_EMBEDDING_API_KEY:
@@ -33,6 +36,8 @@ x-yorishiro: &yorishiro
     YORISHIRO_EMBEDDING_DOCUMENT_PREFIX:
     YORISHIRO_EMBEDDING_SEND_DIMENSIONS_PARAM:
     YORISHIRO_LICENSE_KEY:
+    YORISHIRO_QUEUE_WORKERS:
+    YORISHIRO_QUEUE_REAPER_AGE_MINUTES:
     YORISHIRO_MAX_TENANTS:
     YORISHIRO_PLAN_POLICY_ENABLED:
     YORISHIRO_STRIPE_WEBHOOK_SECRET:
@@ -81,6 +86,14 @@ services:
 
   app:
     <<: *yorishiro
+    environment:
+      <<: *yorishiro-env
+      YORISHIRO_ALLOWED_ORIGINS:
+      YORISHIRO_AUTH_RATE_LIMIT_MAX:
+      YORISHIRO_QUERY_EMBEDDING_TIMEOUT_MS:
+      YORISHIRO_QUERY_EMBEDDING_POLL_INTERVAL_MS:
+      YORISHIRO_QUERY_EMBEDDING_RETENTION_SECS:
+      YORISHIRO_WORKER_TARGETS:
     ports:
       - "127.0.0.1:${PORT:-5150}:${PORT:-5150}"
     depends_on:
