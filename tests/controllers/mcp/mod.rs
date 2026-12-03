@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 mod access_keys;
+mod annotations;
 mod authorize;
 mod caller_identity;
 mod entities;

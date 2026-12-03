@@ -27,6 +27,10 @@ impl YorishiroMcpServer {
     }
 
     fn advertised_tool(&self, mut tool: rmcp::model::Tool) -> rmcp::model::Tool {
+        tool.annotations = Some(super::policy::tool_annotations(
+            &tool.name,
+            self.tool_policy.read_only(&tool.name),
+        ));
         if !self.accepts_workspace_selection(&tool) {
             return tool;
         }
