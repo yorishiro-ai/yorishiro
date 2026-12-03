@@ -208,7 +208,6 @@ pub(crate) async fn connect_workers(
     crate::workers::registry::configured(ctx)?
         .connect(ctx, queue, role)
         .await?;
-    initializers::queue::observe_polls(ctx, queue).await;
     initializers::queue::start_relay(ctx)?;
     if role == crate::data::settings::ConsumerRole::Embedding {
         crate::workers::startup_reindex::run(ctx).await;

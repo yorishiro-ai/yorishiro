@@ -1,17 +1,6 @@
 --- a/src/bgworker/sqlt.rs
 +++ b/src/bgworker/sqlt.rs
-@@ -148,6 +148,10 @@
- 
-     async fn set_retry_policy(&self, name: String, policy: RetryPolicy) -> Result<()> {
-         self.registry.lock().await.set_retry_policy(name, policy)
-+    }
-+
-+    async fn observe_polls(&self, observer: super::PollObserver) {
-+        self.registry.lock().await.poll_observer = Some(observer);
-     }
- 
-     async fn run(&self, tags: Vec<String>) -> Result<()> {
-@@ -252,6 +256,13 @@
+@@ -252,6 +252,13 @@
          self.token.cancel();
          Ok(())
      }
