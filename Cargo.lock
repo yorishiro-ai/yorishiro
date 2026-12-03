@@ -6337,6 +6337,7 @@ dependencies = [
  "serde_yaml_ng",
  "serial_test",
  "sqlite-vec",
+ "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "tokenizers",

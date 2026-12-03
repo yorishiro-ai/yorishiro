@@ -39,12 +39,11 @@ async fn concurrent_first_postgres_migrations_use_one_connection_each() {
     let config = App::load_config(&loco_rs::environment::Environment::Test)
         .await
         .unwrap();
-    let database = loco_rs::testing::db::init_test_db_creation(&config.database.uri).unwrap();
-    database.init_db().await;
-    let outcome = std::panic::AssertUnwindSafe(race_migrations(database.get_connection_str()))
+    let uri = crate::requests::postgres::create(&config.database.uri).await;
+    let outcome = std::panic::AssertUnwindSafe(race_migrations(&uri))
         .catch_unwind()
         .await;
-    database.cleanup_db();
+    crate::requests::postgres::drop(&uri).await;
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
