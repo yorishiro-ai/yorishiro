@@ -10,6 +10,9 @@ fn yorishiro(dir: &std::path::Path, args: &[&str]) -> Output {
         .env("LOCO_ENV", "test")
         .env("DATABASE_URL", uri("app.sqlite3"))
         .env("QUEUE_URL", uri("queue.sqlite3"))
+        .env("YORISHIRO_QUEUE_WORKERS", "2")
+        .env("RUST_LOG", "yorishiro=warn")
+        .env("YORISHIRO_MAX_TENANTS", "123")
         .env("YORISHIRO_EMBEDDING_PROVIDER", "local")
         .env(
             "YORISHIRO_LOCAL_MODEL",
@@ -129,7 +132,11 @@ fn maintenance_reports_the_persisted_retry_after_at_the_storage_limit() {
             &["task", "maintenance", "mode:read_only", input],
         );
         assert!(set.status.success(), "{}", combined(&set));
-        let status = yorishiro(dir.path(), &["task", "maintenance_status"]);
+        // These are task parameters, not flags for the Loco start command.
+        let status = yorishiro(
+            dir.path(),
+            &["task", "maintenance_status", "start", "--all"],
+        );
         assert!(status.status.success(), "{}", combined(&status));
         assert!(
             combined(&status).contains("retry_after=2147483647s"),
@@ -148,11 +155,21 @@ fn maintenance_reports_the_persisted_retry_after_at_the_storage_limit() {
 fn assert_accepted(dir: &std::path::Path, args: &[&str]) {
     let output = yorishiro(dir, args);
     assert!(!output.status.success(), "{args:?}");
+    let message = combined(&output);
     assert!(
-        combined(&output).contains("not a known local model"),
-        "{args:?} was refused before the provider was built: {}",
-        combined(&output)
+        message.contains("not a known local model"),
+        "{args:?} was refused before the provider was built: {message}"
     );
+    assert!(
+        message.contains("queue.num_workers is 2 on a SQLite queue"),
+        "{args:?} did not log the startup advisory: {message}"
+    );
+    if !cfg!(feature = "enterprise") {
+        assert!(
+            message.contains("YORISHIRO_MAX_TENANTS is ignored"),
+            "{args:?} did not log the tenant cap advisory: {message}"
+        );
+    }
 }
 
 /// A start that is refused says why and builds nothing: the unknown model never gets to fail it.

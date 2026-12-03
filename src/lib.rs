@@ -89,11 +89,15 @@ pub mod edition {
         }
 
         async fn load_config(env: &Environment) -> Result<Config> {
-            base::load_config(env)
+            crate::data::config::load(env)
         }
 
         fn app_version() -> String {
             base::app_version()
+        }
+
+        fn configure_start(mode: &StartMode, config: &mut Config) -> Result<()> {
+            crate::workers::start::configure(config, mode)
         }
 
         async fn boot(
