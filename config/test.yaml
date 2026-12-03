@@ -155,10 +155,6 @@ settings:
     local_model: '<%= get_env(name="YORISHIRO_LOCAL_MODEL", default="multilingual-e5-base") | replace(from="'", to="''") %>'
   rate_limit:
     auth_max_requests: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_MAX", default="10") %>
-  query_embedding:
-    timeout_ms: <%= get_env(name="YORISHIRO_QUERY_EMBEDDING_TIMEOUT_MS", default="15000") %>
-    poll_interval_ms: <%= get_env(name="YORISHIRO_QUERY_EMBEDDING_POLL_INTERVAL_MS", default="100") %>
-    retention_seconds: <%= get_env(name="YORISHIRO_QUERY_EMBEDDING_RETENTION_SECS", default="300") %>
 database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
   uri: '<%= get_env(name="DATABASE_URL", default="sqlite:///tmp/yorishiro.sqlite3?mode=rwc") | replace(from="'", to="''") %>'

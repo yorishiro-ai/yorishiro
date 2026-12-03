@@ -43,8 +43,6 @@ pub struct Settings {
     #[serde(default)]
     pub(crate) db_load_guard: DbLoadGuard,
     #[serde(default)]
-    pub query_embedding: QueryEmbedding,
-    #[serde(default)]
     pub(crate) dispatch: Dispatch,
 }
 
@@ -189,30 +187,6 @@ pub(crate) struct Mcp {
     pub(crate) allowed_hosts: Option<String>,
 }
 
-/// The server holds no embedding model: it enqueues a request and polls for the result, so these three values bound that wait.
-/// The section is optional and falls back to the defaults.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, default)]
-pub struct QueryEmbedding {
-    /// The longest a search waits for its vector, in milliseconds.
-    pub timeout_ms: u64,
-    /// The pause between two reads of the result row, in milliseconds.
-    pub poll_interval_ms: u64,
-    /// The age at which an unconsumed request or result becomes eligible for removal, in seconds.
-    /// The scheduler removes expired rows once a minute.
-    pub retention_seconds: u64,
-}
-
-impl Default for QueryEmbedding {
-    fn default() -> Self {
-        Self {
-            timeout_ms: 15_000,
-            poll_interval_ms: 100,
-            retention_seconds: 300,
-        }
-    }
-}
-
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Embedding {
@@ -232,6 +206,13 @@ pub struct Embedding {
     /// Maximum concurrent provider calls in one worker process.
     #[serde(default = "default_provider_concurrency")]
     pub(crate) provider_concurrency: usize,
+    /// Maximum wait for a search query's embedding, including queue submission.
+    #[serde(default = "default_query_timeout_ms")]
+    pub query_timeout_ms: u64,
+}
+
+const fn default_query_timeout_ms() -> u64 {
+    15_000
 }
 
 const fn default_local_max_sequence_length() -> usize {

@@ -15,7 +15,6 @@ use tokio::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use crate::data::settings::QueryEmbedding;
 use crate::error::YorishiroError;
 use crate::error::{OptionExt, ResultExt};
 use crate::models::query_embedding_requests::{Entity as Requests, QueryOutcome};
@@ -26,6 +25,9 @@ use crate::workers::target::WorkerTarget;
 
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 const QUERY_EMBEDDING_PRIORITY: i32 = 1000;
+const RESULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+// Keep abandoned rows eligible for cleanup after five minutes, beyond the maximum search wait.
+const REQUEST_RETENTION_SECONDS: u64 = 300;
 
 /// What a query job carries: which request to answer and whose it is.
 /// The text stays in the row, so the job payload holds no user content.
@@ -186,7 +188,7 @@ pub struct QueryEmbeddingResult {
 /// There is no fallback: when no worker answers in time the search fails, because a lexical result would silently differ from the semantic one the caller asked for.
 ///
 /// # Errors
-/// - `ProviderBusy` (503 with a retry hint) when no worker answered within `timeout_ms`.
+/// - `ProviderBusy` (503 with a retry hint) when no worker answers within `query_timeout_ms`.
 /// - `BackendUnavailable` (503) when the job could not be queued or the worker recorded a failure.
 /// - `Internal` when the request row cannot be read or holds a malformed result.
 pub async fn embed_query(
@@ -196,7 +198,7 @@ pub async fn embed_query(
     query_text: &str,
 ) -> Result<QueryEmbeddingResult, YorishiroError> {
     let configured = crate::data::settings::configured(ctx).internal()?;
-    let settings = configured.query_embedding;
+    let timeout_ms = configured.embedding.query_timeout_ms;
     let queue = ctx
         .queue_provider
         .as_ref()
@@ -211,16 +213,10 @@ pub async fn embed_query(
     };
 
     let caller_started = Instant::now();
-    let deadline = caller_started + Duration::from_millis(settings.timeout_ms);
+    let deadline = caller_started + Duration::from_millis(timeout_ms);
     let deadline_at = crate::data::time::now()
-        + chrono::Duration::milliseconds(i64::try_from(settings.timeout_ms).unwrap_or(i64::MAX));
-    let request_id = scope
-        .open(
-            query_text,
-            settings.retention_seconds,
-            deadline_at.fixed_offset(),
-        )
-        .await?;
+        + chrono::Duration::milliseconds(i64::try_from(timeout_ms).unwrap_or(i64::MAX));
+    let request_id = scope.open(query_text, deadline_at.fixed_offset()).await?;
     let args = QueryEmbeddingArgs {
         request_id,
         workspace_id,
@@ -282,29 +278,25 @@ pub async fn embed_query(
         // A submission that outlasts the caller's own deadline is a slow queue, which the caller can retry.
         if outcome == "timeout" && Instant::now() >= deadline {
             return Err(YorishiroError::ProviderBusy {
-                message: format!(
-                    "the query embedding could not be queued within {} ms",
-                    settings.timeout_ms
-                ),
+                message: format!("the query embedding could not be queued within {timeout_ms} ms"),
                 retry_after: RETRY_AFTER,
             });
         }
         return Err(YorishiroError::BackendUnavailable { message });
     }
 
-    let result = wait(&scope, request_id, settings, deadline).await;
+    let result = wait(&scope, request_id, timeout_ms, deadline).await;
     tracing::info!(job_id = %request_id, %workspace_id, elapsed_ms = caller_started.elapsed().as_millis(), "query embedding wait finished");
     result
 }
 
-/// Each iteration sleeps at most `poll_interval_ms` and never past the deadline, so the number of reads is bounded by `timeout_ms / poll_interval_ms + 1`.
+/// Each iteration waits for the polling interval or the deadline, whichever comes first.
 async fn wait(
     scope: &Scope<'_>,
     request_id: Uuid,
-    settings: QueryEmbedding,
+    timeout_ms: u64,
     deadline: Instant,
 ) -> Result<QueryEmbeddingResult, YorishiroError> {
-    let interval = Duration::from_millis(settings.poll_interval_ms);
     loop {
         match scope.read(request_id).await? {
             Some(QueryOutcome::Pending) => {}
@@ -314,17 +306,14 @@ async fn wait(
         if now >= deadline {
             break;
         }
-        tokio::time::sleep_until((now + interval).min(deadline)).await;
+        tokio::time::sleep_until((now + RESULT_POLL_INTERVAL).min(deadline)).await;
     }
 
     // Fence the timeout: a worker that completed the row between the last read and now wins, and its result is read instead of discarded.
     if scope.expire(request_id).await? {
         scope.read(request_id).await?;
         return Err(YorishiroError::ProviderBusy {
-            message: format!(
-                "no embedding worker answered the query within {} ms",
-                settings.timeout_ms
-            ),
+            message: format!("no embedding worker answered the query within {timeout_ms} ms"),
             retry_after: RETRY_AFTER,
         });
     }
@@ -362,7 +351,6 @@ impl Scope<'_> {
     async fn open(
         &self,
         query_text: &str,
-        retention_seconds: u64,
         deadline_at: chrono::DateTime<chrono::FixedOffset>,
     ) -> Result<Uuid, YorishiroError> {
         let txn = self.begin().await?;
@@ -370,7 +358,7 @@ impl Scope<'_> {
             &txn,
             self.workspace_id,
             query_text,
-            retention_seconds,
+            REQUEST_RETENTION_SECONDS,
             deadline_at,
         )
         .await
