@@ -1,4 +1,5 @@
 pub(crate) mod jobs;
+pub(crate) mod postgres;
 mod sqlite;
 #[cfg(feature = "enterprise")]
 pub(crate) use sqlite::close_app_pools_sqlite;
@@ -165,15 +166,13 @@ where
         .await
         .map(|config| apply_config_overrides(config, overrides))
         .expect("load postgres config");
-    let database = loco_rs::testing::db::init_test_db_creation(&config.database.uri)
-        .expect("prepare test database");
-    database.init_db().await;
+    let database_uri = postgres::create(&config.database.uri).await;
     if let Some(loco_rs::config::QueueConfig::Postgres(queue)) = config.queue.as_mut()
         && queue.uri == config.database.uri
     {
-        queue.uri = database.get_connection_str().to_owned();
+        queue.uri.clone_from(&database_uri);
     }
-    config.database.uri = database.get_connection_str().to_owned();
+    config.database.uri.clone_from(&database_uri);
     let outcome = std::panic::AssertUnwindSafe(async {
         let (request, ctx) = serve::<H>(config).await;
         let result = std::panic::AssertUnwindSafe(Box::pin(callback(request, ctx.clone())))
@@ -186,7 +185,7 @@ where
     })
     .catch_unwind()
     .await;
-    database.cleanup_db();
+    postgres::drop(&database_uri).await;
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }

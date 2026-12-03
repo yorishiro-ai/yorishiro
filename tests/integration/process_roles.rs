@@ -188,40 +188,17 @@ fn assert_refused(dir: &std::path::Path, args: &[&str], reason: &str) {
     );
 }
 
-/// Every spelling loco-rs's command line accepts for `--worker` names the same targets.
+/// Loco passes explicit worker targets through to Yorishiro in worker-only and scheduler modes.
 #[test]
 #[serial_test::serial(process_environment)]
-fn a_worker_target_is_read_from_every_form_the_command_line_accepts() {
+fn a_worker_start_uses_the_targets_parsed_by_loco() {
     let dir = tempfile::tempdir().unwrap();
-    let shared = "worker-target:shared";
     for args in [
         vec!["start", "--worker=worker-target:shared"],
-        vec!["start", "--worker", shared],
-        vec!["start", "-w", shared],
-        vec!["start", "-w=worker-target:shared"],
-        vec!["s", "--worker=worker-target:shared"],
         vec![
             "start",
             "--worker=worker-target:shared,worker-target:official",
-        ],
-        vec!["start", "--worker", shared, "worker-target:official"],
-        vec![
-            "start",
-            "--worker=worker-target:shared",
-            "--worker=worker-target:official",
-        ],
-        vec!["start", "--worker=worker-target:shared", "--scheduler"],
-        vec![
-            "start",
-            "--worker=worker-target:shared",
-            "--no-banner",
-            "--port",
-            "5151",
-        ],
-        vec!["-e", "test", "start", "--worker=worker-target:shared"],
-        vec![
-            "start",
-            "--worker=worker-target:tenant:0198f3a0-0000-7000-8000-00000000000a",
+            "--scheduler",
         ],
     ] {
         assert_accepted(dir.path(), &args);
@@ -235,10 +212,9 @@ fn a_worker_started_without_a_target_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     for args in [
         vec!["start", "--worker"],
-        vec!["start", "-w"],
-        vec!["s", "--worker", "--scheduler"],
+        vec!["start", "--worker", "--scheduler"],
     ] {
-        assert_refused(dir.path(), &args, "names no target");
+        assert_refused(&dir.path().join("unavailable"), &args, "names no target");
     }
 }
 
@@ -269,6 +245,11 @@ fn a_worker_started_with_an_invalid_target_is_refused_before_it_builds_anything(
         ],
         "invalid worker target",
     );
+    assert_refused(
+        dir.path(),
+        &["start", "--worker=job-target:shared,worker-target:shared"],
+        "invalid worker target",
+    );
 }
 
 /// Loco gives these modes no tags, and every job Yorishiro enqueues is tagged, so their workers would sit idle.
@@ -276,13 +257,7 @@ fn a_worker_started_with_an_invalid_target_is_refused_before_it_builds_anything(
 #[serial_test::serial(process_environment)]
 fn a_start_that_runs_workers_without_a_target_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    for args in [
-        vec!["start", "--all"],
-        vec!["start", "--server-and-worker"],
-        vec!["start", "--server-and-worker", "--scheduler"],
-        vec!["start", "-a"],
-        vec!["start", "-s"],
-    ] {
+    for args in [vec!["start", "--all"], vec!["start", "--server-and-worker"]] {
         assert_refused(dir.path(), &args, "cannot be given a worker target");
     }
 }

@@ -27,16 +27,16 @@
      if config.logger.pretty_backtrace {
          // SAFETY: `create_context` runs during boot, before the server or any
          // background-worker threads are spawned, so no other thread is reading
-@@ -446,7 +457,7 @@
-     #[cfg(feature = "auth_session")]
-     crate::auth::session_store::validate(&ctx.config)?;
+@@ -448,7 +459,7 @@
+     #[cfg(feature = "auth_oauth")]
+     crate::auth::oauth::validate(&ctx.config)?;
  
 -    H::after_context(ctx).await
 +    Ok(ctx)
  }
  
  #[cfg(feature = "with-db")]
-@@ -458,31 +469,48 @@
+@@ -460,31 +471,48 @@
  pub async fn create_app<H: Hooks, M: MigratorTrait>(
      mode: StartMode,
      environment: &Environment,

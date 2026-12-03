@@ -1,44 +1,6 @@
 --- a/src/bgworker/redis.rs
 +++ b/src/bgworker/redis.rs
-@@ -59,6 +59,7 @@
- 
- pub struct JobRegistry {
-     handlers: Arc<HashMap<String, JobHandler>>,
-+    poll_observer: Option<super::PollObserver>,
- }
- 
- impl JobRegistry {
-@@ -67,6 +68,7 @@
-     pub fn new() -> Self {
-         Self {
-             handlers: Arc::new(HashMap::new()),
-+            poll_observer: None,
-         }
-     }
- 
-@@ -108,6 +110,7 @@
-             let client = client.clone();
-             let queues = queues.clone();
-             let tags = tags.to_owned();
-+            let poll_observer = self.poll_observer.clone();
- 
-             let job = tokio::spawn(async move {
-                 let Some(mut conn) = connect_worker(&client, &worker_token).await else {
-@@ -122,7 +125,12 @@
-                     }
- 
-                     let job_opt = match dequeue_with_conn(&mut conn, &queues, &tags).await {
--                        Ok(t) => t,
-+                        Ok(t) => {
-+                            if let Some(observer) = &poll_observer {
-+                                observer(&tags);
-+                            }
-+                            t
-+                        }
-                         Err(err) => {
-                             // A dead socket never heals by being used again: the
-                             // same error recurs on every poll, forever, while the
-@@ -140,7 +148,7 @@
+@@ -140,7 +140,7 @@
                          }
                      };
  
@@ -47,7 +9,7 @@
                          debug!(job_id = job.id, name = job.name, "working on job");
                          if let Some(handler) = handlers.get(&job.name) {
                              match handler(job.id.clone(), job.data.clone()).await {
-@@ -150,18 +158,32 @@
+@@ -150,18 +150,32 @@
                                          &job.id,
                                          &queue_name,
                                          job.interval,
@@ -85,24 +47,49 @@
                                      }
                                  }
                              }
-@@ -336,8 +358,14 @@
-     // Store job in Redis queue (ZSET, scored by priority) and in its job key.
-     let score = calculate_score(job.priority);
-     let job_key = format!("{JOB_KEY_PREFIX}{}", job.id);
+@@ -315,31 +329,16 @@
+     tags: Option<Vec<String>>,
+     priority: Option<i32>,
+ ) -> Result<JobId> {
+-    let mut conn = get_connection(client).await?;
+-    let queue_name = queue.unwrap_or_else(|| "default".to_string());
+-    let queue_key = format!("{QUEUE_KEY_PREFIX}{queue_name}");
+-
+-    // Convert args to JSON
+-    let args_json = serde_json::to_value(args)?;
+-
+-    // Create a job ID using ULID
+-    let job_id = Ulid::new().to_string();
+-
+-    // Create job
+-    let mut job = Job::new(job_id.clone(), class, args_json);
+-    job.tags = tags;
+-    job.priority = priority.unwrap_or(0);
+-
+-    // Serialize job for Redis storage
+-    let job_json = job.to_json()?;
+-
+-    // Store job in Redis queue (ZSET, scored by priority) and in its job key.
+-    let score = calculate_score(job.priority);
+-    let job_key = format!("{JOB_KEY_PREFIX}{}", job.id);
 -    let _: () = conn.set(&job_key, &job_json).await?;
 -    let _: () = conn.zadd(&queue_key, &job.id, score).await?;
-+    let _: () = redis::pipe()
-+        .atomic()
-+        .set(&job_key, &job_json)
-+        .ignore()
-+        .zadd(&queue_key, &job.id, score)
-+        .ignore()
-+        .query_async(&mut conn)
-+        .await?;
- 
-     Ok(job_id)
+-
+-    Ok(job_id)
++    enqueue_batch(
++        client,
++        class,
++        queue,
++        vec![(serde_json::to_value(args)?, priority)],
++        tags,
++    )
++    .await?
++    .pop()
++    .ok_or_else(|| Error::string("Redis enqueue returned no job ID"))
  }
-@@ -405,11 +433,14 @@
+ 
+ /// Enqueue multiple jobs in a single atomic pipeline operation.
+@@ -405,11 +404,14 @@
  local queue_key = KEYS[1]
  local processing_key = KEYS[2]
  local job_id = ARGV[1]
@@ -119,7 +106,7 @@
      return score
  else
      return nil
-@@ -420,7 +451,7 @@
+@@ -420,7 +422,7 @@
      conn: &mut Connection,
      queues: &[String],
      tags: &[String],
@@ -128,7 +115,7 @@
      // Paging bounds for scanning the priority-ordered queue.
      const BATCH_SIZE: isize = 50;
      const MAX_SEARCH: isize = 1000;
-@@ -438,7 +469,7 @@
+@@ -438,7 +440,7 @@
          // Page through the queue (ordered by ZSET score = priority) collecting
          // jobs whose tags match the worker's tag filter.
          let mut offset = 0;
@@ -137,7 +124,7 @@
          while offset < MAX_SEARCH {
              let job_ids: Vec<String> = conn
                  .zrange(&queue_key, offset, offset + BATCH_SIZE - 1)
-@@ -483,7 +514,7 @@
+@@ -483,7 +485,7 @@
                                      "Job not due yet, skipping"
                                  );
                              } else {
@@ -146,7 +133,7 @@
                              }
                          }
                          Err(err) => {
-@@ -509,7 +540,7 @@
+@@ -509,7 +511,7 @@
          // 1. Higher priority first.
          // 2. Earlier `run_at` first for equal priority.
          // 3. Smaller id first as a final deterministic tiebreaker.
@@ -155,7 +142,7 @@
              job_b
                  .priority
                  .cmp(&job_a.priority)
-@@ -517,18 +548,26 @@
+@@ -517,18 +519,26 @@
                  .then_with(|| id_a.cmp(id_b))
          });
  
@@ -184,7 +171,7 @@
              }
          }
      }
-@@ -540,6 +579,7 @@
+@@ -540,6 +550,7 @@
      id: &JobId,
      queue_name: &str,
      interval_ms: Option<i64>,
@@ -192,7 +179,7 @@
  ) -> Result<()> {
      let job_key = format!("{JOB_KEY_PREFIX}{id}");
      let processing_key = format!("{PROCESSING_KEY_PREFIX}{queue_name}");
-@@ -554,18 +594,22 @@
+@@ -554,18 +565,22 @@
              let new_json = job.to_json()?;
              let queue_key = format!("{QUEUE_KEY_PREFIX}{queue_name}");
              let score = calculate_score(job.priority);
@@ -223,7 +210,7 @@
      }
      Ok(())
  }
-@@ -575,6 +619,7 @@
+@@ -575,6 +590,7 @@
      id: &JobId,
      queue_name: &str,
      error: &crate::Error,
@@ -231,7 +218,7 @@
  ) -> Result<()> {
      let job_key = format!("{JOB_KEY_PREFIX}{id}");
      let processing_key = format!("{PROCESSING_KEY_PREFIX}{queue_name}");
-@@ -597,9 +642,41 @@
+@@ -597,9 +613,41 @@
          job.status = JobStatus::Failed;
          job.updated_at = Some(Utc::now());
          let updated_json = job.to_json()?;
@@ -276,7 +263,7 @@
      Ok(())
  }
  
-@@ -745,7 +822,7 @@
+@@ -745,7 +793,7 @@
                  && status.contains(&job.status)
              {
                  let _: () = conn.zrem(&queue_key, &job_id).await?;
@@ -285,7 +272,7 @@
              }
          }
      }
-@@ -763,7 +840,7 @@
+@@ -763,7 +811,7 @@
                  }
                  if status.contains(&job.status) {
                      let _: () = conn.srem(&processing_key, &job_id).await?;
@@ -294,7 +281,7 @@
                  }
              }
          }
-@@ -775,7 +852,7 @@
+@@ -775,7 +823,7 @@
              && let Ok(job) = Job::from_json(&json)
              && status.contains(&job.status)
          {
@@ -303,7 +290,7 @@
          }
      }
  
-@@ -837,7 +914,7 @@
+@@ -837,7 +885,7 @@
                  });
                  if should_remove {
                      let _: () = conn.zrem(&queue_key, &job_id).await?;
@@ -312,7 +299,7 @@
                  }
              }
          }
-@@ -859,7 +936,7 @@
+@@ -859,7 +907,7 @@
                  });
                  if should_remove {
                      let _: () = conn.srem(&processing_key, &job_id).await?;
@@ -321,7 +308,7 @@
                  }
              }
          }
-@@ -874,7 +951,7 @@
+@@ -874,7 +922,7 @@
                  created_at < cutoff_date && status.is_none_or(|s| s.contains(&job.status))
              });
              if should_remove {
@@ -330,7 +317,7 @@
              }
          }
      }
-@@ -935,6 +1012,39 @@
+@@ -935,6 +983,39 @@
  /// # Errors
  ///
  /// This function will return an error if it fails to interact with Redis
@@ -370,7 +357,7 @@
  pub async fn requeue(client: &RedisPool, age_minutes: &i64) -> Result<()> {
      let mut conn = get_connection(client).await?;
      let cutoff_time = Utc::now() - chrono::Duration::minutes(*age_minutes);
-@@ -965,22 +1075,32 @@
+@@ -965,22 +1046,32 @@
              if let Some(json) = job_json
                  && let Ok(mut job) = Job::from_json(&json)
              {
@@ -414,7 +401,7 @@
                  }
              }
          }
-@@ -1013,10 +1133,19 @@
+@@ -1013,10 +1104,19 @@
                      job.updated_at = Some(Utc::now());
                      let updated_json = job.to_json()?;
                      let score = calculate_score(job.priority);
@@ -438,18 +425,7 @@
                  }
              }
          }
-@@ -1143,6 +1272,10 @@
-         registry.insert_handler(name, handler)
-     }
- 
-+    async fn observe_polls(&self, observer: super::PollObserver) {
-+        self.registry.lock().await.poll_observer = Some(observer);
-+    }
-+
-     async fn run(&self, tags: Vec<String>) -> Result<()> {
-         if let Some(reaper) = self.run_opts.reaper.clone() {
-             let pool = self.client.clone();
-@@ -1220,6 +1353,12 @@
+@@ -1220,6 +1320,12 @@
  
      fn shutdown(&self) -> Result<()> {
          self.token.cancel();
@@ -462,7 +438,7 @@
          Ok(())
      }
  }
-@@ -1532,7 +1671,7 @@
+@@ -1532,7 +1638,7 @@
  
          let queues = vec!["default".to_string()];
          for expected_user in [2, 1, 3] {
@@ -471,7 +447,7 @@
                  .await
                  .expect("dequeue")
                  .expect("a batched job must be dequeueable");
-@@ -1541,7 +1680,7 @@
+@@ -1541,7 +1647,7 @@
                  Some(&serde_json::json!(expected_user)),
                  "batched jobs must be dequeued by priority"
              );
@@ -480,7 +456,7 @@
                  .await
                  .expect("complete job");
          }
-@@ -1594,13 +1733,13 @@
+@@ -1594,13 +1700,13 @@
              "an untagged worker must not see tagged jobs"
          );
          for _ in 0..2 {
@@ -496,7 +472,7 @@
                  .await
                  .expect("complete job");
          }
-@@ -1624,12 +1763,14 @@
+@@ -1624,12 +1730,14 @@
          let job_opt = dequeue_with_conn(&mut conn, &queues, &[])
              .await
              .expect("dequeue");
@@ -515,7 +491,7 @@
  
          // Verify job is not in processing set
          let processing_key = format!("{PROCESSING_KEY_PREFIX}{queue}");
-@@ -1668,11 +1809,11 @@
+@@ -1668,11 +1776,11 @@
          let job_opt = dequeue_with_conn(&mut conn, &queues, &[])
              .await
              .expect("dequeue");
@@ -529,7 +505,7 @@
                  .await
                  .is_ok()
          );
-@@ -1713,13 +1854,15 @@
+@@ -1713,13 +1821,15 @@
          let job_opt = dequeue_with_conn(&mut conn, &queues, &[])
              .await
              .expect("dequeue");
@@ -549,7 +525,7 @@
  
          // Verify job is not in processing set
          let processing_key = format!("{PROCESSING_KEY_PREFIX}{queue}");
-@@ -1762,13 +1905,19 @@
+@@ -1762,13 +1872,19 @@
          .expect("enqueue");
  
          let mut conn = get_test_connection(&client).await;
@@ -573,7 +549,7 @@
  
          let failed = get_jobs(&client, Some(&vec![JobStatus::Failed]), None)
              .await
-@@ -1794,13 +1943,19 @@
+@@ -1794,13 +1910,19 @@
          .expect("enqueue");
  
          let mut conn = get_test_connection(&client).await;
@@ -597,7 +573,7 @@
  
          assert_eq!(retry_failed(&client, None).await.expect("retry"), 1);
          assert!(get_jobs(&client, Some(&vec![JobStatus::Failed]), None)
-@@ -1810,7 +1965,7 @@
+@@ -1810,7 +1932,7 @@
  
          // Queued is not enough: the id must be back in a queue ZSET, or no
          // worker will ever see it again.
@@ -606,7 +582,7 @@
              .await
              .expect("dequeue")
              .expect("the retried job is dequeueable");
-@@ -2201,7 +2356,7 @@
+@@ -2201,7 +2323,7 @@
  
          let queues = vec!["default".to_string()];
          for expected_index in [1, 2, 3, 4, 5] {
@@ -615,7 +591,7 @@
                  .await
                  .expect("dequeue failed")
                  .expect("expected a job");
-@@ -2209,7 +2364,7 @@
+@@ -2209,7 +2331,7 @@
                  job.data.get("index"),
                  Some(&serde_json::json!(expected_index))
              );
@@ -624,7 +600,7 @@
                  .await
                  .expect("complete job");
          }
-@@ -2295,17 +2450,17 @@
+@@ -2295,17 +2417,17 @@
          let mut conn = get_test_connection(&client).await;
  
          // Zero priority is dequeued before the negative one.
@@ -645,7 +621,7 @@
              .await
              .expect("dequeue failed")
              .expect("expected a job");
-@@ -2352,7 +2507,7 @@
+@@ -2352,7 +2474,7 @@
          let _: () = conn.zadd(&queue_key, "job2", score2).await.unwrap();
  
          let queues = vec!["default".to_string()];

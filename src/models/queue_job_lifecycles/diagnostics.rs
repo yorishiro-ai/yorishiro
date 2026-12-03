@@ -10,7 +10,6 @@ use serde::Serialize;
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::queue_job_dispatch_outbox as dispatch;
-use crate::models::queue_worker_polls;
 use crate::workers::queue::QueuePolicy;
 use crate::workers::target::WorkerTarget;
 
@@ -120,8 +119,6 @@ pub(crate) struct JobDiagnostics {
     worker_lease_until: Option<DateTimeWithTimeZone>,
     target_worker_availability: WorkerAvailability,
     target_worker_lease_until: Option<DateTimeWithTimeZone>,
-    target_poll_status: queue_worker_polls::PollStatus,
-    target_last_poll_at: Option<DateTimeWithTimeZone>,
     active_leases: Option<u64>,
     concurrency_limit: Option<i32>,
     capacity: Capacity,
@@ -185,10 +182,6 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         .map_or(WorkerAvailability::Unknown, |_| {
             WorkerAvailability::LeaseActive
         });
-    let (target_poll_status, target_last_poll_at) =
-        queue_worker_polls::observe(ctx, dispatch_target.as_deref(), now)
-            .await
-            .internal()?;
     Ok(JobDiagnostics {
         job_id: id,
         job_name: job.job_name,
@@ -216,8 +209,6 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         worker_lease_until,
         target_worker_availability,
         target_worker_lease_until,
-        target_poll_status,
-        target_last_poll_at,
         active_leases,
         concurrency_limit: job.concurrency_limit,
         capacity,

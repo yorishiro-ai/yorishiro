@@ -119,14 +119,6 @@ fn a_tag_that_names_no_target_is_refused() {
     }
 }
 
-/// A worker that names no target would take only untagged jobs, and every job Yorishiro enqueues is tagged, so it would sit idle; the start is refused instead.
-#[test]
-fn a_start_naming_no_target_is_refused() {
-    let message = targets_for_start(&[]).unwrap_err().to_string();
-    assert!(message.contains("names no target"), "{message}");
-    assert!(message.contains("worker-target:shared"), "{message}");
-}
-
 #[test]
 fn a_start_serves_each_target_it_names_once_in_the_order_given() {
     let tags = [
@@ -143,17 +135,6 @@ fn a_start_serves_each_target_it_names_once_in_the_order_given() {
             WorkerTarget::Shared
         ])
     );
-}
-
-/// One bad tag refuses the whole start, even beside good ones: a process must not come up serving only part of what it was told to.
-#[test]
-fn a_start_naming_one_invalid_tag_is_refused() {
-    let tags = [
-        WorkerTarget::Shared.tag(),
-        "worker-class:official".to_owned(),
-    ];
-    let error = targets_for_start(&tags).unwrap_err();
-    assert!(error.to_string().contains("worker-class:official"));
 }
 
 /// A Redis worker polls only the queues its configuration names, so a process serving a tenant's target has to list that tenant's queue.
@@ -181,39 +162,6 @@ fn a_redis_worker_polls_the_queue_of_each_target_it_serves() {
         redis.queues,
         Some(vec![WorkerTarget::Shared.tag(), tenant(TENANT_A).tag(),])
     );
-}
-
-#[test]
-fn production_start_configuration_selects_roles_and_rejects_mixed_targets() {
-    use loco_rs::boot::StartMode;
-    use yorishiro::workers::start::configure;
-
-    let mut config = crate::sqlite_fixture_config("sqlite::memory:");
-    for (tag, role) in [
-        ("job-target:shared", "jobs"),
-        ("worker-target:shared", "embedding"),
-    ] {
-        configure(
-            &mut config,
-            &StartMode::WorkerOnly {
-                tags: vec![tag.into()],
-            },
-        )
-        .unwrap();
-        assert_eq!(config.settings.as_ref().unwrap()["consumer_role"], role);
-    }
-    let before = config.settings.clone();
-    assert!(
-        configure(
-            &mut config,
-            &StartMode::WorkerOnly {
-                tags: vec!["job-target:shared".into(), "worker-target:shared".into()],
-            }
-        )
-        .is_err()
-    );
-    assert_eq!(config.settings, before);
-    assert!(configure(&mut config, &StartMode::WorkerOnly { tags: vec![] }).is_err());
 }
 
 /// Target keys group a tenant's workspaces, while shared and official keys span the deployment; limits are opt-in.

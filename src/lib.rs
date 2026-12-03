@@ -105,7 +105,7 @@ pub mod edition {
             environment: &Environment,
             config: Config,
         ) -> Result<BootResult> {
-            Box::pin(base::boot::<Self>(mode, environment, config)).await
+            base::boot::<Self>(mode, environment, config).await
         }
 
         async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {

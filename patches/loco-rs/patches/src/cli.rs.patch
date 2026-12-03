@@ -11,7 +11,7 @@
      },
      doctor,
      environment::{resolve_from_env, Environment, DEFAULT_ENVIRONMENT},
-@@ -801,34 +801,20 @@
+@@ -806,34 +806,20 @@
          _ => environment,
      };
  
@@ -50,7 +50,7 @@
              let serve_params = ServeParams {
                  port: port.unwrap_or(boot_result.app_context.config.server.port),
                  binding: binding
-@@ -982,29 +968,20 @@
+@@ -987,29 +973,20 @@
      let cli = Cli::parse();
      let environment: Environment = cli.environment.unwrap_or_else(resolve_from_env).into();
  
@@ -84,7 +84,7 @@
              let serve_params = ServeParams {
                  port: port.unwrap_or(boot_result.app_context.config.server.port),
                  binding: binding
-@@ -1013,6 +990,38 @@
+@@ -1018,6 +995,38 @@
              start::<H>(boot_result, serve_params, no_banner).await?;
          }
          command => dispatch_common::<H>(command, &environment, app_context).await?,

@@ -38,7 +38,7 @@ pub(crate) async fn boot<H: Hooks>(
     // Register sqlite-vec for the test harness path (the test binary never runs main.rs).
     // The call site in main.rs already covers all CLI subcommands.
     crate::db::register_sqlite_extensions();
-    create_app::<H, Migrator>(mode, environment, config).await
+    Box::pin(create_app::<H, Migrator>(mode, environment, config)).await
 }
 
 pub(crate) fn before_run(ctx: &AppContext) {
@@ -208,7 +208,6 @@ pub(crate) async fn connect_workers(
     crate::workers::registry::configured(ctx)?
         .connect(ctx, queue, role)
         .await?;
-    initializers::queue::observe_polls(ctx, queue).await;
     initializers::queue::start_relay(ctx)?;
     if role == crate::data::settings::ConsumerRole::Embedding {
         crate::workers::startup_reindex::run(ctx).await;
