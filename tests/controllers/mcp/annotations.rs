@@ -1,0 +1,84 @@
+use serde_json::{Value, json};
+use yorishiro::App;
+use yorishiro::models::iam::policy::{AccessLevel, Action};
+
+use crate::requests::{
+    boot_request,
+    fixtures::{TenantArgs, TestTenant},
+};
+
+use super::{initialize, mcp_call, tool_inventory};
+
+#[tokio::test]
+async fn advertised_tool_annotations_agree_with_rest_actions() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        #[cfg(feature = "enterprise")]
+        crate::requests::require_licence(&ctx);
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let listed = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            2,
+            "tools/list",
+            json!({}),
+        )
+        .await;
+        let tools = tool_inventory(&listed);
+        let spec = request.get("/docs/openapi.json").await.json::<Value>();
+        let mut matched = 0;
+        for tool in tools {
+            let name = tool["name"].as_str().unwrap();
+            let annotations = &tool["annotations"];
+            assert!(!annotations["title"].as_str().unwrap().is_empty(), "{name}");
+            for hint in ["readOnlyHint", "destructiveHint", "idempotentHint"] {
+                assert!(annotations[hint].is_boolean(), "{name}: {hint}");
+            }
+            let id: String = name
+                .split('_')
+                .map(|word| {
+                    let (first, rest) = word.split_at(1);
+                    first.to_ascii_uppercase() + rest
+                })
+                .collect();
+            if let Some(action) = Action::from_name(&id)
+                && spec["paths"].as_object().unwrap().values().any(|path| {
+                    path.as_object()
+                        .unwrap()
+                        .values()
+                        .any(|operation| operation["operationId"] == id)
+                })
+            {
+                matched += 1;
+                assert_eq!(
+                    annotations["readOnlyHint"],
+                    matches!(action.access_level(), AccessLevel::List | AccessLevel::Read),
+                    "{name}"
+                );
+            }
+        }
+        assert!(matched > 30, "only {matched} REST operations matched");
+        for (name, read_only, destructive, idempotent) in [
+            ("preview_migration", true, false, true),
+            ("simulate_principal_policy", true, false, true),
+            ("create_access_key", false, false, false),
+            ("undo_migration_job", false, true, false),
+            ("disable_tenant", false, true, false),
+            #[cfg(feature = "enterprise")]
+            ("preview_schema_merge", true, false, true),
+            #[cfg(feature = "enterprise")]
+            ("apply_schema_merge", false, true, false),
+        ] {
+            let tool = tools
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            let annotations = &tool["annotations"];
+            assert_eq!(annotations["readOnlyHint"], read_only, "{name}");
+            assert_eq!(annotations["destructiveHint"], destructive, "{name}");
+            assert_eq!(annotations["idempotentHint"], idempotent, "{name}");
+        }
+    })
+    .await;
+}

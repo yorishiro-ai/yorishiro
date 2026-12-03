@@ -2,6 +2,8 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
+use rmcp::model::ToolAnnotations;
+
 use crate::models::iam::policy::{AccessLevel, Action};
 
 use super::{
@@ -114,6 +116,42 @@ fn read_only_tool(name: &str) -> bool {
         || action_for_tool(name).is_some_and(|action| {
             matches!(action.access_level(), AccessLevel::List | AccessLevel::Read)
         })
+}
+
+pub(super) fn tool_annotations(name: &str, read_only: bool) -> ToolAnnotations {
+    let additive = matches!(
+        action_for_tool(name),
+        Some(
+            Action::CreateUser
+                | Action::CreateGroup
+                | Action::CreatePolicy
+                | Action::CreateAccessKey
+                | Action::CreateWorkspace
+                | Action::CreateRelation
+                | Action::CreateImportJob
+                | Action::CreateInferenceJob
+                | Action::CreateSchemaFork
+                | Action::CreateTemplateLibraryItem
+                | Action::ForkTemplateLibraryItem
+                | Action::ForkMarketplaceTemplate
+        )
+    );
+    let title = name
+        .split('_')
+        .map(|word| match word {
+            "api" | "iam" | "json" | "llm" => word.to_ascii_uppercase(),
+            _ => word
+                .split_at_checked(1)
+                .map_or_else(String::new, |(first, rest)| {
+                    first.to_ascii_uppercase() + rest
+                }),
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    ToolAnnotations::with_title(title)
+        .read_only(read_only)
+        .destructive(!read_only && !additive)
+        .idempotent(read_only)
 }
 
 pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
