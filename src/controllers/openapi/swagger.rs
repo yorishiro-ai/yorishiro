@@ -45,7 +45,11 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
             SecurityScheme::Http {
                 scheme: "bearer".into(),
                 bearer_format: Some("yorishiro-access-key".into()),
-                description: None,
+                description: Some(
+                    "Send an access key as `Authorization: Bearer ysr_...`. Keys of a user limited by IAM policies are recommended; \
+                     keys of the tenant root user have full tenant access, so reserve them for administration."
+                        .into(),
+                ),
                 extensions: std::iter::empty().collect(),
             },
         )

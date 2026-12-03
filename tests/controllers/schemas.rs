@@ -233,9 +233,10 @@ async fn list_templates_and_get_template_over_rest() {
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
 
+        let member = crate::requests::fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
         request
             .get("/api/templates")
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .add_header("Authorization", format!("Bearer {member}"))
             .await
             .assert_status(StatusCode::FORBIDDEN);
 

@@ -8,7 +8,7 @@ use uuid::Uuid;
 pub(crate) struct CreateAccessKeyRequest {
     pub(crate) name: String,
     /// Omit to inherit the issuing key's expiry.
-    /// A root sign-in session can issue a key with any expiry or no expiry.
+    /// A tenant root key can issue a key with any expiry or no expiry.
     pub(crate) expires_at: Option<DateTime<chrono::FixedOffset>>,
 }
 

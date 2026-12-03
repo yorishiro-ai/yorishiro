@@ -92,7 +92,7 @@ impl Entity {
 
     /// Changes an access key's name, expiry or enabled flag within the actor's tenant.
     ///
-    /// A caller that is not a root sign-in session cannot extend a key beyond its own expiry.
+    /// A caller that is not a tenant root key cannot extend a key beyond its own expiry.
     pub(crate) async fn update_as(
         db: &DatabaseConnection,
         actor: &AuthContext,
@@ -172,8 +172,8 @@ impl Entity {
             && !Model::is_root_credential(txn, actor.access_key_id).await?
         {
             return Err(YorishiroError::AccessDenied {
-                message: "only a root sign-in session can manage root credentials".into(),
-                hint: "sign in as the tenant root".into(),
+                message: "only a tenant root key can manage root credentials".into(),
+                hint: "use a key of the tenant root user".into(),
             });
         }
         Ok(key)

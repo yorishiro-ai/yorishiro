@@ -31,6 +31,7 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
         assert_eq!(statement["oneOf"][0]["required"][0], "Action");
         assert_eq!(statement["oneOf"][1]["required"][0], "NotAction");
         assert_eq!(document["components"]["securitySchemes"]["bearer_auth"]["scheme"], "bearer");
+        assert!(document["components"]["securitySchemes"]["bearer_auth"]["description"].as_str().unwrap().contains("ysr_"));
         let invalid = request.post("/auth/root/login").json(&serde_json::json!({"email":12,"password":"invalid"})).await;
         invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         assert!(invalid.headers()["content-type"].to_str().unwrap().starts_with("text/plain"));

@@ -244,7 +244,7 @@ impl ServerHandler for YorishiroMcpServer {
              Select a workspace with the `workspace_id` tool argument or `x-workspace-id` header. \
              Without selection, a tenant with one workspace acts on it, lists and search span permitted workspaces, resource IDs resolve their workspace, \
              and destination operations select a workspace only when exactly one is permitted. \
-             Tenant root sign-in sessions have full tenant access; issued keys keep the grants of their user.",
+             Keys of the tenant root user have full tenant access; prefer keys of users limited by IAM policies, which keep the grants of their user.",
         )
     }
 }

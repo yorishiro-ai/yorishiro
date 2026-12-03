@@ -15,8 +15,6 @@ use crate::models::db_enum::db_enum;
 const KEY_PREFIX_LENGTH: usize = 12;
 const KEY_SECRET_LENGTH: usize = 48;
 const LOGIN_SESSION_HOURS: i64 = 12;
-// Ordinary key prefixes contain only random alphanumerics after `ysr_`.
-const LOGIN_KEY_PREFIX: &str = "ysr_login-";
 
 /// The request header that names the workspace a request acts on.
 pub const WORKSPACE_HEADER: &str = "x-workspace-id";
@@ -44,14 +42,7 @@ impl Model {
             .internal()?
             .filter(Self::is_active)
             .ok_or(YorishiroError::Unauthenticated)?;
-        if !key.is_login_session() {
-            return Ok(false);
-        }
         key.has_root_principal(conn).await
-    }
-
-    pub(crate) fn is_login_session(&self) -> bool {
-        self.key_prefix.starts_with(LOGIN_KEY_PREFIX)
     }
 
     pub(crate) async fn has_root_principal(
@@ -268,11 +259,7 @@ pub fn hash_key(raw: &str) -> Vec<u8> {
 
 /// Generates the shared credential format; only the hash is persisted.
 pub(crate) fn generate_key() -> (String, String) {
-    generate_key_with_prefix("ysr_")
-}
-
-fn generate_key_with_prefix(kind: &str) -> (String, String) {
-    let prefix = format!("{kind}{}", loco_rs::hash::random_string(KEY_PREFIX_LENGTH));
+    let prefix = format!("ysr_{}", loco_rs::hash::random_string(KEY_PREFIX_LENGTH));
     let secret = loco_rs::hash::random_string(KEY_SECRET_LENGTH);
     let plaintext = format!("{prefix}_{secret}");
     (prefix, plaintext)

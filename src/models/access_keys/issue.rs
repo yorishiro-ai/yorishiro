@@ -54,7 +54,7 @@ impl Entity {
         user_id: Uuid,
     ) -> Result<CreatedTenantAccessKey, YorishiroError> {
         crate::models::iam::access::require_key_attribution(txn, tenant_id, Some(user_id)).await?;
-        let (prefix, plaintext) = super::generate_key_with_prefix(super::LOGIN_KEY_PREFIX);
+        let (prefix, plaintext) = generate_key();
         let inserted = ActiveModel {
             tenant_id: ActiveValue::Set(tenant_id),
             user_id: ActiveValue::Set(Some(user_id)),
@@ -75,7 +75,7 @@ impl Entity {
         })
     }
 
-    /// Issues a key on the issuer's behalf, limited by the issuer's own expiry unless the issuer is a root session.
+    /// Issues a key on the issuer's behalf, limited by the issuer's own expiry unless the issuer is a tenant root key.
     pub(crate) async fn create_delegated_access_key(
         db: &DatabaseConnection,
         issuer: &AuthContext,

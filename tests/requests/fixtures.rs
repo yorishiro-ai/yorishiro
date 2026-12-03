@@ -165,6 +165,22 @@ pub(crate) async fn create_iam_reader(ctx: &AppContext, tenant_id: Uuid) -> Uuid
     user.id
 }
 
+/// A key of a tenant member who holds no IAM policy, so every action is denied.
+pub(crate) async fn issue_member_key(ctx: &AppContext, tenant_id: Uuid) -> String {
+    let txn = ctx.db.begin().await.expect("begin member setup");
+    let user = tenancy::register_member(
+        &txn,
+        tenant_id,
+        &unique_email("member"),
+        "hunter2-hunter2",
+        None,
+    )
+    .await
+    .expect("create member");
+    txn.commit().await.expect("commit member setup");
+    issue_tenant_key(ctx, tenant_id, user.id).await
+}
+
 /// Arguments for shared tenant/workspace/owner setup.
 pub(crate) struct TenantArgs {
     /// Tenant name. Defaults to a unique name.

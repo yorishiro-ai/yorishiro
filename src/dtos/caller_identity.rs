@@ -11,7 +11,7 @@ pub(crate) struct CallerIdentityResponse {
     pub(crate) workspace_name: Option<String>,
     pub(crate) tenant_name: String,
     pub(crate) identity_kind: &'static str,
-    /// Whether the credential is a tenant root sign-in session.
+    /// Whether the credential is a key of the tenant root user.
     pub(crate) tenant_root: bool,
 }
 
