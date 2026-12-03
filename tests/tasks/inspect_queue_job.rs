@@ -1,7 +1,10 @@
+use std::time::Duration;
+
 use axum::http::StatusCode;
+use futures::FutureExt;
 use loco_rs::app::AppContext;
 use loco_rs::task::Vars;
-use sea_orm::EntityTrait;
+use sea_orm::{EntityTrait, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
 use yorishiro::App;
@@ -12,24 +15,32 @@ use yorishiro::workers::embedding_sync::WorkerClass;
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
-async fn inspect_output(ctx: &AppContext, id: Uuid) -> Value {
+fn cli_config(ctx: &AppContext, directory: &std::path::Path) -> std::process::Command {
     let mut config = ctx.config.clone();
     config.logger.enable = false;
     config.database.auto_migrate = false;
     config.database.dangerously_truncate = false;
     config.database.dangerously_recreate = false;
+    std::fs::write(
+        directory.join("development.yaml"),
+        serde_yaml::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_yorishiro"));
+    command
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("LOCO_ENV", "development")
+        .env("LOCO_CONFIG_FOLDER", directory);
+    command
+}
+
+async fn inspect_output(ctx: &AppContext, id: Uuid) -> Value {
+    let directory = tempfile::tempdir().unwrap();
+    let mut command = cli_config(ctx, directory.path());
     tokio::task::spawn_blocking(move || {
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::write(
-            directory.path().join("development.yaml"),
-            serde_yaml::to_string(&config).unwrap(),
-        )
-        .unwrap();
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_yorishiro"))
+        let _directory = directory;
+        let output = command
             .args(["task", "inspect_queue_job", &format!("job_id:{id}")])
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .env("LOCO_ENV", "development")
-            .env("LOCO_CONFIG_FOLDER", directory.path())
             .output()
             .unwrap();
         assert!(
@@ -128,6 +139,7 @@ async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
         assert_eq!(observed["dispatch_state"], "published");
         assert_eq!(observed["state"], "queued");
         assert_eq!(observed["worker_availability"], "unknown");
+        assert_eq!(observed.get("worker_lease_until"), Some(&Value::Null));
         assert_eq!(observed["dispatch_target"], "job-target:shared");
         assert!(observed["published_at"].is_string());
         let queued = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
@@ -140,6 +152,89 @@ async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
         assert_eq!(completed.status, "completed");
         assert_eq!(completed.first_admitted_at, completed.admitted_at);
         assert!(completed.first_admitted_at.unwrap() >= queued.enqueue_at);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        // PostgreSQL can hold the import's advisory lock without blocking lifecycle admission.
+        if ctx.db.get_database_backend() != sea_orm::DatabaseBackend::Postgres {
+            return;
+        }
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let accepted = request
+            .post("/api/import-jobs")
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .text("")
+            .await;
+        accepted.assert_status(StatusCode::ACCEPTED);
+        let id: Uuid = accepted.json::<Value>()["import_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let blocker = ctx.db.begin().await.unwrap();
+        yorishiro::db::lock_for_update(&blocker, &format!("import:{id}"))
+            .await
+            .unwrap();
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut child = cli_config(&ctx, directory.path())
+            .args(["start", "--worker=job-target:shared"])
+            .spawn()
+            .unwrap();
+        let outcome = std::panic::AssertUnwindSafe(async {
+            let attempt = crate::requests::jobs::wait_until(
+                "the worker takes a lease before blocking on the import",
+                Duration::from_secs(20),
+                || async {
+                    let row = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
+                    row.lease_until.map(|_| row.attempt)
+                },
+            )
+            .await;
+            (attempt, inspect_output(&ctx, id).await)
+        })
+        .catch_unwind()
+        .await;
+        if child.try_wait().unwrap().is_none() {
+            child.kill().unwrap();
+        }
+        let status = child.wait().unwrap();
+        blocker.rollback().await.unwrap();
+        let (attempt, active) = outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        assert!(
+            !status.success(),
+            "the worker must stop before it completes"
+        );
+        assert_eq!(active["worker_availability"], "lease_active");
+        assert!(active["worker_lease_until"].is_string());
+
+        // Move the stopped worker's lease into the past without waiting for the lease period.
+        let now = chrono::Utc::now().fixed_offset();
+        let expired = now - chrono::TimeDelta::seconds(1);
+        assert!(
+            Entity::renew_at(
+                &ctx.db,
+                id,
+                attempt,
+                expired - yorishiro::models::queue_job_lifecycles::lease_duration(),
+            )
+            .await
+            .unwrap()
+        );
+        let lost = inspect_output(&ctx, id).await;
+        assert_eq!(lost["worker_availability"], "lease_expired");
+        let deadline =
+            chrono::DateTime::parse_from_rfc3339(lost["worker_lease_until"].as_str().unwrap())
+                .unwrap();
+        assert!(deadline < now);
+        assert_eq!(lost["dispatch_target"], active["dispatch_target"]);
+        assert_eq!(lost["published_at"], active["published_at"]);
+        assert_eq!(lost["attempt"], attempt);
+        assert_eq!(lost["state"], "running");
     })
     .await;
 }
