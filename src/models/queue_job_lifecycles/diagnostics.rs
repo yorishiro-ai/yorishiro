@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use loco_rs::app::AppContext;
-use sea_orm::QuerySelect;
 use sea_orm::entity::prelude::*;
+use sea_orm::{FromQueryResult, QuerySelect};
 use serde::Serialize;
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
@@ -43,6 +43,22 @@ enum WorkerAvailability {
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
+enum DispatchState {
+    NoRecord,
+    Unconfirmed,
+    Claimed,
+    Published,
+}
+
+#[derive(FromQueryResult)]
+struct DispatchObservation {
+    queue_name: Option<String>,
+    published_at: Option<DateTimeWithTimeZone>,
+    claim_until: Option<DateTimeWithTimeZone>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Capacity {
     Saturated,
     BelowRecordedLimit,
@@ -70,6 +86,7 @@ pub(crate) struct JobDiagnostics {
     start_objective: StartObjective,
     queue_provider: ProviderStatus,
     dispatch_target: Option<String>,
+    dispatch_state: DispatchState,
     published_at: Option<DateTimeWithTimeZone>,
     target_declared: Option<bool>,
     worker_availability: WorkerAvailability,
@@ -86,14 +103,31 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         .or_not_found("queue job not found")?;
     let state = LifecycleStatus::from_row(&job.status).internal()?;
     let now = crate::data::time::now().fixed_offset();
-    let (dispatch_target, published_at) = dispatch::Entity::find_by_id(id)
+    let dispatch = dispatch::Entity::find_by_id(id)
         .select_only()
-        .columns([dispatch::Column::QueueName, dispatch::Column::PublishedAt])
-        .into_tuple::<(Option<String>, Option<DateTimeWithTimeZone>)>()
+        .columns([
+            dispatch::Column::QueueName,
+            dispatch::Column::PublishedAt,
+            dispatch::Column::ClaimUntil,
+        ])
+        .into_model::<DispatchObservation>()
         .one(&ctx.db)
         .await
-        .internal()?
-        .unwrap_or_default();
+        .internal()?;
+    let (dispatch_state, dispatch_target, published_at) = match dispatch {
+        Some(row) => {
+            let state = if row.published_at.is_some() {
+                DispatchState::Published
+            } else if row.claim_until.is_some_and(|until| until > now) {
+                DispatchState::Claimed
+            } else {
+                // A timed-out publish can reach the provider without a durable acknowledgement.
+                DispatchState::Unconfirmed
+            };
+            (state, row.queue_name, row.published_at)
+        }
+        None => (DispatchState::NoRecord, None, None),
+    };
     let settings = crate::data::settings::configured(ctx).internal()?;
     let target_declared = dispatch_target
         .as_ref()
@@ -147,6 +181,7 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         start_objective,
         queue_provider,
         dispatch_target,
+        dispatch_state,
         published_at,
         target_declared,
         worker_availability,
