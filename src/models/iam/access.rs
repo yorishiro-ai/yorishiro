@@ -212,7 +212,6 @@ pub(crate) struct IamEvaluation<'a> {
     txn: &'a DatabaseTransaction,
     current: AuthContext,
     root: bool,
-    root_session: bool,
     policies: Vec<crate::models::iam::policy::Policy>,
     policy_names: Vec<String>,
 }
@@ -424,7 +423,6 @@ impl<'a> IamEvaluation<'a> {
         }
         Ok(Self {
             txn,
-            root_session: key.is_login_session() && root,
             current,
             root,
             policies,
@@ -487,8 +485,8 @@ impl<'a> IamEvaluation<'a> {
                 hint: "select the target workspace, or omit the selection".into(),
             });
         }
-        let workspace = match target {
-            Resource::Tenant { tenant_id } if tenant_id == self.current.tenant_id => None,
+        match target {
+            Resource::Tenant { tenant_id } if tenant_id == self.current.tenant_id => {}
             Resource::Workspace {
                 tenant_id,
                 workspace_id,
@@ -508,11 +506,10 @@ impl<'a> IamEvaluation<'a> {
                 {
                     return Err(YorishiroError::Unauthenticated);
                 }
-                Some(workspace_id)
             }
             _ => return Err(YorishiroError::Unauthenticated),
-        };
-        if self.root_session || (self.root && workspace.is_some()) {
+        }
+        if self.root {
             return Ok(());
         }
         let evaluation = Policy::simulate(&self.policies, self.current.tenant_id, action, target);
@@ -598,7 +595,7 @@ pub async fn identity(
         .await
         .internal()?
         .ok_or(YorishiroError::Unauthenticated)?;
-    let tenant_root = key.is_login_session() && key.has_root_principal(conn).await?;
+    let tenant_root = key.has_root_principal(conn).await?;
     let yrn = if let Some(user_id) = current.user_id {
         crate::models::user_users::Entity::find_by_id(user_id)
             .one(conn)

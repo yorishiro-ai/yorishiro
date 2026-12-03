@@ -40,7 +40,7 @@ async fn mcp_caller_identity_matches_rest_without_secrets() {
         assert_ne!(identity["tenant_name"].as_str().unwrap(), "");
         assert!(!result.to_string().contains(&key));
         assert!(!result.to_string().contains("key_hash"));
-        assert_eq!(identity["tenant_root"], false);
+        assert_eq!(identity["tenant_root"], true);
         let inventory = mcp_call(&request, &session, &key, 3, "tools/list", json!({})).await;
         assert!(
             tool_inventory(&inventory)

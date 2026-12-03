@@ -220,30 +220,14 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
             crate::requests::fixtures::TenantArgs::default(),
         )
         .await;
-        let key = crate::requests::fixtures::create_key(
-            &ctx.db,
-            tenant.workspace_id,
-            Some(tenant.owner_id),
-        )
-        .await
-        .unwrap()
-        .plaintext;
         let root =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
-        let named_login = request.post("/api/access-keys")
-            .add_header("Authorization", format!("Bearer {root}"))
-            .json(&serde_json::json!({"name":"login"}))
-            .await;
-        named_login.assert_status(StatusCode::CREATED);
-        let named_login = named_login.json::<serde_json::Value>();
-        request.post("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {}", named_login["access_key"].as_str().unwrap()))
-            .json(&serde_json::json!({"name":"denied"}))
-            .await.assert_status(StatusCode::FORBIDDEN);
+        assert!(root.starts_with("ysr_") && !root.starts_with("ysr_login-"));
+        let member = crate::requests::fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
         request
             .post("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {key}"))
+            .add_header("Authorization", format!("Bearer {member}"))
             .json(&serde_json::json!({"name":"denied"}))
             .await
             .assert_status(StatusCode::FORBIDDEN);

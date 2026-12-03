@@ -35,7 +35,8 @@ pub struct TenantLoginRequest {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct LoginResponse {
-    /// The freshly issued access key's plaintext.
+    /// The freshly issued access key's plaintext, sent as `Authorization: Bearer <access_key>`.
+    /// A tenant root sign-in returns a key with full tenant access; create keys for IAM-limited users for routine work.
     /// Shown only in this response: only its hash is ever persisted, so it cannot be recovered afterward.
     pub access_key: String,
     pub access_key_id: Uuid,
