@@ -29,15 +29,18 @@ pub(crate) fn configure(config: &mut Config, schedule: Option<&str>) {
             jobs: std::collections::HashMap::new(),
             output: loco_rs::scheduler::Output::default(),
         });
-    scheduler.jobs.insert(
-        NAME.into(),
-        loco_rs::scheduler::Job {
+    let job = scheduler
+        .jobs
+        .entry(NAME.into())
+        .or_insert_with(|| loco_rs::scheduler::Job {
             run: NAME.into(),
             shell: false,
             run_on_start: true,
-            cron: schedule.unwrap_or(DEFAULT_CRON).into(),
+            cron: DEFAULT_CRON.into(),
             tags: None,
             output: None,
-        },
-    );
+        });
+    if let Some(schedule) = schedule {
+        job.cron = schedule.into();
+    }
 }

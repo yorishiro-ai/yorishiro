@@ -29,6 +29,34 @@ async fn the_default_reindex_schedule_is_automatic() {
 }
 
 #[tokio::test]
+async fn a_loco_reindex_job_keeps_its_configured_schedule_and_start_behavior() {
+    let schedule = "0 0 3 * * *";
+    crate::requests::boot_request_with::<yorishiro::App, _, _>(
+        &[(
+            "scheduler.jobs.reindex_scheduler",
+            serde_json::json!({
+                "run": "reindex_scheduler",
+                "schedule": schedule,
+                "run_on_start": false,
+                "tags": ["maintenance"]
+            }),
+        )],
+        |_, ctx| async move {
+            let scheduler = loco_rs::scheduler::Scheduler::new::<yorishiro::App>(
+                ctx.config.scheduler.as_ref().unwrap(),
+                &ctx.environment,
+            )
+            .unwrap();
+            let job = &scheduler.jobs["reindex_scheduler"];
+            assert_eq!(job.cron, schedule);
+            assert!(!job.run_on_start);
+            assert_eq!(job.tags, Some(vec!["maintenance".into()]));
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn community_task_scans_mismatch_without_constructing_a_provider() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let mut ctx = ctx;
