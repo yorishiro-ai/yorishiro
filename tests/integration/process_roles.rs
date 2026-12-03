@@ -214,7 +214,7 @@ fn a_worker_started_without_a_target_is_refused() {
         vec!["start", "--worker"],
         vec!["start", "--worker", "--scheduler"],
     ] {
-        assert_refused(dir.path(), &args, "names no target");
+        assert_refused(&dir.path().join("unavailable"), &args, "names no target");
     }
 }
 
@@ -243,6 +243,11 @@ fn a_worker_started_with_an_invalid_target_is_refused_before_it_builds_anything(
             "start",
             "--worker=worker-target:shared,worker-class:official",
         ],
+        "invalid worker target",
+    );
+    assert_refused(
+        dir.path(),
+        &["start", "--worker=job-target:shared,worker-target:shared"],
         "invalid worker target",
     );
 }

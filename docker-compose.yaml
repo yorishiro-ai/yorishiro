@@ -1,12 +1,14 @@
 # Set TAG to a published image tag and DATABASE_URL to the PostgreSQL URL.
 # PORT controls the published port and is passed to the image for the listener and health check.
-# For YAML settings, mount a complete production.yaml at /app/config/production.yaml in all four Yorishiro services.
-# Base your file on config/production.yaml. Keep server.port on PORT and server.binding on 0.0.0.0 for Docker.
-# An optional production.local.yaml beside production.yaml overrides it.
+# Use production.yaml for app settings. Keep server.port on PORT and server.binding on BINDING for Docker.
 # The server handles REST and MCP. The two workers consume different jobs, and the scheduler runs periodic tasks.
 x-yorishiro: &yorishiro
   image: ghcr.io/yorishiro-ai/yorishiro:${TAG:?Set TAG to a published release tag}-${EDITION:-ee}
   restart: unless-stopped
+  # To share YAML settings across all four roles, uncomment this mount.
+  # Put a complete production.yaml and optional production.local.yaml in ./operator-config.
+  # volumes: &yorishiro-config
+  #   - ./operator-config:/app/config:ro
   environment: &yorishiro-env
     DATABASE_URL: ${DATABASE_URL:?Set the production PostgreSQL connection URL}
     DB_AUTO_MIGRATE:
@@ -74,6 +76,8 @@ services:
     <<: *yorishiro
     command: ["start", "--worker=worker-target:shared"]
     volumes:
+      # Repeat the config mount here when enabled above; this list replaces the shared list.
+      # - ./operator-config:/app/config:ro
       - modeldata:/app/models
     healthcheck:
       disable: true

@@ -13,8 +13,11 @@ x-yorishiro: &yorishiro
     dockerfile: Dockerfile
     args:
       EDITION: ${EDITION:-ee}
+  # To share YAML settings across all four roles, uncomment this mount.
+  # Put a complete production.yaml and optional production.local.yaml in ./operator-config, relative to this file.
+  # volumes:
+  #   - ./operator-config:/app/config:ro
   environment: &yorishiro-env
-    # Mount a complete production.yaml, optionally with production.local.yaml, to replace embedded defaults.
     DATABASE_URL: postgres://yorishiro:yorishiro@db:5432/yorishiro
     DB_AUTO_MIGRATE:
     LOG_LEVEL:
