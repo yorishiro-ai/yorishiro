@@ -25,8 +25,10 @@ Run commands from the repository root, or use `make -C /path/to/repo <target>`.
 | Variable | Default | Overrides |
 |---|---|---|
 | `DATABASE_URL` | `postgres://yorishiro:yorishiro@localhost:15432/yorishiro` | Target database for the test command |
-| `DB_MAX_CONNECTIONS` | `10` on SQLite, `100` on PostgreSQL | Application and SQL queue pool maximum |
-| `DB_CONNECT_TIMEOUT` | `500` | Connection timeout in milliseconds |
+| `DB_MAX_CONNECTIONS` | `10` on SQLite, `100` on PostgreSQL | Application database pool maximum |
+| `DB_CONNECT_TIMEOUT` | `500` | Application database connection timeout in milliseconds |
+
+Override SQL queue connection settings under `queue` in `config/test.local.yaml`.
 
 `DATABASE_URL` selects the database backend, and Cargo features select the edition.
 A Valkey (Redis-compatible) queue runs with `YORISHIRO_QUEUE_KIND=Redis` and `QUEUE_URL` naming a server; the Valkey tests skip otherwise.

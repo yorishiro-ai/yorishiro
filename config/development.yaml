@@ -60,70 +60,38 @@ scheduler:
 # --worker=worker-target:shared. Official and tenant workers need their own selected targets.
 # Bare --worker, --server-and-worker, and --all are rejected.
 
-# Queue providers need different fields, so each branch renders a complete configuration.
+# Select a provider and URI; share settings supported by the selected provider.
 # External providers require an explicit URI; SQLite defaults to a separate local file.
-<% set database_scheme = get_env(name="DATABASE_URL", default="sqlite://") | split(pat=":") | first %>
+<% set database_uri = get_env(name="DATABASE_URL", default="sqlite://yorishiro.sqlite3?mode=rwc") %>
+<% set database_scheme = database_uri | split(pat=":") | first %>
 <% set inferred_kind = "Postgres" %>
 <% if database_scheme == "sqlite" %>
 <% set_global inferred_kind = "Sqlite" %>
 <% endif %>
 <% set queue_kind = get_env(name="YORISHIRO_QUEUE_KIND", default=inferred_kind) %>
+queue:
+  kind: <%= queue_kind %>
 <% if queue_kind == "Redis" %>
-queue:
-  kind: Redis
   uri: '<%= get_env(name="QUEUE_URL", default="redis://localhost:6379") | replace(from="'", to="''") %>'
-  dangerously_flush: false
-  num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="2") %>
-  reaper:
-    age_minutes: <%= get_env(name="YORISHIRO_QUEUE_REAPER_AGE_MINUTES", default="30") %>
-    interval_seconds: 60
 <% elif queue_kind == "Sqlite" %>
-queue:
-  kind: Sqlite
-
-  enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
-  connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
-  idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
   uri: '<%= get_env(name="QUEUE_URL", default="sqlite://yorishiro_queue.sqlite3?mode=rwc") | replace(from="'", to="''") %>'
-  dangerously_flush: false
-  num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="1") %>
-  reaper:
-    age_minutes: <%= get_env(name="YORISHIRO_QUEUE_REAPER_AGE_MINUTES", default="30") %>
-    interval_seconds: 60
-  # Loco deletes finished SQL queue rows after these ages; queued and processing jobs are never touched.
-  retention:
-    completed_days: 7
-    cancelled_days: 7
-    failed_days: 30
-    interval_seconds: 3600
 <% elif queue_kind == "Postgres" %>
-queue:
-  kind: Postgres
-
-  enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
-  connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
-  idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
-
-  uri: '<%= get_env(name="QUEUE_URL", default=get_env(name="DATABASE_URL", default="postgres://loco:loco@localhost:5432/yorishiro_development")) | replace(from="'", to="''") %>'
-  dangerously_flush: false
-
-  # Postgres claims rows with `FOR UPDATE SKIP LOCKED`, so raising this genuinely adds parallelism, and a `--worker` process on another host adds more.
-  num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="2") %>
-
-  # Requeues jobs left in `processing` by a worker that died before completing or failing them.
-  # Off by default in Loco, which leaves such a job stuck forever: nothing else moves it, since `fail_job` only runs when `perform` actually returns an error.
-  # `age_minutes` must exceed the longest a healthy job can legitimately take, or the reaper requeues work still in progress.
-  reaper:
-    age_minutes: <%= get_env(name="YORISHIRO_QUEUE_REAPER_AGE_MINUTES", default="30") %>
-    interval_seconds: 60
-  # Loco deletes finished SQL queue rows after these ages; queued and processing jobs are never touched.
-  retention:
-    completed_days: 7
-    cancelled_days: 7
-    failed_days: 30
-    interval_seconds: 3600
+  uri: '<%= get_env(name="QUEUE_URL", default=database_uri) | replace(from="'", to="''") %>'
 <% else %>
 <%= throw(message="YORISHIRO_QUEUE_KIND must be Redis, Sqlite, or Postgres") %>
+<% endif %>
+<% if queue_kind == "Sqlite" %>
+  num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="1") %>
+<% else %>
+  num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="2") %>
+<% endif %>
+  reaper:
+    age_minutes: <%= get_env(name="YORISHIRO_QUEUE_REAPER_AGE_MINUTES", default="30") %>
+<% if queue_kind != "Redis" %>
+  retention:
+    completed_days: 7
+    cancelled_days: 7
+    failed_days: 30
 <% endif %>
 
 workers:
@@ -157,7 +125,7 @@ settings:
     auth_max_requests: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_MAX", default="10") %>
 database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
-  uri: '<%= get_env(name="DATABASE_URL", default="sqlite://yorishiro.sqlite3?mode=rwc") | replace(from="'", to="''") %>'
+  uri: '<%= database_uri | replace(from="'", to="''") %>'
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
