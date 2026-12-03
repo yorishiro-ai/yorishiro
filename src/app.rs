@@ -2,7 +2,7 @@
 //!
 //! This crate has exactly one `Hooks` implementation, and it lives in `crate::edition`.
 //! That implementation calls the functions below for the base behaviour and adds whatever its edition contributes.
-//! Nothing here knows which editions exist: the types this module hands out (`RouteMounts`, [`WorkerRegistry`], [`McpToolSet`]) are how an edition adds to the base.
+//! Nothing here knows which editions exist: the types this module hands out (`RouteMounts`, [`crate::workers::registry::WorkerRegistry`], [`McpToolSet`]) are how an edition adds to the base.
 
 use loco_rs::{
     Result,
@@ -19,7 +19,6 @@ use crate::controllers;
 use crate::controllers::mcp::McpToolSet;
 use crate::initializers;
 use crate::tasks;
-use crate::workers::registry::WorkerRegistry;
 
 pub(crate) fn app_version() -> String {
     format!(
@@ -201,13 +200,14 @@ pub(crate) fn middlewares(
 pub(crate) async fn connect_workers(
     ctx: &AppContext,
     queue: &loco_rs::bgworker::Queue,
-    workers: &WorkerRegistry,
 ) -> Result<()> {
     let role = crate::data::settings::configured(ctx)?.consumer_role;
     if role == crate::data::settings::ConsumerRole::Embedding {
         initializers::embedding::install_provider(ctx).await?;
     }
-    workers.connect(ctx, queue).await?;
+    crate::workers::registry::configured(ctx)?
+        .connect(ctx, queue, role)
+        .await?;
     initializers::queue::start_relay(ctx)?;
     if role == crate::data::settings::ConsumerRole::Embedding {
         crate::workers::startup_reindex::run(ctx).await;

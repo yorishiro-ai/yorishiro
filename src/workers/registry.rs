@@ -8,18 +8,22 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
-use loco_rs::Result;
 use loco_rs::app::AppContext;
 use loco_rs::bgworker::{BackgroundWorker, Queue};
+use loco_rs::{Error, Result};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::data::settings::ConsumerRole;
 use crate::workers::embedding_sync::{EmbeddingSyncArgs, EmbeddingSyncWorker};
 use crate::workers::fill_defaults::{FillDefaultsArgs, FillDefaultsWorker};
 use crate::workers::query_embedding::{QueryEmbeddingArgs, QueryEmbeddingWorker};
 use crate::workers::reindex::{ReindexArgs, ReindexWorker};
 use crate::workers::undo::{UndoArgs, UndoWorker};
+
+use super::target::WorkerTarget;
 
 type ConnectFn =
     for<'a> fn(&'a AppContext, &'a Queue) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
@@ -37,6 +41,7 @@ where
 
 struct WorkerRegistration {
     class_name: String,
+    role: ConsumerRole,
     connect: ConnectFn,
 }
 
@@ -49,9 +54,9 @@ impl WorkerRegistry {
     #[must_use]
     pub fn community() -> Self {
         Self::default()
-            .register::<EmbeddingSyncArgs, EmbeddingSyncWorker>()
-            .register::<ReindexArgs, ReindexWorker>()
-            .register::<QueryEmbeddingArgs, QueryEmbeddingWorker>()
+            .register_for::<EmbeddingSyncArgs, EmbeddingSyncWorker>(ConsumerRole::Embedding)
+            .register_for::<ReindexArgs, ReindexWorker>(ConsumerRole::Embedding)
+            .register_for::<QueryEmbeddingArgs, QueryEmbeddingWorker>(ConsumerRole::Embedding)
             .register::<FillDefaultsArgs, FillDefaultsWorker>()
             .register::<UndoArgs, UndoWorker>()
             .register::<super::import::ImportArgs, super::import::ImportWorker>()
@@ -60,7 +65,15 @@ impl WorkerRegistry {
     /// # Panics
     /// Panics if `W` is already registered, since Loco keys handlers by class name and a second registration would silently replace the first.
     #[must_use]
-    pub fn register<A, W>(mut self) -> Self
+    pub fn register<A, W>(self) -> Self
+    where
+        A: Serialize + DeserializeOwned + Send + Sync + 'static,
+        W: BackgroundWorker<A> + 'static,
+    {
+        self.register_for::<A, W>(ConsumerRole::Jobs)
+    }
+
+    fn register_for<A, W>(mut self, role: ConsumerRole) -> Self
     where
         A: Serialize + DeserializeOwned + Send + Sync + 'static,
         W: BackgroundWorker<A> + 'static,
@@ -74,42 +87,42 @@ impl WorkerRegistry {
         );
         self.registrations.push(WorkerRegistration {
             class_name,
+            role,
             connect: connect::<A, W>,
         });
         self
     }
 
-    pub(crate) async fn connect(&self, ctx: &AppContext, queue: &Queue) -> Result<()> {
-        let role = crate::data::settings::configured(ctx)?.consumer_role;
+    pub(crate) async fn connect(
+        &self,
+        ctx: &AppContext,
+        queue: &Queue,
+        role: ConsumerRole,
+    ) -> Result<()> {
         for registration in &self.registrations {
-            let worker_role = if is_embedding_worker(&registration.class_name) {
-                crate::data::settings::ConsumerRole::Embedding
-            } else {
-                crate::data::settings::ConsumerRole::Jobs
-            };
-            if worker_role != role {
-                continue;
+            if registration.role == role {
+                (registration.connect)(ctx, queue).await?;
             }
-            (registration.connect)(ctx, queue).await?;
         }
         Ok(())
     }
 }
 
-pub(crate) fn is_embedding_worker(name: &str) -> bool {
-    [
-        EmbeddingSyncWorker::class_name(),
-        ReindexWorker::class_name(),
-        QueryEmbeddingWorker::class_name(),
-    ]
-    .iter()
-    .any(|embedding| embedding == name)
+pub(crate) fn configured(ctx: &AppContext) -> Result<Arc<WorkerRegistry>> {
+    ctx.shared_store
+        .get::<Arc<WorkerRegistry>>()
+        .ok_or_else(|| Error::string("background worker registry is not initialized"))
 }
 
-pub(crate) fn routing_tag(name: &str, target: super::target::WorkerTarget) -> String {
-    if is_embedding_worker(name) {
-        target.tag()
-    } else {
-        target.job_tag()
-    }
+pub(crate) fn routing_tag(ctx: &AppContext, name: &str, target: WorkerTarget) -> Result<String> {
+    let registry = configured(ctx)?;
+    let role = registry
+        .registrations
+        .iter()
+        .find(|registration| registration.class_name == name)
+        .map_or(ConsumerRole::Jobs, |registration| registration.role);
+    Ok(match role {
+        ConsumerRole::Embedding => target.tag(),
+        ConsumerRole::Jobs => target.job_tag(),
+    })
 }

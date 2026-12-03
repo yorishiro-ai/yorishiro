@@ -118,7 +118,7 @@ async fn defer_and_requeue(
     Entity::defer_for_capacity(&txn, lifecycle_id, attempt, SATURATED)
         .await
         .map_err(|error| message(&error))?;
-    let tag = super::registry::routing_tag(worker_name, target);
+    let tag = super::registry::routing_tag(ctx, worker_name, target)?;
     crate::models::queue_job_dispatch_outbox::rearm(&txn, lifecycle_id, tag)
         .await
         .map_err(|error| message(&error))?;
