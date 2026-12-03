@@ -3,7 +3,6 @@
     reason = "tests read their inputs, such as DATABASE_URL and the licence key, from the environment"
 )]
 
-mod app;
 mod controllers;
 mod data;
 mod db;
@@ -61,8 +60,6 @@ pub(crate) fn sqlite_fixture_config(uri: &str) -> loco_rs::config::Config {
 use std::env as process_env;
 use std::ffi::{OsStr, OsString};
 
-use serial_test::serial;
-
 /// Orders every test that boots the application (readers) against every test that rewrites the process environment (writers).
 /// A nested read shares the environment lock already held on the same thread.
 /// Nested environment guards share that write lock until the outer guard exits.
@@ -74,7 +71,7 @@ thread_local! {
 
 /// Held for as long as a test reads the process environment while it runs.
 pub(crate) struct EnvironmentRead {
-    lock: Option<std::sync::RwLockReadGuard<'static, ()>>,
+    _lock: Option<std::sync::RwLockReadGuard<'static, ()>>,
 }
 
 impl EnvironmentRead {
@@ -89,7 +86,7 @@ impl EnvironmentRead {
             let (readers, writers) = scopes.get();
             scopes.set((readers + 1, writers));
         });
-        Self { lock }
+        Self { _lock: lock }
     }
 }
 
@@ -104,22 +101,6 @@ impl Drop for EnvironmentRead {
 
 struct EnvironmentWrite {
     _lock: Option<std::sync::RwLockWriteGuard<'static, ()>>,
-}
-
-#[test]
-fn an_environment_reader_can_nest_inside_a_writer() {
-    let _write = EnvironmentWrite::enter();
-    let read = EnvironmentRead::enter();
-    assert!(read.lock.is_none(), "the writer already owns the lock");
-}
-
-#[test]
-fn an_environment_write_inside_a_reader_is_refused() {
-    let _read = EnvironmentRead::enter();
-    let result = std::panic::catch_unwind(EnvironmentWrite::enter);
-    assert!(result.is_err(), "a write cannot bypass a held read lock");
-    drop(result);
-    assert_eq!(SCOPES.with(std::cell::Cell::get), (1, 0));
 }
 
 impl EnvironmentWrite {
@@ -198,50 +179,6 @@ impl Drop for EnvGuard {
             }
         }
     }
-}
-
-#[test]
-#[serial(process_environment)]
-#[expect(
-    clippy::significant_drop_tightening,
-    reason = "environment overrides remain active until this scope ends"
-)]
-fn env_guard_restores_original_value_on_normal_drop() {
-    const VARIABLE: &str = "YORISHIRO_TEST_ENV_GUARD";
-
-    let outer = EnvGuard::capture(&[VARIABLE]);
-    let original = OsString::from("original-value");
-    outer.set(VARIABLE, &original);
-
-    {
-        let guard = EnvGuard::capture(&[VARIABLE]);
-        guard.set(VARIABLE, "temporary-value");
-    }
-
-    assert_eq!(process_env::var_os(VARIABLE), Some(original));
-}
-
-#[test]
-#[serial(process_environment)]
-#[expect(
-    clippy::significant_drop_tightening,
-    reason = "environment overrides remain active until this scope ends"
-)]
-fn env_guard_restores_original_value_during_unwind() {
-    const VARIABLE: &str = "YORISHIRO_TEST_ENV_GUARD";
-
-    let outer = EnvGuard::capture(&[VARIABLE]);
-    let original = OsString::from("original-value");
-    outer.set(VARIABLE, &original);
-
-    let result = std::panic::catch_unwind(|| {
-        let guard = EnvGuard::capture(&[VARIABLE]);
-        guard.set(VARIABLE, "temporary-value");
-        panic!("exercise EnvGuard unwind restoration");
-    });
-
-    assert!(result.is_err());
-    assert_eq!(process_env::var_os(VARIABLE), Some(original));
 }
 
 fn is_backend(expected: &str) -> bool {

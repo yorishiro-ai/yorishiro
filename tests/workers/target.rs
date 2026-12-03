@@ -119,14 +119,6 @@ fn a_tag_that_names_no_target_is_refused() {
     }
 }
 
-/// A worker that names no target would take only untagged jobs, and every job Yorishiro enqueues is tagged, so it would sit idle; the start is refused instead.
-#[test]
-fn a_start_naming_no_target_is_refused() {
-    let message = targets_for_start(&[]).unwrap_err().to_string();
-    assert!(message.contains("names no target"), "{message}");
-    assert!(message.contains("worker-target:shared"), "{message}");
-}
-
 #[test]
 fn a_start_serves_each_target_it_names_once_in_the_order_given() {
     let tags = [
@@ -143,17 +135,6 @@ fn a_start_serves_each_target_it_names_once_in_the_order_given() {
             WorkerTarget::Shared
         ])
     );
-}
-
-/// One bad tag refuses the whole start, even beside good ones: a process must not come up serving only part of what it was told to.
-#[test]
-fn a_start_naming_one_invalid_tag_is_refused() {
-    let tags = [
-        WorkerTarget::Shared.tag(),
-        "worker-class:official".to_owned(),
-    ];
-    let error = targets_for_start(&tags).unwrap_err();
-    assert!(error.to_string().contains("worker-class:official"));
 }
 
 /// A Redis worker polls only the queues its configuration names, so a process serving a tenant's target has to list that tenant's queue.

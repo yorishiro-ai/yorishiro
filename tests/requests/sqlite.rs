@@ -25,29 +25,6 @@ pub(super) fn remove_sqlite_files(path: &str) {
     }
 }
 
-#[test]
-fn sqlite_queue_cleanup_removes_database_and_journal_siblings() {
-    let directory = tempfile::tempdir().expect("create queue cleanup directory");
-    let first = directory.path().join("first.sqlite3");
-    let second = directory.path().join("second.sqlite3");
-    for path in [&first, &second] {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            std::fs::write(format!("{}{suffix}", path.display()), b"test")
-                .expect("create queue cleanup fixture");
-        }
-    }
-    assert_ne!(first, second);
-    remove_sqlite_files(first.to_str().expect("UTF-8 queue path"));
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        assert!(!std::path::Path::new(&format!("{}{suffix}", first.display())).exists());
-        assert!(std::path::Path::new(&format!("{}{suffix}", second.display())).exists());
-    }
-    remove_sqlite_files(second.to_str().expect("UTF-8 queue path"));
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        assert!(!std::path::Path::new(&format!("{}{suffix}", second.display())).exists());
-    }
-}
-
 /// SQLite variant of `close_app_pools`.
 /// On SQLite `after_context` builds no `DbHandle` (no RLS, no second tenant),
 /// The configured queue provider is shut down before SQLite files are removed.

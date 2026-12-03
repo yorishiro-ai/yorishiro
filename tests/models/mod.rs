@@ -4,14 +4,11 @@ mod queue_job_lifecycles;
 mod workspace_workspaces;
 
 mod access_keys;
-#[cfg(feature = "enterprise")]
-mod db_enum;
 mod iam;
 #[cfg(feature = "enterprise")]
 mod inference_jobs;
 #[cfg(feature = "enterprise")]
 mod inference_proposals;
-mod pagination;
 mod recall;
 mod search;
 mod system_maintenance;

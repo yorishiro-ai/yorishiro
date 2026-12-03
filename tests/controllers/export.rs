@@ -106,7 +106,7 @@ async fn export_pages_all_rows_and_rejects_byte_and_record_overflow() {
             .json(&json!({"name":"bounded-export","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
         response.assert_status(StatusCode::CREATED);
         let schema_id: Uuid = serde_json::from_value(response.json::<Value>()["schema"]["schema_id"].clone()).unwrap();
-        // Direct writes below (a): bulk rows with chosen IDs, and an oversized payload that the API would refuse.
+        // Seed bulk rows with chosen IDs; the request exercises the normal export endpoint.
         let make_row = |id| entity_entities::ActiveModel {
             id: Set(id), workspace_id: Set(tenant.workspace_id), schema_id: Set(schema_id),
             schema_version: Set(1), entity_type: Set("note".into()), data: Set(json!({"title":"small"})),
@@ -128,14 +128,14 @@ async fn export_pages_all_rows_and_rejects_byte_and_record_overflow() {
         assert!(rows.iter().all(|row| row["record"]["embedding_sync_token"].is_null()));
 
         entity_entities::Entity::update_many()
-            .col_expr(Column::Data, sea_orm::sea_query::Expr::value(json!({"title":"x".repeat(8 * 1024 * 1024)})))
-            .filter(Column::Id.eq(ids[0])).exec(&ctx.db).await.unwrap();
+            .col_expr(Column::Data, sea_orm::sea_query::Expr::value(json!({"title":"x".repeat(128 * 1024)})))
+            .filter(Column::WorkspaceId.eq(tenant.workspace_id)).exec(&ctx.db).await.unwrap();
         request.get("/api/export")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         entity_entities::Entity::update_many()
             .col_expr(Column::Data, sea_orm::sea_query::Expr::value(json!({"title":"small"})))
-            .filter(Column::Id.eq(ids[0])).exec(&ctx.db).await.unwrap();
+            .filter(Column::WorkspaceId.eq(tenant.workspace_id)).exec(&ctx.db).await.unwrap();
         for chunk in (65..10_000).collect::<Vec<_>>().chunks(256) {
             entity_entities::Entity::insert_many(chunk.iter().map(|_| make_row(Uuid::now_v7())))
                 .exec(&ctx.db).await.unwrap();
