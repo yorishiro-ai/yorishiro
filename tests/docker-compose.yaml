@@ -26,6 +26,8 @@ services:
 
   redis:
     image: valkey/valkey:9.1.3
+    # The test harness assigns a separate logical database to each app boot.
+    command: ["valkey-server", "--databases", "64"]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
