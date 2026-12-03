@@ -199,11 +199,20 @@ async fn tenant_disabled_while_query_waits_for_capacity_makes_no_provider_call()
             invoked_by: None,
         });
         tokio::pin!(future);
-        tokio::time::timeout(Duration::from_millis(100), &mut future)
+        let waiting_for_capacity = std::future::poll_fn(|cx| {
+            assert!(future.as_mut().poll(cx).is_pending());
+            // A queued waiter receives the permit before try_acquire can take it.
+            capacity.add_permits(1);
+            if let Ok(unclaimed) = capacity.try_acquire() {
+                unclaimed.forget();
+                return std::task::Poll::Pending;
+            }
+            std::task::Poll::Ready(())
+        });
+        tokio::time::timeout(Duration::from_secs(10), waiting_for_capacity)
             .await
-            .expect_err("worker waits for embedding capacity");
+            .expect("worker queues for embedding capacity");
         crate::requests::fixtures::disable_tenant(&ctx, tenant.tenant_id).await;
-        capacity.add_permits(1);
         assert!(future.await.is_err());
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(matches!(

@@ -76,7 +76,13 @@ assert set(config["services"]) == {"testdb", "redis"}
 assert all("build" not in service for service in config["services"].values())
 assert "/var/lib/postgresql" in config["services"]["testdb"]["tmpfs"]
 '
-  docker compose -f "$repo/dev/docker-compose.yaml" config --format json |
+  (
+    export YORISHIRO_OAUTH_ISSUER_URL=https://issuer.example.invalid
+    export YORISHIRO_OAUTH_CLIENT_ID=dev-client YORISHIRO_OAUTH_CLIENT_SECRET=dev-secret
+    export YORISHIRO_OAUTH_REDIRECT_URI=http://localhost:5150/auth/oauth/callback
+    export YORISHIRO_HTTP_ALLOWED_NETWORKS='["127.0.0.0/8","::1/128"]'
+    docker compose --env-file /dev/null -f "$repo/dev/docker-compose.yaml" config --format json
+  ) |
     python3 -c '
 import json
 import sys
@@ -92,6 +98,17 @@ for role in {"worker", "jobs"}:
     assert all(dependency["condition"] == "service_healthy" for dependency in services[role]["depends_on"].values())
 assert set(services["scheduler"]["depends_on"]) == {"app"}
 assert any(mount["source"] == "pgdata" for mount in services["db"]["volumes"])
+http_settings = {
+    "YORISHIRO_OAUTH_ISSUER_URL": "https://issuer.example.invalid",
+    "YORISHIRO_OAUTH_CLIENT_ID": "dev-client",
+    "YORISHIRO_OAUTH_CLIENT_SECRET": "dev-secret",
+    "YORISHIRO_OAUTH_REDIRECT_URI": "http://localhost:5150/auth/oauth/callback",
+    "YORISHIRO_HTTP_ALLOWED_NETWORKS": "[\"127.0.0.0/8\",\"::1/128\"]",
+}
+for key, value in http_settings.items():
+    assert services["app"]["environment"].get(key) == value, key
+    for role in ("worker", "jobs", "scheduler"):
+        assert key not in services[role]["environment"], (role, key)
 '
 fi
 
