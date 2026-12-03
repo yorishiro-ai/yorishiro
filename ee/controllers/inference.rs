@@ -224,14 +224,7 @@ async fn set_llm_key(
     WorkspaceAuthenticated(auth_ctx): WorkspaceAuthenticated,
     Json(body): Json<SetLlmKeyRequest>,
 ) -> Result<axum::response::NoContent, ApiError> {
-    workspace_llm_keys::set_as(
-        &ctx.db,
-        &auth_ctx,
-        &body.base_url,
-        &body.model,
-        &body.api_key,
-    )
-    .await?;
+    workspace_llm_keys::set_as(&ctx, &auth_ctx, &body.base_url, &body.model, &body.api_key).await?;
     Ok(axum::response::NoContent)
 }
 

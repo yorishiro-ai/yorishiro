@@ -134,6 +134,8 @@ pub(crate) struct HttpTimeouts {
     pub(crate) inference_request_seconds: u64,
     /// One OIDC discovery or token call.
     pub(crate) oauth_discovery_seconds: u64,
+    /// One sample request when saving workspace provider credentials.
+    pub(crate) provider_check_seconds: u64,
 }
 
 impl HttpTimeouts {
@@ -167,6 +169,7 @@ impl Default for HttpTimeouts {
             model_fetch_read_seconds: 60,
             inference_request_seconds: 120,
             oauth_discovery_seconds: 10,
+            provider_check_seconds: 10,
         }
     }
 }

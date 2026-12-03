@@ -1,10 +1,16 @@
-use crate::YorishiroError;
+use std::time::Duration;
 
-pub(crate) fn check_client() -> Result<reqwest::Client, YorishiroError> {
-    use crate::error::ResultExt;
+use loco_rs::app::AppContext;
+
+use crate::error::{ResultExt, YorishiroError};
+
+pub(crate) fn check_client(ctx: &AppContext) -> Result<reqwest::Client, YorishiroError> {
+    let timeouts = crate::data::settings::configured(ctx)
+        .internal()?
+        .http_timeouts;
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(Duration::from_secs(timeouts.provider_check_seconds))
         .build()
         .internal()
 }

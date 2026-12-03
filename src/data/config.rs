@@ -91,6 +91,7 @@ fn validate_settings(config: &Config) -> Result<()> {
         t.model_fetch_read_seconds,
         t.inference_request_seconds,
         t.oauth_discovery_seconds,
+        t.provider_check_seconds,
     ]
     .contains(&0)
     {

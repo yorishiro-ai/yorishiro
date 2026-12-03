@@ -39,7 +39,7 @@ impl YorishiroMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
         match workspace_llm_keys::set_as(
-            &self.app_context().db,
+            self.app_context(),
             &actor,
             &input.base_url,
             &input.model,
