@@ -31,6 +31,10 @@ server:
 scheduler:
   output: stdout
   jobs:
+    reindex_scheduler:
+      run: "reindex_scheduler"
+      schedule: "0 * * * * *"
+      run_on_start: true
     worker_dispatch_recovery:
       run: "recover_worker_dispatches"
       schedule: "0 * * * * *"
@@ -80,12 +84,6 @@ queue:
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
-  min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
-<% if database_scheme == "sqlite" %>
-  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
-<% else %>
-  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
-<% endif %>
   uri: '<%= get_env(name="QUEUE_URL", default="sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc") | replace(from="'", to="''") %>'
   dangerously_flush: false
   num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="1") %>
@@ -105,12 +103,6 @@ queue:
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
-  min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
-<% if database_scheme == "sqlite" %>
-  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
-<% else %>
-  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
-<% endif %>
 
   uri: '<%= get_env(name="QUEUE_URL", default=get_env(name="DATABASE_URL", default="postgres://localhost:5432/yorishiro")) | replace(from="'", to="''") %>'
   dangerously_flush: false
@@ -191,8 +183,6 @@ database:
 # Authentication uses API keys through RequestAuth, not Loco's JWT configuration.
 
 initializers:
-  # Set a deployment-wide UTC cron schedule with an active licence, e.g. "0 0 3 * * *".
-  reindex_schedule: '<%= get_env(name="YORISHIRO_REINDEX_SCHEDULE", default="") | replace(from="'", to="''") %>'
   plan_policy_enabled: '<%= get_env(name="YORISHIRO_PLAN_POLICY_ENABLED", default="false") | replace(from="'", to="''") %>'
   worker_admission:
     shared: '<%= get_env(name="YORISHIRO_WORKER_CLASS_SHARED_LIMIT", default="") | replace(from="'", to="''") %>'

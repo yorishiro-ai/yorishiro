@@ -140,13 +140,11 @@ async fn environments_follow_the_database_and_queue_kind() {
                     assert!(database.starts_with("postgres") && kind != Some("Redis"));
                     assert_eq!(actual.uri, queue);
                     assert_eq!(actual.connect_timeout, config.database.connect_timeout);
-                    assert_eq!(actual.max_connections, config.database.max_connections);
                 }
                 QueueConfig::Sqlite(actual) => {
                     assert!(database.starts_with("sqlite") && kind != Some("Redis"));
                     assert_eq!(actual.uri, queue);
                     assert_eq!(actual.connect_timeout, config.database.connect_timeout);
-                    assert_eq!(actual.max_connections, config.database.max_connections);
                 }
                 QueueConfig::Redis(actual) => {
                     assert!(kind.is_some());
@@ -469,6 +467,65 @@ async fn production_defaults_follow_the_database_and_queue_topology() {
         };
         assert_eq!(actual, workers, "{database} {kind:?} workers");
     }
+}
+
+#[test]
+#[serial(process_environment)]
+fn sql_queue_pool_sizes_do_not_inherit_database_pool_sizes() {
+    let directory = tempfile::tempdir().unwrap();
+    let guard = EnvGuard::capture(&[
+        "LOCO_CONFIG_FOLDER",
+        "DATABASE_URL",
+        "QUEUE_URL",
+        "YORISHIRO_QUEUE_KIND",
+        "DB_MIN_CONNECTIONS",
+        "DB_MAX_CONNECTIONS",
+    ]);
+    guard.set("LOCO_CONFIG_FOLDER", directory.path().as_os_str());
+    guard.remove("YORISHIRO_QUEUE_KIND");
+    guard.set("DB_MIN_CONNECTIONS", "2");
+    guard.set("DB_MAX_CONNECTIONS", "7");
+    for (database, queue) in [
+        ("sqlite::memory:", "sqlite:///tmp/pool-queue.sqlite3"),
+        ("postgres://db/app", "postgres://db/queue"),
+    ] {
+        guard.set("DATABASE_URL", database);
+        guard.set("QUEUE_URL", queue);
+        for env in [
+            Environment::Development,
+            Environment::Test,
+            Environment::Production,
+        ] {
+            let name = format!("{env}.yaml");
+            std::fs::copy(
+                std::path::Path::new("config").join(&name),
+                directory.path().join(name),
+            )
+            .unwrap();
+            let local = directory.path().join(format!("{env}.local.yaml"));
+            for (expected, overlay) in [
+                ((1, 20), "{}"),
+                ((3, 5), "queue: { min_connections: 3, max_connections: 5 }"),
+            ] {
+                std::fs::write(&local, overlay).unwrap();
+                let config = load(&env).unwrap();
+                assert_eq!(
+                    (
+                        config.database.min_connections,
+                        config.database.max_connections
+                    ),
+                    (2, 7)
+                );
+                let actual = match config.queue.unwrap() {
+                    QueueConfig::Sqlite(queue) => (queue.min_connections, queue.max_connections),
+                    QueueConfig::Postgres(queue) => (queue.min_connections, queue.max_connections),
+                    other => panic!("unexpected queue {other:?}"),
+                };
+                assert_eq!(actual, expected, "{database} {env}");
+            }
+        }
+    }
+    drop(guard);
 }
 
 /// Invalid SQL pairs fail during config loading, before any database or queue connection is opened.

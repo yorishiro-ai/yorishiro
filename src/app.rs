@@ -189,8 +189,11 @@ pub(crate) fn after_routes(
 pub(crate) fn middlewares(
     ctx: &AppContext,
 ) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
-    let mut stack = loco_rs::controller::middleware::default_middleware_stack(ctx);
-    stack.retain(|middleware| !matches!(middleware.name(), "cors" | "logger" | "request_id"));
+    use loco_rs::controller::middleware::{MiddlewareStackExt, default_middleware_stack};
+
+    // Apply these after the MCP transport is mounted so they cover REST and MCP.
+    let mut stack = default_middleware_stack(ctx);
+    stack.delete("cors").delete("logger").delete("request_id");
     stack
 }
 
@@ -261,7 +264,6 @@ pub(crate) async fn on_shutdown(ctx: &AppContext) {
 
 /// The embedding provider is deliberately not among them: it can hold a model of a gigabyte or more, and the API and MCP server, the scheduler, and every CLI command run without one.
 /// Only a process that consumes the queue installs it, in [`connect_workers`].
-/// Loco builds a context twice for `yorishiro start`, so anything built here would be built twice.
 fn install_services(ctx: AppContext) -> Result<AppContext> {
     let settings = ctx.config.settings::<crate::data::settings::Settings>()?;
     initializers::auth::install(&ctx);
