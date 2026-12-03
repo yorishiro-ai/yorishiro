@@ -11,6 +11,28 @@ use crate::requests::{
 };
 
 #[tokio::test]
+async fn concurrent_issuance_respects_the_two_key_limit() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let user =
+            crate::requests::fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, user).await;
+        let issue = |name| {
+            request
+                .post("/api/access-keys")
+                .add_header("Authorization", format!("Bearer {key}"))
+                .json(&serde_json::json!({"name": name}))
+        };
+        issue("existing").await.assert_status(StatusCode::CREATED);
+        let (left, right) = tokio::join!(issue("left"), issue("right"));
+        let mut statuses = [left.status_code(), right.status_code()];
+        statuses.sort_unstable();
+        assert_eq!(statuses, [StatusCode::CREATED, StatusCode::FORBIDDEN]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn tenant_key_issuance_rechecks_authority_after_waiting_for_policy_detachment() {
     if !crate::require_postgres_backend() {
         return;

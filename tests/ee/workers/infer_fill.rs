@@ -1279,10 +1279,20 @@ async fn define_schema(request: &loco_rs::TestServer, key: &str, name: &str) {
 async fn actor(ctx: &AppContext, key: &str) -> yorishiro::models::access_keys::AuthContext {
     use yorishiro::models::access_keys::Entity;
     if let Some(db) = ctx.shared_store.get::<yorishiro::db::DbHandle>() {
-        Entity::authenticate(&db, key, None).await.unwrap()
+        Entity::authenticate(
+            &db,
+            &yorishiro::models::access_keys::PresentedCredential::Bearer(key),
+            None,
+        )
+        .await
+        .unwrap()
     } else {
-        Entity::authenticate_sqlite(&ctx.db, key, None)
-            .await
-            .unwrap()
+        Entity::authenticate_sqlite(
+            &ctx.db,
+            &yorishiro::models::access_keys::PresentedCredential::Bearer(key),
+            None,
+        )
+        .await
+        .unwrap()
     }
 }

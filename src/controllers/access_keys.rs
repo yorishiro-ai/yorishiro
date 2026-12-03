@@ -9,8 +9,8 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::access_keys::{
-    AccessKeyIdPath, AccessKeyRecord, CreateAccessKeyRequest, CreateAccessKeyResponse,
-    ListAccessKeysResponse, UpdateAccessKeyRequest,
+    AccessKeyCredentials, AccessKeyIdPath, AccessKeyRecord, CreateAccessKeyRequest,
+    CreateAccessKeyResponse, ListAccessKeysResponse, UpdateAccessKeyRequest,
 };
 use crate::models::access_keys::IdentityAccessKeys;
 
@@ -32,21 +32,27 @@ pub(crate) async fn create(
     AuthContext(auth): AuthContext,
     Json(body): Json<CreateAccessKeyRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
-    let created = IdentityAccessKeys::create_delegated_access_key(
-        &ctx.db,
-        &auth,
-        &body.name,
-        body.expires_at,
-    )
-    .await?;
-    Ok(Created(CreateAccessKeyResponse {
+    let created =
+        IdentityAccessKeys::create_delegated_access_key(&ctx.db, &auth, &body.name, body.lifetime)
+            .await?;
+    Ok(Created(render_created(&ctx, created)))
+}
+
+pub(crate) fn render_created(
+    ctx: &AppContext,
+    created: crate::models::access_keys::CreatedAccessKey,
+) -> CreateAccessKeyResponse {
+    CreateAccessKeyResponse {
         id: created.id,
+        credentials: AccessKeyCredentials {
+            key_id: created.key_prefix.clone(),
+            secret: created.plaintext,
+        },
         prefix: created.key_prefix,
-        access_key: created.plaintext,
         name: created.name,
-        created_at: crate::data::time::render(&ctx, &created.created_at),
-        grant: render_grant(&ctx, created.grant),
-    }))
+        created_at: crate::data::time::render(ctx, &created.created_at),
+        grant: render_grant(ctx, created.grant),
+    }
 }
 
 pub(crate) fn record(

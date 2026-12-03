@@ -87,7 +87,6 @@ community = []
 enterprise = [
   "community",
   "dep:async-stripe-webhook",
-  "dep:base64",
   "dep:jsonwebtoken",
 ]
 
@@ -155,7 +154,7 @@ libsqlite3-sys = "0.40.0"
 # The async-stripe SDK splits webhook verification from its outbound HTTP client.
 async-stripe-webhook = { version = "1.0.0-rc.10", optional = true }
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"], optional = true }  # licence and OIDC verification without the vulnerable RustCrypto RSA backend
-base64 = { version = "0.23.1", optional = true }        # OAuth/PKCE encoding (ee/services/oauth.rs)
+base64 = "0.23.1"
 
 # OpenAPI is shared by both editions.
 aide = { version = "0.16.0-alpha.4", features = ["axum-json", "axum-query", "swagger"] }

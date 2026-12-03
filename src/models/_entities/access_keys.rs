@@ -6,20 +6,22 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "access_keys")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
-    pub id: Uuid,
-    pub name: String,
-    pub tenant_id: Uuid,
-    pub user_id: Option<Uuid>,
     #[sea_orm(column_type = "VarBinary(StringLen::None)", unique)]
     pub key_hash: Vec<u8>,
+    pub enabled: bool,
     #[sea_orm(column_type = "Text")]
-    pub key_prefix: String,
+    pub kind: String,
+    pub revoked_at: Option<DateTimeWithTimeZone>,
+    pub name: String,
+    pub user_id: Option<Uuid>,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub expires_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub last_used_at: Option<DateTimeWithTimeZone>,
-    pub expires_at: Option<DateTimeWithTimeZone>,
-    pub revoked_at: Option<DateTimeWithTimeZone>,
-    pub enabled: bool,
+    #[sea_orm(column_type = "Text")]
+    pub key_prefix: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

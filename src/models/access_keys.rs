@@ -16,6 +16,71 @@ const KEY_PREFIX_LENGTH: usize = 12;
 const KEY_SECRET_LENGTH: usize = 48;
 const LOGIN_SESSION_HOURS: i64 = 12;
 
+/// Transport-specific credential material. Never format it for logs.
+pub enum PresentedCredential<'a> {
+    Bearer(&'a str),
+    Basic(String),
+}
+
+impl PresentedCredential<'_> {
+    fn hash_and_kind(&self) -> (Vec<u8>, CredentialKind) {
+        match self {
+            Self::Bearer(value) => (hash_key(value), CredentialKind::Legacy),
+            Self::Basic(value) => (hash_key(value), CredentialKind::LongTerm),
+        }
+    }
+}
+
+db_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CredentialKind {
+        Legacy = "legacy",
+        LongTerm = "long_term",
+        Temporary = "temporary",
+    }
+}
+
+#[derive(Clone, Copy, Default, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AccessKeyLifetime {
+    /// For fixed integrations that rotate keys manually.
+    #[default]
+    Unlimited,
+    /// For a brief task.
+    OneHour,
+    /// For a short work session.
+    ThreeHours,
+    /// For a half-day session.
+    SixHours,
+    /// For a long work session.
+    TwelveHours,
+    /// For a daily integration.
+    OneDay,
+    /// For a weekly integration.
+    OneWeek,
+    /// For a two-week integration.
+    TwoWeeks,
+    /// For a monthly integration (30 days).
+    OneMonth,
+}
+
+impl AccessKeyLifetime {
+    const fn duration(self) -> Option<chrono::Duration> {
+        let hours = match self {
+            Self::Unlimited => return None,
+            Self::OneHour => 1,
+            Self::ThreeHours => 3,
+            Self::SixHours => 6,
+            Self::TwelveHours => 12,
+            Self::OneDay => 24,
+            Self::OneWeek => 168,
+            Self::TwoWeeks => 336,
+            Self::OneMonth => 720,
+        };
+        Some(chrono::Duration::hours(hours))
+    }
+}
+
 /// The request header that names the workspace a request acts on.
 pub const WORKSPACE_HEADER: &str = "x-workspace-id";
 
@@ -239,8 +304,6 @@ pub struct CreatedAccessKey {
     pub(crate) key_prefix: String,
     pub(crate) name: String,
     pub(crate) created_at: chrono::DateTime<chrono::FixedOffset>,
-    /// The raw access key string.
-    /// Only its hash is stored in the DB, so this return value is the only place it can ever be obtained.
     pub plaintext: String,
 }
 
@@ -277,6 +340,9 @@ impl ActiveModelBehavior for ActiveModel {
         let mut this = self;
         this.id = crate::db::generated_id(this.id);
         this.created_at = crate::db::stamped_created_at(insert, this.created_at);
+        if insert && this.kind.is_not_set() {
+            this.kind = ActiveValue::Set(CredentialKind::Legacy.as_db_str().into());
+        }
         Ok(this)
     }
 }

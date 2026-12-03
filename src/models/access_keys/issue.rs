@@ -1,9 +1,12 @@
 //! Issuing tenant keys, login keys and delegated keys.
 
+use crate::models::_entities::access_keys::Column;
+
 use super::{
-    ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, CreatedAccessKey,
-    CreatedTenantAccessKey, DatabaseConnection, Entity, EntityTrait, LOGIN_SESSION_HOURS, Model,
-    PaginatorTrait, ResultExt, Uuid, YorishiroError, generate_key, hash_key, validate_key_name,
+    AccessKeyLifetime, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
+    CreatedAccessKey, CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity,
+    EntityTrait, LOGIN_SESSION_HOURS, Model, PaginatorTrait, QueryFilter, ResultExt, Uuid,
+    YorishiroError, generate_key, hash_key, validate_key_name,
 };
 
 impl Entity {
@@ -75,23 +78,17 @@ impl Entity {
         })
     }
 
-    /// Issues a key on the issuer's behalf, limited by the issuer's own expiry unless the issuer is a tenant root key.
+    /// Issues a long-term key for an IAM user without extending the issuer's lifetime.
     pub(crate) async fn create_delegated_access_key(
         db: &DatabaseConnection,
         issuer: &AuthContext,
         name: &str,
-        expires_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+        lifetime: AccessKeyLifetime,
     ) -> Result<CreatedAccessKey, YorishiroError> {
         let txn = crate::db::begin_write(db).await.internal()?;
         let name = validate_key_name(name)?;
-        if expires_at.is_some_and(|expires| expires <= crate::data::time::now()) {
-            return Err(YorishiroError::ValidationFailed {
-                message: "key expiry must be in the future".into(),
-                details: vec![],
-                hint: "choose a future expires_at or omit it".into(),
-            });
-        }
-
+        crate::models::iam::access::require_key_attribution(&txn, issuer.tenant_id, issuer.user_id)
+            .await?;
         crate::models::iam::access::require_iam_action(
             &txn,
             issuer,
@@ -101,34 +98,59 @@ impl Entity {
             },
         )
         .await?;
-        let current = Model::current_context(&txn, issuer).await?;
-        crate::models::tenant_tenants::Model::require_active(&txn, current.tenant_id).await?;
+        let Some(user_id) = issuer.user_id else {
+            return Err(long_term_requires_iam_user());
+        };
+        if Model::is_root_credential(&txn, issuer.access_key_id).await? {
+            return Err(long_term_requires_iam_user());
+        }
         let issuer_key = Self::find_by_id(issuer.access_key_id)
             .one(&txn)
             .await
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
-        let mut expires_at = expires_at;
-        if !Model::is_root_credential(&txn, issuer.access_key_id).await?
-            && let Some(limit) = issuer_key.expires_at
-        {
+        let now = crate::data::time::now();
+        let mut expires_at = lifetime
+            .duration()
+            .map(|duration| (now + duration).fixed_offset());
+        if let Some(limit) = issuer_key.expires_at {
             if expires_at.is_some_and(|expiry| expiry > limit) {
                 return Err(YorishiroError::AccessDenied {
                     message: "requested expiry exceeds the issuing key's lifetime".into(),
-                    hint: "omit expires_at to inherit the expiry, or set an earlier expiry".into(),
+                    hint: "omit lifetime to inherit the expiry, or choose a shorter lifetime"
+                        .into(),
                 });
             }
             expires_at = Some(expires_at.unwrap_or(limit));
         }
-        crate::models::iam::access::require_key_attribution(&txn, issuer.tenant_id, issuer.user_id)
-            .await?;
-
-        let (prefix, plaintext) = generate_key();
+        let count = Self::find()
+            .filter(Column::TenantId.eq(issuer.tenant_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::Kind.eq(CredentialKind::LongTerm.as_db_str()))
+            .filter(Column::RevokedAt.is_null())
+            .count(&txn)
+            .await
+            .internal()?;
+        if count >= 2 {
+            return Err(YorishiroError::AccessDenied {
+                message: "an IAM user can hold at most two long-term access keys".into(),
+                hint: "revoke an existing key before issuing another".into(),
+            });
+        }
+        let id: String = std::iter::repeat_with(|| loco_rs::hash::random_string(32))
+            .flat_map(String::into_bytes)
+            .filter(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+            .take(16)
+            .map(char::from)
+            .collect();
+        let prefix = format!("YKIA{id}");
+        let plaintext = loco_rs::hash::random_string(40);
         let inserted = ActiveModel {
             tenant_id: ActiveValue::Set(issuer.tenant_id),
             user_id: ActiveValue::Set(issuer.user_id),
-            key_hash: ActiveValue::Set(hash_key(&plaintext)),
+            key_hash: ActiveValue::Set(hash_key(&format!("{prefix}:{plaintext}"))),
             key_prefix: ActiveValue::Set(prefix),
+            kind: ActiveValue::Set(CredentialKind::LongTerm.as_db_str().into()),
             name: ActiveValue::Set(name),
             expires_at: ActiveValue::Set(expires_at),
             ..Default::default()
@@ -152,5 +174,13 @@ impl Entity {
             created_at: inserted.created_at,
             plaintext,
         })
+    }
+}
+
+fn long_term_requires_iam_user() -> YorishiroError {
+    YorishiroError::AccessDenied {
+        message: "long-term access keys require an IAM user".into(),
+        hint: "create an IAM user, grant iam:CreateAccessKey, and issue the key as that user"
+            .into(),
     }
 }

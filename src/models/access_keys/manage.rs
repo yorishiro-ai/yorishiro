@@ -105,6 +105,16 @@ impl Entity {
             crate::models::iam::policy::Action::UpdateAccessKey,
             async |txn| {
                 let key = Self::management_target(txn, actor, access_key_id).await?;
+                if change.replace_expires_at
+                    && key.kind != super::CredentialKind::Legacy.as_db_str()
+                {
+                    return Err(YorishiroError::AccessDenied {
+                        message: "the lifetime of this credential cannot be changed".into(),
+                        hint:
+                            "issue a new credential with the desired lifetime and revoke this one"
+                                .into(),
+                    });
+                }
                 let mut active: ActiveModel = key.into();
                 if let Some(name) = change.name {
                     active.name = ActiveValue::Set(validate_key_name(&name)?);

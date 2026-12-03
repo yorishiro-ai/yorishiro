@@ -28,8 +28,8 @@ fn log_auth_rejection(parts: &Parts, err: &YorishiroError) {
     tracing::warn!(client = %client, path = %parts.uri.path(), error = %err, "request rejected during authentication");
 }
 
-fn extract_bearer_key(parts: &Parts) -> Result<&str, ApiError> {
-    auth::extract_bearer_key(&parts.headers).ok_or_else(|| {
+fn extract_credential(parts: &Parts) -> Result<access_keys::PresentedCredential<'_>, ApiError> {
+    auth::extract_credential(&parts.headers).ok_or_else(|| {
         let err = YorishiroError::Unauthenticated;
         log_auth_rejection(parts, &err);
         ApiError(err)
@@ -58,13 +58,13 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let presented_key = extract_bearer_key(parts)?;
+        let presented_key = extract_credential(parts)?;
 
         let app_ctx = AppContext::from_ref(state);
 
         let headers = auth::header_pairs(&parts.headers).map_err(ApiError)?;
         let ctx = auth::RequestAuth::new(&app_ctx)
-            .authenticate(presented_key, &headers)
+            .authenticate(&presented_key, &headers)
             .await
             .inspect_err(|err| log_auth_rejection(parts, err))?;
 
@@ -76,9 +76,11 @@ pub(crate) fn document_authentication(
     _: &mut aide::generate::GenContext,
     operation: &mut aide::openapi::Operation,
 ) {
-    let requirement = std::iter::once(("bearer_auth".to_owned(), Vec::new())).collect();
-    if !operation.security.contains(&requirement) {
-        operation.security.push(requirement);
+    for scheme in ["basic", "bearer_auth"] {
+        let requirement = std::iter::once((scheme.to_owned(), Vec::new())).collect();
+        if !operation.security.contains(&requirement) {
+            operation.security.push(requirement);
+        }
     }
 }
 
