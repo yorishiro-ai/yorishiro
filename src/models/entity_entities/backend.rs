@@ -1,6 +1,6 @@
 use sea_orm::{
     ConnectionTrait, DbErr, ExprTrait,
-    sea_query::{Alias, Expr, Query},
+    sea_query::{Expr, Query},
 };
 use uuid::Uuid;
 
@@ -24,12 +24,12 @@ pub(super) async fn insert_snapshot(
             entity_entities::Column::Data,
         ])
         .expr(Expr::val(crate::data::time::now()))
-        .from(Alias::new("entity_entities"))
+        .from(entity_entities::Entity)
         .and_where(Expr::col(entity_entities::Column::WorkspaceId).eq(workspace_id))
         .and_where(Expr::col(entity_entities::Column::Id).eq(entity_id))
         .to_owned();
     let insert = Query::insert()
-        .into_table(Alias::new("entity_snapshots"))
+        .into_table(entity_snapshots::Entity)
         .columns([
             entity_snapshots::Column::Id,
             entity_snapshots::Column::JobId,
@@ -43,7 +43,7 @@ pub(super) async fn insert_snapshot(
         .select_from(source)
         .map_err(|error| DbErr::Custom(error.to_string()))?
         .to_owned();
-    conn.execute_raw(conn.get_database_backend().build(&insert))
+    conn.execute(&insert)
         .await
         .map(|result| result.rows_affected())
 }
