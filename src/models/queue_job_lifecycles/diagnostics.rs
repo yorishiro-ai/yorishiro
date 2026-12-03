@@ -90,6 +90,7 @@ pub(crate) struct JobDiagnostics {
     published_at: Option<DateTimeWithTimeZone>,
     target_declared: Option<bool>,
     worker_availability: WorkerAvailability,
+    worker_lease_until: Option<DateTimeWithTimeZone>,
     active_leases: Option<u64>,
     concurrency_limit: Option<i32>,
     capacity: Capacity,
@@ -156,9 +157,13 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
     let queue_provider = provider_status(ctx, settings.dispatch.enqueue_timeout()).await;
     let (start_objective_seconds, queue_start_ms, start_objective) =
         start_observation(ctx, &job, state, now);
-    let worker_availability = match (state, job.lease_until) {
-        (LifecycleStatus::Running, Some(until)) if until > now => WorkerAvailability::LeaseActive,
-        (LifecycleStatus::Running, Some(_)) => WorkerAvailability::LeaseExpired,
+    // The lease describes this attempt only. It cannot tell whether another worker serves the target.
+    let worker_lease_until = job
+        .lease_until
+        .filter(|_| state == LifecycleStatus::Running);
+    let worker_availability = match worker_lease_until {
+        Some(until) if until > now => WorkerAvailability::LeaseActive,
+        Some(_) => WorkerAvailability::LeaseExpired,
         _ => WorkerAvailability::Unknown,
     };
     Ok(JobDiagnostics {
@@ -185,6 +190,7 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         published_at,
         target_declared,
         worker_availability,
+        worker_lease_until,
         active_leases,
         concurrency_limit: job.concurrency_limit,
         capacity,
