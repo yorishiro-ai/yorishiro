@@ -237,6 +237,42 @@ mod concurrency {
         matches!(admission, Admission::Started { .. })
     }
 
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn concurrent_dispatch_enforces_the_class_limit_and_the_official_plan_limit() {
+        let overrides = [
+            ("initializers.plan_policy_enabled", "true".into()),
+            ("initializers.worker_admission.tenant_private", "2".into()),
+            ("initializers.worker_admission.official", "".into()),
+        ];
+        crate::requests::boot_request_with::<yorishiro::App, _, _>(
+            &overrides,
+            |request, ctx| async move {
+                crate::requests::fixtures::install_licence(&ctx, "pro");
+                let (tenant, _) = workspace_of_new_tenant(&request, &ctx).await;
+                for (class, limit) in [(WorkerClass::TenantPrivate, 2), (WorkerClass::Official, 4)]
+                {
+                    let mut jobs = Vec::new();
+                    for _ in 0..=limit {
+                        let workspace = workspace_of(&ctx, tenant).await;
+                        let row = dispatch(&ctx, workspace, class).await;
+                        assert_eq!(row.plan.as_deref(), Some("pro"));
+                        assert_eq!(row.concurrency_limit, Some(limit));
+                        jobs.push(row);
+                    }
+                    let outcomes =
+                        futures::future::join_all(jobs.iter().map(|row| start(&ctx, row))).await;
+                    assert_eq!(
+                        outcomes.iter().filter(|outcome| started(**outcome)).count(),
+                        jobs.len() - 1
+                    );
+                    assert!(outcomes.contains(&Admission::Saturated { attempt: None }));
+                }
+            },
+        )
+        .await;
+    }
+
     #[tokio::test]
     async fn same_tenant_private_jobs_keep_their_key_without_a_default_cap() {
         let overrides = [

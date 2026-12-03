@@ -165,6 +165,112 @@ async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
     .await;
 }
 
+#[cfg(feature = "enterprise")]
+#[tokio::test]
+async fn a_saturated_import_waits_for_capacity_on_its_original_target() {
+    use crate::requests::jobs::{queue_for_tag, wait_until};
+    use loco_rs::app::Hooks;
+    use yorishiro::models::queue_job_lifecycles::Admission;
+    use yorishiro::workers::target::WorkerTarget;
+
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    let overrides = [
+        ("initializers.plan_policy_enabled", "true".into()),
+        ("initializers.worker_admission.shared", "1".into()),
+        ("queue.num_workers", 2.into()),
+    ];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let first = submit_import(&request, &tenant.api_key).await;
+        let blocker = ctx.db.begin().await.unwrap();
+        yorishiro::db::lock_for_update(&blocker, &format!("import:{first}"))
+            .await
+            .unwrap();
+        let tag = WorkerTarget::Shared.job_tag();
+        let mut worker_ctx = ctx.clone();
+        let queue = queue_for_tag(&mut worker_ctx, tag.clone()).await;
+        let running = queue.clone();
+        let worker = tokio::spawn(async move { running.run(vec![tag]).await });
+        let outcome = std::panic::AssertUnwindSafe(async {
+            let active = wait_until(
+                "the first import holds the slot",
+                Duration::from_secs(20),
+                || async {
+                    Entity::find_by_id(first)
+                        .one(&ctx.db)
+                        .await
+                        .unwrap()
+                        .filter(|row| row.status == "running")
+                },
+            )
+            .await;
+            let waiting = submit_import(&request, &tenant.api_key).await;
+            let deferred = wait_until(
+                "the second import is deferred",
+                Duration::from_secs(20),
+                || async {
+                    Entity::find_by_id(waiting)
+                        .one(&ctx.db)
+                        .await
+                        .unwrap()
+                        .filter(|row| row.status == "retrying")
+                },
+            )
+            .await;
+            assert_eq!(deferred.concurrency_limit, Some(1));
+            assert_eq!(deferred.concurrency_key, active.concurrency_key);
+            assert_eq!(deferred.attempt, 0);
+            assert!(deferred.first_admitted_at.is_none());
+            let retry_at = deferred.retry_at.expect("saturation schedules a retry");
+            assert!(retry_at > deferred.updated_at);
+            assert_eq!(
+                Entity::start_at(&ctx.db, waiting, deferred.updated_at)
+                    .await
+                    .unwrap(),
+                Admission::NotDue
+            );
+            let saturated = inspect_output(&ctx, waiting).await;
+            assert_eq!(saturated["capacity"], "saturated");
+            assert_eq!(saturated["dispatch_target"], WorkerTarget::Shared.job_tag());
+            assert!(saturated["queue_start_ms"].is_null());
+            blocker.rollback().await.unwrap();
+            let completed = wait_until(
+                "the deferred import completes",
+                Duration::from_secs(20),
+                || async {
+                    Entity::find_by_id(waiting)
+                        .one(&ctx.db)
+                        .await
+                        .unwrap()
+                        .filter(|row| row.status == "completed")
+                },
+            )
+            .await;
+            assert_eq!(completed.attempt, 1);
+            assert_eq!(completed.first_admitted_at, completed.admitted_at);
+            assert!(completed.first_admitted_at.unwrap() >= retry_at);
+            let diagnostic = inspect_output(&ctx, waiting).await;
+            assert_eq!(
+                diagnostic["dispatch_target"],
+                WorkerTarget::Shared.job_tag()
+            );
+            assert!(diagnostic["queue_start_ms"].is_u64());
+        })
+        .catch_unwind()
+        .await;
+        App::on_shutdown(&worker_ctx).await;
+        queue.shutdown().unwrap();
+        let drained = tokio::time::timeout(Duration::from_secs(10), worker).await;
+        queue.close().await.unwrap();
+        outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        drained.unwrap().unwrap().unwrap();
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
     let overrides = [("queue.num_workers", 1.into())];
