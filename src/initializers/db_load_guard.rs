@@ -12,7 +12,7 @@ use loco_rs::{
     app::{AppContext, Initializer},
 };
 use tokio::task::JoinHandle;
-use tokio::time::interval;
+use tokio::time::{MissedTickBehavior, interval};
 
 use crate::db::{self, DbHandle};
 use crate::error::YorishiroError;
@@ -30,7 +30,9 @@ impl Initializer for LoadGuard {
 
     async fn after_routes(&self, router: AxumRouter, ctx: &AppContext) -> Result<AxumRouter> {
         let settings = crate::data::settings::configured(ctx)?;
-        if let Some(config) = LoadGuardConfig::from_settings(&settings.db_load_guard) {
+        if !db::is_sqlite(&ctx.db)
+            && let Some(config) = LoadGuardConfig::from_settings(&settings.db_load_guard)
+        {
             let task_ctx = ctx.clone();
             let task = tokio::spawn(async move { run(task_ctx, config).await });
             ctx.shared_store.insert(Monitor(task));
@@ -155,32 +157,26 @@ pub fn run_step(
     StepOutcome::Transition { current, mode }
 }
 
-async fn poll(ctx: &AppContext) -> Result<i64, YorishiroError> {
-    if db::is_sqlite(&ctx.db) {
-        return Ok(0);
-    }
-
-    let handle = ctx.shared_store.get::<DbHandle>().ok_or_else(|| {
+fn database_handle(ctx: &AppContext) -> Result<DbHandle, YorishiroError> {
+    ctx.shared_store.get::<DbHandle>().ok_or_else(|| {
         YorishiroError::Internal("db_load_guard: DbHandle not found in shared_store".into())
-    })?;
-    let active = db::active_connections(&handle.identity).await?;
-    Ok(active)
+    })
 }
 
-pub(crate) async fn run(ctx: AppContext, config: LoadGuardConfig) {
+async fn run(ctx: AppContext, config: LoadGuardConfig) {
+    let handle = match database_handle(&ctx) {
+        Ok(handle) => handle,
+        Err(error) => {
+            tracing::warn!(%error, "db_load_guard: cannot start monitor");
+            return;
+        }
+    };
     let mut ticker = interval(config.poll);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut history = LoadHistory::default();
 
     loop {
         ticker.tick().await;
-        if db::is_sqlite(&ctx.db) {
-            return;
-        }
-
-        let Some(handle) = ctx.shared_store.get::<DbHandle>() else {
-            tracing::warn!("db_load_guard: DbHandle not found in shared_store");
-            return;
-        };
         let active = match db::active_connections(&handle.identity).await {
             Ok(active) => Ok(active),
             Err(error) => {
@@ -239,7 +235,11 @@ pub(crate) async fn check_once(ctx: &AppContext) -> Result<()> {
     let Some(config) = LoadGuardConfig::from_settings(&settings.db_load_guard) else {
         return Ok(());
     };
-    let active = poll(ctx).await?;
+    let active = if db::is_sqlite(&ctx.db) {
+        0
+    } else {
+        db::active_connections(&database_handle(ctx)?.identity).await?
+    };
     tracing::info!(
         active_connections = active,
         threshold = config.threshold,
