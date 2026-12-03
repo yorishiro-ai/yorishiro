@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use loco_rs::app::AppContext;
 use sea_orm::entity::prelude::*;
-use sea_orm::{FromQueryResult, QuerySelect};
+use sea_orm::{FromQueryResult, JoinType, QueryOrder, QuerySelect};
 use serde::Serialize;
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
@@ -13,7 +13,7 @@ use crate::models::_entities::queue_job_dispatch_outbox as dispatch;
 use crate::workers::queue::QueuePolicy;
 use crate::workers::target::WorkerTarget;
 
-use super::{LifecycleStatus, Model, in_flight};
+use super::{Column, Entity, LifecycleStatus, Model, in_flight};
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +57,21 @@ struct DispatchObservation {
     claim_until: Option<DateTimeWithTimeZone>,
 }
 
+impl DispatchObservation {
+    async fn find(db: &impl ConnectionTrait, id: Uuid) -> Result<Option<Self>, DbErr> {
+        dispatch::Entity::find_by_id(id)
+            .select_only()
+            .columns([
+                dispatch::Column::QueueName,
+                dispatch::Column::PublishedAt,
+                dispatch::Column::ClaimUntil,
+            ])
+            .into_model::<Self>()
+            .one(db)
+            .await
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Capacity {
@@ -91,44 +106,36 @@ pub(crate) struct JobDiagnostics {
     target_declared: Option<bool>,
     worker_availability: WorkerAvailability,
     worker_lease_until: Option<DateTimeWithTimeZone>,
+    target_worker_availability: WorkerAvailability,
+    target_worker_lease_until: Option<DateTimeWithTimeZone>,
     active_leases: Option<u64>,
     concurrency_limit: Option<i32>,
     capacity: Capacity,
 }
 
 pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics, YorishiroError> {
-    let job = super::Entity::find_by_id(id)
+    let job = Entity::find_by_id(id)
         .one(&ctx.db)
         .await
         .internal()?
         .or_not_found("queue job not found")?;
     let state = LifecycleStatus::from_row(&job.status).internal()?;
     let now = crate::data::time::now().fixed_offset();
-    let dispatch = dispatch::Entity::find_by_id(id)
-        .select_only()
-        .columns([
-            dispatch::Column::QueueName,
-            dispatch::Column::PublishedAt,
-            dispatch::Column::ClaimUntil,
-        ])
-        .into_model::<DispatchObservation>()
-        .one(&ctx.db)
-        .await
-        .internal()?;
-    let (dispatch_state, dispatch_target, published_at) = match dispatch {
-        Some(row) => {
-            let state = if row.published_at.is_some() {
-                DispatchState::Published
-            } else if row.claim_until.is_some_and(|until| until > now) {
-                DispatchState::Claimed
-            } else {
-                // A timed-out publish can reach the provider without a durable acknowledgement.
-                DispatchState::Unconfirmed
-            };
-            (state, row.queue_name, row.published_at)
-        }
-        None => (DispatchState::NoRecord, None, None),
-    };
+    let (dispatch_state, dispatch_target, published_at) =
+        match DispatchObservation::find(&ctx.db, id).await.internal()? {
+            Some(row) => {
+                let state = if row.published_at.is_some() {
+                    DispatchState::Published
+                } else if row.claim_until.is_some_and(|until| until > now) {
+                    DispatchState::Claimed
+                } else {
+                    // A timed-out publish can reach the provider without a durable acknowledgement.
+                    DispatchState::Unconfirmed
+                };
+                (state, row.queue_name, row.published_at)
+            }
+            None => (DispatchState::NoRecord, None, None),
+        };
     let settings = crate::data::settings::configured(ctx).internal()?;
     let target_declared = dispatch_target
         .as_ref()
@@ -166,6 +173,15 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         Some(_) => WorkerAvailability::LeaseExpired,
         _ => WorkerAvailability::Unknown,
     };
+    let target_worker_lease_until = match &dispatch_target {
+        Some(tag) => target_lease_until(&ctx.db, tag, now).await.internal()?,
+        None => None,
+    };
+    let target_worker_availability = if target_worker_lease_until.is_some() {
+        WorkerAvailability::LeaseActive
+    } else {
+        WorkerAvailability::Unknown
+    };
     Ok(JobDiagnostics {
         job_id: id,
         job_name: job.job_name,
@@ -191,10 +207,39 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         target_declared,
         worker_availability,
         worker_lease_until,
+        target_worker_availability,
+        target_worker_lease_until,
         active_leases,
         concurrency_limit: job.concurrency_limit,
         capacity,
     })
+}
+
+// A live attempt is evidence for its exact consumer tag, including the role prefix.
+// No matching lease means there is no evidence. An idle worker can still serve the target.
+async fn target_lease_until(
+    db: &impl ConnectionTrait,
+    tag: &str,
+    now: DateTimeWithTimeZone,
+) -> Result<Option<DateTimeWithTimeZone>, DbErr> {
+    dispatch::Entity::find()
+        .join(
+            JoinType::InnerJoin,
+            dispatch::Entity::belongs_to(Entity)
+                .from(dispatch::Column::LifecycleId)
+                .to(Column::Id)
+                .into(),
+        )
+        .filter(dispatch::Column::QueueName.eq(tag))
+        .filter(dispatch::Column::PublishedAt.is_not_null())
+        .filter(Column::Status.eq(LifecycleStatus::Running.as_db_str()))
+        .filter(Column::LeaseUntil.gt(now))
+        .order_by_desc(Column::LeaseUntil)
+        .select_only()
+        .column(Column::LeaseUntil)
+        .into_tuple()
+        .one(db)
+        .await
 }
 
 async fn provider_status(ctx: &AppContext, timeout: Duration) -> ProviderStatus {

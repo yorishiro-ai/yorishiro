@@ -12,8 +12,22 @@ use yorishiro::models::queue_job_dispatch_outbox;
 use yorishiro::models::queue_job_lifecycles::{Enqueue, Entity};
 use yorishiro::workers::embedding_sync::WorkerClass;
 
-use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::{boot_request, boot_request_with};
+
+#[expect(
+    clippy::future_not_send,
+    reason = "the HTTP test harness uses a thread-local future"
+)]
+async fn submit_import(request: &loco_rs::TestServer, key: &str) -> Uuid {
+    let accepted = request
+        .post("/api/import-jobs")
+        .add_header("Authorization", format!("Bearer {key}"))
+        .text("")
+        .await;
+    accepted.assert_status(StatusCode::ACCEPTED);
+    serde_json::from_value(accepted.json::<Value>()["import_job_id"].clone()).unwrap()
+}
 
 fn cli_config(ctx: &AppContext, directory: &std::path::Path) -> std::process::Command {
     let mut config = ctx.config.clone();
@@ -116,17 +130,7 @@ async fn inspect_queue_job_reads_an_accepted_job_without_admitting_it() {
 async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let accepted = request
-            .post("/api/import-jobs")
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .text("")
-            .await;
-        accepted.assert_status(StatusCode::ACCEPTED);
-        let id: Uuid = accepted.json::<Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let id = submit_import(&request, &tenant.api_key).await;
         let status_path = format!("/api/import-jobs/{id}");
         loco_rs::boot::run_task::<App>(
             &ctx,
@@ -140,6 +144,11 @@ async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
         assert_eq!(observed["state"], "queued");
         assert_eq!(observed["worker_availability"], "unknown");
         assert_eq!(observed.get("worker_lease_until"), Some(&Value::Null));
+        assert_eq!(observed["target_worker_availability"], "unknown");
+        assert_eq!(
+            observed.get("target_worker_lease_until"),
+            Some(&Value::Null)
+        );
         assert_eq!(observed["dispatch_target"], "job-target:shared");
         assert!(observed["published_at"].is_string());
         let queued = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
@@ -158,23 +167,14 @@ async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
 
 #[tokio::test]
 async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
-    boot_request::<App, _, _>(|request, ctx| async move {
+    let overrides = [("queue.num_workers", 1.into())];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         // PostgreSQL can hold the import's advisory lock without blocking lifecycle admission.
         if ctx.db.get_database_backend() != sea_orm::DatabaseBackend::Postgres {
             return;
         }
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let accepted = request
-            .post("/api/import-jobs")
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .text("")
-            .await;
-        accepted.assert_status(StatusCode::ACCEPTED);
-        let id: Uuid = accepted.json::<Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let id = submit_import(&request, &tenant.api_key).await;
         let blocker = ctx.db.begin().await.unwrap();
         yorishiro::db::lock_for_update(&blocker, &format!("import:{id}"))
             .await
@@ -195,7 +195,29 @@ async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
                 },
             )
             .await;
-            (attempt, inspect_output(&ctx, id).await)
+            let waiting_id = submit_import(&request, &tenant.api_key).await;
+            crate::requests::jobs::wait_until(
+                "the waiting job is published",
+                Duration::from_secs(20),
+                || async {
+                    Entity::find_by_id(waiting_id)
+                        .one(&ctx.db)
+                        .await
+                        .unwrap()
+                        .and_then(|job| job.provider_job_id)
+                },
+            )
+            .await;
+            let active = inspect_output(&ctx, id).await;
+            let waiting = inspect_output(&ctx, waiting_id).await;
+            assert_eq!(waiting["state"], "queued");
+            assert_eq!(waiting["worker_availability"], "unknown");
+            assert_eq!(waiting["target_worker_availability"], "lease_active");
+            assert_eq!(
+                waiting["target_worker_lease_until"],
+                active["worker_lease_until"]
+            );
+            (attempt, active, waiting_id, waiting)
         })
         .catch_unwind()
         .await;
@@ -204,7 +226,8 @@ async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
         }
         let status = child.wait().unwrap();
         blocker.rollback().await.unwrap();
-        let (attempt, active) = outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let (attempt, active, waiting_id, waiting) =
+            outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         assert!(
             !status.success(),
             "the worker must stop before it completes"
@@ -235,6 +258,13 @@ async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
         assert_eq!(lost["published_at"], active["published_at"]);
         assert_eq!(lost["attempt"], attempt);
         assert_eq!(lost["state"], "running");
+        let after_loss = inspect_output(&ctx, waiting_id).await;
+        assert_eq!(after_loss["target_worker_availability"], "unknown");
+        assert!(after_loss["target_worker_lease_until"].is_null());
+        assert_eq!(after_loss["dispatch_target"], waiting["dispatch_target"]);
+        assert_eq!(after_loss["published_at"], waiting["published_at"]);
+        assert_eq!(after_loss["state"], "queued");
+        assert_eq!(after_loss["attempt"], 0);
     })
     .await;
 }
