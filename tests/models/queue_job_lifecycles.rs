@@ -167,19 +167,20 @@ async fn saturation_defers_without_consuming_or_duplicating_the_retry() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
         let concurrency_key = uuid::Uuid::now_v7().to_string();
         let db = ctx.db.clone();
-        let active = uuid::Uuid::now_v7();
-        let waiting = uuid::Uuid::now_v7();
-        enqueue(&db, active, Some(1), &concurrency_key).await;
-        enqueue(&db, waiting, Some(1), &concurrency_key).await;
+        let first = uuid::Uuid::now_v7();
+        let second = uuid::Uuid::now_v7();
+        enqueue(&db, first, Some(1), &concurrency_key).await;
+        enqueue(&db, second, Some(1), &concurrency_key).await;
         let now = Utc.timestamp_opt(6_000, 0).single().unwrap().fixed_offset();
-        assert_eq!(
-            Entity::start_at(&db, active, now).await.unwrap(),
-            Admission::Started { attempt: 1 }
+        let (left, right) = tokio::join!(
+            Entity::start_at(&db, first, now),
+            Entity::start_at(&db, second, now)
         );
-        assert_eq!(
-            Entity::start_at(&db, waiting, now).await.unwrap(),
-            Admission::Saturated { attempt: None }
-        );
+        let waiting = match (left.unwrap(), right.unwrap()) {
+            (Admission::Started { attempt: 1 }, Admission::Saturated { attempt: None }) => second,
+            (Admission::Saturated { attempt: None }, Admission::Started { attempt: 1 }) => first,
+            outcomes => panic!("one job must take the slot: {outcomes:?}"),
+        };
         Entity::defer(&db, waiting, None, "capacity").await.unwrap();
         let row = Entity::find_by_id(waiting).one(&db).await.unwrap().unwrap();
         assert_eq!(row.status, "retrying");
@@ -236,6 +237,9 @@ async fn expired_saturation_defers_with_its_attempt_and_recovers_later() {
             Entity::start_at(&db, expired, expired_at).await.unwrap(),
             Admission::Started { attempt: 2 }
         );
+        let retried = Entity::find_by_id(expired).one(&db).await.unwrap().unwrap();
+        assert_eq!(retried.first_admitted_at, Some(first));
+        assert_eq!(retried.admitted_at, Some(expired_at));
     })
     .await;
 }

@@ -12,6 +12,7 @@ pub(crate) mod diagnostics;
 
 const HEARTBEAT_INTERVAL_SECONDS: u64 = 60;
 const LEASE_DURATION_MINUTES: i64 = 5;
+const CAPACITY_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct BulkJobStatus {
@@ -325,6 +326,7 @@ impl Entity {
 
     /// Defers a delivery that cannot be admitted, without spending another attempt.
     /// A previously running delivery can only be deferred after its lease lapses.
+    /// The retry deadline prevents the dispatch relay from republishing on every sweep.
     pub(crate) async fn defer_for_capacity(
         txn: &DatabaseTransaction,
         id: Uuid,
@@ -333,16 +335,11 @@ impl Entity {
     ) -> Result<(), DbErr> {
         match attempt {
             Some(attempt) => {
-                Self::defer_at(
-                    txn,
-                    id,
-                    attempt,
-                    error,
-                    crate::data::time::database_instant(crate::data::time::now()),
-                )
-                .await
+                let now = crate::data::time::database_instant(crate::data::time::now());
+                let retry_at = now + CAPACITY_RETRY_DELAY;
+                Self::defer_expired_at(txn, id, attempt, error, now, Some(retry_at)).await
             }
-            None => Self::defer(txn, id, None, error).await,
+            None => Self::defer_for(txn, id, None, error, CAPACITY_RETRY_DELAY).await,
         }
     }
 
@@ -374,12 +371,23 @@ impl Entity {
         error: &str,
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
+        Self::defer_expired_at(db, id, attempt, error, now, None).await
+    }
+
+    async fn defer_expired_at(
+        db: &impl ConnectionTrait,
+        id: Uuid,
+        attempt: i32,
+        error: &str,
+        now: DateTimeWithTimeZone,
+        retry_at: Option<DateTimeWithTimeZone>,
+    ) -> Result<(), DbErr> {
         let result = Self::update_many()
             .col_expr(
                 Column::Status,
                 Expr::value(LifecycleStatus::Retrying.as_db_str()),
             )
-            .col_expr(Column::RetryAt, Expr::value(None::<DateTimeWithTimeZone>))
+            .col_expr(Column::RetryAt, Expr::value(retry_at))
             .col_expr(Column::ProviderJobId, Expr::value(None::<String>))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .col_expr(
