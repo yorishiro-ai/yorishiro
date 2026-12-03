@@ -10,5 +10,5 @@ async fn main() -> loco_rs::Result<()> {
     // (task, db, scheduler) can open a database without calling App::boot.
     yorishiro::db::register_sqlite_extensions();
 
-    cli::main::<App, Migrator>().await
+    Box::pin(cli::main::<App, Migrator>()).await
 }

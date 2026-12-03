@@ -38,7 +38,7 @@ pub(crate) async fn boot<H: Hooks>(
     // Register sqlite-vec for the test harness path (the test binary never runs main.rs).
     // The call site in main.rs already covers all CLI subcommands.
     crate::db::register_sqlite_extensions();
-    create_app::<H, Migrator>(mode, environment, config).await
+    Box::pin(create_app::<H, Migrator>(mode, environment, config)).await
 }
 
 pub(crate) fn before_run(ctx: &AppContext) {

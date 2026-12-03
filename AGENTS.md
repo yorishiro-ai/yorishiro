@@ -2,7 +2,7 @@
 
 ## Repository overview
 
-Yorishiro uses [Loco](https://loco.rs) 1.3.1.
+Yorishiro uses [Loco](https://loco.rs). See `Cargo.toml` for the pinned version.
 
 ## Repository layout
 

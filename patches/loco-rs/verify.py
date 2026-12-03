@@ -13,8 +13,8 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1.3.1"
-SHA256 = "8aa30671d3a487b08a61cec5e9d9b9764cdf73e7df074fd1618811935214e076"
+VERSION = "1.4.0"
+SHA256 = "e3e843a8b7e1541611b48dbbc7da4b04681db1166bd2e2d80c774faa97bbfb60"
 
 
 def files(root):
