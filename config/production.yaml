@@ -144,6 +144,7 @@ settings:
   mcp:
     allowed_hosts: '<%= get_env(name="YORISHIRO_MCP_ALLOWED_HOSTS", default="") | replace(from="'", to="''") %>'
   embedding:
+    # Override query_timeout_ms in production.local.yaml to change the search wait (default 15000 ms, range 1–120000).
     provider: '<%= get_env(name="YORISHIRO_EMBEDDING_PROVIDER", default="local") | replace(from="'", to="''") %>'
     dimensions: <%= get_env(name="YORISHIRO_EMBEDDING_DIMENSIONS", default="768") %>
 <% set embedding_base_url = get_env(name="YORISHIRO_EMBEDDING_BASE_URL", default="") %>
@@ -161,10 +162,6 @@ settings:
     local_model: '<%= get_env(name="YORISHIRO_LOCAL_MODEL", default="multilingual-e5-base") | replace(from="'", to="''") %>'
   rate_limit:
     auth_max_requests: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_MAX", default="10") %>
-  query_embedding:
-    timeout_ms: <%= get_env(name="YORISHIRO_QUERY_EMBEDDING_TIMEOUT_MS", default="15000") %>
-    poll_interval_ms: <%= get_env(name="YORISHIRO_QUERY_EMBEDDING_POLL_INTERVAL_MS", default="100") %>
-    retention_seconds: <%= get_env(name="YORISHIRO_QUERY_EMBEDDING_RETENTION_SECS", default="300") %>
 database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
   uri: '<%= get_env(name="DATABASE_URL", default="sqlite:///var/lib/yorishiro/yorishiro.sqlite3?mode=rwc") | replace(from="'", to="''") %>'

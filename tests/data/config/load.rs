@@ -567,63 +567,9 @@ async fn production_refuses_crossed_sql_queue_backends() {
     }
 }
 
-/// Each bad value is reported by name, so an operator is not left guessing which setting a failed boot objected to.
-#[tokio::test]
-#[serial(process_environment)]
-#[expect(
-    clippy::significant_drop_tightening,
-    reason = "environment overrides remain active until this scope ends"
-)]
-async fn query_embedding_settings_are_validated() {
-    let guard = EnvGuard::capture(&[
-        "DATABASE_URL",
-        "QUEUE_URL",
-        "YORISHIRO_QUERY_EMBEDDING_TIMEOUT_MS",
-        "YORISHIRO_QUERY_EMBEDDING_POLL_INTERVAL_MS",
-        "YORISHIRO_QUERY_EMBEDDING_RETENTION_SECS",
-    ]);
-    guard.set("DATABASE_URL", "sqlite:///tmp/qe-config.sqlite3?mode=rwc");
-    guard.set(
-        "QUEUE_URL",
-        "sqlite:///tmp/qe-config-queue.sqlite3?mode=rwc",
-    );
-    let environment = Environment::Test;
-
-    let defaults = load(&environment).unwrap();
-    let settings = defaults
-        .settings::<yorishiro::data::settings::Settings>()
-        .unwrap();
-    assert_eq!(settings.query_embedding.timeout_ms, 15_000);
-
-    for (timeout, poll, retention, expected) in [
-        ("0", "100", "300", "greater than zero"),
-        ("1000", "0", "300", "greater than zero"),
-        ("200000", "100", "300", "must not exceed 120000"),
-        ("1000", "2000", "300", "poll_interval_ms must not exceed"),
-        ("15000", "100", "5", "retention_seconds must cover"),
-        (
-            "15000",
-            "100",
-            "9223372036854775807",
-            "retention_seconds is out of range",
-        ),
-        (
-            "15000",
-            "100",
-            "10000000000000",
-            "retention_seconds is out of range",
-        ),
-    ] {
-        guard.set("YORISHIRO_QUERY_EMBEDDING_TIMEOUT_MS", timeout);
-        guard.set("YORISHIRO_QUERY_EMBEDDING_POLL_INTERVAL_MS", poll);
-        guard.set("YORISHIRO_QUERY_EMBEDDING_RETENTION_SECS", retention);
-        let error = load(&environment).unwrap_err().to_string();
-        assert!(
-            error.contains(expected),
-            "{timeout}/{poll}/{retention}: {error}"
-        );
-    }
-    let mut config = defaults;
+#[test]
+fn audit_retention_out_of_range_names_the_setting() {
+    let mut config = crate::sqlite_fixture_config("sqlite::memory:");
     config.settings.as_mut().unwrap()["limits"] =
         serde_json::json!({"audit_retention_days": u32::MAX});
     let error = yorishiro::data::config::validate(&config)

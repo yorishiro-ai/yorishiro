@@ -81,24 +81,25 @@ fn config_for_timezone(timezone: &str) -> loco_rs::config::Config {
 }
 
 #[test]
-fn query_embedding_section_is_optional_and_has_bounded_defaults() {
-    use yorishiro::data::settings::QueryEmbedding;
-
+fn embedding_query_timeout_defaults_and_validates() {
     let parsed: Settings = serde_json::from_value(settings()).unwrap();
-    assert_eq!(parsed.query_embedding, QueryEmbedding::default());
-    assert_eq!(parsed.query_embedding.timeout_ms, 15_000);
-    assert_eq!(parsed.query_embedding.poll_interval_ms, 100);
-    assert_eq!(parsed.query_embedding.retention_seconds, 300);
+    assert_eq!(parsed.embedding.query_timeout_ms, 15_000);
 
-    let mut tuned = settings();
-    tuned["query_embedding"] = serde_json::json!({"timeout_ms": 2000});
-    let parsed: Settings = serde_json::from_value(tuned).unwrap();
-    assert_eq!(parsed.query_embedding.timeout_ms, 2000);
-    assert_eq!(parsed.query_embedding.poll_interval_ms, 100);
-
-    let mut unknown = settings();
-    unknown["query_embedding"] = serde_json::json!({"obsolete": 1});
-    assert!(serde_json::from_value::<Settings>(unknown).is_err());
+    let mut config = config_for_timezone("UTC");
+    for timeout_ms in [1, 120_000, 0, 120_001] {
+        config.settings.as_mut().unwrap()["embedding"]["query_timeout_ms"] = timeout_ms.into();
+        let result = yorishiro::data::config::validate(&config);
+        if (1..=120_000).contains(&timeout_ms) {
+            result.unwrap();
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("settings.embedding.query_timeout_ms")
+            );
+        }
+    }
 }
 
 #[test]

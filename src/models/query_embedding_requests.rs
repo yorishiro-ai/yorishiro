@@ -38,15 +38,13 @@ pub enum QueryOutcome {
     Expired,
 }
 
-pub(crate) fn retention_expiry(retention_seconds: u64) -> Result<DateTimeWithTimeZone, DbErr> {
+fn retention_expiry(retention_seconds: u64) -> Result<DateTimeWithTimeZone, DbErr> {
     i64::try_from(retention_seconds)
         .ok()
         .and_then(Duration::try_seconds)
         .and_then(|ttl| crate::data::time::now().checked_add_signed(ttl))
         .map(crate::data::time::database_instant)
-        .ok_or_else(|| {
-            DbErr::Custom("settings.query_embedding.retention_seconds is out of range".into())
-        })
+        .ok_or_else(|| DbErr::Custom("query embedding retention is out of range".into()))
 }
 
 #[loco_rs::prelude::async_trait]

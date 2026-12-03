@@ -639,10 +639,7 @@ async fn search_asks_a_worker_to_embed_the_query_and_ranks_by_the_result() {
 /// With no worker running the search must fail, loudly and boundedly.
 #[tokio::test]
 async fn search_without_a_worker_times_out_as_service_unavailable_without_a_fallback() {
-    let overrides = [
-        ("settings.query_embedding.timeout_ms", 300.into()),
-        ("settings.query_embedding.poll_interval_ms", 50.into()),
-    ];
+    let overrides = [("settings.embedding.query_timeout_ms", 300.into())];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let (provider, _server, _) = keyword_provider(768).await;

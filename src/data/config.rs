@@ -127,7 +127,11 @@ fn validate_settings(config: &Config) -> Result<()> {
             "embedding dimensions, provider concurrency, sequence length, rate limits, and database load guard durations must be greater than zero".into(),
         ));
     }
-    validate_query_embedding(&settings.query_embedding)?;
+    if !(1..=120_000).contains(&settings.embedding.query_timeout_ms) {
+        return Err(Error::Message(
+            "settings.embedding.query_timeout_ms must be between 1 and 120000".into(),
+        ));
+    }
     settings.limits.audit_cutoff()?;
     let dispatch = settings.dispatch;
     if dispatch.poll_interval().is_zero()
@@ -144,36 +148,6 @@ fn validate_settings(config: &Config) -> Result<()> {
             "settings.dispatch.claim_lease_seconds must exceed enqueue_timeout_ms".into(),
         ));
     }
-    Ok(())
-}
-
-/// The longest a search may be told to wait for a worker, so a typo cannot hold a request open for hours.
-const MAX_QUERY_EMBEDDING_TIMEOUT_MS: u64 = 120_000;
-
-fn validate_query_embedding(settings: &crate::data::settings::QueryEmbedding) -> Result<()> {
-    if settings.timeout_ms == 0 || settings.poll_interval_ms == 0 {
-        return Err(Error::Message(
-            "settings.query_embedding.timeout_ms and poll_interval_ms must be greater than zero"
-                .into(),
-        ));
-    }
-    if settings.timeout_ms > MAX_QUERY_EMBEDDING_TIMEOUT_MS {
-        return Err(Error::Message(format!(
-            "settings.query_embedding.timeout_ms must not exceed {MAX_QUERY_EMBEDDING_TIMEOUT_MS}"
-        )));
-    }
-    if settings.poll_interval_ms > settings.timeout_ms {
-        return Err(Error::Message(
-            "settings.query_embedding.poll_interval_ms must not exceed timeout_ms".into(),
-        ));
-    }
-    if Duration::from_secs(settings.retention_seconds) < Duration::from_millis(settings.timeout_ms)
-    {
-        return Err(Error::Message(
-            "settings.query_embedding.retention_seconds must cover timeout_ms".into(),
-        ));
-    }
-    crate::models::query_embedding_requests::retention_expiry(settings.retention_seconds)?;
     Ok(())
 }
 
