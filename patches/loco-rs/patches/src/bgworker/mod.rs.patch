@@ -1,6 +1,26 @@
 --- a/src/bgworker/mod.rs
 +++ b/src/bgworker/mod.rs
-@@ -347,6 +347,14 @@
+@@ -34,6 +34,9 @@
+     config::{self, Config, QueueConfig, RedisQueueConfig, WorkerMode},
+     Error, Result,
+ };
++
++/// Receives the worker tags after a successful dequeue, including an empty poll.
++pub type PollObserver = Arc<dyn Fn(&[String]) + Send + Sync>;
+ 
+ #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+ #[cfg_attr(feature = "cli", derive(ValueEnum))]
+@@ -270,6 +273,9 @@
+     /// This function will return an error if it fails.
+     async fn run(&self, tags: Vec<String>) -> Result<()>;
+ 
++    /// Registers an observer before the worker loop starts.
++    async fn observe_polls(&self, _observer: PollObserver) {}
++
+     /// Runs the setup of this provider.
+     ///
+     /// # Errors
+@@ -347,6 +353,14 @@
      /// Does not currently return an error, but implementations might, so
      /// using Result here as return type.
      fn shutdown(&self) -> Result<()>;
@@ -15,7 +35,19 @@
  }
  
  /// Process worker task handles and handle any errors.
-@@ -750,6 +758,15 @@
+@@ -709,6 +723,11 @@
+         self.0.run(tags).await
+     }
+ 
++    /// Observes successful dequeue calls without changing routing.
++    pub async fn observe_polls(&self, observer: PollObserver) {
++        self.0.observe_polls(observer).await;
++    }
++
+     /// Runs the setup of this [`Queue`].
+     ///
+     /// # Errors
+@@ -750,6 +769,15 @@
      pub fn shutdown(&self) -> Result<()> {
          tracing::info!("Shutting down background job processing");
          self.0.shutdown()

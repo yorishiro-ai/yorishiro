@@ -89,7 +89,7 @@ test-licence: $(if $(TEST_BINARY),,patch-check)
 VALKEY_URL ?= redis://localhost:6379
 test-valkey: $(if $(TEST_BINARY),,patch-check)
 	@if [ "$(VALKEY_URL)" = "redis://localhost:6379" ]; then $(TEST_COMPOSE) up -d --wait redis; fi
-	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' YORISHIRO_QUEUE_KIND=Redis QUEUE_URL='$(VALKEY_URL)' $(TEST_RUN) $(TEST_SEPARATOR) workers::dispatch workers::query_embedding workers::queue::upstream_fixes ee::workers::queue::configured_queue_orders_competing_jobs_by_priority
+	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' YORISHIRO_QUEUE_KIND=Redis QUEUE_URL='$(VALKEY_URL)' $(TEST_RUN) $(TEST_SEPARATOR) workers::dispatch workers::query_embedding workers::queue::upstream_fixes tasks::inspect_queue_job ee::workers::queue::configured_queue_orders_competing_jobs_by_priority
 
 build: build-ce
 

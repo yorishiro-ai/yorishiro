@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::queue_job_dispatch_outbox as dispatch;
+use crate::models::queue_worker_polls;
 use crate::workers::queue::QueuePolicy;
 use crate::workers::target::WorkerTarget;
 
@@ -70,6 +71,17 @@ impl DispatchObservation {
             .one(db)
             .await
     }
+
+    fn state(&self, now: DateTimeWithTimeZone) -> DispatchState {
+        if self.published_at.is_some() {
+            DispatchState::Published
+        } else if self.claim_until.is_some_and(|until| until > now) {
+            DispatchState::Claimed
+        } else {
+            // A timed-out publish can reach the provider without a durable acknowledgement.
+            DispatchState::Unconfirmed
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -108,6 +120,8 @@ pub(crate) struct JobDiagnostics {
     worker_lease_until: Option<DateTimeWithTimeZone>,
     target_worker_availability: WorkerAvailability,
     target_worker_lease_until: Option<DateTimeWithTimeZone>,
+    target_poll_status: queue_worker_polls::PollStatus,
+    target_last_poll_at: Option<DateTimeWithTimeZone>,
     active_leases: Option<u64>,
     concurrency_limit: Option<i32>,
     capacity: Capacity,
@@ -123,17 +137,7 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
     let now = crate::data::time::now().fixed_offset();
     let (dispatch_state, dispatch_target, published_at) =
         match DispatchObservation::find(&ctx.db, id).await.internal()? {
-            Some(row) => {
-                let state = if row.published_at.is_some() {
-                    DispatchState::Published
-                } else if row.claim_until.is_some_and(|until| until > now) {
-                    DispatchState::Claimed
-                } else {
-                    // A timed-out publish can reach the provider without a durable acknowledgement.
-                    DispatchState::Unconfirmed
-                };
-                (state, row.queue_name, row.published_at)
-            }
+            Some(row) => (row.state(now), row.queue_name, row.published_at),
             None => (DispatchState::NoRecord, None, None),
         };
     let settings = crate::data::settings::configured(ctx).internal()?;
@@ -177,11 +181,14 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         Some(tag) => target_lease_until(&ctx.db, tag, now).await.internal()?,
         None => None,
     };
-    let target_worker_availability = if target_worker_lease_until.is_some() {
-        WorkerAvailability::LeaseActive
-    } else {
-        WorkerAvailability::Unknown
-    };
+    let target_worker_availability = target_worker_lease_until
+        .map_or(WorkerAvailability::Unknown, |_| {
+            WorkerAvailability::LeaseActive
+        });
+    let (target_poll_status, target_last_poll_at) =
+        queue_worker_polls::observe(ctx, dispatch_target.as_deref(), now)
+            .await
+            .internal()?;
     Ok(JobDiagnostics {
         job_id: id,
         job_name: job.job_name,
@@ -209,6 +216,8 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         worker_lease_until,
         target_worker_availability,
         target_worker_lease_until,
+        target_poll_status,
+        target_last_poll_at,
         active_leases,
         concurrency_limit: job.concurrency_limit,
         capacity,
