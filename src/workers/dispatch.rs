@@ -103,7 +103,7 @@ async fn recover_pending_on_while(
             return;
         }
         let enqueue_result = tokio::time::timeout(
-            std::time::Duration::from_millis(timing.enqueue_timeout_ms),
+            timing.enqueue_timeout(),
             enqueue_pending(ctx, &row),
         )
         .await;

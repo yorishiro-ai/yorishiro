@@ -56,9 +56,19 @@ fn default_worker_targets() -> Vec<String> {
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Dispatch {
     pub(crate) publish_concurrency: usize,
-    pub(crate) poll_interval_ms: u64,
+    poll_interval_ms: u64,
     pub(crate) claim_lease_seconds: u32,
-    pub(crate) enqueue_timeout_ms: u64,
+    enqueue_timeout_ms: u64,
+}
+
+impl Dispatch {
+    pub(crate) const fn poll_interval(self) -> Duration {
+        Duration::from_millis(self.poll_interval_ms)
+    }
+
+    pub(crate) const fn enqueue_timeout(self) -> Duration {
+        Duration::from_millis(self.enqueue_timeout_ms)
+    }
 }
 
 impl Default for Dispatch {

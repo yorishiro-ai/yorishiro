@@ -17,7 +17,7 @@ pub(crate) fn start_relay(ctx: &AppContext) -> loco_rs::Result<()> {
         return Ok(());
     }
     let settings = crate::data::settings::configured(ctx)?;
-    let poll_interval = std::time::Duration::from_millis(settings.dispatch.poll_interval_ms);
+    let poll_interval = settings.dispatch.poll_interval();
     let ctx_for_task = ctx.clone();
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let task = tokio::spawn(async move {

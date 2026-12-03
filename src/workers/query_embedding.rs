@@ -228,8 +228,7 @@ pub async fn embed_query(
         invoked_by: crate::controllers::middleware::access_log::current_invoker(),
     };
     let dispatch_started = Instant::now();
-    let dispatch_deadline = deadline
-        .min(dispatch_started + Duration::from_millis(configured.dispatch.enqueue_timeout_ms));
+    let dispatch_deadline = deadline.min(dispatch_started + configured.dispatch.enqueue_timeout());
     let delivery = tokio::time::timeout_at(
         dispatch_deadline,
         queue.enqueue(

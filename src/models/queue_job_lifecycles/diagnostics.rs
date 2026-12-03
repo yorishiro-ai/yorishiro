@@ -16,6 +16,40 @@ use crate::workers::target::WorkerTarget;
 use super::{LifecycleStatus, Model, in_flight};
 
 #[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum StartObjective {
+    NotApplicable,
+    Met,
+    Missed,
+    Overdue,
+    Unobserved,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ProviderStatus {
+    NotConfigured,
+    Reachable,
+    Unavailable,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkerAvailability {
+    LeaseActive,
+    LeaseExpired,
+    Unknown,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Capacity {
+    Saturated,
+    BelowRecordedLimit,
+    Unknown,
+}
+
+#[derive(Serialize)]
 pub(crate) struct JobDiagnostics {
     job_id: Uuid,
     job_name: String,
@@ -33,15 +67,15 @@ pub(crate) struct JobDiagnostics {
     cancelled_at: Option<DateTimeWithTimeZone>,
     queue_start_ms: Option<i64>,
     start_objective_seconds: Option<u32>,
-    start_objective: &'static str,
-    queue_provider: &'static str,
+    start_objective: StartObjective,
+    queue_provider: ProviderStatus,
     dispatch_target: Option<String>,
     published_at: Option<DateTimeWithTimeZone>,
     target_declared: Option<bool>,
-    worker_availability: &'static str,
+    worker_availability: WorkerAvailability,
     active_leases: Option<u64>,
     concurrency_limit: Option<i32>,
-    capacity: &'static str,
+    capacity: Capacity,
 }
 
 pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics, YorishiroError> {
@@ -79,17 +113,19 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
         _ => None,
     };
     let capacity = match (active_leases, job.concurrency_limit) {
-        (Some(count), Some(limit)) if count >= u64::try_from(limit).unwrap_or(0) => "saturated",
-        (Some(_), Some(_)) => "below_recorded_limit",
-        _ => "unknown",
+        (Some(count), Some(limit)) if count >= u64::try_from(limit).unwrap_or(0) => {
+            Capacity::Saturated
+        }
+        (Some(_), Some(_)) => Capacity::BelowRecordedLimit,
+        _ => Capacity::Unknown,
     };
-    let queue_provider = provider_status(ctx, settings.dispatch.enqueue_timeout_ms).await;
+    let queue_provider = provider_status(ctx, settings.dispatch.enqueue_timeout()).await;
     let (start_objective_seconds, queue_start_ms, start_objective) =
         start_observation(ctx, &job, state, now);
     let worker_availability = match (state, job.lease_until) {
-        (LifecycleStatus::Running, Some(until)) if until > now => "lease_active",
-        (LifecycleStatus::Running, Some(_)) => "lease_expired",
-        _ => "unknown",
+        (LifecycleStatus::Running, Some(until)) if until > now => WorkerAvailability::LeaseActive,
+        (LifecycleStatus::Running, Some(_)) => WorkerAvailability::LeaseExpired,
+        _ => WorkerAvailability::Unknown,
     };
     Ok(JobDiagnostics {
         job_id: id,
@@ -120,15 +156,13 @@ pub(crate) async fn inspect(ctx: &AppContext, id: Uuid) -> Result<JobDiagnostics
     })
 }
 
-async fn provider_status(ctx: &AppContext, timeout_ms: u64) -> &'static str {
+async fn provider_status(ctx: &AppContext, timeout: Duration) -> ProviderStatus {
     match &ctx.queue_provider {
-        None => "not_configured",
-        Some(queue) => {
-            match tokio::time::timeout(Duration::from_millis(timeout_ms), queue.ping()).await {
-                Ok(Ok(())) => "reachable",
-                _ => "unavailable",
-            }
-        }
+        None => ProviderStatus::NotConfigured,
+        Some(queue) => match tokio::time::timeout(timeout, queue.ping()).await {
+            Ok(Ok(())) => ProviderStatus::Reachable,
+            _ => ProviderStatus::Unavailable,
+        },
     }
 }
 
@@ -137,7 +171,7 @@ fn start_observation(
     job: &Model,
     state: LifecycleStatus,
     now: DateTimeWithTimeZone,
-) -> (Option<u32>, Option<i64>, &'static str) {
+) -> (Option<u32>, Option<i64>, StartObjective) {
     let start_objective_seconds = job.plan.as_deref().and_then(|plan| {
         ctx.shared_store
             .get::<Arc<dyn QueuePolicy>>()?
@@ -148,22 +182,22 @@ fn start_observation(
         .filter(|first| *first >= job.enqueue_at)
         .map(|first| first.signed_duration_since(job.enqueue_at));
     let start_objective = match (start_objective_seconds, latency) {
-        (None, _) => "not_applicable",
+        (None, _) => StartObjective::NotApplicable,
         (Some(seconds), Some(elapsed))
             if elapsed <= chrono::TimeDelta::seconds(i64::from(seconds)) =>
         {
-            "met"
+            StartObjective::Met
         }
-        (Some(_), Some(_)) => "missed",
+        (Some(_), Some(_)) => StartObjective::Missed,
         (Some(seconds), None)
             if job.admitted_at.is_none()
                 && matches!(state, LifecycleStatus::Queued | LifecycleStatus::Retrying)
                 && now.signed_duration_since(job.enqueue_at)
                     > chrono::TimeDelta::seconds(i64::from(seconds)) =>
         {
-            "overdue"
+            StartObjective::Overdue
         }
-        (Some(_), None) => "unobserved",
+        (Some(_), None) => StartObjective::Unobserved,
     };
     (
         start_objective_seconds,
