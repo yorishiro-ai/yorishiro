@@ -118,11 +118,9 @@ pub mod edition {
         }
 
         async fn after_context(ctx: AppContext) -> Result<AppContext> {
-            let mut ctx = base::after_context(ctx).await?;
+            let ctx = base::after_context(ctx).await?;
             ctx.shared_store.insert(std::sync::Arc::new(workers()));
             active::compose_context(&ctx)?;
-            let schedule = active::reindex_schedule(&ctx)?;
-            crate::tasks::reindex_scheduler::configure(&mut ctx.config, schedule.as_deref());
             let settings = crate::data::settings::configured(&ctx)?;
             let cap = active::tenant_creation_cap(settings.max_tenants, &ctx);
             ctx.shared_store
@@ -227,14 +225,6 @@ pub mod edition {
             Option<crate::services::embedding::EmbeddingMetadata>,
             crate::YorishiroError,
         > {
-            Ok(None)
-        }
-
-        #[expect(
-            clippy::unnecessary_wraps,
-            reason = "the overlay validates its schedule configuration"
-        )]
-        pub(super) const fn reindex_schedule(_ctx: &AppContext) -> Result<Option<String>> {
             Ok(None)
         }
 

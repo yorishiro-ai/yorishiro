@@ -3,9 +3,16 @@
 use std::process::{Command, Output};
 
 fn yorishiro(dir: &std::path::Path, args: &[&str]) -> Output {
-    let uri = |name: &str| format!("sqlite://{}?mode=rwc", dir.join(name).display());
-    Command::new(env!("CARGO_BIN_EXE_yorishiro"))
+    yorishiro_command(dir)
         .args(args)
+        .output()
+        .expect("run yorishiro")
+}
+
+fn yorishiro_command(dir: &std::path::Path) -> Command {
+    let uri = |name: &str| format!("sqlite://{}?mode=rwc", dir.join(name).display());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_yorishiro"));
+    command
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("LOCO_ENV", "test")
         .env("DATABASE_URL", uri("app.sqlite3"))
@@ -17,9 +24,8 @@ fn yorishiro(dir: &std::path::Path, args: &[&str]) -> Output {
         .env(
             "YORISHIRO_LOCAL_MODEL",
             "nonexistent-model-that-does-not-exist",
-        )
-        .output()
-        .expect("run yorishiro")
+        );
+    command
 }
 
 /// Durable application jobs must start without loading an embedding model.
@@ -117,6 +123,43 @@ fn combined(output: &Output) -> String {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )
+}
+
+#[test]
+#[serial_test::serial(process_environment)]
+fn scheduler_lists_the_reindex_job_from_loco_yaml() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("test.yaml"),
+        include_str!("../../config/test.yaml"),
+    )
+    .unwrap();
+    for (schedule, run_on_start) in [("0 * * * * *", true), ("0 0 3 * * *", false)] {
+        if !run_on_start {
+            std::fs::write(
+                dir.path().join("test.local.yaml"),
+                format!("scheduler:\n  jobs:\n    reindex_scheduler:\n      schedule: '{schedule}'\n      run_on_start: false\n"),
+            ).unwrap();
+        }
+        let output = yorishiro_command(dir.path())
+            .env("LOCO_CONFIG_FOLDER", dir.path())
+            .env_remove("SCHEDULER_CONFIG")
+            .args(["scheduler", "--list"])
+            .output()
+            .unwrap();
+        let text = combined(&output);
+        assert!(output.status.success(), "{text}");
+        let row = text
+            .lines()
+            .find(|line| line.split_whitespace().nth(1) == Some("reindex_scheduler"))
+            .expect("reindex job is listed");
+        assert_eq!(
+            row.split_whitespace().nth(2),
+            Some(if run_on_start { "true" } else { "false" }),
+            "{row}"
+        );
+        assert!(row.contains(schedule), "{row}");
+    }
 }
 
 #[test]
