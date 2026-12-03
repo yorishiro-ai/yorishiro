@@ -86,15 +86,8 @@ async fn development_uses_loco_environment_config_and_typed_settings() {
     reason = "environment overrides remain active until this scope ends"
 )]
 async fn environments_follow_the_database_and_queue_kind() {
-    let guard = EnvGuard::capture(&[
-        "DATABASE_URL",
-        "QUEUE_URL",
-        "YORISHIRO_QUEUE_KIND",
-        "DB_CONNECT_TIMEOUT",
-        "PORT",
-    ]);
+    let guard = EnvGuard::capture(&["DATABASE_URL", "QUEUE_URL", "YORISHIRO_QUEUE_KIND", "PORT"]);
     guard.set("PORT", "5151");
-    guard.set("DB_CONNECT_TIMEOUT", "5000");
     for (database, kind, queue) in [
         (
             "postgres://user:o'brien@db/app",
@@ -139,12 +132,10 @@ async fn environments_follow_the_database_and_queue_kind() {
                 QueueConfig::Postgres(actual) => {
                     assert!(database.starts_with("postgres") && kind != Some("Redis"));
                     assert_eq!(actual.uri, queue);
-                    assert_eq!(actual.connect_timeout, config.database.connect_timeout);
                 }
                 QueueConfig::Sqlite(actual) => {
                     assert!(database.starts_with("sqlite") && kind != Some("Redis"));
                     assert_eq!(actual.uri, queue);
-                    assert_eq!(actual.connect_timeout, config.database.connect_timeout);
                 }
                 QueueConfig::Redis(actual) => {
                     assert!(kind.is_some());
@@ -471,7 +462,7 @@ async fn production_defaults_follow_the_database_and_queue_topology() {
 
 #[test]
 #[serial(process_environment)]
-fn sql_queue_pool_sizes_do_not_inherit_database_pool_sizes() {
+fn sql_queue_connections_and_logging_are_independent_of_the_database() {
     let directory = tempfile::tempdir().unwrap();
     let guard = EnvGuard::capture(&[
         "LOCO_CONFIG_FOLDER",
@@ -480,11 +471,17 @@ fn sql_queue_pool_sizes_do_not_inherit_database_pool_sizes() {
         "YORISHIRO_QUEUE_KIND",
         "DB_MIN_CONNECTIONS",
         "DB_MAX_CONNECTIONS",
+        "DB_CONNECT_TIMEOUT",
+        "DB_IDLE_TIMEOUT",
+        "DB_LOGGING",
     ]);
     guard.set("LOCO_CONFIG_FOLDER", directory.path().as_os_str());
     guard.remove("YORISHIRO_QUEUE_KIND");
     guard.set("DB_MIN_CONNECTIONS", "2");
     guard.set("DB_MAX_CONNECTIONS", "7");
+    guard.set("DB_CONNECT_TIMEOUT", "6000");
+    guard.set("DB_IDLE_TIMEOUT", "8000");
+    guard.set("DB_LOGGING", "true");
     for (database, queue) in [
         ("sqlite::memory:", "sqlite:///tmp/pool-queue.sqlite3"),
         ("postgres://db/app", "postgres://db/queue"),
@@ -504,21 +501,39 @@ fn sql_queue_pool_sizes_do_not_inherit_database_pool_sizes() {
             .unwrap();
             let local = directory.path().join(format!("{env}.local.yaml"));
             for (expected, overlay) in [
-                ((1, 20), "{}"),
-                ((3, 5), "queue: { min_connections: 3, max_connections: 5 }"),
+                ((1, 20, 500, 500, false), "{}"),
+                (
+                    (3, 5, 2000, 3000, true),
+                    "queue: { min_connections: 3, max_connections: 5, connect_timeout: 2000, idle_timeout: 3000, enable_logging: true }",
+                ),
             ] {
                 std::fs::write(&local, overlay).unwrap();
                 let config = load(&env).unwrap();
                 assert_eq!(
                     (
                         config.database.min_connections,
-                        config.database.max_connections
+                        config.database.max_connections,
+                        config.database.connect_timeout,
+                        config.database.idle_timeout,
+                        config.database.enable_logging,
                     ),
-                    (2, 7)
+                    (2, 7, 6000, 8000, true)
                 );
                 let actual = match config.queue.unwrap() {
-                    QueueConfig::Sqlite(queue) => (queue.min_connections, queue.max_connections),
-                    QueueConfig::Postgres(queue) => (queue.min_connections, queue.max_connections),
+                    QueueConfig::Sqlite(queue) => (
+                        queue.min_connections,
+                        queue.max_connections,
+                        queue.connect_timeout,
+                        queue.idle_timeout,
+                        queue.enable_logging,
+                    ),
+                    QueueConfig::Postgres(queue) => (
+                        queue.min_connections,
+                        queue.max_connections,
+                        queue.connect_timeout,
+                        queue.idle_timeout,
+                        queue.enable_logging,
+                    ),
                     other => panic!("unexpected queue {other:?}"),
                 };
                 assert_eq!(actual, expected, "{database} {env}");
