@@ -3,7 +3,7 @@
 //! Append-only ledger of earn and spend events.
 //! The balance is `SUM(amount)` over the rows, never a mutated counter.
 //!
-//! Reads and writes go through `ctx.db` (the migration-role connection), not the RLS-scoped tenant pool, because `yorishiro_app` has no GRANT on this table.
+//! Reads and writes go through `ctx.db` (the migration-role connection) with an explicit workspace ID.
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::compute_credit_ledger::{ActiveModel, Column, Entity};
@@ -14,6 +14,9 @@ use sea_orm::{
 };
 use serde::Serialize;
 use uuid::Uuid;
+
+mod reservations;
+pub use reservations::{OpenReservation, Reservation, open_reservations, reserve, settle};
 
 /// A single row in the compute credit ledger.
 #[derive(Clone, Serialize)]
@@ -46,7 +49,7 @@ pub async fn earn(
             hint: "use spend for debit events".into(),
         });
     }
-    insert_row(conn, workspace_id, amount, TransactionType::Earn).await
+    insert_row(conn, workspace_id, amount, TransactionType::Earn, None).await
 }
 
 /// `amount` is the positive quantity to deduct, and it is stored as a negative value.
@@ -62,21 +65,22 @@ pub async fn spend(
             hint: "use earn for credit events".into(),
         });
     }
-    insert_row(conn, workspace_id, -amount, TransactionType::Spend).await
+    insert_row(conn, workspace_id, -amount, TransactionType::Spend, None).await
 }
 
-/// The sign of `amount` encodes direction: positive for earn, negative for spend.
-/// `earn` and `spend` own the sign, and this function does not check it.
+/// Callers supply a signed amount; a settlement with no refund records a zero earn.
 async fn insert_row(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     amount: i64,
     transaction_type: TransactionType,
+    reservation_id: Option<Uuid>,
 ) -> Result<(), YorishiroError> {
     let active = ActiveModel {
         workspace_id: ActiveValue::Set(workspace_id),
         amount: ActiveValue::Set(amount),
         transaction_type: ActiveValue::Set(transaction_type.as_db_str().to_string()),
+        reservation_id: ActiveValue::Set(reservation_id),
         ..Default::default()
     };
     // `Entity::insert` skips model hooks, so run `before_save` for the id and timestamps.

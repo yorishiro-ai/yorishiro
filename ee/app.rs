@@ -131,6 +131,12 @@ pub(crate) fn mcp_tools(tools: McpToolSet) -> McpToolSet {
 /// Registers enterprise tasks after the base tasks, preserving task-list order.
 pub(crate) fn register_tasks(tasks: &mut Tasks) {
     tasks.register(crate::edition::ee::tasks::seed_official_templates::SeedOfficialTemplates);
+    tasks.register(
+        crate::tasks::Audited::operator(
+            crate::edition::ee::tasks::inspect_credit_reservations::InspectCreditReservations,
+        )
+        .reading(),
+    );
     // tasks-inject (do not remove)
 }
 
