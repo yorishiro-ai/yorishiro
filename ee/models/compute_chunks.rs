@@ -12,6 +12,7 @@ use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::compute_chunks::{ActiveModel, Column, Entity, Model};
 use crate::models::queue_job_lifecycles::{self as jobs, LifecycleStatus};
 use crate::models::{access_keys::AuthContext, iam::policy::Action};
+use crate::workers::target::WorkerTarget;
 
 use super::{
     compute_nodes::{self, NodeSession, conflict, invalid},
@@ -130,18 +131,7 @@ pub async fn claim_at(
     if !parent_is_open(&parent)? || !claim_is_available(&txn, &chunk, now).await? {
         return Ok(None);
     }
-    let occupied = Entity::find()
-        .filter(Column::TenantId.eq(actor.tenant_id))
-        .filter(Column::ClaimedNodeId.eq(node.id))
-        .filter(Column::ClaimGeneration.eq(node.generation))
-        .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
-        .filter(Column::CompletedAt.is_null())
-        .count(&txn)
-        .await
-        .internal()?;
-    if occupied
-        >= u64::try_from(node.capacity).map_err(|error| YorishiroError::Internal(error.into()))?
-    {
+    if !has_capacity(&txn, &node).await? {
         return Ok(None);
     }
     let Some(claim) = admit(&txn, chunk, session, now).await? else {
@@ -149,6 +139,91 @@ pub async fn claim_at(
     };
     txn.commit().await.internal()?;
     Ok(Some(claim))
+}
+
+async fn has_capacity(
+    txn: &DatabaseTransaction,
+    node: &crate::models::compute_nodes::Model,
+) -> Result<bool, YorishiroError> {
+    let occupied = Entity::find()
+        .filter(Column::TenantId.eq(node.tenant_id))
+        .filter(Column::ClaimedNodeId.eq(node.id))
+        .filter(Column::ClaimGeneration.eq(node.generation))
+        .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
+        .filter(Column::CompletedAt.is_null())
+        .count(txn)
+        .await
+        .internal()?;
+    let capacity =
+        u64::try_from(node.capacity).map_err(|error| YorishiroError::Internal(error.into()))?;
+    Ok(occupied < capacity)
+}
+
+/// Lets trusted tenant-private workers complete a chunk when contributed compute cannot take it.
+///
+/// Use the worker's configured target, never a target supplied with the job payload.
+/// When nobody serves that target, nothing changes the chunk and it stays available for a later claim.
+/// The callback must compute from the stored split and apply its result in the supplied transaction.
+pub async fn try_fallback_at(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    target: WorkerTarget,
+    chunk_id: Uuid,
+    now: DateTime<FixedOffset>,
+    perform: impl AsyncFnOnce(&DatabaseTransaction, &Model) -> Result<(), YorishiroError>,
+) -> Result<bool, YorishiroError> {
+    use crate::models::_entities::compute_nodes::{Column as NodeColumn, Entity as NodeEntity};
+    use sea_orm::sea_query::Expr;
+
+    if target != WorkerTarget::Tenant(actor.tenant_id) {
+        return Ok(false);
+    }
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
+    let chunk = Entity::find_by_id(chunk_id)
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .one(&txn)
+        .await
+        .internal()?
+        .or_not_found("compute chunk was not found")?;
+    if chunk.completed_at.is_some() {
+        return Ok(false);
+    }
+    let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
+    if !parent_is_open(&parent)? || !claim_is_available(&txn, &chunk, now).await? {
+        return Ok(false);
+    }
+    let candidates = NodeEntity::find()
+        .filter(NodeColumn::TenantId.eq(chunk.tenant_id))
+        .filter(NodeColumn::OwnerUserId.is_not_null())
+        .filter(NodeColumn::ModelVersion.eq(&chunk.model_version))
+        .filter(NodeColumn::Status.eq(compute_nodes::NodeStatus::Active.as_db_str()))
+        .all(&txn)
+        .await
+        .internal()?;
+    for node in candidates {
+        if compute_nodes::is_live(&node, now) && has_capacity(&txn, &node).await? {
+            return Ok(false);
+        }
+    }
+    let changed = Entity::update_many()
+        .col_expr(Column::CompletedAt, Expr::value(now))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::Id.eq(chunk.id))
+        .filter(Column::TenantId.eq(chunk.tenant_id))
+        .filter(Column::WorkspaceId.eq(chunk.workspace_id))
+        .filter(Column::ClaimAttempt.eq(chunk.claim_attempt))
+        .filter(Column::CompletedAt.is_null())
+        .exec(&txn)
+        .await
+        .internal()?;
+    if changed.rows_affected != 1 {
+        return Ok(false);
+    }
+    perform(&txn, &chunk).await?;
+    txn.commit().await.internal()?;
+    Ok(true)
 }
 
 async fn claim_is_available(

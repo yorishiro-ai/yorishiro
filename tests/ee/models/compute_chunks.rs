@@ -4,6 +4,7 @@ use uuid::Uuid;
 use yorishiro::edition::ee::models::{compute_chunks as chunks, compute_nodes as nodes};
 use yorishiro::models::{access_keys::AuthContext, queue_job_lifecycles as jobs, tenancy};
 use yorishiro::workers::embedding_sync::WorkerClass;
+use yorishiro::workers::target::WorkerTarget;
 use yorishiro::{App, YorishiroError};
 
 use crate::requests::{
@@ -204,6 +205,72 @@ async fn verified_completion_applies_once_and_rolls_back_a_failed_write() {
             .unwrap()
             .unwrap();
         assert_eq!(result.detail, serde_json::json!([1.0, 2.0]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_tenant_worker_can_take_fallback_when_no_contributed_node_can() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        let first = chunks::issue(db, &owner, job, split(0)).await.unwrap();
+        let second = chunks::issue(db, &owner, job, split(1)).await.unwrap();
+        let target = WorkerTarget::Tenant(tenant.tenant_id);
+        let original = saved(db, first).await;
+        let refuse = async |target, id| {
+            assert!(
+                !chunks::try_fallback_at(db, &owner, target, id, now(), async |_, _| {
+                    panic!("ineligible fallback executed")
+                })
+                .await
+                .unwrap()
+            );
+        };
+        for other in [
+            WorkerTarget::Shared,
+            WorkerTarget::Official,
+            WorkerTarget::Tenant(Uuid::now_v7()),
+        ] {
+            refuse(other, first).await;
+        }
+        assert_eq!(saved(db, first).await, original);
+
+        let node = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
+        refuse(target, first).await;
+        let session = (&node).into();
+        let claim = chunks::claim_at(db, &owner, session, first, now())
+            .await
+            .unwrap()
+            .unwrap();
+        refuse(target, first).await;
+
+        let execute = async || {
+            chunks::try_fallback_at(db, &owner, target, second, now(), async |_, chunk| {
+                assert_eq!(chunk.id, second);
+                assert_eq!(chunk.model_version, VERSION);
+                Ok(())
+            })
+            .await
+        };
+        let (left, right) = tokio::join!(execute(), execute());
+        assert_ne!(left.unwrap(), right.unwrap());
+        assert_eq!(saved(db, second).await.completed_at, Some(now()));
+        assert!(
+            chunks::complete_at(db, &owner, session, first, claim.attempt, now())
+                .await
+                .unwrap()
+        );
+        assert!(
+            chunks::claim_at(db, &owner, session, second, now())
+                .await
+                .unwrap()
+                .is_none()
+        );
     })
     .await;
 }
