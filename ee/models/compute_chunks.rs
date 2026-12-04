@@ -195,8 +195,9 @@ pub struct SubmittedEmbedding<'a> {
 }
 
 /// Verifies a submitted embedding against a trusted recomputation for the stored chunk.
-/// Both callbacks run inside the completion transaction. They must use the stored model and split,
-/// resolve the same immutable input, and keep application writes in this transaction.
+///
+/// Both callbacks run inside the completion transaction.
+/// They must use the stored model and split, resolve the same immutable input, and keep application writes in this transaction.
 pub async fn complete_verified_at(
     db: &DatabaseConnection,
     actor: &AuthContext,
