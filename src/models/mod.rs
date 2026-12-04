@@ -64,6 +64,7 @@ pub mod recall;
 pub mod search;
 
 // Contributed-compute nodes and their chunk ledger.
+pub mod compute_chunk_results;
 pub mod compute_chunks;
 pub mod compute_nodes;
 

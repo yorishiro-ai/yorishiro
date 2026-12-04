@@ -408,6 +408,69 @@ async fn only_the_tenant_worker_can_take_fallback_when_no_contributed_node_can()
 }
 
 #[tokio::test]
+async fn reindex_chunks_cover_the_entities_in_id_order_and_stay_stable() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        crate::requests::fixtures::rest_create_entity(&request, &tenant).await;
+        for _ in 0..4 {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+                .json(&serde_json::json!({
+                    "schema_name": "note", "entity_type": "note", "data": {"title": "more"}
+                }))
+                .await
+                .assert_status(axum::http::StatusCode::CREATED);
+        }
+        let mut expected: Vec<Uuid> = yorishiro::models::_entities::entity_entities::Entity::find()
+            .all(db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entity| entity.id)
+            .collect();
+        expected.sort();
+        assert_eq!(expected.len(), 5);
+
+        assert!(matches!(
+            chunks::issue_reindex(db, &owner, job, VERSION, 5, 0).await,
+            Err(YorishiroError::ValidationFailed { .. })
+        ));
+        let (first, again) = tokio::join!(
+            chunks::issue_reindex(db, &owner, job, VERSION, 5, 2),
+            chunks::issue_reindex(db, &owner, job, VERSION, 5, 2),
+        );
+        let ids = first.unwrap();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(ids, again.unwrap());
+        assert!(matches!(
+            chunks::issue_reindex(db, &owner, job, VERSION, 6, 2).await,
+            Err(YorishiroError::Conflict { .. })
+        ));
+        assert_eq!(
+            chunks::issue_reindex(db, &owner, job, VERSION, 0, 2)
+                .await
+                .unwrap(),
+            Vec::<Uuid>::new()
+        );
+
+        let mut covered = Vec::new();
+        for id in ids {
+            covered.extend(
+                chunks::chunk_entity_ids(db, &saved(db, id).await)
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert_eq!(covered, expected);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn stopped_node_can_complete_its_current_attempt_only_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
