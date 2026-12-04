@@ -19,9 +19,8 @@ mod m20261118_000015_iam;
 mod m20261121_000016_workspace_list_rls;
 mod m20261127_000017_api_events;
 mod m20261203_000018_queue_operations;
-mod m20261204_000021_credential_kind;
-mod m20261204_000022_compute_credit_reservations;
-mod m20261204_000023_compute_nodes;
+mod m20261204_000019_credential_kind;
+mod m20261204_000020_compute;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -83,9 +82,8 @@ impl MigratorTrait for Migrations {
             Box::new(m20261121_000016_workspace_list_rls::Migration),
             Box::new(m20261127_000017_api_events::Migration),
             Box::new(m20261203_000018_queue_operations::Migration),
-            Box::new(m20261204_000021_credential_kind::Migration),
-            Box::new(m20261204_000022_compute_credit_reservations::Migration),
-            Box::new(m20261204_000023_compute_nodes::Migration),
+            Box::new(m20261204_000019_credential_kind::Migration),
+            Box::new(m20261204_000020_compute::Migration),
             // inject-above (do not remove this comment)
         ]
     }

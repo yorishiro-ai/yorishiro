@@ -14,16 +14,58 @@ impl MigrationTrait for Migration {
     }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        Box::pin(up_credit_reservations(manager)).await?;
         Box::pin(up_compute_nodes(manager)).await?;
-        Box::pin(up_compute_chunks(manager)).await?;
-        Ok(())
+        Box::pin(up_compute_chunks(manager)).await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         Box::pin(down_compute_chunks(manager)).await?;
         Box::pin(down_compute_nodes(manager)).await?;
-        Ok(())
+        Box::pin(down_credit_reservations(manager)).await
     }
+}
+
+async fn up_credit_reservations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .alter_table(
+            Table::alter()
+                .table(Alias::new("compute_credit_ledger"))
+                .add_column(helpers::uuid_col(manager, Alias::new("reservation_id")))
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("compute_credit_ledger_reservation_event_idx")
+                .table(Alias::new("compute_credit_ledger"))
+                .col(Alias::new("workspace_id"))
+                .col(Alias::new("reservation_id"))
+                .col(Alias::new("transaction_type"))
+                .unique()
+                .to_owned(),
+        )
+        .await
+}
+
+async fn down_credit_reservations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .drop_index(
+            Index::drop()
+                .name("compute_credit_ledger_reservation_event_idx")
+                .table(Alias::new("compute_credit_ledger"))
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .alter_table(
+            Table::alter()
+                .table(Alias::new("compute_credit_ledger"))
+                .drop_column(Alias::new("reservation_id"))
+                .to_owned(),
+        )
+        .await
 }
 
 async fn up_compute_nodes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
