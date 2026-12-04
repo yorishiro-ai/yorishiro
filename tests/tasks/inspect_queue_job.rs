@@ -211,6 +211,44 @@ async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
 
 #[cfg(feature = "enterprise")]
 #[tokio::test]
+async fn inspect_queue_job_applies_the_approved_plan_objectives() {
+    use chrono::TimeDelta;
+
+    boot_request::<App, _, _>(|_request, ctx| async move {
+        for (plan, seconds) in [("pro", 60), ("team", 15)] {
+            for (delay_ms, expected) in [(seconds * 1_000, "met"), (seconds * 1_000 + 1, "missed")]
+            {
+                let id = Uuid::now_v7();
+                Entity::record_enqueue(
+                    &ctx.db,
+                    Enqueue {
+                        id,
+                        job_name: "queue-start-objective",
+                        worker_class: WorkerClass::Shared,
+                        workspace_id: None,
+                        plan: Some(plan),
+                        concurrency_key: None,
+                        concurrency_limit: None,
+                    },
+                )
+                .await
+                .unwrap();
+                let queued = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
+                let admitted_at = queued.enqueue_at + TimeDelta::milliseconds(delay_ms);
+                Entity::start_at(&ctx.db, id, admitted_at).await.unwrap();
+
+                let diagnostic = inspect_output(&ctx, id).await;
+                assert_eq!(diagnostic["start_objective_seconds"], seconds, "{plan}");
+                assert_eq!(diagnostic["queue_start_ms"], delay_ms, "{plan}");
+                assert_eq!(diagnostic["start_objective"], expected, "{plan}");
+            }
+        }
+    })
+    .await;
+}
+
+#[cfg(feature = "enterprise")]
+#[tokio::test]
 async fn a_saturated_import_waits_for_capacity_on_its_original_target() {
     use crate::requests::jobs::{queue_for_tag, wait_until};
     use loco_rs::app::Hooks;
