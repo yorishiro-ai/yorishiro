@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 use yorishiro::controllers::mcp::community_tool_router;
 use yorishiro::edition::ee::controllers::mcp::tool_router;
-use yorishiro::models::iam::policy::Action;
+use yorishiro::models::iam::policy::{Action, Service};
 
 #[test]
 fn enterprise_inventory_contract_is_disjoint_and_contains_community() {
@@ -44,6 +44,9 @@ fn tool_names_match_the_policy_action_catalog() {
             .collect();
     let mut expected = HashSet::new();
     for action in Action::ALL {
+        if action.service() == Service::Compute {
+            continue; // Compute actions currently authorize model operations only.
+        }
         let mut tool = String::new();
         for (index, ch) in action.name().chars().enumerate() {
             if index != 0 && ch.is_ascii_uppercase() {

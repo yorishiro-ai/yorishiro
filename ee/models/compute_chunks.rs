@@ -1,0 +1,210 @@
+//! Durable chunk issuance and admission for contributed compute.
+
+use chrono::{DateTime, FixedOffset};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    PaginatorTrait, QueryFilter, QuerySelect, Set,
+};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::error::{OptionExt, ResultExt, YorishiroError};
+use crate::models::_entities::compute_chunks::{ActiveModel, Column, Entity, Model};
+use crate::models::queue_job_lifecycles::{self as jobs, LifecycleStatus};
+use crate::models::{access_keys::AuthContext, iam::policy::Action};
+
+use super::{
+    compute_nodes::{self, NodeSession, conflict, invalid},
+    iam::access::workspace_transaction,
+};
+
+crate::models::db_enum::db_enum! {
+    #[derive(Clone, Copy)]
+    pub enum ChunkStatus {
+        Pending = "pending",
+        Claimed = "claimed",
+    }
+}
+
+pub struct ChunkSpec<'a> {
+    pub order: i32,
+    pub split_count: i32,
+    pub model_version: &'a str,
+    pub range: std::ops::Range<i64>,
+}
+
+/// Issues a stable chunk ID for a fixed parent, model and input range.
+pub async fn issue(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    parent_job_id: Uuid,
+    split: ChunkSpec<'_>,
+) -> Result<Uuid, YorishiroError> {
+    compute_nodes::validate_model(split.model_version)?;
+    if split.order < 0
+        || split.order >= split.split_count
+        || split.range.start < 0
+        || split.range.is_empty()
+    {
+        return Err(invalid("chunk split order or input range is invalid"));
+    }
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(db, actor, Action::CreateComputeChunk).await?;
+    let parent = lock_parent(&txn, workspace, parent_job_id).await?;
+    let range = serde_json::json!({"start": split.range.start, "end": split.range.end});
+    let existing = Entity::find()
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .filter(Column::ParentJobId.eq(parent.id))
+        .filter(Column::SplitOrder.eq(split.order))
+        .one(&txn)
+        .await
+        .internal()?;
+    let id = if let Some(row) = existing {
+        if row.split_count != split.split_count
+            || row.model_version != split.model_version
+            || row.split != range
+        {
+            return Err(conflict("chunk already records a different split"));
+        }
+        row.id
+    } else {
+        if !parent_is_open(&parent)? {
+            return Err(conflict("parent job no longer admits work"));
+        }
+        ActiveModel {
+            tenant_id: Set(actor.tenant_id),
+            workspace_id: Set(workspace),
+            parent_job_id: Set(parent.id),
+            split_order: Set(split.order),
+            split_count: Set(split.split_count),
+            model_version: Set(split.model_version.into()),
+            split: Set(range),
+            status: Set(ChunkStatus::Pending.as_db_str().into()),
+            claimed_node_id: Set(None),
+            claim_generation: Set(0),
+            claim_attempt: Set(0),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await
+        .internal()?
+        .id
+    };
+    txn.commit().await.internal()?;
+    Ok(id)
+}
+
+#[derive(Debug)]
+pub struct Claim {
+    pub chunk_id: Uuid,
+    pub attempt: i32,
+    pub split: Value,
+}
+
+/// Claims one pending chunk in the authorized workspace at the server's observation time.
+/// Previous generations retain their occupied slots until work recovery releases them.
+pub async fn claim_at(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    session: NodeSession,
+    chunk_id: Uuid,
+    now: DateTime<FixedOffset>,
+) -> Result<Option<Claim>, YorishiroError> {
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(db, actor, Action::ClaimComputeChunk).await?;
+    let node = compute_nodes::lock_owned(&txn, actor, session.id).await?;
+    if node.generation != session.generation || !compute_nodes::is_live(&node, now) {
+        return Ok(None);
+    }
+    let chunk = Entity::find_by_id(chunk_id)
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .one(&txn)
+        .await
+        .internal()?
+        .or_not_found("compute chunk was not found")?;
+    if chunk.model_version != node.model_version || chunk.status != ChunkStatus::Pending.as_db_str()
+    {
+        return Ok(None);
+    }
+    let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
+    if !parent_is_open(&parent)? {
+        return Ok(None);
+    }
+    let occupied = Entity::find()
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::ClaimedNodeId.eq(node.id))
+        .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
+        .count(&txn)
+        .await
+        .internal()?;
+    if occupied
+        >= u64::try_from(node.capacity).map_err(|error| YorishiroError::Internal(error.into()))?
+    {
+        return Ok(None);
+    }
+    let Some(claim) = admit(&txn, chunk, session, now).await? else {
+        return Ok(None);
+    };
+    txn.commit().await.internal()?;
+    Ok(Some(claim))
+}
+
+async fn admit(
+    txn: &DatabaseTransaction,
+    chunk: Model,
+    session: NodeSession,
+    now: DateTime<FixedOffset>,
+) -> Result<Option<Claim>, YorishiroError> {
+    use sea_orm::sea_query::Expr;
+
+    let attempt = chunk
+        .claim_attempt
+        .checked_add(1)
+        .ok_or_else(|| conflict("chunk attempt exhausted"))?;
+    let result = Entity::update_many()
+        .col_expr(
+            Column::Status,
+            Expr::value(ChunkStatus::Claimed.as_db_str()),
+        )
+        .col_expr(Column::ClaimedNodeId, Expr::value(session.id))
+        .col_expr(Column::ClaimGeneration, Expr::value(session.generation))
+        .col_expr(Column::ClaimAttempt, Expr::value(attempt))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::Id.eq(chunk.id))
+        .filter(Column::TenantId.eq(chunk.tenant_id))
+        .filter(Column::WorkspaceId.eq(chunk.workspace_id))
+        .filter(Column::Status.eq(ChunkStatus::Pending.as_db_str()))
+        .filter(Column::ClaimedNodeId.is_null())
+        .exec(txn)
+        .await
+        .internal()?;
+    Ok((result.rows_affected == 1).then_some(Claim {
+        chunk_id: chunk.id,
+        attempt,
+        split: chunk.split,
+    }))
+}
+
+async fn lock_parent(
+    txn: &DatabaseTransaction,
+    workspace: Uuid,
+    id: Uuid,
+) -> Result<jobs::Model, YorishiroError> {
+    jobs::Entity::find_by_id(id)
+        .filter(jobs::Column::WorkspaceId.eq(workspace))
+        .lock_exclusive()
+        .one(txn)
+        .await
+        .internal()?
+        .or_not_found("parent job was not found")
+}
+
+fn parent_is_open(parent: &jobs::Model) -> Result<bool, YorishiroError> {
+    let status = LifecycleStatus::from_row(&parent.status).internal()?;
+    Ok(matches!(
+        status,
+        LifecycleStatus::Queued | LifecycleStatus::Running | LifecycleStatus::Retrying
+    ))
+}

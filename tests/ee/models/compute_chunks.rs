@@ -1,0 +1,326 @@
+use chrono::{DateTime, FixedOffset, TimeDelta};
+use sea_orm::{DatabaseConnection, EntityTrait};
+use uuid::Uuid;
+use yorishiro::edition::ee::models::{compute_chunks as chunks, compute_nodes as nodes};
+use yorishiro::models::{access_keys::AuthContext, queue_job_lifecycles as jobs, tenancy};
+use yorishiro::workers::embedding_sync::WorkerClass;
+use yorishiro::{App, YorishiroError};
+
+use crate::requests::{
+    boot_request,
+    fixtures::{TenantArgs, TestTenant},
+};
+
+const VERSION: &str = "model-v1";
+
+#[tokio::test]
+async fn node_and_chunk_ownership_do_not_cross_tenants() {
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    crate::requests::boot_multitenant_request(|request, ctx| async move {
+        let a = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let b = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &a, a.owner_id).await;
+        let other = actor(db, &b, b.owner_id).await;
+        let member_id =
+            crate::requests::fixtures::create_iam_administrator(&ctx, a.tenant_id).await;
+        let same_tenant = actor(db, &a, member_id).await;
+        let job = parent(db, &owner).await;
+        let id = chunks::issue(db, &owner, job, split(0)).await.unwrap();
+        let node = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
+        let before = saved(db, id).await;
+        for caller in [&same_tenant, &other] {
+            assert!(matches!(
+                nodes::stop(db, caller, (&node).into()).await,
+                Err(YorishiroError::NotFound { .. })
+            ));
+            assert!(matches!(
+                chunks::claim_at(db, caller, (&node).into(), id, now()).await,
+                Err(YorishiroError::NotFound { .. })
+            ));
+        }
+        let other_node = nodes::register_at(db, &other, VERSION, 1, now())
+            .await
+            .unwrap();
+        assert!(matches!(
+            chunks::claim_at(db, &other, (&other_node).into(), id, now()).await,
+            Err(YorishiroError::NotFound { .. })
+        ));
+        assert!(matches!(
+            chunks::issue(db, &other, job, split(0)).await,
+            Err(YorishiroError::NotFound { .. })
+        ));
+        assert_eq!(saved(db, id).await, before);
+        assert_eq!(
+            yorishiro::models::compute_nodes::Entity::find_by_id(node.id)
+                .one(db)
+                .await
+                .unwrap(),
+            Some(node)
+        );
+    })
+    .await;
+}
+
+async fn actor(db: &DatabaseConnection, tenant: &TestTenant, user_id: Uuid) -> AuthContext {
+    let (key, _) = tenancy::issue_login_key(db, user_id, None, Some(tenant.tenant_id))
+        .await
+        .unwrap();
+    AuthContext {
+        access_key_id: key.id,
+        tenant_id: tenant.tenant_id,
+        workspace_id: Some(tenant.workspace_id),
+        user_id: Some(user_id),
+    }
+}
+
+async fn parent(db: &DatabaseConnection, actor: &AuthContext) -> Uuid {
+    let id = Uuid::now_v7();
+    jobs::Entity::record_enqueue(
+        db,
+        jobs::Enqueue {
+            id,
+            job_name: "compute-fixture",
+            worker_class: WorkerClass::Shared,
+            workspace_id: actor.workspace_id,
+            plan: None,
+            concurrency_key: None,
+            concurrency_limit: None,
+        },
+    )
+    .await
+    .unwrap();
+    id
+}
+
+fn split(order: i32) -> chunks::ChunkSpec<'static> {
+    let start = i64::from(order) * 10;
+    chunks::ChunkSpec {
+        order,
+        split_count: 4,
+        model_version: VERSION,
+        range: start..start + 10,
+    }
+}
+
+fn now() -> DateTime<FixedOffset> {
+    DateTime::parse_from_rfc3339("2026-12-04T00:00:00Z").unwrap()
+}
+
+async fn saved(db: &DatabaseConnection, id: Uuid) -> yorishiro::models::compute_chunks::Model {
+    yorishiro::models::compute_chunks::Entity::find_by_id(id)
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn issuance_is_stable_and_checked_against_parent_and_model() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        let (left, right) = tokio::join!(
+            chunks::issue(db, &owner, job, split(0)),
+            chunks::issue(db, &owner, job, split(0))
+        );
+        let id = left.unwrap();
+        assert_eq!(id, right.unwrap());
+        let original = saved(db, id).await;
+        assert!(matches!(
+            chunks::issue(
+                db,
+                &owner,
+                job,
+                chunks::ChunkSpec {
+                    range: 1..10,
+                    ..split(0)
+                }
+            )
+            .await,
+            Err(YorishiroError::Conflict { .. })
+        ));
+        assert!(matches!(
+            chunks::issue(db, &owner, job, split(4)).await,
+            Err(YorishiroError::ValidationFailed { .. })
+        ));
+        let wrong = nodes::register_at(db, &owner, "model-v2", 1, now())
+            .await
+            .unwrap();
+        assert!(
+            chunks::claim_at(db, &owner, (&wrong).into(), id, now())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let node = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
+        jobs::Entity::finish(db, job, None, jobs::LifecycleStatus::Cancelled, None)
+            .await
+            .unwrap();
+        assert!(
+            chunks::claim_at(db, &owner, (&node).into(), id, now())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            chunks::issue(db, &owner, job, split(1)).await,
+            Err(YorishiroError::Conflict { .. })
+        ));
+        assert_eq!(saved(db, id).await, original);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn lease_boundary_and_rejoin_fence_old_sessions() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        let first = chunks::issue(db, &owner, job, split(0)).await.unwrap();
+        let second = chunks::issue(db, &owner, job, split(1)).await.unwrap();
+        let node = nodes::register_at(db, &owner, VERSION, 2, now())
+            .await
+            .unwrap();
+        assert_eq!(node.owner_user_id, Some(tenant.owner_id));
+        let expires = node.lease_until.unwrap();
+        let session = (&node).into();
+        assert!(
+            chunks::claim_at(
+                db,
+                &owner,
+                session,
+                first,
+                expires - TimeDelta::microseconds(1)
+            )
+            .await
+            .unwrap()
+            .is_some()
+        );
+        assert!(
+            chunks::claim_at(db, &owner, session, second, expires)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let rejoined = nodes::rejoin_at(db, &owner, session, expires)
+            .await
+            .unwrap();
+        assert_eq!(rejoined.id, node.id);
+        assert_eq!(rejoined.generation, node.generation + 1);
+        assert!(
+            nodes::renew_at(db, &owner, session, expires + TimeDelta::seconds(1))
+                .await
+                .is_err()
+        );
+        assert!(
+            chunks::claim_at(db, &owner, session, second, expires)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            chunks::claim_at(db, &owner, (&rejoined).into(), second, expires)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(saved(db, first).await.claim_generation, node.generation);
+        assert_eq!(
+            saved(db, second).await.claim_generation,
+            rejoined.generation
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn competing_claims_respect_chunk_uniqueness_and_node_capacity() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        let first = chunks::issue(db, &owner, job, split(0)).await.unwrap();
+        let second = chunks::issue(db, &owner, job, split(1)).await.unwrap();
+        let third = chunks::issue(db, &owner, job, split(2)).await.unwrap();
+        let a = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
+        let b = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
+        let (left, right) = tokio::join!(
+            chunks::claim_at(db, &owner, (&a).into(), first, now()),
+            chunks::claim_at(db, &owner, (&b).into(), first, now())
+        );
+        let (winner, loser, claim) = match (left.unwrap(), right.unwrap()) {
+            (Some(claim), None) => (a, b, claim),
+            (None, Some(claim)) => (b, a, claim),
+            results => panic!("expected one claim: {results:?}"),
+        };
+        let row = saved(db, first).await;
+        assert_eq!(
+            (row.claimed_node_id, row.claim_attempt),
+            (Some(winner.id), claim.attempt)
+        );
+        let session = (&loser).into();
+        let (left, right) = tokio::join!(
+            chunks::claim_at(db, &owner, session, second, now()),
+            chunks::claim_at(db, &owner, session, third, now())
+        );
+        assert_ne!(left.unwrap().is_some(), right.unwrap().is_some());
+        let rows = [saved(db, second).await, saved(db, third).await];
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.claimed_node_id == Some(loser.id))
+                .count(),
+            1
+        );
+        assert_eq!(rows.iter().filter(|row| row.status == "pending").count(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn stop_fences_new_work_even_with_a_live_lease() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        let first = chunks::issue(db, &owner, job, split(0)).await.unwrap();
+        let second = chunks::issue(db, &owner, job, split(1)).await.unwrap();
+        let node = nodes::register_at(db, &owner, VERSION, 2, now())
+            .await
+            .unwrap();
+        let session = (&node).into();
+        let (stop, claim) = tokio::join!(
+            nodes::stop(db, &owner, session),
+            chunks::claim_at(db, &owner, session, first, now())
+        );
+        assert_eq!(stop.unwrap().lease_until, node.lease_until);
+        assert_eq!(
+            saved(db, first).await.claimed_node_id,
+            claim.unwrap().map(|_| node.id)
+        );
+        assert!(
+            chunks::claim_at(db, &owner, session, second, now())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(saved(db, second).await.status, "pending");
+    })
+    .await;
+}

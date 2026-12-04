@@ -33,6 +33,7 @@ pub enum Service {
     Entity,
     Migration,
     Inference,
+    Compute,
     Template,
     Marketplace,
 }
@@ -47,6 +48,7 @@ impl Service {
         Self::Entity,
         Self::Migration,
         Self::Inference,
+        Self::Compute,
         Self::Template,
         Self::Marketplace,
     ];
@@ -62,6 +64,7 @@ impl Service {
             Self::Entity => "entity",
             Self::Migration => "migration",
             Self::Inference => "inference",
+            Self::Compute => "compute",
             Self::Template => "template",
             Self::Marketplace => "marketplace",
         }
@@ -233,6 +236,10 @@ actions! {
     ConfirmInferenceProposals: Inference, Write, Workspace;
     DiscardInferenceProposals: Inference, Write, Workspace;
     GetInferenceConfirmation: Inference, Read, Workspace;
+    RegisterComputeNode: Compute, Write, Tenant;
+    UpdateComputeNode: Compute, Write, Tenant;
+    ClaimComputeChunk: Compute, Write, Workspace;
+    CreateComputeChunk: Compute, Write, Workspace;
     ListTemplateLibraryItems: Template, List, Tenant;
     GetTemplateLibraryItem: Template, Read, Tenant;
     CreateTemplateLibraryItem: Template, Write, Tenant;

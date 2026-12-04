@@ -4,7 +4,9 @@ pub mod prelude;
 
 pub mod access_keys;
 pub mod api_events;
+pub mod compute_chunks;
 pub mod compute_credit_ledger;
+pub mod compute_nodes;
 pub mod entity_column_preferences;
 pub mod entity_embeddings;
 pub mod entity_entities;
