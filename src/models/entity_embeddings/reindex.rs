@@ -28,6 +28,20 @@ async fn reindex_embedding_for_record(
     provider: &dyn EmbeddingProvider,
     schemas: &mut std::collections::HashMap<Uuid, crate::models::schema_schemas::SchemaRecord>,
 ) -> Result<Option<Vec<f32>>, YorishiroError> {
+    let Some(text) = reindex_document(conn, workspace_id, record, schemas).await? else {
+        return Ok(None);
+    };
+    let vector = provider.embed_as(EmbedKind::Document, &text).await?;
+    super::validate_vector(&vector, provider.dimensions())?;
+    Ok(Some(vector))
+}
+
+pub(crate) async fn reindex_document(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    record: &EmbeddingSnapshot,
+    schemas: &mut std::collections::HashMap<Uuid, crate::models::schema_schemas::SchemaRecord>,
+) -> Result<Option<String>, YorishiroError> {
     // Schema definitions are versioned by ID; a new version cannot change this snapshot's schema.
     let schema = match schemas.entry(record.schema_id) {
         std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -46,12 +60,10 @@ async fn reindex_embedding_for_record(
             ))
         })?;
 
-    let Some(text) = super::write::compose_embedding_text(entity_type_def, &record.data) else {
-        return Ok(None);
-    };
-    let vector = provider.embed_as(EmbedKind::Document, &text).await?;
-    super::validate_vector(&vector, provider.dimensions())?;
-    Ok(Some(vector))
+    Ok(super::write::compose_embedding_text(
+        entity_type_def,
+        &record.data,
+    ))
 }
 
 /// Prepares every workspace vector without holding a transaction, then publishes all vectors and the stamp atomically.

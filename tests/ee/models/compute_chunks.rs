@@ -484,6 +484,138 @@ async fn reindex_chunks_cover_the_entities_in_id_order_and_stay_stable() {
 }
 
 #[tokio::test]
+async fn reindex_completion_stages_vectors_atomically_without_publishing() {
+    use std::sync::Arc;
+
+    use axum::http::StatusCode;
+    use sea_orm::{PaginatorTrait, QuerySelect};
+
+    use yorishiro::models::_entities::entity_entities as entities;
+    use yorishiro::models::{compute_chunk_results, entity_embeddings};
+    use yorishiro::services::embedding::{
+        EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+    };
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&serde_json::json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
+            .await.assert_status(StatusCode::CREATED);
+        let mut ids = Vec::new();
+        for data in [
+            serde_json::json!({"title": "first"}),
+            serde_json::json!({"title": "second"}),
+            serde_json::json!({}),
+        ] {
+            let response = request.post("/api/entities").add_header("Authorization", &auth)
+                .json(&serde_json::json!({"schema_name":"note","entity_type":"note","data":data})).await;
+            response.assert_status(StatusCode::CREATED);
+            ids.push(response.json::<serde_json::Value>()["entity_id"].as_str().unwrap().parse::<Uuid>().unwrap());
+        }
+        ids[..2].sort_unstable();
+        let mut tokens = Vec::new();
+        for &id in &ids {
+            tokens.push(entities::Entity::find_by_id(id).select_only().column(entities::Column::EmbeddingSyncToken)
+                .into_tuple::<String>().one(db).await.unwrap().unwrap());
+        }
+        let provider: Arc<dyn EmbeddingProvider> = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+            base_url: "http://127.0.0.1:1".into(), api_key: "test".into(), model: VERSION.into(), dimensions: 2,
+            send_dimensions_param: false, query_instruction: String::new(), document_prefix: String::new(),
+        }));
+        ctx.shared_store.insert(provider);
+        let job = parent(db, &owner).await;
+        let id = chunks::issue_reindex(db, &owner, job, VERSION, 3, 3).await.unwrap()[0];
+        let node = nodes::register_at(db, &owner, VERSION, 1, now()).await.unwrap();
+        let session = (&node).into();
+        let claim = chunks::claim_at(db, &owner, session, id, now()).await.unwrap().unwrap();
+        let first = chunks::ReindexVector { entity_id: ids[0], sync_token: &tokens[0], vector: &[1.0, 0.0] };
+        let submit = |vectors| chunks::ReindexSubmission { chunk_id: id, attempt: claim.attempt, model: VERSION, vectors };
+        assert!(chunks::complete_at(db, &owner, session, id, claim.attempt, now()).await.is_err());
+        let second = chunks::ReindexVector { entity_id: ids[1], sync_token: &tokens[1], vector: &[0.0, 1.0] };
+        let missing = [first];
+        let repeated = [first, first];
+        let wrong_width = [first, chunks::ReindexVector { vector: &[1.0], ..second }];
+        let nonfinite = [first, chunks::ReindexVector { vector: &[f32::NAN, 0.0], ..second }];
+        let no_text = [first, second, chunks::ReindexVector { entity_id: ids[2], sync_token: &tokens[2], ..second }];
+        for (case, vectors) in [
+            ("missing", &missing[..]), ("repeated", &repeated[..]),
+            ("wrong width", &wrong_width[..]), ("nonfinite", &nonfinite[..]),
+            ("no text", &no_text[..]),
+        ] {
+            let result = chunks::stage_reindex_at(&ctx, &owner, session, submit(vectors), now()).await;
+            assert!(matches!(result, Err(YorishiroError::ValidationFailed { .. })), "{case}: {result:?}");
+        }
+        let vectors = [first, second];
+        let wrong_model = chunks::ReindexSubmission { model: "other-model", ..submit(&vectors) };
+        assert!(matches!(chunks::stage_reindex_at(&ctx, &owner, session, wrong_model, now()).await,
+            Err(YorishiroError::ValidationFailed { .. })));
+        let stale = [first, chunks::ReindexVector { sync_token: "stale", ..second }];
+        assert!(matches!(chunks::stage_reindex_at(&ctx, &owner, session, submit(&stale), now()).await,
+            Err(YorishiroError::Conflict { .. })));
+        assert!(saved(db, id).await.completed_at.is_none());
+        assert_eq!(compute_chunk_results::Entity::find().count(db).await.unwrap(), 0);
+        assert!(chunks::stage_reindex_at(&ctx, &owner, session, submit(&vectors), now()).await.unwrap());
+        assert!(!chunks::stage_reindex_at(&ctx, &owner, session, submit(&vectors), now()).await.unwrap());
+        assert!(saved(db, id).await.completed_at.is_some());
+        assert_eq!(compute_chunk_results::Entity::find().count(db).await.unwrap(), 2);
+        assert_eq!(entity_embeddings::Entity::find().count(db).await.unwrap(), 0);
+        assert_staged_vectors(db, id, &vectors).await;
+
+        let stale_job = parent(db, &owner).await;
+        let stale_chunk = chunks::issue_reindex(db, &owner, stale_job, VERSION, 3, 3).await.unwrap()[0];
+        let stale_claim = chunks::claim_at(db, &owner, session, stale_chunk, now()).await.unwrap().unwrap();
+        request.put(&format!("/api/entities/{}", ids[1])).add_header("Authorization", &auth)
+            .json(&serde_json::json!({"data":{"title":"updated"}})).await.assert_status(StatusCode::OK);
+        let stale_submission = chunks::ReindexSubmission {
+            chunk_id: stale_chunk,
+            attempt: stale_claim.attempt,
+            ..submit(&vectors)
+        };
+        assert!(matches!(chunks::stage_reindex_at(&ctx, &owner, session, stale_submission, now()).await,
+            Err(YorishiroError::Conflict { .. })));
+        assert!(saved(db, stale_chunk).await.completed_at.is_none());
+        assert_eq!(compute_chunk_results::Entity::find().count(db).await.unwrap(), 2);
+    }).await;
+}
+
+async fn assert_staged_vectors(
+    db: &DatabaseConnection,
+    id: Uuid,
+    rows: &[chunks::ReindexVector<'_>],
+) {
+    use sea_orm::{DatabaseBackend, QuerySelect, entity::prelude::PgVector};
+    use yorishiro::models::_entities::compute_chunk_results::{Column, Entity};
+
+    for row in rows {
+        let saved = Entity::find_by_id((id, row.entity_id))
+            .select_only()
+            .columns([Column::EmbeddingSyncToken, Column::Embedding]);
+        if db.get_database_backend() == DatabaseBackend::Sqlite {
+            let (token, vector) = saved
+                .into_tuple::<(String, Vec<u8>)>()
+                .one(db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(token, row.sync_token);
+            assert_eq!(vector, yorishiro::db::sqlite_vec_blob(row.vector));
+        } else {
+            let (token, vector) = saved
+                .into_tuple::<(String, PgVector)>()
+                .one(db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(token, row.sync_token);
+            assert_eq!(vector.as_slice(), row.vector);
+        }
+    }
+}
+
+#[tokio::test]
 async fn stopped_node_can_complete_its_current_attempt_only_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
