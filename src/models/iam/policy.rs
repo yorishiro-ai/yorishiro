@@ -239,6 +239,7 @@ actions! {
     RegisterComputeNode: Compute, Write, Tenant;
     UpdateComputeNode: Compute, Write, Tenant;
     ClaimComputeChunk: Compute, Write, Workspace;
+    CompleteComputeChunk: Compute, Write, Workspace;
     CreateComputeChunk: Compute, Write, Workspace;
     ListTemplateLibraryItems: Template, List, Tenant;
     GetTemplateLibraryItem: Template, Read, Tenant;

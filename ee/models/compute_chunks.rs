@@ -136,6 +136,7 @@ pub async fn claim_at(
         .filter(Column::TenantId.eq(actor.tenant_id))
         .filter(Column::ClaimedNodeId.eq(node.id))
         .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
+        .filter(Column::CompletedAt.is_null())
         .count(&txn)
         .await
         .internal()?;
@@ -149,6 +150,53 @@ pub async fn claim_at(
     };
     txn.commit().await.internal()?;
     Ok(Some(claim))
+}
+
+/// Records completion of the current attempt once, without storing or applying a result.
+/// A stopped node can finish its existing attempt until its lease expires.
+pub async fn complete_at(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    session: NodeSession,
+    chunk_id: Uuid,
+    attempt: i32,
+    now: DateTime<FixedOffset>,
+) -> Result<bool, YorishiroError> {
+    use sea_orm::sea_query::Expr;
+
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
+    let node = compute_nodes::lock_owned(&txn, actor, session.id).await?;
+    if node.generation != session.generation || node.lease_until.is_none_or(|until| until <= now) {
+        return Ok(false);
+    }
+    let chunk = Entity::find_by_id(chunk_id)
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .one(&txn)
+        .await
+        .internal()?
+        .or_not_found("compute chunk was not found")?;
+    let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
+    if !parent_is_open(&parent)? {
+        return Ok(false);
+    }
+    let result = Entity::update_many()
+        .col_expr(Column::CompletedAt, Expr::value(now))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::Id.eq(chunk_id))
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
+        .filter(Column::ClaimedNodeId.eq(session.id))
+        .filter(Column::ClaimGeneration.eq(session.generation))
+        .filter(Column::ClaimAttempt.eq(attempt))
+        .filter(Column::CompletedAt.is_null())
+        .exec(&txn)
+        .await
+        .internal()?;
+    txn.commit().await.internal()?;
+    Ok(result.rows_affected == 1)
 }
 
 async fn admit(
