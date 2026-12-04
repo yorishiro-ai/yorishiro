@@ -162,6 +162,12 @@ async fn stopped_node_can_complete_its_current_attempt_only_once() {
             .await
             .unwrap();
         assert!(
+            chunks::claim_at(db, &owner, (&rejoined).into(), first, finished)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
             chunks::claim_at(db, &owner, (&rejoined).into(), second, finished)
                 .await
                 .unwrap()
@@ -190,11 +196,47 @@ async fn expired_attempt_cannot_complete_after_node_rejoins() {
             .unwrap();
         let before = saved(db, id).await;
         let expiry = node.lease_until.unwrap();
+        let replacement =
+            nodes::register_at(db, &owner, VERSION, 1, expiry - TimeDelta::seconds(1))
+                .await
+                .unwrap();
+        let competitor = nodes::register_at(db, &owner, VERSION, 1, expiry)
+            .await
+            .unwrap();
+        nodes::stop(db, &owner, session).await.unwrap();
+        let replacement_session = (&replacement).into();
+        assert!(
+            chunks::claim_at(
+                db,
+                &owner,
+                replacement_session,
+                id,
+                expiry - TimeDelta::microseconds(1),
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
         assert!(
             !chunks::complete_at(db, &owner, session, id, claim.attempt, expiry)
                 .await
                 .unwrap()
         );
+        assert_eq!(saved(db, id).await, before);
+        let competitor_session = (&competitor).into();
+        let (left, right) = tokio::join!(
+            chunks::claim_at(db, &owner, replacement_session, id, expiry),
+            chunks::claim_at(db, &owner, competitor_session, id, expiry),
+        );
+        let (winner, recovered) = match (left.unwrap(), right.unwrap()) {
+            (Some(claim), None) => (replacement_session, claim),
+            (None, Some(claim)) => (competitor_session, claim),
+            results => panic!("expected exactly one replacement claim: {results:?}"),
+        };
+        assert_eq!(recovered.chunk_id, id);
+        assert_eq!(recovered.split, claim.split);
+        assert_eq!(recovered.attempt, claim.attempt + 1);
+        assert_eq!(saved(db, id).await.claimed_node_id, Some(winner.id));
         let rejoined = nodes::rejoin_at(db, &owner, session, expiry).await.unwrap();
         for session in [session, (&rejoined).into()] {
             assert!(
@@ -203,7 +245,11 @@ async fn expired_attempt_cannot_complete_after_node_rejoins() {
                     .unwrap()
             );
         }
-        assert_eq!(saved(db, id).await, before);
+        assert!(
+            chunks::complete_at(db, &owner, winner, id, recovered.attempt, expiry)
+                .await
+                .unwrap()
+        );
     })
     .await;
 }
@@ -278,7 +324,7 @@ async fn lease_boundary_and_rejoin_fence_old_sessions() {
         let job = parent(db, &owner).await;
         let first = chunks::issue(db, &owner, job, split(0)).await.unwrap();
         let second = chunks::issue(db, &owner, job, split(1)).await.unwrap();
-        let node = nodes::register_at(db, &owner, VERSION, 2, now())
+        let node = nodes::register_at(db, &owner, VERSION, 1, now())
             .await
             .unwrap();
         assert_eq!(node.owner_user_id, Some(tenant.owner_id));
