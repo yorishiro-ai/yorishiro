@@ -139,7 +139,7 @@ aws-lc-rs = "1.19.0"
 ipnet = { version = "2.12.2", features = ["serde"] }
 # The application builds schemas locally and does not resolve external references.
 jsonschema = { version = "0.63.2", default-features = false, features = ["idna"] }
-rmcp = { version = "3.12.0", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
+rmcp = { version = "3.12.1", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3", features = ["uuid1", "chrono04"] }
 # OpenAI-compatible embedding and inference clients use HTTP.
 reqwest.workspace = true
