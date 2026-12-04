@@ -14,6 +14,126 @@ use crate::requests::{
 
 const VERSION: &str = "model-v1";
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct QueuedFallback {
+    chunk_id: Uuid,
+}
+
+struct FixtureFallbackWorker {
+    ctx: loco_rs::app::AppContext,
+    actor: AuthContext,
+    target: WorkerTarget,
+}
+
+#[loco_rs::prelude::async_trait]
+impl loco_rs::bgworker::BackgroundWorker<QueuedFallback> for FixtureFallbackWorker {
+    fn build(_: &loco_rs::app::AppContext) -> Self {
+        panic!("fixture worker requires an explicit actor and target")
+    }
+
+    async fn perform(&self, args: QueuedFallback) -> loco_rs::Result<()> {
+        chunks::try_fallback_at(
+            &self.ctx.db,
+            &self.actor,
+            self.target,
+            args.chunk_id,
+            now(),
+            async |_, _| Ok(()),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn queued_fallback_waits_for_the_tenant_private_worker() {
+    use std::time::Duration;
+
+    use futures::FutureExt;
+    use loco_rs::app::Hooks;
+    use loco_rs::bgworker::{BackgroundWorker, Job, JobStatus};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let owner = actor(&ctx.db, &tenant, tenant.owner_id).await;
+        let job = parent(&ctx.db, &owner).await;
+        let id = chunks::issue(&ctx.db, &owner, job, split(0)).await.unwrap();
+        let tenant_target = WorkerTarget::Tenant(tenant.tenant_id);
+        let queue = ctx.queue_provider.as_ref().unwrap();
+        let enqueue = async |target: WorkerTarget| {
+            queue
+                .enqueue(
+                    FixtureFallbackWorker::class_name(),
+                    Some(target.queue()),
+                    serde_json::to_value(QueuedFallback { chunk_id: id }).unwrap(),
+                    Some(vec![target.tag()]),
+                    None,
+                )
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let pending = enqueue(tenant_target).await;
+        let sentinel = enqueue(WorkerTarget::Shared).await;
+        let directory = tempfile::tempdir().unwrap();
+
+        for (target, completed) in [
+            (WorkerTarget::Shared, sentinel),
+            (tenant_target, pending.clone()),
+        ] {
+            let mut worker_ctx = ctx.clone();
+            let consumer = crate::requests::jobs::target_queue(&mut worker_ctx, target).await;
+            consumer
+                .register(FixtureFallbackWorker {
+                    ctx: worker_ctx.clone(),
+                    actor: owner.clone(),
+                    target,
+                })
+                .await
+                .unwrap();
+            let running = consumer.clone();
+            let worker = tokio::spawn(async move { running.run(vec![target.tag()]).await });
+            let outcome = std::panic::AssertUnwindSafe(crate::requests::jobs::try_wait_until(
+                Duration::from_secs(10),
+                || async {
+                    let dump = consumer.dump(directory.path(), None, None).await.unwrap();
+                    let jobs: Vec<Job> =
+                        serde_yaml::from_str(&std::fs::read_to_string(dump).unwrap()).unwrap();
+                    if !jobs
+                        .iter()
+                        .any(|job| job.id == completed && job.status == JobStatus::Completed)
+                    {
+                        return None;
+                    }
+                    if target == WorkerTarget::Shared {
+                        assert!(
+                            jobs.iter()
+                                .any(|job| job.id == pending && job.status == JobStatus::Queued)
+                        );
+                    }
+                    Some(())
+                },
+            ))
+            .catch_unwind()
+            .await;
+            App::on_shutdown(&worker_ctx).await;
+            consumer.shutdown().unwrap();
+            let drained = tokio::time::timeout(Duration::from_secs(10), worker).await;
+            consumer.close().await.unwrap();
+            match outcome {
+                Ok(result) => result.expect("fixture worker processes its own queue"),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+            drained.unwrap().unwrap().unwrap();
+            assert_eq!(
+                saved(&ctx.db, id).await.completed_at.is_some(),
+                target == tenant_target
+            );
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn node_and_chunk_ownership_do_not_cross_tenants() {
     if !crate::require_postgres_backend() {
