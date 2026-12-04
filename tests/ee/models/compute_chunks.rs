@@ -120,6 +120,95 @@ async fn saved(db: &DatabaseConnection, id: Uuid) -> yorishiro::models::compute_
 }
 
 #[tokio::test]
+async fn stopped_node_can_complete_its_current_attempt_only_once() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        let first = chunks::issue(db, &owner, job, split(0)).await.unwrap();
+        let second = chunks::issue(db, &owner, job, split(1)).await.unwrap();
+        let node = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
+        let session = (&node).into();
+        let claim = chunks::claim_at(db, &owner, session, first, now())
+            .await
+            .unwrap()
+            .unwrap();
+        nodes::stop(db, &owner, session).await.unwrap();
+        let finished = now() + TimeDelta::seconds(1);
+        assert!(
+            !chunks::complete_at(db, &owner, session, first, claim.attempt + 1, finished)
+                .await
+                .unwrap()
+        );
+        let (left, right) = tokio::join!(
+            chunks::complete_at(db, &owner, session, first, claim.attempt, finished),
+            chunks::complete_at(db, &owner, session, first, claim.attempt, finished),
+        );
+        assert_ne!(left.unwrap(), right.unwrap());
+        let completed = saved(db, first).await;
+        assert_eq!(completed.completed_at, Some(finished));
+        assert_eq!(completed.claim_attempt, claim.attempt);
+        assert!(
+            chunks::claim_at(db, &owner, session, second, finished)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let rejoined = nodes::rejoin_at(db, &owner, session, finished)
+            .await
+            .unwrap();
+        assert!(
+            chunks::claim_at(db, &owner, (&rejoined).into(), second, finished)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(saved(db, first).await, completed);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn expired_attempt_cannot_complete_after_node_rejoins() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        let id = chunks::issue(db, &owner, job, split(0)).await.unwrap();
+        let node = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
+        let session = (&node).into();
+        let claim = chunks::claim_at(db, &owner, session, id, now())
+            .await
+            .unwrap()
+            .unwrap();
+        let before = saved(db, id).await;
+        let expiry = node.lease_until.unwrap();
+        assert!(
+            !chunks::complete_at(db, &owner, session, id, claim.attempt, expiry)
+                .await
+                .unwrap()
+        );
+        let rejoined = nodes::rejoin_at(db, &owner, session, expiry).await.unwrap();
+        for session in [session, (&rejoined).into()] {
+            assert!(
+                !chunks::complete_at(db, &owner, session, id, claim.attempt, expiry)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert_eq!(saved(db, id).await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn issuance_is_stable_and_checked_against_parent_and_model() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

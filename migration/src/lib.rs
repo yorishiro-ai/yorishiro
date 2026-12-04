@@ -24,6 +24,7 @@ mod m20261203_000020_queue_worker_polls;
 mod m20261204_000021_credential_kind;
 mod m20261204_000022_compute_credit_reservations;
 mod m20261204_000023_compute_nodes;
+mod m20261204_000024_compute_chunk_completion;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -90,6 +91,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261204_000021_credential_kind::Migration),
             Box::new(m20261204_000022_compute_credit_reservations::Migration),
             Box::new(m20261204_000023_compute_nodes::Migration),
+            Box::new(m20261204_000024_compute_chunk_completion::Migration),
             // inject-above (do not remove this comment)
         ]
     }
