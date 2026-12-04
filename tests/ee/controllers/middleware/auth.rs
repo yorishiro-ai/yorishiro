@@ -63,11 +63,12 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             .await;
         created.assert_status(StatusCode::CREATED);
         let replacement = created.json::<serde_json::Value>();
+        let authorization = crate::requests::fixtures::basic_authorization(&replacement);
         assert!(replacement["workspace_id"].is_null());
         assert_eq!(replacement["tenant_id"], tenant_id.to_string());
         request
             .delete(&format!("/api/access-keys/{}", tenant_key.id))
-            .add_header("Authorization", format!("Bearer {}", replacement["access_key"].as_str().unwrap()))
+            .add_header("Authorization", &authorization)
             .await
             .assert_status(StatusCode::NO_CONTENT);
         request
@@ -76,14 +77,12 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             .add_header(WORKSPACE_HEADER, workspace_id.to_string())
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
-        let tenant_key = yorishiro::edition::ee::models::access_keys::CreatedTenantAccessKey {
-            id: replacement["access_key_id"].as_str().unwrap().parse().unwrap(),
-            plaintext: replacement["access_key"].as_str().unwrap().to_owned(),
-        };
+        let replacement_id: uuid::Uuid = replacement["access_key_id"].as_str().unwrap().parse().unwrap();
+        let secret = replacement["credentials"]["YORISHIRO_SECRET_ACCESS_KEY"].as_str().unwrap();
 
         let no_header = request
             .get("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .await;
         assert_eq!(
             no_header.status_code(),
@@ -94,7 +93,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
 
         let with_header = request
             .get("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .add_header(WORKSPACE_HEADER, workspace_id.to_string())
             .await;
         assert_eq!(
@@ -105,26 +104,26 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         );
         request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .add_header(WORKSPACE_HEADER, workspace_id.to_string())
             .add_header("x-tenant-id", tenant_id.to_string())
             .await
             .assert_status(StatusCode::OK);
         request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .add_header(WORKSPACE_HEADER, workspace_id.to_string())
             .add_header("x-tenant-id", uuid::Uuid::new_v4().to_string())
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
         request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .add_header(WORKSPACE_HEADER, workspace_id.to_string())
             .add_header("x-tenant-id", "invalid")
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        let persisted = yorishiro::models::access_keys::Entity::find_by_id(tenant_key.id)
+        let persisted = yorishiro::models::access_keys::Entity::find_by_id(replacement_id)
             .one(&identity)
             .await
             .unwrap()
@@ -135,7 +134,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         );
         let missing_target = request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .await;
         assert_eq!(missing_target.status_code(), 200);
         let tenant_identity = missing_target.json::<serde_json::Value>();
@@ -144,22 +143,22 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         assert_eq!(tenant_identity["tenant_root"], false);
         request
             .get("/api/schemas")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .await
             .assert_status(StatusCode::OK);
         request
             .get("/api/search?query_text=test")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .await
             .assert_status(StatusCode::SERVICE_UNAVAILABLE);
         request
             .get("/api/tenants/current")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .await
             .assert_status(StatusCode::OK);
         let response = request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .add_header(WORKSPACE_HEADER, workspace_id.to_string())
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
@@ -170,7 +169,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         assert_eq!(identity["identity_kind"], "user");
         assert_ne!(identity["workspace_name"].as_str().unwrap(), "");
         assert_ne!(identity["tenant_name"].as_str().unwrap(), "");
-        assert!(!response.text().contains(&tenant_key.plaintext));
+        assert!(!response.text().contains(secret));
         assert!(!response.text().contains("key_hash"));
         let session = mcp::initialize(&request).await;
         for (id, with_header) in [(2u64, true), (3, false)] {
@@ -179,7 +178,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
                 .add_header("Accept", "application/json, text/event-stream")
                 .add_header("MCP-Session-Id", session.clone())
                 .add_header("MCP-Protocol-Version", "2025-03-26")
-                .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext));
+                .add_header("Authorization", &authorization);
             if with_header {
                 call = call.add_header(WORKSPACE_HEADER, workspace_id.to_string());
             }
@@ -204,7 +203,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
                 }
                 .clone()
             );
-            assert!(!response.text().contains(&tenant_key.plaintext));
+            assert!(!response.text().contains(secret));
             assert!(!response.text().contains("key_hash"));
         }
         let response = request
@@ -212,7 +211,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             .add_header("Accept", "application/json, text/event-stream")
             .add_header("MCP-Session-Id", session.clone())
             .add_header("MCP-Protocol-Version", "2025-03-26")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .json(&serde_json::json!({"jsonrpc":"2.0", "id":4, "method":"tools/call", "params":{"name":"list_schemas","arguments":{}}}))
             .await;
         let body = mcp::rpc_body(&response.text());
@@ -222,7 +221,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             .add_header("Accept", "application/json, text/event-stream")
             .add_header("MCP-Session-Id", session)
             .add_header("MCP-Protocol-Version", "2025-03-26")
-            .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
+            .add_header("Authorization", &authorization)
             .json(&serde_json::json!({"jsonrpc":"2.0", "id":5, "method":"tools/call", "params":{"name":"search_entities","arguments":{"query_text":"test"}}}))
             .await;
         let body = mcp::rpc_body(&response.text());

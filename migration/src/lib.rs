@@ -21,6 +21,7 @@ mod m20261127_000017_api_events;
 mod m20261202_000018_maintenance_guard;
 mod m20261202_000019_queue_first_admission;
 mod m20261203_000020_queue_worker_polls;
+mod m20261204_000021_credential_kind;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -84,6 +85,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261202_000018_maintenance_guard::Migration),
             Box::new(m20261202_000019_queue_first_admission::Migration),
             Box::new(m20261203_000020_queue_worker_polls::Migration),
+            Box::new(m20261204_000021_credential_kind::Migration),
             // inject-above (do not remove this comment)
         ]
     }

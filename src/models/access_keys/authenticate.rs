@@ -2,7 +2,7 @@
 
 use super::{
     AuthContext, ColumnTrait, ConnectionTrait, DbHandle, Entity, EntityTrait, Expr,
-    FromQueryResult, Model, QueryFilter, ResultExt, Uuid, YorishiroError, hash_key,
+    FromQueryResult, Model, PresentedCredential, QueryFilter, ResultExt, Uuid, YorishiroError,
 };
 
 impl Entity {
@@ -14,7 +14,7 @@ impl Entity {
     /// The workspace is `requested_workspace` when present, otherwise the tenant's only workspace, otherwise none.
     pub async fn authenticate(
         db: &DbHandle,
-        presented_key: &str,
+        presented_key: &PresentedCredential<'_>,
         requested_workspace: Option<Uuid>,
     ) -> Result<AuthContext, YorishiroError> {
         use sea_orm::sea_query::{Alias, Expr, Func, Query};
@@ -24,11 +24,13 @@ impl Entity {
             tenant_id: Uuid,
             user_id: Option<Uuid>,
         }
+        let (hash, kind) = presented_key.hash_and_kind();
         let query = Query::select()
             .columns(["id", "tenant_id", "user_id"].map(Alias::new))
             .from_function(
                 Func::cust(Alias::new("authenticate_access_key"))
-                    .arg(Expr::val(hash_key(presented_key))),
+                    .arg(Expr::val(hash))
+                    .arg(Expr::val(kind.as_db_str())),
                 Alias::new("credential"),
             )
             .to_owned();
@@ -88,10 +90,10 @@ impl Entity {
     /// SQLite has no RLS, so this queries the tables directly instead of calling the SECURITY DEFINER function.
     pub async fn authenticate_sqlite(
         conn: &impl ConnectionTrait,
-        presented_key: &str,
+        presented_key: &PresentedCredential<'_>,
         requested_workspace: Option<Uuid>,
     ) -> Result<AuthContext, YorishiroError> {
-        let key = Self::find_sqlite_auth_context(conn, hash_key(presented_key))
+        let key = Self::find_sqlite_auth_context(conn, presented_key)
             .await?
             .ok_or(YorishiroError::Unauthenticated)?;
         let workspace_id =
@@ -168,12 +170,14 @@ impl Entity {
 
     pub(crate) async fn find_sqlite_auth_context(
         conn: &impl ConnectionTrait,
-        key_hash: Vec<u8>,
+        presented_key: &PresentedCredential<'_>,
     ) -> Result<Option<Model>, YorishiroError> {
         use crate::models::_entities::access_keys::Column;
 
+        let (key_hash, kind) = presented_key.hash_and_kind();
         let Some(key) = Self::find()
             .filter(Column::KeyHash.eq(key_hash))
+            .filter(Column::Kind.eq(kind.as_db_str()))
             .one(conn)
             .await
             .internal()?

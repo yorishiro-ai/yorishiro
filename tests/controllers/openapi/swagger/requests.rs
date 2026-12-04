@@ -72,10 +72,10 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
         }
         assert_eq!(document["paths"]["/api/schemas/{schema_id}"]["get"]["operationId"], "GetSchema");
         assert_eq!(document["paths"]["/api/schemas/{schema_id}"]["delete"]["operationId"], "DeleteSchema");
-        assert_eq!(
-            document["paths"]["/api/entities"]["post"]["security"][0]["bearer_auth"],
-            serde_json::json!([])
-        );
+        let security = document["paths"]["/api/entities"]["post"]["security"].as_array().unwrap();
+        for scheme in ["bearer_auth", "basic"] {
+            assert!(security.iter().any(|requirement| requirement[scheme] == serde_json::json!([])));
+        }
         assert!(document["paths"].get("/api/tenant/overview").is_none());
     })
     .await;

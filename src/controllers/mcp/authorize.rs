@@ -1,4 +1,4 @@
-//! Authenticating a request's bearer key; the active IAM policy authorizes each tool call.
+//! Authenticating a request's credential; the active IAM policy authorizes each tool call.
 
 use super::{
     AppContext, AuthContext, CallToolResult, ErrorData, Parts, YorishiroError, auth,
@@ -10,8 +10,10 @@ pub(crate) enum VerifyOutcome {
     Denied(CallToolResult),
 }
 
-pub(super) fn extract_bearer_key(parts: &Parts) -> Result<&str, ErrorData> {
-    auth::extract_bearer_key(&parts.headers).ok_or_else(|| {
+fn extract_credential(
+    parts: &Parts,
+) -> Result<crate::models::access_keys::PresentedCredential<'_>, ErrorData> {
+    auth::extract_credential(&parts.headers).ok_or_else(|| {
         crate::controllers::middleware::access_log::denied();
         ErrorData::invalid_request("missing or malformed Authorization header", None)
     })
@@ -27,11 +29,11 @@ pub(super) fn header_error(error: YorishiroError) -> ErrorData {
 }
 
 pub(crate) async fn verify(ctx: &AppContext, parts: &Parts) -> Result<VerifyOutcome, ErrorData> {
-    let presented_key = extract_bearer_key(parts)?;
+    let presented_key = extract_credential(parts)?;
     let headers = auth::header_pairs(&parts.headers).map_err(header_error)?;
 
     match auth::RequestAuth::new(ctx)
-        .resolve(presented_key, &headers)
+        .resolve(&presented_key, &headers)
         .await
         .inspect_err(|error| {
             tracing::warn!(%error, "MCP request rejected during authentication");

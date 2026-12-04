@@ -13,9 +13,9 @@ use uuid::Uuid;
 
 use super::{YorishiroMcpServer, err_to_tool_result, ok_json};
 use crate::controllers::access_keys::record;
-use crate::controllers::access_keys::render_grant;
+use crate::controllers::access_keys::render_created;
 use crate::dtos::access_keys::{
-    CreateAccessKeyRequest, CreateAccessKeyResponse, ListAccessKeysResponse, UpdateAccessKeyRequest,
+    CreateAccessKeyRequest, ListAccessKeysResponse, UpdateAccessKeyRequest,
 };
 use crate::models::access_keys::IdentityAccessKeys;
 
@@ -41,7 +41,7 @@ pub(crate) struct UpdateAccessKeyArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_access_keys)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Issue an access key and return its secret once in access_key. The key acts for the issuing user. Requires iam:CreateAccessKey."
+        description = "Issue a long-term key for the calling IAM user and return its secret once. Choose unlimited for manual rotation, hourly options for tasks or sessions, or daily, weekly, two-week, or monthly options for integrations. Requires iam:CreateAccessKey."
     )]
     pub(crate) async fn create_access_key(
         &self,
@@ -53,18 +53,11 @@ impl YorishiroMcpServer {
             &self.app_context().db,
             &auth,
             &args.name,
-            args.expires_at,
+            args.lifetime,
         )
         .await;
         match created {
-            Ok(created) => ok_json(CreateAccessKeyResponse {
-                id: created.id,
-                prefix: created.key_prefix,
-                access_key: created.plaintext,
-                name: created.name,
-                created_at: crate::data::time::render(self.app_context(), &created.created_at),
-                grant: render_grant(self.app_context(), created.grant),
-            }),
+            Ok(created) => ok_json(render_created(self.app_context(), created)),
             Err(error) => Ok(err_to_tool_result(error)),
         }
     }

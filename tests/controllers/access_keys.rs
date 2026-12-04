@@ -28,6 +28,14 @@ async fn root_credential_management_requires_a_root_session() {
         let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let path = format!("/api/access-keys/{}", target.id);
 
+        let denied = request
+            .post("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {root}"))
+            .json(&serde_json::json!({"name":"root-integration"}))
+            .await;
+        denied.assert_status(StatusCode::FORBIDDEN);
+        assert!(denied.text().contains("create an IAM user"));
+
         request
             .patch(&path)
             .add_header("Authorization", format!("Bearer {delegated}"))
@@ -55,27 +63,49 @@ async fn delegated_expiry_cannot_outlive_the_issuing_key() {
         let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
         let tenant_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         let owner = format!("Bearer {tenant_key}");
-        let expiry = chrono::Utc::now() + chrono::Duration::hours(1);
-        let issued = request.post("/api/access-keys").add_header("Authorization",&owner)
-            .json(&serde_json::json!({"name":"short-admin","expires_at":expiry})).await;
+        let issued = request
+            .post("/api/access-keys")
+            .add_header("Authorization", &owner)
+            .json(&serde_json::json!({"name":"short-admin","lifetime":"one_hour"}))
+            .await;
         issued.assert_status(StatusCode::CREATED);
         let issued = issued.json::<Value>();
-        let auth = format!("Bearer {}",issued["access_key"].as_str().unwrap());
-        let inherited = request.post("/api/access-keys").add_header("Authorization",&auth)
-            .json(&serde_json::json!({"name":"inherit"})).await;
+        let auth = fixtures::basic_authorization(&issued);
+        let inherited = request
+            .post("/api/access-keys")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"name":"inherit"}))
+            .await;
         inherited.assert_status(StatusCode::CREATED);
-        assert_eq!(inherited.json::<Value>()["expires_at"], issued["expires_at"]);
-        request.post("/api/access-keys").add_header("Authorization",&auth)
-            .json(&serde_json::json!({"name":"longer","expires_at":expiry+chrono::Duration::seconds(1)}))
-            .await.assert_status(StatusCode::FORBIDDEN);
-        request.post("/api/access-keys").add_header("Authorization",&auth).add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({"name":"bounded","expires_at":expiry-chrono::Duration::seconds(1)}))
-            .await.assert_status(StatusCode::CREATED);
-        let key = request.post("/api/access-keys").add_header("Authorization",&owner).add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({"name":"unlimited-target"})).await.json::<Value>();
-        request.patch(&format!("/api/access-keys/{}",key["access_key_id"].as_str().unwrap()))
-            .add_header("Authorization",&auth).json(&serde_json::json!({"replace_expires_at":true})).await.assert_status(StatusCode::FORBIDDEN);
-    }).await;
+        assert_eq!(
+            inherited.json::<Value>()["expires_at"],
+            issued["expires_at"]
+        );
+        request
+            .post("/api/access-keys")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"name":"longer","lifetime":"three_hours"}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        request
+            .post("/api/access-keys")
+            .add_header("Authorization", &auth)
+            .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
+            .json(&serde_json::json!({"name":"third-key"}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        let key = inherited.json::<Value>();
+        request
+            .patch(&format!(
+                "/api/access-keys/{}",
+                key["access_key_id"].as_str().unwrap()
+            ))
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"replace_expires_at":true}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -114,8 +144,21 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
         let created_body: Value = created.json();
         assert_eq!(created_body["name"], "my-client");
         assert_eq!(created_body["identity_kind"], "user");
-        assert!(created_body["access_key"].as_str().is_some());
-        assert!(created_body["prefix"].as_str().unwrap().starts_with("ysr_"));
+        let secret = created_body["credentials"]["YORISHIRO_SECRET_ACCESS_KEY"]
+            .as_str()
+            .unwrap();
+        let key_id = created_body["credentials"]["YORISHIRO_ACCESS_KEY_ID"]
+            .as_str()
+            .unwrap();
+        assert_eq!(key_id, created_body["prefix"]);
+        assert_eq!(key_id.len(), 20);
+        assert!(key_id.starts_with("YKIA"));
+        assert!(
+            key_id
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        );
+        assert_eq!(secret.len(), 40);
         assert!(created_body["access_key_id"].as_str().is_some());
         assert!(created_body["created_at"].as_str().is_some());
         let created_at =
@@ -129,10 +172,10 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
                 .local_minus_utc()
         );
 
-        let full_key = created_body["access_key"].as_str().unwrap().to_owned();
+        let full_key = fixtures::basic_authorization(&created_body);
         let identity = request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {full_key}"))
+            .add_header("Authorization", &full_key)
             .await;
         assert_eq!(identity.status_code(), StatusCode::OK);
         let identity = identity.json::<Value>();
@@ -144,16 +187,6 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .json(&serde_json::json!({"name":"unsupported", "binding":"tenant"}))
             .await;
         assert_eq!(unsupported.status_code(), StatusCode::UNPROCESSABLE_ENTITY);
-        let parts: Vec<_> = full_key.split('_').collect();
-        assert_eq!(parts.len(), 3);
-        assert_eq!(parts[0], "ysr");
-        assert_eq!(parts[1].len(), 12);
-        assert_eq!(parts[2].len(), 48);
-        assert!(
-            parts[1..]
-                .iter()
-                .all(|part| part.bytes().all(|byte| byte.is_ascii_alphanumeric()))
-        );
         let listed = request
             .get("/api/access-keys")
             .add_header("Authorization", format!("Bearer {owner_key}"))
@@ -167,7 +200,7 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
                 .is_some_and(|prefix| owner_key.starts_with(prefix))
         }));
         assert!(listed_body.to_string().contains("my-client"));
-        assert!(!listed_body.to_string().contains(&full_key));
+        assert!(!listed_body.to_string().contains(secret));
         assert!(!listed_body.to_string().contains("key_hash"));
         let record = listed_body["keys"]
             .as_array()
@@ -197,7 +230,7 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
 
         let authenticated = request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {full_key}"))
+            .add_header("Authorization", &full_key)
             .await;
         assert_eq!(authenticated.status_code(), StatusCode::OK);
 
@@ -214,7 +247,7 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
 
         let no_longer_authenticated = request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {full_key}"))
+            .add_header("Authorization", &full_key)
             .await;
         assert_eq!(
             no_longer_authenticated.status_code(),
@@ -364,18 +397,18 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
         assert!(listed["keys"].as_array().unwrap().iter()
             .any(|key| key["access_key_id"] == member_tenant_key.id.to_string()));
 
-        let full_key = record["access_key"].as_str().unwrap().to_owned();
+        let full_key = fixtures::basic_authorization(&record);
         let txn = ctx.db.begin().await.unwrap();
         let second_name = format!("second-key-target-{}", Uuid::now_v7());
         let second = tenancy::create_workspace(&txn, tenant.tenant_id, &second_name, None).await.unwrap();
         txn.commit().await.unwrap();
         request.get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {full_key}"))
+            .add_header("Authorization", &full_key)
             .add_header(WORKSPACE_HEADER, second.id.to_string())
             .await.assert_status(StatusCode::OK);
         request
             .get("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {full_key}"))
+            .add_header("Authorization", &full_key)
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
             .await
             .assert_status(StatusCode::OK);
@@ -400,7 +433,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
             .await
             .assert_status(StatusCode::NO_CONTENT);
         request.get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {full_key}"))
+            .add_header("Authorization", &full_key)
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
             .await.assert_status(StatusCode::UNAUTHORIZED);
     })
@@ -408,7 +441,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
 }
 
 #[tokio::test]
-async fn update_changes_name_expiry_and_enabled_flag() {
+async fn update_changes_name_and_enabled_flag_but_keeps_the_issued_lifetime() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
@@ -418,23 +451,32 @@ async fn update_changes_name_expiry_and_enabled_flag() {
             .post("/api/access-keys")
             .add_header("Authorization", &auth)
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({"name":"before"}))
+            .json(&serde_json::json!({"name":"before","lifetime":"one_hour"}))
             .await;
         created.assert_status(StatusCode::CREATED);
         let created: Value = created.json();
-        let path = format!("/api/access-keys/{}", created["access_key_id"].as_str().unwrap());
-        let secret = format!("Bearer {}", created["access_key"].as_str().unwrap());
+        let path = format!(
+            "/api/access-keys/{}",
+            created["access_key_id"].as_str().unwrap()
+        );
+        let secret = fixtures::basic_authorization(&created);
 
         let expiry = chrono::Utc::now() + chrono::Duration::hours(2);
+        request
+            .patch(&path)
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"expires_at":expiry,"replace_expires_at":true}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
         let updated = request
             .patch(&path)
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":" after ","expires_at":expiry,"replace_expires_at":true}))
+            .json(&serde_json::json!({"name":" after "}))
             .await;
         updated.assert_status(StatusCode::OK);
         let updated: Value = updated.json();
         assert_eq!(updated["name"], "after");
-        assert!(updated["expires_at"].is_string());
+        assert_eq!(updated["expires_at"], created["expires_at"]);
         assert_eq!(updated["enabled"], true);
         assert_eq!(updated["state"], "active");
 
@@ -454,37 +496,28 @@ async fn update_changes_name_expiry_and_enabled_flag() {
         let enabled = request
             .patch(&path)
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"enabled":true,"replace_expires_at":true}))
+            .json(&serde_json::json!({"enabled":true}))
             .await;
         enabled.assert_status(StatusCode::OK);
         let enabled: Value = enabled.json();
-        assert!(enabled["expires_at"].is_null());
+        assert_eq!(enabled["expires_at"], created["expires_at"]);
         request
             .get("/api/caller-identity")
             .add_header("Authorization", &secret)
             .await
             .assert_status(StatusCode::OK);
 
-        for body in [
-            serde_json::json!({"name":"  "}),
-            serde_json::json!({"expires_at":chrono::Utc::now()-chrono::Duration::seconds(1),"replace_expires_at":true}),
-            serde_json::json!({"unknown":1}),
-        ] {
-            request
-                .patch(&path)
-                .add_header("Authorization", &auth)
-                .json(&body)
-                .await
-                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        }
         request
             .patch(&format!("/api/access-keys/{}", Uuid::new_v4()))
             .add_header("Authorization", &auth)
             .json(&serde_json::json!({"name":"missing"}))
             .await
             .assert_status(StatusCode::NOT_FOUND);
-        request.delete(&path).add_header("Authorization", &auth)
-            .await.assert_status(StatusCode::NO_CONTENT);
+        request
+            .delete(&path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
         let actions: Vec<String> = yorishiro::models::api_events::Entity::find()
             .order_by_asc(yorishiro::models::_entities::api_events::Column::CreatedAt)
             .all(&ctx.db)
@@ -496,7 +529,51 @@ async fn update_changes_name_expiry_and_enabled_flag() {
             .filter(|resource| resource["detail"]["access_key_id"] == created["access_key_id"])
             .filter_map(|resource| resource["action"].as_str().map(str::to_owned))
             .collect();
-        assert_eq!(actions, ["iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:UpdateAccessKey", "iam:UpdateAccessKey", "iam:DeleteAccessKey"]);
+        assert_eq!(
+            actions,
+            [
+                "iam:CreateAccessKey",
+                "iam:UpdateAccessKey",
+                "iam:UpdateAccessKey",
+                "iam:UpdateAccessKey",
+                "iam:DeleteAccessKey"
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn update_rejects_invalid_key_metadata() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let auth = format!(
+            "Bearer {}",
+            fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await
+        );
+        let created = request
+            .post("/api/access-keys")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"name":"validation"}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let created: Value = created.json();
+        let path = format!(
+            "/api/access-keys/{}",
+            created["access_key_id"].as_str().unwrap()
+        );
+        for body in [
+            serde_json::json!({"name":"  "}),
+            serde_json::json!({"unknown":1}),
+        ] {
+            request
+                .patch(&path)
+                .add_header("Authorization", &auth)
+                .json(&body)
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
     })
     .await;
 }

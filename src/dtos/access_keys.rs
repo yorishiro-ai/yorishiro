@@ -7,9 +7,9 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateAccessKeyRequest {
     pub(crate) name: String,
-    /// Omit to inherit the issuing key's expiry.
-    /// A tenant root key can issue a key with any expiry or no expiry.
-    pub(crate) expires_at: Option<DateTime<chrono::FixedOffset>>,
+    /// Choose a lifetime for the integration. Unlimited (default) inherits any expiry of the issuing credential.
+    #[serde(default)]
+    pub(crate) lifetime: crate::models::access_keys::AccessKeyLifetime,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -21,7 +21,7 @@ pub(crate) struct AccessKeyIdPath {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateAccessKeyRequest {
     pub(crate) name: Option<String>,
-    /// The new expiry.
+    /// The new expiry for a legacy key. New credentials have a fixed lifetime.
     /// Takes effect only with `replace_expires_at`; leave `expires_at` out to clear the expiry.
     pub(crate) expires_at: Option<DateTime<chrono::FixedOffset>>,
     #[serde(default)]
@@ -58,12 +58,20 @@ pub(crate) struct CreateAccessKeyResponse {
     #[serde(rename = "access_key_id")]
     pub(crate) id: Uuid,
     pub(crate) prefix: String,
-    /// The secret is returned once.
-    pub(crate) access_key: String,
+    /// The secret is returned once, with the public ID used for HTTP Basic.
+    pub(crate) credentials: AccessKeyCredentials,
     pub(crate) name: String,
     pub(crate) created_at: DateTime<Timezone>,
     #[serde(flatten)]
     pub(crate) grant: crate::models::access_keys::KeyGrant,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct AccessKeyCredentials {
+    #[serde(rename = "YORISHIRO_ACCESS_KEY_ID")]
+    pub(crate) key_id: String,
+    #[serde(rename = "YORISHIRO_SECRET_ACCESS_KEY")]
+    pub(crate) secret: String,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]

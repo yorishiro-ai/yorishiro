@@ -7,6 +7,14 @@ use uuid::Uuid;
 use yorishiro::models::_entities::access_keys;
 use yorishiro::models::tenancy;
 
+pub(crate) fn basic_authorization(record: &serde_json::Value) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let pair = &record["credentials"];
+    let id = pair["YORISHIRO_ACCESS_KEY_ID"].as_str().unwrap();
+    let secret = pair["YORISHIRO_SECRET_ACCESS_KEY"].as_str().unwrap();
+    format!("Basic {}", STANDARD.encode(format!("{id}:{secret}")))
+}
+
 /// Caps the tenant's workspaces.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn set_workspace_cap(ctx: &AppContext, tenant_id: Uuid, cap: i32) {
@@ -81,19 +89,7 @@ impl TestTenant {
         let workspace_id: Uuid =
             serde_json::from_value(workspace.json::<serde_json::Value>()["workspace_id"].clone())
                 .expect("workspace ID");
-        let key = request
-            .post("/api/access-keys")
-            .add_header("Authorization", &bearer)
-            .add_header("x-workspace-id", workspace_id.to_string())
-            .json(&serde_json::json!({
-                "name": "test-workspace-key",
-            }))
-            .await;
-        key.assert_status(StatusCode::CREATED);
-        let api_key = key.json::<serde_json::Value>()["access_key"]
-            .as_str()
-            .expect("workspace access key")
-            .to_owned();
+        let api_key = login["access_key"].as_str().expect("login key").to_owned();
         Self {
             tenant_id,
             workspace_id,

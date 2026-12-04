@@ -41,16 +41,24 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
             ..Default::default()
         })
         .security_scheme(
+            "basic",
+            SecurityScheme::Http {
+                scheme: "basic".into(),
+                bearer_format: None,
+                description: Some("Use the long-term key ID as the username and its secret as the password over HTTPS.".into()),
+                extensions: [].into(),
+            },
+        )
+        .security_scheme(
             "bearer_auth",
             SecurityScheme::Http {
                 scheme: "bearer".into(),
                 bearer_format: Some("yorishiro-access-key".into()),
                 description: Some(
-                    "Send an access key as `Authorization: Bearer ysr_...`. Keys of a user limited by IAM policies are recommended; \
-                     keys of the tenant root user have full tenant access, so reserve them for administration."
+                    "Legacy `Authorization: Bearer ysr_...` credentials are deprecated."
                         .into(),
                 ),
-                extensions: std::iter::empty().collect(),
+                extensions: std::iter::once(("x-deprecated".to_owned(), serde_json::Value::Bool(true))).collect(),
             },
         )
 }

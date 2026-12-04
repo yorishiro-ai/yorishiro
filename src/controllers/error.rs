@@ -16,7 +16,19 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         crate::controllers::middleware::access_log::failed(&self.0);
         let (status, body) = self.0.into_http_parts();
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if status == StatusCode::UNAUTHORIZED {
+            use axum::http::{HeaderValue, header::WWW_AUTHENTICATE};
+            response.headers_mut().append(
+                WWW_AUTHENTICATE,
+                HeaderValue::from_static("Basic realm=\"Yorishiro\""),
+            );
+            response.headers_mut().append(
+                WWW_AUTHENTICATE,
+                HeaderValue::from_static("Bearer realm=\"Yorishiro\""),
+            );
+        }
+        response
     }
 }
 

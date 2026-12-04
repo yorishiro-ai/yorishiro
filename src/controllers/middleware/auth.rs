@@ -7,12 +7,13 @@ use crate::error::OptionExt;
 use std::sync::Arc;
 
 use axum::http::HeaderMap;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use loco_rs::app::AppContext;
 use loco_rs::prelude::async_trait;
 
 use crate::db::{DbHandle, is_sqlite};
 use crate::error::YorishiroError;
-use crate::models::access_keys::{AuthContext, Entity, WORKSPACE_HEADER};
+use crate::models::access_keys::{AuthContext, Entity, PresentedCredential, WORKSPACE_HEADER};
 use uuid::Uuid;
 
 pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>, YorishiroError> {
@@ -33,20 +34,25 @@ pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>,
     Ok(pairs)
 }
 
-pub(crate) fn extract_bearer_key(headers: &HeaderMap) -> Option<&str> {
-    bearer_credential(
-        headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok()),
-    )
-}
-
-/// Every adapter that authenticates a request routes through here, so `Authorization: Bearer ` with nothing after it gets the same answer everywhere.
-#[must_use]
-pub fn bearer_credential(header_value: Option<&str>) -> Option<&str> {
-    header_value
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|token| !token.is_empty())
+pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredential<'_>> {
+    let mut values = headers.get_all(axum::http::header::AUTHORIZATION).iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() {
+        return None;
+    }
+    let (scheme, value) = value.split_once(' ')?;
+    if scheme.eq_ignore_ascii_case("bearer") {
+        return (!value.is_empty()).then_some(PresentedCredential::Bearer(value));
+    }
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    let decoded = String::from_utf8(STANDARD.decode(value).ok()?).ok()?;
+    let (id, secret) = decoded.split_once(':')?;
+    if id.is_empty() || secret.is_empty() || !decoded.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return None;
+    }
+    Some(PresentedCredential::Basic(decoded))
 }
 
 /// A seam: a deployment can replace this rule (a key issued by an external identity system, for example) without touching the routes that call it.
@@ -64,7 +70,7 @@ pub trait Authenticator: Send + Sync {
     async fn authenticate(
         &self,
         app: &AppContext,
-        presented_key: &str,
+        presented_key: &PresentedCredential<'_>,
         headers: &[(String, String)],
     ) -> Result<AuthContext, YorishiroError>;
 }
@@ -100,7 +106,7 @@ impl Authenticator for DefaultAuthenticator {
     async fn authenticate(
         &self,
         app: &AppContext,
-        presented_key: &str,
+        presented_key: &PresentedCredential<'_>,
         headers: &[(String, String)],
     ) -> Result<AuthContext, YorishiroError> {
         let requested = requested_workspace(headers)?;
@@ -129,7 +135,7 @@ impl<'a> RequestAuth<'a> {
 
     pub(crate) async fn resolve(
         &self,
-        key: &str,
+        key: &PresentedCredential<'_>,
         headers: &[(String, String)],
     ) -> Result<AuthContext, YorishiroError> {
         let authenticator = self
@@ -155,7 +161,7 @@ impl<'a> RequestAuth<'a> {
 
     pub(crate) async fn authenticate(
         &self,
-        key: &str,
+        key: &PresentedCredential<'_>,
         headers: &[(String, String)],
     ) -> Result<AuthContext, YorishiroError> {
         let ctx = self.resolve(key, headers).await?;

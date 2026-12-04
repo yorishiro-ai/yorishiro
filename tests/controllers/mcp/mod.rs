@@ -215,12 +215,35 @@ pub(crate) async fn mcp_call(
     method: &str,
     params: Value,
 ) -> Value {
+    mcp_call_with_authorization(
+        request,
+        session,
+        &format!("Bearer {api_key}"),
+        id,
+        method,
+        params,
+    )
+    .await
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "the test server uses thread-local HTTP futures"
+)]
+pub(crate) async fn mcp_call_with_authorization(
+    request: &TestServer,
+    session: &str,
+    authorization: &str,
+    id: i64,
+    method: &str,
+    params: Value,
+) -> Value {
     let response = request
         .post("/mcp")
         .add_header("Accept", "application/json, text/event-stream")
         .add_header("MCP-Session-Id", session)
         .add_header("MCP-Protocol-Version", "2025-03-26")
-        .add_header("Authorization", format!("Bearer {api_key}"))
+        .add_header("Authorization", authorization)
         .json(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
         .await;
     assert_eq!(

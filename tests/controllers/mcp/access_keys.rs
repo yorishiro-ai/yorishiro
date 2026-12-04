@@ -19,9 +19,13 @@ async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
         let created = mcp_call(&request, &session, &issuer.plaintext, 3, "tools/call", json!({"name":"create_access_key","arguments":{"name":"tenant-scoped"}})).await;
         let record = tool_result_json(&created);
         assert!(record["workspace_id"].is_null(), "record: {record:?}");
-        request.get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {}", record["access_key"].as_str().unwrap()))
-            .await.assert_status(StatusCode::OK);
+        let authorization = crate::requests::fixtures::basic_authorization(&record);
+        let rest_identity = request.get("/api/caller-identity")
+            .add_header("Authorization", &authorization)
+            .await;
+        rest_identity.assert_status(StatusCode::OK);
+        let identity = mcp_call_with_authorization(&request, &session, &authorization, 8, "tools/call", json!({"name":"get_caller_identity","arguments":{}})).await;
+        assert_eq!(tool_result_json(&identity), rest_identity.json::<Value>());
         let rest = request.post("/api/access-keys").add_header("Authorization", format!("Bearer {}", issuer.plaintext)).json(&json!({"name":"rest-twin"})).await;
         rest.assert_status(StatusCode::CREATED);
         let rest_record = rest.json::<Value>();
