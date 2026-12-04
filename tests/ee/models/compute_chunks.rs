@@ -465,6 +465,9 @@ async fn reindex_chunks_cover_the_entities_in_id_order_and_stay_stable() {
             );
         }
         assert_eq!(covered, expected);
+        let node = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
         request
             .put(&format!("/api/entities/{}", expected[0]))
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
@@ -479,6 +482,11 @@ async fn reindex_chunks_cover_the_entities_in_id_order_and_stay_stable() {
             chunks::issue_reindex(db, &owner, job, VERSION, 5, 2).await,
             Err(YorishiroError::Conflict { .. })
         ));
+        assert!(matches!(
+            chunks::claim_at(db, &owner, (&node).into(), ids[0], now()).await,
+            Err(YorishiroError::Conflict { .. })
+        ));
+        assert_eq!(saved(db, ids[0]).await.claim_attempt, 0);
     })
     .await;
 }
@@ -531,6 +539,13 @@ async fn reindex_completion_stages_vectors_atomically_without_publishing() {
         let node = nodes::register_at(db, &owner, VERSION, 1, now()).await.unwrap();
         let session = (&node).into();
         let claim = chunks::claim_at(db, &owner, session, id, now()).await.unwrap().unwrap();
+        assert_eq!(claim.model_version, VERSION);
+        let inputs = claim.reindex_inputs.unwrap();
+        assert_eq!(inputs.iter().map(|input| input.entity_id).collect::<Vec<_>>(), ids[..2]);
+        assert_eq!(inputs.iter().map(|input| &input.sync_token).collect::<Vec<_>>(), tokens[..2].iter().collect::<Vec<_>>());
+        let mut texts = inputs.iter().map(|input| input.text.as_str()).collect::<Vec<_>>();
+        texts.sort_unstable();
+        assert_eq!(texts, ["title: first", "title: second"]);
         let first = chunks::ReindexVector { entity_id: ids[0], sync_token: &tokens[0], vector: &[1.0, 0.0] };
         let submit = |vectors| chunks::ReindexSubmission { chunk_id: id, attempt: claim.attempt, model: VERSION, vectors };
         assert!(chunks::complete_at(db, &owner, session, id, claim.attempt, now()).await.is_err());
