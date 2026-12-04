@@ -182,24 +182,82 @@ pub async fn complete_at(
     attempt: i32,
     now: DateTime<FixedOffset>,
 ) -> Result<bool, YorishiroError> {
+    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
+    let completed = mark_completed(&txn, actor, session, chunk_id, attempt, now).await?;
+    txn.commit().await.internal()?;
+    Ok(completed.is_some())
+}
+
+pub struct SubmittedEmbedding<'a> {
+    pub chunk_id: Uuid,
+    pub attempt: i32,
+    pub vector: &'a [f32],
+}
+
+/// Verifies a submitted embedding against a trusted recomputation for the stored chunk.
+///
+/// Both callbacks run inside the completion transaction.
+/// They must use the stored model and split, resolve the same immutable input, and keep application writes in this transaction.
+pub async fn complete_verified_at(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    session: NodeSession,
+    submitted: SubmittedEmbedding<'_>,
+    now: DateTime<FixedOffset>,
+    recompute: impl AsyncFnOnce(&DatabaseTransaction, &Model) -> Result<Vec<f32>, YorishiroError>,
+    apply: impl AsyncFnOnce(&DatabaseTransaction, &Model, Vec<f32>) -> Result<(), YorishiroError>,
+) -> Result<bool, YorishiroError> {
+    use crate::models::entity_embeddings::validate_vector;
+
+    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
+    let Some(chunk) = mark_completed(
+        &txn,
+        actor,
+        session,
+        submitted.chunk_id,
+        submitted.attempt,
+        now,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    let expected = recompute(&txn, &chunk).await?;
+    validate_vector(&expected, expected.len())?;
+    validate_vector(submitted.vector, expected.len())?;
+    if submitted.vector != expected.as_slice() {
+        return Err(invalid("embedding does not match the trusted result"));
+    }
+    apply(&txn, &chunk, expected).await?;
+    txn.commit().await.internal()?;
+    Ok(true)
+}
+
+async fn mark_completed(
+    txn: &DatabaseTransaction,
+    actor: &AuthContext,
+    session: NodeSession,
+    chunk_id: Uuid,
+    attempt: i32,
+    now: DateTime<FixedOffset>,
+) -> Result<Option<Model>, YorishiroError> {
     use sea_orm::sea_query::Expr;
 
     let workspace = actor.require_workspace()?;
-    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
-    let node = compute_nodes::lock_owned(&txn, actor, session.id).await?;
+    let node = compute_nodes::lock_owned(txn, actor, session.id).await?;
     if node.generation != session.generation || node.lease_until.is_none_or(|until| until <= now) {
-        return Ok(false);
+        return Ok(None);
     }
     let chunk = Entity::find_by_id(chunk_id)
         .filter(Column::TenantId.eq(actor.tenant_id))
         .filter(Column::WorkspaceId.eq(workspace))
-        .one(&txn)
+        .one(txn)
         .await
         .internal()?
         .or_not_found("compute chunk was not found")?;
-    let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
+    let parent = lock_parent(txn, workspace, chunk.parent_job_id).await?;
     if !parent_is_open(&parent)? {
-        return Ok(false);
+        return Ok(None);
     }
     let result = Entity::update_many()
         .col_expr(Column::CompletedAt, Expr::value(now))
@@ -212,11 +270,10 @@ pub async fn complete_at(
         .filter(Column::ClaimGeneration.eq(session.generation))
         .filter(Column::ClaimAttempt.eq(attempt))
         .filter(Column::CompletedAt.is_null())
-        .exec(&txn)
+        .exec(txn)
         .await
         .internal()?;
-    txn.commit().await.internal()?;
-    Ok(result.rows_affected == 1)
+    Ok((result.rows_affected == 1).then_some(chunk))
 }
 
 async fn admit(

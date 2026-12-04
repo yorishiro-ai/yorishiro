@@ -120,6 +120,95 @@ async fn saved(db: &DatabaseConnection, id: Uuid) -> yorishiro::models::compute_
 }
 
 #[tokio::test]
+async fn verified_completion_applies_once_and_rolls_back_a_failed_write() {
+    use sea_orm::{ActiveModelTrait, Set};
+    use yorishiro::models::_entities::job_results;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let job = parent(db, &owner).await;
+        let id = chunks::issue(db, &owner, job, split(0)).await.unwrap();
+        let node = nodes::register_at(db, &owner, VERSION, 1, now())
+            .await
+            .unwrap();
+        let session = (&node).into();
+        let claim = chunks::claim_at(db, &owner, session, id, now())
+            .await
+            .unwrap()
+            .unwrap();
+        let submit = async |vector: &[f32], fail_after_write: bool| {
+            chunks::complete_verified_at(
+                db,
+                &owner,
+                session,
+                chunks::SubmittedEmbedding {
+                    chunk_id: id,
+                    attempt: claim.attempt,
+                    vector,
+                },
+                now(),
+                async |_, chunk| {
+                    assert_eq!(chunk.model_version, VERSION);
+                    assert_eq!(chunk.split, claim.split);
+                    let end = i16::try_from(chunk.split["end"].as_i64().unwrap()).unwrap();
+                    Ok(vec![f32::from(end) / 10.0, f32::from(end) / 5.0])
+                },
+                async |txn, chunk, verified| {
+                    job_results::ActiveModel {
+                        id: Set(chunk.id),
+                        tenant_id: Set(chunk.tenant_id),
+                        workspace_id: Set(chunk.workspace_id),
+                        action: Set("background_job_completed".into()),
+                        detail: Set(serde_json::json!(verified)),
+                        ..Default::default()
+                    }
+                    .insert(txn)
+                    .await
+                    .map_err(|error| YorishiroError::Internal(error.into()))?;
+                    if fail_after_write {
+                        return Err(YorishiroError::Conflict {
+                            message: "fixture write failed".into(),
+                        });
+                    }
+                    Ok(())
+                },
+            )
+            .await
+        };
+        for vector in [&[1.0, 3.0][..], &[1.0], &[f32::NAN, 2.0]] {
+            assert!(matches!(
+                submit(vector, false).await,
+                Err(YorishiroError::ValidationFailed { .. })
+            ));
+        }
+        assert!(matches!(
+            submit(&[1.0, 2.0], true).await,
+            Err(YorishiroError::Conflict { .. })
+        ));
+        assert!(saved(db, id).await.completed_at.is_none());
+        assert!(
+            job_results::Entity::find_by_id(id)
+                .one(db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let (left, right) = tokio::join!(submit(&[1.0, 2.0], false), submit(&[1.0, 2.0], false));
+        assert_ne!(left.unwrap(), right.unwrap());
+        assert_eq!(saved(db, id).await.completed_at, Some(now()));
+        let result = job_results::Entity::find_by_id(id)
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.detail, serde_json::json!([1.0, 2.0]));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn stopped_node_can_complete_its_current_attempt_only_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
