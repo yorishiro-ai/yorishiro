@@ -53,12 +53,25 @@ pub async fn issue(
     let txn = workspace_transaction(db, actor, Action::CreateComputeChunk).await?;
     let parent = lock_parent(&txn, workspace, parent_job_id).await?;
     let range = serde_json::json!({"start": split.range.start, "end": split.range.end});
+    let id = issue_split(&txn, actor, &parent, &split, range).await?;
+    txn.commit().await.internal()?;
+    Ok(id)
+}
+
+async fn issue_split(
+    txn: &DatabaseTransaction,
+    actor: &AuthContext,
+    parent: &jobs::Model,
+    split: &ChunkSpec<'_>,
+    range: Value,
+) -> Result<Uuid, YorishiroError> {
+    let workspace = actor.require_workspace()?;
     let existing = Entity::find()
         .filter(Column::TenantId.eq(actor.tenant_id))
         .filter(Column::WorkspaceId.eq(workspace))
         .filter(Column::ParentJobId.eq(parent.id))
         .filter(Column::SplitOrder.eq(split.order))
-        .one(&txn)
+        .one(txn)
         .await
         .internal()?;
     let id = if let Some(row) = existing {
@@ -70,7 +83,7 @@ pub async fn issue(
         }
         row.id
     } else {
-        if !parent_is_open(&parent)? {
+        if !parent_is_open(parent)? {
             return Err(conflict("parent job no longer admits work"));
         }
         ActiveModel {
@@ -87,18 +100,17 @@ pub async fn issue(
             claim_attempt: Set(0),
             ..Default::default()
         }
-        .insert(&txn)
+        .insert(txn)
         .await
         .internal()?
         .id
     };
-    txn.commit().await.internal()?;
     Ok(id)
 }
 
 /// Issues every chunk of one reindex, covering `total` entities in ID order, `chunk_size` entities per chunk.
 ///
-/// Each chunk is issued on its own, so repeating the call after a failure returns the same IDs and never changes a range.
+/// The entire split is issued against one workspace revision, or none of it is issued.
 pub async fn issue_reindex(
     db: &DatabaseConnection,
     actor: &AuthContext,
@@ -107,38 +119,62 @@ pub async fn issue_reindex(
     total: i64,
     chunk_size: i64,
 ) -> Result<Vec<Uuid>, YorishiroError> {
+    use crate::models::_entities::entity_entities as entities;
+    use crate::models::workspace_workspaces as workspaces;
+
+    compute_nodes::validate_model(model_version)?;
     if total < 0 || chunk_size < 1 {
         return Err(invalid("reindex size and chunk size must be positive"));
     }
     let (unsigned_total, unsigned_size) = (total.unsigned_abs(), chunk_size.unsigned_abs());
     let split_count = i32::try_from(unsigned_total.div_ceil(unsigned_size))
         .map_err(|_| invalid("reindex splits into too many chunks"))?;
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(db, actor, Action::CreateComputeChunk).await?;
+    let parent = lock_parent(&txn, workspace, parent_job_id).await?;
+    let revision = workspaces::embedding_revision(&txn, workspace).await?;
+    workspaces::fence_embedding(&txn, workspace, revision).await?;
+    let content_revision = workspaces::embedding_content_revision(&txn, workspace).await?;
+    let current_total = entities::Entity::find()
+        .filter(entities::Column::WorkspaceId.eq(workspace))
+        .count(&txn)
+        .await
+        .internal()?;
+    if current_total != unsigned_total {
+        return Err(conflict(
+            "workspace entity count changed before chunk issuance",
+        ));
+    }
     let mut ids = Vec::new();
     for order in 0..split_count {
         let start = i64::from(order) * chunk_size;
-        let id = issue(
-            db,
+        let end = total.min(start.saturating_add(chunk_size));
+        let id = issue_split(
+            &txn,
             actor,
-            parent_job_id,
-            ChunkSpec {
+            &parent,
+            &ChunkSpec {
                 order,
                 split_count,
                 model_version,
-                range: start..total.min(start + chunk_size),
+                range: start..end,
             },
+            serde_json::json!({"start": start, "end": end, "revision": revision, "content_revision": content_revision}),
         )
         .await?;
         ids.push(id);
     }
+    txn.commit().await.internal()?;
     Ok(ids)
 }
 
 /// The entities a reindex chunk covers: the workspace's entities in ID order, from the chunk's start to its end.
 pub async fn chunk_entity_ids(
-    conn: &impl sea_orm::ConnectionTrait,
+    db: &DatabaseConnection,
     chunk: &Model,
 ) -> Result<Vec<Uuid>, YorishiroError> {
     use crate::models::_entities::entity_entities::{Column as EntityColumn, Entity as EntityRow};
+    use crate::models::workspace_workspaces as workspaces;
     use sea_orm::QueryOrder;
 
     let bound = |key| {
@@ -149,17 +185,40 @@ pub async fn chunk_entity_ids(
             .ok_or_else(|| YorishiroError::Internal("chunk split range is malformed".into()))
     };
     let (start, end) = (bound("start")?, bound("end")?);
-    EntityRow::find()
+    let size = end
+        .checked_sub(start)
+        .filter(|size| *size > 0)
+        .ok_or_else(|| invalid("chunk split range is malformed"))?;
+    let revision = |key| {
+        chunk
+            .split
+            .get(key)
+            .and_then(Value::as_i64)
+            .ok_or_else(|| conflict("chunk has no recorded workspace revision"))
+    };
+    let txn = crate::db::begin_write(db).await.internal()?;
+    workspaces::fence_embedding(&txn, chunk.workspace_id, revision("revision")?).await?;
+    if workspaces::embedding_content_revision(&txn, chunk.workspace_id).await?
+        != revision("content_revision")?
+    {
+        return Err(conflict("workspace entities changed since chunk issuance"));
+    }
+    let ids = EntityRow::find()
         .select_only()
         .column(EntityColumn::Id)
         .filter(EntityColumn::WorkspaceId.eq(chunk.workspace_id))
         .order_by_asc(EntityColumn::Id)
         .offset(start)
-        .limit(end.saturating_sub(start))
+        .limit(size)
         .into_tuple()
-        .all(conn)
+        .all(&txn)
         .await
-        .internal()
+        .internal()?;
+    if u64::try_from(ids.len()).ok() != Some(size) {
+        return Err(conflict("workspace no longer covers the chunk range"));
+    }
+    txn.commit().await.internal()?;
+    Ok(ids)
 }
 
 #[derive(Debug)]

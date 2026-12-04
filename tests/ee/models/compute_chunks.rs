@@ -414,6 +414,12 @@ async fn reindex_chunks_cover_the_entities_in_id_order_and_stay_stable() {
         let db = &ctx.db;
         let owner = actor(db, &tenant, tenant.owner_id).await;
         let job = parent(db, &owner).await;
+        assert_eq!(
+            chunks::issue_reindex(db, &owner, job, VERSION, 0, 2)
+                .await
+                .unwrap(),
+            Vec::<Uuid>::new()
+        );
         crate::requests::fixtures::rest_create_entity(&request, &tenant).await;
         for _ in 0..4 {
             request
@@ -450,15 +456,8 @@ async fn reindex_chunks_cover_the_entities_in_id_order_and_stay_stable() {
             chunks::issue_reindex(db, &owner, job, VERSION, 6, 2).await,
             Err(YorishiroError::Conflict { .. })
         ));
-        assert_eq!(
-            chunks::issue_reindex(db, &owner, job, VERSION, 0, 2)
-                .await
-                .unwrap(),
-            Vec::<Uuid>::new()
-        );
-
         let mut covered = Vec::new();
-        for id in ids {
+        for &id in &ids {
             covered.extend(
                 chunks::chunk_entity_ids(db, &saved(db, id).await)
                     .await
@@ -466,6 +465,20 @@ async fn reindex_chunks_cover_the_entities_in_id_order_and_stay_stable() {
             );
         }
         assert_eq!(covered, expected);
+        request
+            .put(&format!("/api/entities/{}", expected[0]))
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .json(&serde_json::json!({"data": {"title": "changed after issuance"}}))
+            .await
+            .assert_status(axum::http::StatusCode::OK);
+        assert!(matches!(
+            chunks::chunk_entity_ids(db, &saved(db, ids[0]).await).await,
+            Err(YorishiroError::Conflict { .. })
+        ));
+        assert!(matches!(
+            chunks::issue_reindex(db, &owner, job, VERSION, 5, 2).await,
+            Err(YorishiroError::Conflict { .. })
+        ));
     })
     .await;
 }
