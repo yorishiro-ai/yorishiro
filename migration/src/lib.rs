@@ -18,8 +18,7 @@ mod m20261020_000014_entity_embeddings;
 mod m20261118_000015_iam;
 mod m20261121_000016_workspace_list_rls;
 mod m20261127_000017_api_events;
-mod m20261202_000018_maintenance_guard;
-mod m20261203_000019_queue_observability;
+mod m20261203_000018_queue_operations;
 mod m20261204_000021_credential_kind;
 mod m20261204_000022_compute_credit_reservations;
 mod m20261204_000023_compute_nodes;
@@ -83,8 +82,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261118_000015_iam::Migration),
             Box::new(m20261121_000016_workspace_list_rls::Migration),
             Box::new(m20261127_000017_api_events::Migration),
-            Box::new(m20261202_000018_maintenance_guard::Migration),
-            Box::new(m20261203_000019_queue_observability::Migration),
+            Box::new(m20261203_000018_queue_operations::Migration),
             Box::new(m20261204_000021_credential_kind::Migration),
             Box::new(m20261204_000022_compute_credit_reservations::Migration),
             Box::new(m20261204_000023_compute_nodes::Migration),
