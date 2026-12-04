@@ -102,8 +102,7 @@ pub struct Claim {
     pub split: Value,
 }
 
-/// Claims one pending chunk in the authorized workspace at the server's observation time.
-/// Previous generations retain their occupied slots until work recovery releases them.
+/// Claims a pending chunk or replaces an unfinished claim whose node session is no longer valid.
 pub async fn claim_at(
     db: &DatabaseConnection,
     actor: &AuthContext,
@@ -124,17 +123,17 @@ pub async fn claim_at(
         .await
         .internal()?
         .or_not_found("compute chunk was not found")?;
-    if chunk.model_version != node.model_version || chunk.status != ChunkStatus::Pending.as_db_str()
-    {
+    if chunk.model_version != node.model_version || chunk.completed_at.is_some() {
         return Ok(None);
     }
     let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
-    if !parent_is_open(&parent)? {
+    if !parent_is_open(&parent)? || !claim_is_available(&txn, &chunk, now).await? {
         return Ok(None);
     }
     let occupied = Entity::find()
         .filter(Column::TenantId.eq(actor.tenant_id))
         .filter(Column::ClaimedNodeId.eq(node.id))
+        .filter(Column::ClaimGeneration.eq(node.generation))
         .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
         .filter(Column::CompletedAt.is_null())
         .count(&txn)
@@ -150,6 +149,27 @@ pub async fn claim_at(
     };
     txn.commit().await.internal()?;
     Ok(Some(claim))
+}
+
+async fn claim_is_available(
+    txn: &DatabaseTransaction,
+    chunk: &Model,
+    now: DateTime<FixedOffset>,
+) -> Result<bool, YorishiroError> {
+    use crate::models::_entities::compute_nodes::{Column as NodeColumn, Entity as NodeEntity};
+
+    let Some(node_id) = chunk.claimed_node_id else {
+        return Ok(chunk.status == ChunkStatus::Pending.as_db_str());
+    };
+    // Workspace authorization holds the same tenant lock used by node renew, stop and rejoin.
+    let previous = NodeEntity::find_by_id(node_id)
+        .filter(NodeColumn::TenantId.eq(chunk.tenant_id))
+        .one(txn)
+        .await
+        .internal()?
+        .or_not_found("previous compute node was not found")?;
+    Ok(previous.generation != chunk.claim_generation
+        || previous.lease_until.is_none_or(|until| until <= now))
 }
 
 /// Records completion of the current attempt once, without storing or applying a result.
@@ -223,8 +243,9 @@ async fn admit(
         .filter(Column::Id.eq(chunk.id))
         .filter(Column::TenantId.eq(chunk.tenant_id))
         .filter(Column::WorkspaceId.eq(chunk.workspace_id))
-        .filter(Column::Status.eq(ChunkStatus::Pending.as_db_str()))
-        .filter(Column::ClaimedNodeId.is_null())
+        .filter(Column::Status.eq(chunk.status))
+        .filter(Column::ClaimAttempt.eq(chunk.claim_attempt))
+        .filter(Column::CompletedAt.is_null())
         .exec(txn)
         .await
         .internal()?;
