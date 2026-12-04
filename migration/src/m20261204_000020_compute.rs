@@ -1,5 +1,6 @@
 use super::helpers;
 use sea_orm_migration::prelude::*;
+use sea_orm_migration::sea_query::ExprTrait;
 
 const MUTABLE: &str = "SELECT, INSERT, UPDATE, DELETE";
 
@@ -13,16 +14,58 @@ impl MigrationTrait for Migration {
     }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        Box::pin(up_credit_reservations(manager)).await?;
         Box::pin(up_compute_nodes(manager)).await?;
-        Box::pin(up_compute_chunks(manager)).await?;
-        Ok(())
+        Box::pin(up_compute_chunks(manager)).await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         Box::pin(down_compute_chunks(manager)).await?;
         Box::pin(down_compute_nodes(manager)).await?;
-        Ok(())
+        Box::pin(down_credit_reservations(manager)).await
     }
+}
+
+async fn up_credit_reservations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .alter_table(
+            Table::alter()
+                .table(Alias::new("compute_credit_ledger"))
+                .add_column(helpers::uuid_col(manager, Alias::new("reservation_id")))
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("compute_credit_ledger_reservation_event_idx")
+                .table(Alias::new("compute_credit_ledger"))
+                .col(Alias::new("workspace_id"))
+                .col(Alias::new("reservation_id"))
+                .col(Alias::new("transaction_type"))
+                .unique()
+                .to_owned(),
+        )
+        .await
+}
+
+async fn down_credit_reservations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .drop_index(
+            Index::drop()
+                .name("compute_credit_ledger_reservation_event_idx")
+                .table(Alias::new("compute_credit_ledger"))
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .alter_table(
+            Table::alter()
+                .table(Alias::new("compute_credit_ledger"))
+                .drop_column(Alias::new("reservation_id"))
+                .to_owned(),
+        )
+        .await
 }
 
 async fn up_compute_nodes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -66,15 +109,15 @@ async fn up_compute_nodes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 )
                 .check((
                     Alias::new("compute_nodes_status_check"),
-                    Expr::cust("status IN ('active', 'stopped')"),
+                    Expr::col(Alias::new("status")).is_in(["active", "stopped"]),
                 ))
                 .check((
                     Alias::new("compute_nodes_capacity_check"),
-                    Expr::cust("capacity > 0"),
+                    Expr::col(Alias::new("capacity")).gt(0),
                 ))
                 .check((
                     Alias::new("compute_nodes_generation_check"),
-                    Expr::cust("generation >= 1"),
+                    Expr::col(Alias::new("generation")).gte(1),
                 ))
                 .to_owned(),
         )
@@ -156,6 +199,7 @@ async fn up_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 )
                 .col(created_at)
                 .col(updated_at)
+                .col(helpers::ts_tz_col(manager, Alias::new("completed_at")))
                 .foreign_key(
                     ForeignKey::create()
                         .name("fk_compute_chunks_tenant_id")
@@ -183,22 +227,22 @@ async fn up_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 )
                 .check((
                     Alias::new("compute_chunks_status_check"),
-                    Expr::cust("status IN ('pending', 'claimed')"),
+                    Expr::col(Alias::new("status")).is_in(["pending", "claimed"]),
                 ))
                 .check((
                     Alias::new("compute_chunks_split_order_check"),
-                    Expr::cust("split_order >= 0 AND split_order < split_count"),
+                    Expr::col(Alias::new("split_order")).gte(0).and(
+                        Expr::col(Alias::new("split_order"))
+                            .lt(Expr::col(Alias::new("split_count"))),
+                    ),
                 ))
                 .check((
                     Alias::new("compute_chunks_split_count_check"),
-                    Expr::cust("split_count > 0"),
+                    Expr::col(Alias::new("split_count")).gt(0),
                 ))
                 .check((
                     Alias::new("compute_chunks_claim_state_check"),
-                    Expr::cust(
-                        "(status = 'pending' AND claimed_node_id IS NULL AND claim_generation = 0) OR \
-                         (status = 'claimed' AND claimed_node_id IS NOT NULL AND claim_generation > 0 AND claim_attempt > 0)",
-                    ),
+                    valid_claim_state(),
                 ))
                 .to_owned(),
         )
@@ -214,6 +258,23 @@ async fn up_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     )
     .await?;
     helpers::grant(manager, MUTABLE, "compute_chunks").await
+}
+
+fn valid_claim_state() -> Expr {
+    let status = Expr::col(Alias::new("status"));
+    let node_id = Expr::col(Alias::new("claimed_node_id"));
+    let generation = Expr::col(Alias::new("claim_generation"));
+    let pending = status
+        .clone()
+        .eq("pending")
+        .and(node_id.clone().is_null())
+        .and(generation.clone().eq(0));
+    let claimed = status
+        .eq("claimed")
+        .and(node_id.is_not_null())
+        .and(generation.gt(0))
+        .and(Expr::col(Alias::new("claim_attempt")).gt(0));
+    pending.or(claimed)
 }
 
 async fn index_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
