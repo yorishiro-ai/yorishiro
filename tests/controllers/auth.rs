@@ -2,6 +2,69 @@ use crate::requests::boot_request;
 use crate::requests::boot_request_with;
 use axum::http::StatusCode;
 use yorishiro::App;
+
+#[tokio::test]
+async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
+    use crate::requests::fixtures::{
+        TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
+    };
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let user = create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
+        let result = request
+            .post("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {issuer}"))
+            .json(&json!({"name":"client"}))
+            .await;
+        result.assert_status(StatusCode::CREATED);
+        let key = result.json::<Value>();
+        let basic = basic_authorization(&key);
+        let form = json!({"grant_type":"client_credentials"});
+        let token = request
+            .post("/auth/token")
+            .add_header("Authorization", &basic)
+            .form(&form)
+            .await;
+        token.assert_status_ok();
+        assert_eq!(token.headers()["cache-control"], "no-store");
+        let token = token.json::<Value>();
+        assert_eq!(token["expires_in"], 43_200);
+        assert_eq!(token["token_type"], "Bearer");
+        let access_token = token["access_token"].as_str().unwrap();
+        assert!(access_token.starts_with("YSIA"));
+        let bearer = format!("Bearer {access_token}");
+        request
+            .get("/api/caller-identity")
+            .add_header("Authorization", &bearer)
+            .await
+            .assert_status_ok();
+        let denied = request
+            .post("/auth/token")
+            .add_header("Authorization", &bearer)
+            .form(&form)
+            .await;
+        denied.assert_status(StatusCode::UNAUTHORIZED);
+        assert_eq!(denied.json::<Value>()["error"], "invalid_client");
+        let pair = &key["credentials"];
+        let form = json!({"grant_type":"client_credentials", "duration_seconds":900,
+            "client_id":pair["YORISHIRO_ACCESS_KEY_ID"],
+            "client_secret":pair["YORISHIRO_SECRET_ACCESS_KEY"]});
+        let token = request.post("/auth/token").form(&form).await;
+        token.assert_status_ok();
+        assert_eq!(token.json::<Value>()["expires_in"], 900);
+        let duplicate = request
+            .post("/auth/token")
+            .add_header("Authorization", &basic)
+            .form(&form)
+            .await;
+        duplicate.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(duplicate.json::<Value>()["error"], "invalid_request");
+    })
+    .await;
+}
 #[tokio::test]
 async fn signup_without_invite_creates_its_own_tenant() {
     boot_request::<App, _, _>(|request, _ctx| async move {
@@ -148,6 +211,8 @@ async fn login_issues_tenant_key_after_credentials_are_verified() {
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
         let body = response.json::<serde_json::Value>();
+        assert_eq!(body["expires_in"], 3600);
+        assert!(body["access_key"].as_str().unwrap().starts_with("YSIA"));
         assert_eq!(body["tenant_id"], tenant.tenant_id.to_string());
         assert!(body.get("workspace_id").is_none());
         assert_ne!(other.id, tenant.workspace_id);

@@ -32,6 +32,10 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
         assert_eq!(statement["oneOf"][1]["required"][0], "NotAction");
         assert_eq!(document["components"]["securitySchemes"]["bearer_auth"]["scheme"], "bearer");
         assert!(document["components"]["securitySchemes"]["bearer_auth"]["description"].as_str().unwrap().contains("ysr_"));
+        let flow = &document["components"]["securitySchemes"]["oauth2"]["flows"]["clientCredentials"];
+        assert_eq!(flow["tokenUrl"], "/auth/token");
+        assert!(document["paths"]["/auth/token"]["post"]["requestBody"]["content"]
+            ["application/x-www-form-urlencoded"].is_object());
         let invalid = request.post("/auth/root/login").json(&serde_json::json!({"email":12,"password":"invalid"})).await;
         invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         assert!(invalid.headers()["content-type"].to_str().unwrap().starts_with("text/plain"));
@@ -73,7 +77,7 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
         assert_eq!(document["paths"]["/api/schemas/{schema_id}"]["get"]["operationId"], "GetSchema");
         assert_eq!(document["paths"]["/api/schemas/{schema_id}"]["delete"]["operationId"], "DeleteSchema");
         let security = document["paths"]["/api/entities"]["post"]["security"].as_array().unwrap();
-        for scheme in ["bearer_auth", "basic"] {
+        for scheme in ["bearer_auth", "basic", "session_bearer", "oauth2"] {
             assert!(security.iter().any(|requirement| requirement[scheme] == serde_json::json!([])));
         }
         assert!(document["paths"].get("/api/tenant/overview").is_none());

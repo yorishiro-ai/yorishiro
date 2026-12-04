@@ -14,6 +14,7 @@ pub struct SignupResponse {
     pub user_id: Uuid,
     pub email: String,
     pub tenant_id: Uuid,
+    pub next_step: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +32,8 @@ pub struct TenantLoginRequest {
     pub tenant_id: Uuid,
     pub user_name: String,
     pub password: String,
+    /// Session lifetime in seconds (900 to 129600, defaults to 43200).
+    pub duration_seconds: Option<u32>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -42,4 +45,5 @@ pub struct LoginResponse {
     pub access_key_id: Uuid,
     pub tenant_id: Uuid,
     pub user_id: Uuid,
+    pub expires_in: u32,
 }

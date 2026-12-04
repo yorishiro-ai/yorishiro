@@ -147,6 +147,12 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
         let signed_in =
             login(serde_json::json!({"user_name":"ALICE.SMITH","password":password})).await;
         signed_in.assert_status(StatusCode::OK);
+        assert_eq!(signed_in.json::<serde_json::Value>()["expires_in"], 43_200);
+        let custom = login(serde_json::json!({"user_name":"alice.smith","password":password,"duration_seconds":129_600})).await;
+        custom.assert_status_ok();
+        assert_eq!(custom.json::<serde_json::Value>()["expires_in"], 129_600);
+        login(serde_json::json!({"user_name":"alice.smith","password":password,"duration_seconds":899})).await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         let old_key = signed_in.json::<serde_json::Value>()["access_key"]
             .as_str()
             .unwrap()

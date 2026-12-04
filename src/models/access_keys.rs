@@ -14,7 +14,20 @@ use crate::models::db_enum::db_enum;
 
 const KEY_PREFIX_LENGTH: usize = 12;
 const KEY_SECRET_LENGTH: usize = 48;
-const LOGIN_SESSION_HOURS: i64 = 12;
+pub(crate) const DEFAULT_SESSION_SECONDS: u32 = 12 * 3600;
+pub(crate) const ROOT_SESSION_SECONDS: u32 = 3600;
+
+pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroError> {
+    let seconds = requested.unwrap_or(DEFAULT_SESSION_SECONDS);
+    if (900..=129_600).contains(&seconds) {
+        return Ok(seconds);
+    }
+    Err(YorishiroError::ValidationFailed {
+        message: "duration_seconds must be between 900 and 129600".into(),
+        details: vec![],
+        hint: "omit duration_seconds to use the 12-hour default".into(),
+    })
+}
 
 /// Transport-specific credential material. Never format it for logs.
 pub enum PresentedCredential<'a> {
@@ -25,6 +38,9 @@ pub enum PresentedCredential<'a> {
 impl PresentedCredential<'_> {
     fn hash_and_kind(&self) -> (Vec<u8>, CredentialKind) {
         match self {
+            Self::Bearer(value) if value.starts_with("YSIA") => {
+                (hash_key(value), CredentialKind::Temporary)
+            }
             Self::Bearer(value) => (hash_key(value), CredentialKind::Legacy),
             Self::Basic(value) => (hash_key(value), CredentialKind::LongTerm),
         }

@@ -1,5 +1,7 @@
 //! Listing, updating and deleting access keys.
 
+use crate::models::_entities::access_keys::Column;
+
 use super::{
     AccessKeyChange, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
     ConnectionTrait, DatabaseConnection, Entity, EntityTrait, Expr, KeyGrant, Model, QueryFilter,
@@ -7,6 +9,18 @@ use super::{
 };
 
 impl Entity {
+    pub(crate) async fn purge_expired_sessions(
+        db: &DatabaseConnection,
+    ) -> Result<(), YorishiroError> {
+        Self::delete_many()
+            .filter(Column::Kind.eq(super::CredentialKind::Temporary.as_db_str()))
+            .filter(Column::ExpiresAt.lte(crate::data::time::now().fixed_offset()))
+            .exec(db)
+            .await
+            .internal()?;
+        Ok(())
+    }
+
     /// Every key in a tenant, oldest first.
     pub(crate) async fn list_with_grants_as(
         db: &DatabaseConnection,
@@ -34,8 +48,6 @@ impl Entity {
         conn: &impl ConnectionTrait,
         tenant_id: Uuid,
     ) -> Result<Vec<Model>, YorishiroError> {
-        use crate::models::_entities::access_keys::Column;
-
         Self::find()
             .filter(Column::TenantId.eq(tenant_id))
             .order_by_asc(Column::CreatedAt)
@@ -167,8 +179,6 @@ impl Entity {
         actor: &AuthContext,
         access_key_id: Uuid,
     ) -> Result<Model, YorishiroError> {
-        use crate::models::_entities::access_keys::Column;
-
         let key = Self::find_by_id(access_key_id)
             .filter(Column::TenantId.eq(actor.tenant_id))
             .filter(Column::RevokedAt.is_null())
@@ -195,7 +205,7 @@ impl Entity {
     ) -> Result<(), YorishiroError> {
         let keys = Self::find()
             .filter(condition)
-            .filter(crate::models::_entities::access_keys::Column::RevokedAt.is_null())
+            .filter(Column::RevokedAt.is_null())
             .all(conn)
             .await
             .internal()?;
@@ -210,8 +220,6 @@ impl Entity {
         tenant_id: Uuid,
         access_key_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        use crate::models::_entities::access_keys::Column;
-
         let result = Self::update_many()
             .col_expr(Column::RevokedAt, Expr::val(crate::data::time::now()))
             .col_expr(Column::KeyHash, Expr::val(hash_key(&generate_key().1)))

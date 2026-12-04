@@ -76,7 +76,7 @@ pub(crate) fn document_authentication(
     _: &mut aide::generate::GenContext,
     operation: &mut aide::openapi::Operation,
 ) {
-    for scheme in ["basic", "bearer_auth"] {
+    for scheme in ["session_bearer", "oauth2", "basic", "bearer_auth"] {
         let requirement = std::iter::once((scheme.to_owned(), Vec::new())).collect();
         if !operation.security.contains(&requirement) {
             operation.security.push(requirement);

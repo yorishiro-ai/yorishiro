@@ -5,8 +5,8 @@ use crate::models::_entities::access_keys::Column;
 use super::{
     AccessKeyLifetime, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
     CreatedAccessKey, CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity,
-    EntityTrait, LOGIN_SESSION_HOURS, Model, PaginatorTrait, QueryFilter, ResultExt, Uuid,
-    YorishiroError, generate_key, hash_key, validate_key_name,
+    EntityTrait, Model, PaginatorTrait, QueryFilter, ResultExt, Uuid, YorishiroError, generate_key,
+    hash_key, validate_key_name,
 };
 
 impl Entity {
@@ -55,18 +55,19 @@ impl Entity {
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         user_id: Uuid,
+        expires_at: chrono::DateTime<chrono::FixedOffset>,
     ) -> Result<CreatedTenantAccessKey, YorishiroError> {
         crate::models::iam::access::require_key_attribution(txn, tenant_id, Some(user_id)).await?;
-        let (prefix, plaintext) = generate_key();
+        let prefix = format!("YSIA{}", loco_rs::hash::random_string(16));
+        let plaintext = format!("{prefix}_{}", loco_rs::hash::random_string(48));
         let inserted = ActiveModel {
             tenant_id: ActiveValue::Set(tenant_id),
             user_id: ActiveValue::Set(Some(user_id)),
             key_hash: ActiveValue::Set(hash_key(&plaintext)),
             key_prefix: ActiveValue::Set(prefix),
             name: ActiveValue::Set("login".to_string()),
-            expires_at: ActiveValue::Set(Some(
-                (crate::data::time::now() + chrono::Duration::hours(LOGIN_SESSION_HOURS)).into(),
-            )),
+            kind: ActiveValue::Set(CredentialKind::Temporary.as_db_str().into()),
+            expires_at: ActiveValue::Set(Some(expires_at)),
             ..Default::default()
         }
         .insert(txn)
@@ -76,6 +77,45 @@ impl Entity {
             id: inserted.id,
             plaintext,
         })
+    }
+
+    pub(crate) async fn exchange_long_term_key(
+        db: &DatabaseConnection,
+        caller: &AuthContext,
+        requested_seconds: Option<u32>,
+    ) -> Result<(CreatedTenantAccessKey, u32), YorishiroError> {
+        let txn = crate::db::begin_write(db).await.internal()?;
+        crate::models::iam::access::require_key_attribution(&txn, caller.tenant_id, caller.user_id)
+            .await?;
+        let key = Self::find_by_id(caller.access_key_id)
+            .one(&txn)
+            .await
+            .internal()?
+            .filter(|key| {
+                key.tenant_id == caller.tenant_id
+                    && key.user_id == caller.user_id
+                    && key.kind == CredentialKind::LongTerm.as_db_str()
+                    && key.is_active()
+            })
+            .ok_or(YorishiroError::Unauthenticated)?;
+        let user_id = key.user_id.ok_or(YorishiroError::Unauthenticated)?;
+        if key.has_root_principal(&txn).await? {
+            return Err(YorishiroError::Unauthenticated);
+        }
+        let now = crate::data::time::now();
+        let seconds = super::session_seconds(requested_seconds)?;
+        let expires_at = (now + chrono::Duration::seconds(i64::from(seconds))).fixed_offset();
+        let expires_at = key
+            .expires_at
+            .map_or(expires_at, |limit| expires_at.min(limit));
+        let seconds =
+            u32::try_from(expires_at.signed_duration_since(now).num_seconds()).unwrap_or(0);
+        if seconds < 900 {
+            return Err(YorishiroError::Unauthenticated);
+        }
+        let token = Self::create_login_key(&txn, key.tenant_id, user_id, expires_at).await?;
+        txn.commit().await.internal()?;
+        Ok((token, seconds))
     }
 
     /// Issues a long-term key for an IAM user without extending the issuer's lifetime.
