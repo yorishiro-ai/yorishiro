@@ -1,0 +1,255 @@
+use super::helpers;
+use sea_orm_migration::prelude::*;
+
+const MUTABLE: &str = "SELECT, INSERT, UPDATE, DELETE";
+
+#[derive(DeriveMigrationName)]
+pub(crate) struct Migration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    fn use_transaction(&self) -> Option<bool> {
+        helpers::use_transaction()
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        Box::pin(up_compute_nodes(manager)).await?;
+        Box::pin(up_compute_chunks(manager)).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        Box::pin(down_compute_chunks(manager)).await?;
+        Box::pin(down_compute_nodes(manager)).await?;
+        Ok(())
+    }
+}
+
+async fn up_compute_nodes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let [created_at, updated_at] = helpers::timestamps(manager);
+    manager
+        .create_table(
+            Table::create()
+                .table(Alias::new("compute_nodes"))
+                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
+                .col(helpers::uuid_col(manager, Alias::new("owner_user_id")))
+                .col(
+                    ColumnDef::new(Alias::new("model_version"))
+                        .text()
+                        .not_null(),
+                )
+                .col(ColumnDef::new(Alias::new("capacity")).integer().not_null())
+                .col(ColumnDef::new(Alias::new("status")).text().not_null())
+                .col(
+                    ColumnDef::new(Alias::new("generation"))
+                        .integer()
+                        .not_null()
+                        .default(1),
+                )
+                .col(helpers::ts_tz_col(manager, Alias::new("lease_until")))
+                .col(created_at)
+                .col(updated_at)
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("fk_compute_nodes_tenant_id")
+                        .from(Alias::new("compute_nodes"), Alias::new("tenant_id"))
+                        .to(Alias::new("tenant_tenants"), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("fk_compute_nodes_owner_user_id")
+                        .from(Alias::new("compute_nodes"), Alias::new("owner_user_id"))
+                        .to(Alias::new("user_users"), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::SetNull),
+                )
+                .check((
+                    Alias::new("compute_nodes_status_check"),
+                    Expr::cust("status IN ('active', 'stopped')"),
+                ))
+                .check((
+                    Alias::new("compute_nodes_capacity_check"),
+                    Expr::cust("capacity > 0"),
+                ))
+                .check((
+                    Alias::new("compute_nodes_generation_check"),
+                    Expr::cust("generation >= 1"),
+                ))
+                .to_owned(),
+        )
+        .await?;
+    // Claims reference a node by (id, tenant_id), so a cross-tenant claim cannot
+    // resolve the foreign key at all.
+    manager
+        .create_index(
+            Index::create()
+                .name("uq_compute_nodes_tenant_id_id")
+                .table(Alias::new("compute_nodes"))
+                .col(Alias::new("id"))
+                .col(Alias::new("tenant_id"))
+                .unique()
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("compute_nodes_tenant_id_status_idx")
+                .table(Alias::new("compute_nodes"))
+                .col(Alias::new("tenant_id"))
+                .col(Alias::new("status"))
+                .to_owned(),
+        )
+        .await?;
+    helpers::enable_rls_with_policy(
+        manager,
+        "compute_nodes",
+        "tenant_isolation",
+        "tenant_id",
+        "app.current_tenant",
+        false,
+    )
+    .await?;
+    helpers::grant(manager, MUTABLE, "compute_nodes").await?;
+    Ok(())
+}
+
+async fn up_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let [created_at, updated_at] = helpers::timestamps(manager);
+    manager
+        .create_table(
+            Table::create()
+                .table(Alias::new("compute_chunks"))
+                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
+                .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
+                // The parent job ledger row stays evidence after the lifecycle is
+                // cancelled or deleted, so there is deliberately no foreign key
+                // (the same shape as `import_staging.lifecycle_id`).
+                .col(helpers::uuid_col(manager, Alias::new("parent_job_id")).not_null())
+                .col(
+                    ColumnDef::new(Alias::new("split_order"))
+                        .integer()
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("split_count"))
+                        .integer()
+                        .not_null(),
+                )
+                .col(ColumnDef::new(Alias::new("model_version")).text().not_null())
+                .col(helpers::json_col(manager, Alias::new("split")).not_null())
+                .col(ColumnDef::new(Alias::new("status")).text().not_null())
+                .col(helpers::uuid_col(manager, Alias::new("claimed_node_id")))
+                .col(
+                    ColumnDef::new(Alias::new("claim_generation"))
+                        .integer()
+                        .not_null()
+                        .default(0),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("claim_attempt"))
+                        .integer()
+                        .not_null()
+                        .default(0),
+                )
+                .col(created_at)
+                .col(updated_at)
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("fk_compute_chunks_tenant_id")
+                        .from(Alias::new("compute_chunks"), Alias::new("tenant_id"))
+                        .to(Alias::new("tenant_tenants"), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("fk_compute_chunks_workspace_id")
+                        .from(Alias::new("compute_chunks"), Alias::new("workspace_id"))
+                        .to(Alias::new("workspace_workspaces"), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("fk_compute_chunks_claimed_node")
+                        .from_tbl(Alias::new("compute_chunks"))
+                        .from_col(Alias::new("claimed_node_id"))
+                        .from_col(Alias::new("tenant_id"))
+                        .to_tbl(Alias::new("compute_nodes"))
+                        .to_col(Alias::new("id"))
+                        .to_col(Alias::new("tenant_id"))
+                        .on_delete(ForeignKeyAction::Restrict),
+                )
+                .check((
+                    Alias::new("compute_chunks_status_check"),
+                    Expr::cust("status IN ('pending', 'claimed')"),
+                ))
+                .check((
+                    Alias::new("compute_chunks_split_order_check"),
+                    Expr::cust("split_order >= 0 AND split_order < split_count"),
+                ))
+                .check((
+                    Alias::new("compute_chunks_split_count_check"),
+                    Expr::cust("split_count > 0"),
+                ))
+                .check((
+                    Alias::new("compute_chunks_claim_state_check"),
+                    Expr::cust(
+                        "(status = 'pending' AND claimed_node_id IS NULL AND claim_generation = 0) OR \
+                         (status = 'claimed' AND claimed_node_id IS NOT NULL AND claim_generation > 0 AND claim_attempt > 0)",
+                    ),
+                ))
+                .to_owned(),
+        )
+        .await?;
+    index_compute_chunks(manager).await?;
+    helpers::enable_rls_with_policy(
+        manager,
+        "compute_chunks",
+        "tenant_isolation",
+        "tenant_id",
+        "app.current_tenant",
+        false,
+    )
+    .await?;
+    helpers::grant(manager, MUTABLE, "compute_chunks").await
+}
+
+async fn index_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(
+            Index::create()
+                .name("uq_compute_chunks_parent_job_id_split_order")
+                .table(Alias::new("compute_chunks"))
+                .col(Alias::new("parent_job_id"))
+                .col(Alias::new("split_order"))
+                .unique()
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("compute_chunks_claimed_node_id_status_idx")
+                .table(Alias::new("compute_chunks"))
+                .col(Alias::new("claimed_node_id"))
+                .col(Alias::new("status"))
+                .to_owned(),
+        )
+        .await
+}
+
+async fn down_compute_nodes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .drop_table(Table::drop().table(Alias::new("compute_nodes")).to_owned())
+        .await?;
+    Ok(())
+}
+
+async fn down_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .drop_table(Table::drop().table(Alias::new("compute_chunks")).to_owned())
+        .await?;
+    Ok(())
+}

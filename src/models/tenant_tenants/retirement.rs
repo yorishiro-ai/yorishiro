@@ -5,9 +5,9 @@ use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::{
-    access_keys, entity_entities, entity_relations, queue_job_dispatch_outbox,
-    queue_job_lifecycles, schema_schemas, template_templates, tenant_memberships,
-    workspace_schema_forks, workspace_workspaces,
+    access_keys, compute_chunks, compute_nodes, entity_entities, entity_relations,
+    queue_job_dispatch_outbox, queue_job_lifecycles, schema_schemas, template_templates,
+    tenant_memberships, workspace_schema_forks, workspace_workspaces,
 };
 
 const DISABLED_REASON: &str = "tenant disabled";
@@ -329,6 +329,16 @@ async fn delete_disabled_in(
         });
     }
     cancel_work(txn, tenant_id).await?;
+    compute_chunks::Entity::delete_many()
+        .filter(compute_chunks::Column::TenantId.eq(tenant_id))
+        .exec(txn)
+        .await
+        .internal()?;
+    compute_nodes::Entity::delete_many()
+        .filter(compute_nodes::Column::TenantId.eq(tenant_id))
+        .exec(txn)
+        .await
+        .internal()?;
     access_keys::Entity::delete_many()
         .filter(access_keys::Column::TenantId.eq(tenant_id))
         .exec(txn)

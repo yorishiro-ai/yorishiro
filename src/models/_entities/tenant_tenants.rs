@@ -20,6 +20,10 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::access_keys::Entity")]
     AccessKeys,
+    #[sea_orm(has_many = "super::compute_chunks::Entity")]
+    ComputeChunks,
+    #[sea_orm(has_many = "super::compute_nodes::Entity")]
+    ComputeNodes,
     #[sea_orm(has_many = "super::iam_groups::Entity")]
     IamGroups,
     #[sea_orm(has_many = "super::iam_policies::Entity")]
@@ -49,6 +53,18 @@ pub enum Relation {
 impl Related<super::access_keys::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AccessKeys.def()
+    }
+}
+
+impl Related<super::compute_chunks::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ComputeChunks.def()
+    }
+}
+
+impl Related<super::compute_nodes::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ComputeNodes.def()
     }
 }
 

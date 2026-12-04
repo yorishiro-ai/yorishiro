@@ -63,6 +63,10 @@ pub mod query_embedding_requests;
 pub mod recall;
 pub mod search;
 
+// Contributed-compute nodes and their chunk ledger.
+pub mod compute_chunks;
+pub mod compute_nodes;
+
 // Workspace JSONL import and export.
 pub mod transfer;
 
