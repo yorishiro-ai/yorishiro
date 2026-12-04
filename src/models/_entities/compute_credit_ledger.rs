@@ -6,20 +6,20 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "compute_credit_ledger")]
 pub struct Model {
-    #[sea_orm(unique_key = "compute_credit_ledger_reservation_event_idx")]
-    pub workspace_id: Uuid,
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: DateTimeWithTimeZone,
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    #[sea_orm(unique_key = "compute_credit_ledger_reservation_event_idx")]
+    pub workspace_id: Uuid,
+    pub amount: i64,
     #[sea_orm(
         column_type = "Text",
         unique_key = "compute_credit_ledger_reservation_event_idx"
     )]
     pub transaction_type: String,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
     #[sea_orm(unique_key = "compute_credit_ledger_reservation_event_idx")]
     pub reservation_id: Option<Uuid>,
-    pub amount: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
