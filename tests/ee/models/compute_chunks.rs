@@ -22,20 +22,18 @@ struct QueuedFallback {
 struct FixtureFallbackWorker {
     ctx: loco_rs::app::AppContext,
     actor: AuthContext,
-    target: WorkerTarget,
 }
 
 #[loco_rs::prelude::async_trait]
 impl loco_rs::bgworker::BackgroundWorker<QueuedFallback> for FixtureFallbackWorker {
     fn build(_: &loco_rs::app::AppContext) -> Self {
-        panic!("fixture worker requires an explicit actor and target")
+        panic!("fixture worker requires an explicit actor")
     }
 
     async fn perform(&self, args: QueuedFallback) -> loco_rs::Result<()> {
         chunks::try_fallback_at(
-            &self.ctx.db,
+            &self.ctx,
             &self.actor,
-            self.target,
             args.chunk_id,
             now(),
             async |_, _| Ok(()),
@@ -87,7 +85,6 @@ async fn queued_fallback_waits_for_the_tenant_private_worker() {
                 .register(FixtureFallbackWorker {
                     ctx: worker_ctx.clone(),
                     actor: owner.clone(),
-                    target,
                 })
                 .await
                 .unwrap();
@@ -340,37 +337,52 @@ async fn only_the_tenant_worker_can_take_fallback_when_no_contributed_node_can()
         let second = chunks::issue(db, &owner, job, split(1)).await.unwrap();
         let target = WorkerTarget::Tenant(tenant.tenant_id);
         let original = saved(db, first).await;
-        let refuse = async |target, id| {
+        let refuse = async |worker_ctx: &loco_rs::app::AppContext, id| {
             assert!(
-                !chunks::try_fallback_at(db, &owner, target, id, now(), async |_, _| {
+                !chunks::try_fallback_at(worker_ctx, &owner, id, now(), async |_, _| {
                     panic!("ineligible fallback executed")
                 })
                 .await
                 .unwrap()
             );
         };
-        for other in [
-            WorkerTarget::Shared,
-            WorkerTarget::Official,
-            WorkerTarget::Tenant(Uuid::now_v7()),
+        let mut worker_ctx = ctx.clone();
+        refuse(&ctx, first).await;
+        for tag in [
+            WorkerTarget::Shared.tag(),
+            WorkerTarget::Official.tag(),
+            WorkerTarget::Tenant(Uuid::now_v7()).tag(),
+            target.job_tag(),
         ] {
-            refuse(other, first).await;
+            yorishiro::workers::start::configure(
+                &mut worker_ctx.config,
+                &loco_rs::boot::StartMode::WorkerOnly { tags: vec![tag] },
+            )
+            .unwrap();
+            refuse(&worker_ctx, first).await;
         }
+        yorishiro::workers::start::configure(
+            &mut worker_ctx.config,
+            &loco_rs::boot::StartMode::WorkerOnly {
+                tags: vec![target.tag()],
+            },
+        )
+        .unwrap();
         assert_eq!(saved(db, first).await, original);
 
         let node = nodes::register_at(db, &owner, VERSION, 1, now())
             .await
             .unwrap();
-        refuse(target, first).await;
+        refuse(&worker_ctx, first).await;
         let session = (&node).into();
         let claim = chunks::claim_at(db, &owner, session, first, now())
             .await
             .unwrap()
             .unwrap();
-        refuse(target, first).await;
+        refuse(&worker_ctx, first).await;
 
         let execute = async || {
-            chunks::try_fallback_at(db, &owner, target, second, now(), async |_, chunk| {
+            chunks::try_fallback_at(&worker_ctx, &owner, second, now(), async |_, chunk| {
                 assert_eq!(chunk.id, second);
                 assert_eq!(chunk.model_version, VERSION);
                 Ok(())

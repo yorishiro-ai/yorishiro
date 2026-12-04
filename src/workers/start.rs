@@ -54,7 +54,7 @@ fn configure_start(config: &mut loco_rs::config::Config, start: WorkerStart) {
     use crate::data::settings::ConsumerRole;
 
     let (queues, role): (Vec<String>, ConsumerRole) = match start {
-        WorkerStart::NoWorkers => return,
+        WorkerStart::NoWorkers => (Vec::new(), ConsumerRole::default()),
         WorkerStart::Jobs(targets) => (
             targets.iter().map(|target| target.job_tag()).collect(),
             ConsumerRole::Jobs,
@@ -64,7 +64,10 @@ fn configure_start(config: &mut loco_rs::config::Config, start: WorkerStart) {
             ConsumerRole::Embedding,
         ),
     };
-    crate::data::config::serve_worker_queues(config, &queues);
-    config.settings.get_or_insert_with(|| serde_json::json!({}))["consumer_role"] =
-        serde_json::json!(role);
+    if !queues.is_empty() {
+        crate::data::config::serve_worker_queues(config, &queues);
+    }
+    let settings = config.settings.get_or_insert_with(|| serde_json::json!({}));
+    settings["consumer_role"] = serde_json::json!(role);
+    settings["served_worker_queues"] = serde_json::json!(queues);
 }

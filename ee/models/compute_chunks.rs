@@ -161,13 +161,12 @@ async fn has_capacity(
 
 /// Lets trusted tenant-private workers complete a chunk when contributed compute cannot take it.
 ///
-/// Use the worker's configured target, never a target supplied with the job payload.
+/// Only a process started with the tenant's embedding worker tag can execute the fallback.
 /// When nobody serves that target, nothing changes the chunk and it stays available for a later claim.
 /// The callback must compute from the stored split and apply its result in the supplied transaction.
 pub async fn try_fallback_at(
-    db: &DatabaseConnection,
+    ctx: &loco_rs::app::AppContext,
     actor: &AuthContext,
-    target: WorkerTarget,
     chunk_id: Uuid,
     now: DateTime<FixedOffset>,
     perform: impl AsyncFnOnce(&DatabaseTransaction, &Model) -> Result<(), YorishiroError>,
@@ -175,11 +174,15 @@ pub async fn try_fallback_at(
     use crate::models::_entities::compute_nodes::{Column as NodeColumn, Entity as NodeEntity};
     use sea_orm::sea_query::Expr;
 
-    if target != WorkerTarget::Tenant(actor.tenant_id) {
+    let settings = ctx
+        .config
+        .settings::<crate::data::settings::Settings>()
+        .internal()?;
+    if !settings.serves_worker_queue(&WorkerTarget::Tenant(actor.tenant_id).tag()) {
         return Ok(false);
     }
     let workspace = actor.require_workspace()?;
-    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
+    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
     let chunk = Entity::find_by_id(chunk_id)
         .filter(Column::TenantId.eq(actor.tenant_id))
         .filter(Column::WorkspaceId.eq(workspace))

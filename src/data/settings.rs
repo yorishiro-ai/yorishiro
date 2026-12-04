@@ -17,6 +17,9 @@ pub struct Settings {
     /// Internal process role selected from the CLI worker target.
     #[serde(default)]
     pub(crate) consumer_role: ConsumerRole,
+    /// Internal queue tags selected for this process by the CLI.
+    #[serde(default)]
+    served_worker_queues: Vec<String>,
     /// Deployment-declared worker target tags, not a live worker inventory.
     #[serde(default = "default_worker_targets")]
     pub worker_targets: Vec<String>,
@@ -44,6 +47,16 @@ pub struct Settings {
     pub(crate) db_load_guard: DbLoadGuard,
     #[serde(default)]
     pub(crate) dispatch: Dispatch,
+}
+
+impl Settings {
+    /// Whether this process was started to serve the given worker queue.
+    #[must_use]
+    pub fn serves_worker_queue(&self, queue: &str) -> bool {
+        self.served_worker_queues
+            .iter()
+            .any(|served| served == queue)
+    }
 }
 
 fn default_worker_targets() -> Vec<String> {
