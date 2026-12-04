@@ -2,6 +2,7 @@
 
 pub use super::access_keys::Entity as AccessKeys;
 pub use super::api_events::Entity as ApiEvents;
+pub use super::compute_chunk_results::Entity as ComputeChunkResults;
 pub use super::compute_chunks::Entity as ComputeChunks;
 pub use super::compute_credit_ledger::Entity as ComputeCreditLedger;
 pub use super::compute_nodes::Entity as ComputeNodes;

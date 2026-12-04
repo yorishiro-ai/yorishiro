@@ -4,6 +4,7 @@ pub mod prelude;
 
 pub mod access_keys;
 pub mod api_events;
+pub mod compute_chunk_results;
 pub mod compute_chunks;
 pub mod compute_credit_ledger;
 pub mod compute_nodes;

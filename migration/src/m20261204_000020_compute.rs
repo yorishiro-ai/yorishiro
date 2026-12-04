@@ -16,10 +16,12 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         Box::pin(up_credit_reservations(manager)).await?;
         Box::pin(up_compute_nodes(manager)).await?;
-        Box::pin(up_compute_chunks(manager)).await
+        Box::pin(up_compute_chunks(manager)).await?;
+        Box::pin(up_chunk_results(manager)).await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_chunk_results(manager).await?;
         Box::pin(down_compute_chunks(manager)).await?;
         Box::pin(down_compute_nodes(manager)).await?;
         Box::pin(down_credit_reservations(manager)).await
@@ -313,4 +315,84 @@ async fn down_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .drop_table(Table::drop().table(Alias::new("compute_chunks")).to_owned())
         .await?;
     Ok(())
+}
+
+/// Vectors a chunk computed stay here until the whole reindex publishes them.
+/// The column follows `entity_embeddings`: pgvector on PostgreSQL, a blob on SQLite.
+async fn up_chunk_results(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let embedding = helpers::by_backend(
+        manager,
+        ColumnDef::new(Alias::new("embedding"))
+            .vector(None)
+            .not_null()
+            .to_owned(),
+        ColumnDef::new(Alias::new("embedding"))
+            .blob()
+            .not_null()
+            .to_owned(),
+    );
+    let table = Alias::new("compute_chunk_results");
+    manager
+        .create_table(
+            Table::create()
+                .table(table.clone())
+                .col(helpers::uuid_col(manager, Alias::new("chunk_id")).not_null())
+                .col(helpers::uuid_col(manager, Alias::new("entity_id")).not_null())
+                .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
+                .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
+                .col(
+                    ColumnDef::new(Alias::new("embedding_sync_token"))
+                        .text()
+                        .not_null(),
+                )
+                .col(embedding)
+                .primary_key(
+                    Index::create()
+                        .col(Alias::new("chunk_id"))
+                        .col(Alias::new("entity_id")),
+                )
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("fk_compute_chunk_results_chunk_id")
+                        .from(table.clone(), Alias::new("chunk_id"))
+                        .to(Alias::new("compute_chunks"), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("fk_compute_chunk_results_entity_id")
+                        .from(table.clone(), Alias::new("entity_id"))
+                        .to(Alias::new("entity_entities"), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("fk_compute_chunk_results_tenant_id")
+                        .from(table.clone(), Alias::new("tenant_id"))
+                        .to(Alias::new("tenant_tenants"), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .to_owned(),
+        )
+        .await?;
+    helpers::enable_rls_with_policy(
+        manager,
+        "compute_chunk_results",
+        "tenant_isolation",
+        "tenant_id",
+        "app.current_tenant",
+        false,
+    )
+    .await?;
+    helpers::grant(manager, MUTABLE, "compute_chunk_results").await
+}
+
+async fn drop_chunk_results(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .drop_table(
+            Table::drop()
+                .table(Alias::new("compute_chunk_results"))
+                .to_owned(),
+        )
+        .await
 }

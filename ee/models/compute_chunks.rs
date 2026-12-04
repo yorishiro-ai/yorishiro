@@ -96,6 +96,72 @@ pub async fn issue(
     Ok(id)
 }
 
+/// Issues every chunk of one reindex, covering `total` entities in ID order, `chunk_size` entities per chunk.
+///
+/// Each chunk is issued on its own, so repeating the call after a failure returns the same IDs and never changes a range.
+pub async fn issue_reindex(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    parent_job_id: Uuid,
+    model_version: &str,
+    total: i64,
+    chunk_size: i64,
+) -> Result<Vec<Uuid>, YorishiroError> {
+    if total < 0 || chunk_size < 1 {
+        return Err(invalid("reindex size and chunk size must be positive"));
+    }
+    let (unsigned_total, unsigned_size) = (total.unsigned_abs(), chunk_size.unsigned_abs());
+    let split_count = i32::try_from(unsigned_total.div_ceil(unsigned_size))
+        .map_err(|_| invalid("reindex splits into too many chunks"))?;
+    let mut ids = Vec::new();
+    for order in 0..split_count {
+        let start = i64::from(order) * chunk_size;
+        let id = issue(
+            db,
+            actor,
+            parent_job_id,
+            ChunkSpec {
+                order,
+                split_count,
+                model_version,
+                range: start..total.min(start + chunk_size),
+            },
+        )
+        .await?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+/// The entities a reindex chunk covers: the workspace's entities in ID order, from the chunk's start to its end.
+pub async fn chunk_entity_ids(
+    conn: &impl sea_orm::ConnectionTrait,
+    chunk: &Model,
+) -> Result<Vec<Uuid>, YorishiroError> {
+    use crate::models::_entities::entity_entities::{Column as EntityColumn, Entity as EntityRow};
+    use sea_orm::QueryOrder;
+
+    let bound = |key| {
+        chunk
+            .split
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| YorishiroError::Internal("chunk split range is malformed".into()))
+    };
+    let (start, end) = (bound("start")?, bound("end")?);
+    EntityRow::find()
+        .select_only()
+        .column(EntityColumn::Id)
+        .filter(EntityColumn::WorkspaceId.eq(chunk.workspace_id))
+        .order_by_asc(EntityColumn::Id)
+        .offset(start)
+        .limit(end.saturating_sub(start))
+        .into_tuple()
+        .all(conn)
+        .await
+        .internal()
+}
+
 #[derive(Debug)]
 pub struct Claim {
     pub chunk_id: Uuid,
