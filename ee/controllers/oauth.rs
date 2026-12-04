@@ -164,11 +164,14 @@ pub fn routes() -> Routes {
         .licensed()
         .tag("enterprise")
         .prefix("auth/oauth")
-        .add("/status", aide::axum::routing::get(status))
+        .add(
+            "/status",
+            aide::axum::routing::get_with(status, |op| op.id("GetOAuthStatus")),
+        )
         .add(
             "/authorize",
             aide::axum::routing::get_with(authorize, |op| {
-                op.response_with::<302, (), _>(|op| {
+                op.id("AuthorizeOAuth").response_with::<302, (), _>(|op| {
                     op.description("Redirects to the configured identity provider")
                 })
             }),
@@ -176,16 +179,17 @@ pub fn routes() -> Routes {
         .add(
             "/callback",
             aide::axum::routing::get_with(callback, |op| {
-                op.response_with::<302, (), _>(|op| {
-                    op.description("Redirects to the application login result")
-                })
-                .response::<400, Json<crate::controllers::openapi::ApiErrorBody>>()
-                .response_with::<403, (), _>(|op| {
-                    op.description("Account recovery or selected workspace access denied")
-                })
-                .response_with::<422, (), _>(|op| {
-                    op.description("Workspace selection required or invalid provider claims")
-                })
+                op.id("HandleOAuthCallback")
+                    .response_with::<302, (), _>(|op| {
+                        op.description("Redirects to the application login result")
+                    })
+                    .response::<400, Json<crate::controllers::openapi::ApiErrorBody>>()
+                    .response_with::<403, (), _>(|op| {
+                        op.description("Account recovery or selected workspace access denied")
+                    })
+                    .response_with::<422, (), _>(|op| {
+                        op.description("Workspace selection required or invalid provider claims")
+                    })
             }),
         )
 }

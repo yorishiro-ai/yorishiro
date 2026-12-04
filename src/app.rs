@@ -81,7 +81,8 @@ impl RouteMounts {
         mounts
             .guard_credentials("/auth/signup")
             .guard_credentials("/auth/root/login")
-            .guard_credentials("/auth/tenant/login");
+            .guard_credentials("/auth/tenant/login")
+            .guard_credentials("/auth/token");
 
         mounts.mount(controllers::access_keys::routes());
         mounts.mount(controllers::auth::routes());
@@ -232,6 +233,7 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
         tasks::purge_audit_events::PurgeAuditEvents,
     ));
     tasks.register(tasks::purge_query_embeddings::PurgeQueryEmbeddings);
+    tasks.register(tasks::purge_expired_sessions::PurgeExpiredSessions);
     tasks.register(Audited::operator(tasks::read_audit_events::ReadAuditEvents).reading());
     tasks.register(Audited::operator(
         tasks::reset_root_password::ResetRootPassword,

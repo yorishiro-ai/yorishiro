@@ -51,6 +51,10 @@ scheduler:
       run: "purge_audit_events"
       schedule: "0 30 3 * * *"
       run_on_start: false
+    purge_expired_sessions:
+      run: "purge_expired_sessions"
+      schedule: "0 */10 * * * *"
+      run_on_start: true
     purge_query_embeddings:
       run: "purge_query_embeddings"
       schedule: "0 * * * * *"

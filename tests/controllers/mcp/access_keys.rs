@@ -46,7 +46,7 @@ async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
 
 #[tokio::test]
 async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator_key =
@@ -68,16 +68,12 @@ async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
             .add_header("Authorization", format!("Bearer {administrator_key}"))
             .await
             .json::<Value>();
-        let prefix = tenant.api_key.split('_').nth(1).unwrap();
+        let (prefix, _) = tenant.api_key.split_once('_').unwrap();
         let id = keys["keys"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|key| {
-                key["prefix"]
-                    .as_str()
-                    .is_some_and(|value| value.ends_with(prefix))
-            })
+            .find(|key| key["prefix"] == prefix)
             .unwrap()["access_key_id"]
             .as_str()
             .unwrap()
@@ -112,6 +108,25 @@ async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
             after["error"].is_object() || after["result"]["isError"] == true,
             "{after}"
         );
+        loco_rs::boot::run_task::<App>(
+            &ctx,
+            Some(&"purge_expired_sessions".to_owned()),
+            &loco_rs::task::Vars::from_cli_args(Vec::new()),
+        )
+        .await
+        .unwrap();
+        assert!(
+            yorishiro::models::access_keys::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        request
+            .get("/api/caller-identity")
+            .add_header("Authorization", format!("Bearer {administrator_key}"))
+            .await
+            .assert_status_ok();
     })
     .await;
 }

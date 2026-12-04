@@ -1,7 +1,7 @@
 //! Serves the generated `OpenAPI` document and Swagger UI.
 
 use aide::{
-    openapi::{Info, OpenApi, Parameter, ReferenceOr, SecurityScheme},
+    openapi::{Info, OAuth2Flow, OAuth2Flows, OpenApi, Parameter, ReferenceOr, SecurityScheme},
     transform::TransformOpenApi,
 };
 use axum::{Json, Router, routing::get};
@@ -46,6 +46,30 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
                 scheme: "basic".into(),
                 bearer_format: None,
                 description: Some("Use the long-term key ID as the username and its secret as the password over HTTPS.".into()),
+                extensions: [].into(),
+            },
+        )
+        .security_scheme(
+            "session_bearer",
+            SecurityScheme::Http {
+                scheme: "bearer".into(),
+                bearer_format: Some("YSIA".into()),
+                description: Some("Use a temporary token returned by login or the token endpoint.".into()),
+                extensions: [].into(),
+            },
+        )
+        .security_scheme(
+            "oauth2",
+            SecurityScheme::OAuth2 {
+                flows: OAuth2Flows {
+                    client_credentials: Some(OAuth2Flow::ClientCredentials {
+                        token_url: "/auth/token".into(),
+                        refresh_url: None,
+                        scopes: [].into(),
+                    }),
+                    ..OAuth2Flows::default()
+                },
+                description: Some("Exchange a long-term IAM key for a temporary Bearer token.".into()),
                 extensions: [].into(),
             },
         )

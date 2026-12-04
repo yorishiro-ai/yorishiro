@@ -149,6 +149,11 @@ fn scheduler_lists_the_reindex_job_from_loco_yaml() {
             .unwrap();
         let text = combined(&output);
         assert!(output.status.success(), "{text}");
+        assert!(
+            text.lines()
+                .any(|line| line.split_whitespace().nth(1) == Some("purge_expired_sessions")),
+            "{text}"
+        );
         let row = text
             .lines()
             .find(|line| line.split_whitespace().nth(1) == Some("reindex_scheduler"))

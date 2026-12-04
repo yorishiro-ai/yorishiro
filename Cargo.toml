@@ -157,7 +157,7 @@ jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"], optional = true }
 base64 = "0.23.1"
 
 # OpenAPI is shared by both editions.
-aide = { version = "0.16.0-alpha.4", features = ["axum-json", "axum-query", "swagger"] }
+aide = { version = "0.16.0-alpha.4", features = ["axum-form", "axum-json", "axum-query", "swagger"] }
 tower = "0.5.3"
 tempfile = "3.27.0"
 

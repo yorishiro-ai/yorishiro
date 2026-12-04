@@ -60,6 +60,12 @@ pub(crate) fn routes() -> Routes {
     Routes::new()
         .tag("community")
         .prefix("setup")
-        .add("/", aide::axum::routing::post(setup))
-        .add("/status", aide::axum::routing::get(status))
+        .add(
+            "/",
+            aide::axum::routing::post_with(setup, |op| op.id("Setup")),
+        )
+        .add(
+            "/status",
+            aide::axum::routing::get_with(status, |op| op.id("GetSetupStatus")),
+        )
 }

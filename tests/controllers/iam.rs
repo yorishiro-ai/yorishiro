@@ -223,7 +223,7 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
         let root =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
-        assert!(root.starts_with("ysr_") && !root.starts_with("ysr_login-"));
+        assert!(root.starts_with("YSIA"));
         let member = crate::requests::fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
         request
             .post("/api/workspaces")

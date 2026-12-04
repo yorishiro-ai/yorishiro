@@ -38,6 +38,25 @@ pub async fn issue_login_key(
     expected_password_hash: Option<&str>,
     expected_tenant: Option<Uuid>,
 ) -> Result<(crate::models::access_keys::CreatedTenantAccessKey, Uuid), YorishiroError> {
+    let (key, tenant, _) =
+        issue_login_session(db, user_id, expected_password_hash, expected_tenant, None).await?;
+    Ok((key, tenant))
+}
+
+pub(crate) async fn issue_login_session(
+    db: &sea_orm::DatabaseConnection,
+    user_id: Uuid,
+    expected_password_hash: Option<&str>,
+    expected_tenant: Option<Uuid>,
+    requested_seconds: Option<u32>,
+) -> Result<
+    (
+        crate::models::access_keys::CreatedTenantAccessKey,
+        Uuid,
+        u32,
+    ),
+    YorishiroError,
+> {
     let txn = crate::db::begin_write(db).await.internal()?;
     let memberships = tenant_memberships::Entity::find()
         .filter(tenant_memberships::Column::UserId.eq(user_id))
@@ -81,8 +100,18 @@ pub async fn issue_login_key(
     if !crate::models::tenant_memberships::is_member(&txn, tenant_id, user_id).await? {
         return Err(YorishiroError::Unauthenticated);
     }
+    let is_root =
+        crate::models::iam_tenant_roots::Model::contains(&txn, tenant_id, user_id).await?;
+    let seconds = if is_root {
+        crate::models::access_keys::ROOT_SESSION_SECONDS
+    } else {
+        crate::models::access_keys::session_seconds(requested_seconds)?
+    };
+    let expires_at =
+        (crate::data::time::now() + chrono::Duration::seconds(i64::from(seconds))).fixed_offset();
     let key =
-        crate::models::access_keys::Entity::create_login_key(&txn, tenant_id, user_id).await?;
+        crate::models::access_keys::Entity::create_login_key(&txn, tenant_id, user_id, expires_at)
+            .await?;
     txn.commit().await.internal()?;
     // The key is already issued, so a trail failure here is logged and the completed row carries the identity.
     if let Err(error) = crate::controllers::middleware::access_log::authenticated(
@@ -97,7 +126,7 @@ pub async fn issue_login_key(
     {
         tracing::error!(%error, "the sign-in could not be attributed in the trail");
     }
-    Ok((key, tenant_id))
+    Ok((key, tenant_id, seconds))
 }
 
 /// # Errors
