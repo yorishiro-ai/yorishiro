@@ -69,6 +69,50 @@ async fn inspect_output(ctx: &AppContext, id: Uuid) -> Value {
     .unwrap()
 }
 
+async fn requeue_stopped_jobs(ctx: &AppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let mut command = cli_config(ctx, directory.path());
+    let output = tokio::task::spawn_blocking(move || {
+        let _directory = directory;
+        command
+            .args(["jobs", "requeue", "--from-age", "0"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "jobs requeue failed: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "the HTTP test harness uses a thread-local future"
+)]
+async fn assert_recovered(
+    request: &loco_rs::TestServer,
+    ctx: &AppContext,
+    key: &str,
+    id: Uuid,
+    before: &Value,
+    expected_attempt: i32,
+) {
+    crate::requests::jobs::finish_via_api(request, ctx, id, key, &format!("/api/import-jobs/{id}"))
+        .await;
+    let recovered = inspect_output(ctx, id).await;
+    assert_eq!(recovered["state"], "completed");
+    assert_eq!(recovered["dispatch_target"], before["dispatch_target"]);
+    assert_eq!(recovered["published_at"], before["published_at"]);
+    assert_eq!(recovered["attempt"], expected_attempt);
+    if !before["first_admitted_at"].is_null() {
+        assert_eq!(recovered["first_admitted_at"], before["first_admitted_at"]);
+    }
+}
+
 #[tokio::test]
 async fn inspect_queue_job_reads_an_accepted_job_without_admitting_it() {
     boot_request::<App, _, _>(|_request, ctx| async move {
@@ -272,7 +316,7 @@ async fn a_saturated_import_waits_for_capacity_on_its_original_target() {
 }
 
 #[tokio::test]
-async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
+async fn a_replacement_worker_recovers_stalled_work_on_the_original_target() {
     let overrides = [("queue.num_workers", 1.into())];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         // PostgreSQL can hold the import's advisory lock without blocking lifecycle admission.
@@ -341,29 +385,7 @@ async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
         assert_eq!(active["worker_availability"], "lease_active");
         assert!(active["worker_lease_until"].is_string());
 
-        // Move the stopped worker's lease into the past without waiting for the lease period.
-        let now = chrono::Utc::now().fixed_offset();
-        let expired = now - chrono::TimeDelta::seconds(1);
-        assert!(
-            Entity::renew_at(
-                &ctx.db,
-                id,
-                attempt,
-                expired - yorishiro::models::queue_job_lifecycles::lease_duration(),
-            )
-            .await
-            .unwrap()
-        );
-        let lost = inspect_output(&ctx, id).await;
-        assert_eq!(lost["worker_availability"], "lease_expired");
-        let deadline =
-            chrono::DateTime::parse_from_rfc3339(lost["worker_lease_until"].as_str().unwrap())
-                .unwrap();
-        assert!(deadline < now);
-        assert_eq!(lost["dispatch_target"], active["dispatch_target"]);
-        assert_eq!(lost["published_at"], active["published_at"]);
-        assert_eq!(lost["attempt"], attempt);
-        assert_eq!(lost["state"], "running");
+        assert_stopped_worker_lease_expires(&ctx, id, attempt, &active).await;
         let after_loss = inspect_output(&ctx, waiting_id).await;
         assert_eq!(after_loss["target_worker_availability"], "unknown");
         assert!(after_loss["target_worker_lease_until"].is_null());
@@ -371,6 +393,52 @@ async fn queue_diagnostics_reports_the_expired_lease_of_a_stopped_worker() {
         assert_eq!(after_loss["published_at"], waiting["published_at"]);
         assert_eq!(after_loss["state"], "queued");
         assert_eq!(after_loss["attempt"], 0);
+
+        // This isolated queue has no live consumer. Production uses the configured reaper age.
+        requeue_stopped_jobs(&ctx).await;
+        for (job_id, before, expected_attempt) in
+            [(id, active, attempt + 1), (waiting_id, waiting, 1)]
+        {
+            assert_recovered(
+                &request,
+                &ctx,
+                &tenant.api_key,
+                job_id,
+                &before,
+                expected_attempt,
+            )
+            .await;
+        }
     })
     .await;
+}
+
+async fn assert_stopped_worker_lease_expires(
+    ctx: &AppContext,
+    id: Uuid,
+    attempt: i32,
+    active: &Value,
+) {
+    // Move the stopped worker's lease into the past without waiting for the lease period.
+    let now = chrono::Utc::now().fixed_offset();
+    let expired = now - chrono::TimeDelta::seconds(1);
+    assert!(
+        Entity::renew_at(
+            &ctx.db,
+            id,
+            attempt,
+            expired - yorishiro::models::queue_job_lifecycles::lease_duration(),
+        )
+        .await
+        .unwrap()
+    );
+    let lost = inspect_output(ctx, id).await;
+    assert_eq!(lost["worker_availability"], "lease_expired");
+    let deadline =
+        chrono::DateTime::parse_from_rfc3339(lost["worker_lease_until"].as_str().unwrap()).unwrap();
+    assert!(deadline < now);
+    assert_eq!(lost["dispatch_target"], active["dispatch_target"]);
+    assert_eq!(lost["published_at"], active["published_at"]);
+    assert_eq!(lost["attempt"], attempt);
+    assert_eq!(lost["state"], "running");
 }
