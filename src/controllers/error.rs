@@ -16,7 +16,13 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         crate::controllers::middleware::access_log::failed(&self.0);
         let (status, body) = self.0.into_http_parts();
+        let retry_after = body["error"]["retry_after_seconds"].as_u64();
         let mut response = (status, Json(body)).into_response();
+        if let Some(seconds) = retry_after {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, seconds.into());
+        }
         if status == StatusCode::UNAUTHORIZED {
             use axum::http::{HeaderValue, header::WWW_AUTHENTICATE};
             response.headers_mut().append(

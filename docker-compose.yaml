@@ -70,6 +70,8 @@ services:
 
   worker:
     <<: *yorishiro
+    # Longer than the 5-minute job lease, so a stop lets running jobs finish.
+    stop_grace_period: 330s
     command: ["start", "--worker=worker-target:shared"]
     volumes:
       # Repeat the config mount here when enabled above; this list replaces the shared list.
@@ -83,6 +85,8 @@ services:
 
   jobs:
     <<: *yorishiro
+    # Longer than the 5-minute job lease, so a stop lets running jobs finish.
+    stop_grace_period: 330s
     command: ["start", "--worker=job-target:shared"]
     healthcheck:
       disable: true

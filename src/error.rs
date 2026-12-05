@@ -55,6 +55,10 @@ pub enum YorishiroError {
         retry_after: u32,
     },
 
+    /// A per-caller limit was exceeded; `retry_after` is seconds and also reaches the caller as a header.
+    #[error("rate limited: {message}")]
+    RateLimited { message: String, retry_after: u32 },
+
     #[error("provider busy: {message}")]
     ProviderBusy {
         message: String,
@@ -108,6 +112,7 @@ pub enum YorishiroErrorCode {
     Unauthenticated,
     MaintenanceReadOnly,
     MaintenanceFullLock,
+    RateLimited,
     ProviderBusy,
     ProviderUnreachable,
     BackendUnsupported,
@@ -136,6 +141,7 @@ impl YorishiroErrorCode {
             Self::Unauthenticated => "unauthenticated",
             Self::MaintenanceReadOnly => "maintenance_read_only",
             Self::MaintenanceFullLock => "maintenance_full_lock",
+            Self::RateLimited => "rate_limited",
             Self::ProviderBusy => "provider_busy",
             Self::ProviderUnreachable => "provider_unreachable",
             Self::BackendUnsupported => "backend_unsupported",
@@ -159,6 +165,7 @@ impl YorishiroErrorCode {
             }
             Self::ProviderUnreachable => axum::http::StatusCode::BAD_GATEWAY,
             Self::BackendUnsupported => axum::http::StatusCode::NOT_IMPLEMENTED,
+            Self::RateLimited => axum::http::StatusCode::TOO_MANY_REQUESTS,
         }
     }
 
@@ -174,6 +181,7 @@ impl YorishiroErrorCode {
             Self::Unauthenticated => "Authentication is required",
             Self::MaintenanceReadOnly => "The deployment is in read-only maintenance mode",
             Self::MaintenanceFullLock => "The deployment is fully locked for maintenance",
+            Self::RateLimited => "Too many requests; retry after the advertised delay",
             Self::ProviderBusy => "The backend provider is temporarily busy",
             Self::ProviderUnreachable => "The configured provider is unreachable",
             Self::BackendUnsupported => "The requested feature is not supported on this backend",
@@ -257,6 +265,7 @@ impl YorishiroError {
                     Some(YorishiroErrorCode::MaintenanceFullLock)
                 }
             }
+            Self::RateLimited { .. } => Some(YorishiroErrorCode::RateLimited),
             Self::ProviderBusy { .. } => Some(YorishiroErrorCode::ProviderBusy),
             Self::ProviderUnreachable { .. } => Some(YorishiroErrorCode::ProviderUnreachable),
             Self::BackendUnsupported { .. } => Some(YorishiroErrorCode::BackendUnsupported),
@@ -342,6 +351,19 @@ impl YorishiroError {
                     }),
                 )
             }
+            Self::RateLimited {
+                message,
+                retry_after,
+            } => (
+                YorishiroErrorCode::RateLimited.http_status(),
+                serde_json::json!({
+                    "error": {
+                        "code": YorishiroErrorCode::RateLimited.as_str(),
+                        "message": message,
+                        "retry_after_seconds": retry_after,
+                    }
+                }),
+            ),
             Self::ProviderBusy {
                 message,
                 retry_after,

@@ -16,11 +16,25 @@ Environment=LOCO_CONFIG_FOLDER=/etc/yorishiro
 ExecStart=/usr/bin/yorishiro start --worker=worker-target:shared
 Restart=on-failure
 RestartSec=5s
+TimeoutStopSec=330s
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/yorishiro
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

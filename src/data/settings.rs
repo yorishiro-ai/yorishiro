@@ -50,6 +50,12 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The worker queues this process was started to serve.
+    #[must_use]
+    pub fn served_queues(&self) -> &[String] {
+        &self.served_worker_queues
+    }
+
     /// Whether this process was started to serve the given worker queue.
     #[must_use]
     pub fn serves_worker_queue(&self, queue: &str) -> bool {

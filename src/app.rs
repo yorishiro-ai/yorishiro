@@ -184,7 +184,10 @@ pub(crate) fn after_routes(
             controllers::middleware::client_network::require_allowed_network,
         ))
     };
-    Ok(controllers::middleware::access_log::layer(router, ctx))
+    let router = controllers::middleware::access_log::layer(router, ctx);
+    Ok(router.layer(axum::middleware::from_fn(
+        controllers::middleware::client_network::resolve_client_ip,
+    )))
 }
 
 pub(crate) fn middlewares(
@@ -205,7 +208,14 @@ pub(crate) async fn connect_workers(
     ctx: &AppContext,
     queue: &loco_rs::bgworker::Queue,
 ) -> Result<()> {
-    let role = crate::data::settings::configured(ctx)?.consumer_role;
+    let settings = crate::data::settings::configured(ctx)?;
+    let role = settings.consumer_role;
+    tracing::info!(
+        role = if role == crate::data::settings::ConsumerRole::Embedding { "embedding" } else { "jobs" },
+        queues = ?settings.served_queues(),
+        version = env!("CARGO_PKG_VERSION"),
+        "worker starting"
+    );
     if role == crate::data::settings::ConsumerRole::Embedding {
         initializers::embedding::install_provider(ctx).await?;
     }

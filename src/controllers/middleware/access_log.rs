@@ -142,9 +142,7 @@ pub(crate) struct Call<'a> {
 }
 
 pub(crate) fn source_ip(extensions: &axum::http::Extensions) -> Option<std::net::IpAddr> {
-    extensions
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .map(|axum::extract::ConnectInfo(address)| address.ip())
+    super::client_network::client_ip(extensions)
 }
 
 pub(crate) fn user_agent(headers: &axum::http::HeaderMap) -> &str {

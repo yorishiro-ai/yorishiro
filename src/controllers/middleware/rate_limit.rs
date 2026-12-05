@@ -5,15 +5,13 @@
 //! Keyed by client IP; a request without `ConnectInfo` shares one bucket.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const ONE_MINUTE: Duration = Duration::from_secs(60);
 const GC_BUCKET_THRESHOLD: usize = 128;
 
-use axum::extract::{ConnectInfo, Request, State};
-use axum::http::StatusCode;
+use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -25,6 +23,10 @@ pub struct RateLimiter {
 }
 
 impl RateLimiter {
+    fn retry_after_seconds(&self) -> u32 {
+        u32::try_from(self.window.as_secs().max(1)).unwrap_or(u32::MAX)
+    }
+
     #[must_use]
     pub fn new(max_requests: u32, window: Duration) -> Self {
         Self {
@@ -114,11 +116,10 @@ pub fn charge_search_tokens(
     }
 
     tracing::warn!(tokens, "search token budget exhausted");
-    Err(crate::error::YorishiroError::ValidationFailed {
+    Err(crate::error::YorishiroError::RateLimited {
         message: "a requested workspace has spent its search token budget for the minute"
             .to_string(),
-        details: vec![],
-        hint: "retry shortly or select a workspace with remaining search budget".to_string(),
+        retry_after: limiter.retry_after_seconds(),
     })
 }
 
@@ -131,18 +132,17 @@ pub async fn enforce(
         return next.run(req).await;
     }
 
-    let key = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map_or_else(
-            || "unknown".to_string(),
-            |ConnectInfo(addr)| addr.ip().to_string(),
-        );
+    let key = super::client_network::client_ip(req.extensions())
+        .map_or_else(|| "unknown".to_string(), |address| address.to_string());
 
     if !limiter.allow(&key) {
         // Logged so an operator can see abuse (credential brute-forcing) that the access log would otherwise show only as anonymous 429s.
         tracing::warn!(client = %key, path = %req.uri().path(), "auth rate limit exceeded");
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
+        return crate::controllers::ApiError(crate::error::YorishiroError::RateLimited {
+            message: "too many requests".to_string(),
+            retry_after: limiter.retry_after_seconds(),
+        })
+        .into_response();
     }
 
     next.run(req).await
