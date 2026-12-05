@@ -229,7 +229,7 @@ async fn up_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 )
                 .check((
                     Alias::new("compute_chunks_status_check"),
-                    Expr::col(Alias::new("status")).is_in(["pending", "claimed"]),
+                    Expr::col(Alias::new("status")).is_in(["pending", "claimed", "failed"]),
                 ))
                 .check((
                     Alias::new("compute_chunks_split_order_check"),
@@ -272,7 +272,7 @@ fn valid_claim_state() -> Expr {
         .and(node_id.clone().is_null())
         .and(generation.clone().eq(0));
     let claimed = status
-        .eq("claimed")
+        .is_in(["claimed", "failed"])
         .and(node_id.is_not_null())
         .and(generation.gt(0))
         .and(Expr::col(Alias::new("claim_attempt")).gt(0));

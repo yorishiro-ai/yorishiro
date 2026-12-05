@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{StatusCode, header};
+use loco_rs::{TestServer, app::AppContext};
 use sea_orm::EntityTrait;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -21,46 +22,77 @@ use crate::requests::{
     jobs::{finish_via_api, wait_until},
 };
 
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+async fn prepare_workspace(
+    request: &TestServer,
+    ctx: &AppContext,
+    tenant: &TestTenant,
+    auth: &str,
+) {
+    request.post("/api/schemas").add_header("Authorization", auth)
+            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
+            .await.assert_status(StatusCode::CREATED);
+    request
+        .post("/api/entities")
+        .add_header("Authorization", auth)
+        .json(&json!({"schema_name":"notes","entity_type":"note","data":{"title":"example"}}))
+        .await
+        .assert_status(StatusCode::CREATED);
+    let provider: Arc<dyn EmbeddingProvider> =
+        Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            api_key: "test".into(),
+            model: "private".into(),
+            dimensions: 2,
+            send_dimensions_param: false,
+            query_instruction: String::new(),
+            document_prefix: "document: ".into(),
+        }));
+    ctx.shared_store.insert(provider);
+    let mut configured = ctx.clone();
+    let mut settings = configured.config.settings::<Value>().unwrap();
+    settings["worker_targets"] = json!([WorkerTarget::Tenant(tenant.tenant_id).tag()]);
+    configured.config.settings = Some(settings);
+    workspace_worker_classes::set(&configured, tenant.workspace_id, WorkerClass::TenantPrivate)
+        .await
+        .unwrap();
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+async fn enqueue_reindex(request: &TestServer, key: &str) -> Uuid {
+    let mcp = initialize(request).await;
+    let job = mcp_call(
+        request,
+        &mcp,
+        key,
+        2,
+        "tools/call",
+        json!({"name":"reindex_workspace","arguments":{}}),
+    )
+    .await;
+    assert_eq!(job["result"]["isError"], false, "{job}");
+    serde_json::from_value(tool_result_json(&job)["migration_job_id"].clone()).unwrap()
+}
+
 #[tokio::test]
 async fn reindex_node_claim_replays_and_submits_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
-            .await.assert_status(StatusCode::CREATED);
-        request.post("/api/entities").add_header("Authorization", &auth)
-            .json(&json!({"schema_name":"notes","entity_type":"note","data":{"title":"example"}}))
-            .await.assert_status(StatusCode::CREATED);
-        let provider: Arc<dyn EmbeddingProvider> = Arc::new(OpenAiCompatibleProvider::new(
-            OpenAiCompatibleConfig {
-                base_url: "http://127.0.0.1:1".into(),
-                api_key: "test".into(),
-                model: "private".into(),
-                dimensions: 2,
-                send_dimensions_param: false,
-                query_instruction: String::new(),
-                document_prefix: "document: ".into(),
-            },
-        ));
-        ctx.shared_store.insert(provider);
-        let mut configured = ctx.clone();
-        let mut settings = configured.config.settings::<Value>().unwrap();
-        settings["worker_targets"] = json!([WorkerTarget::Tenant(tenant.tenant_id).tag()]);
-        configured.config.settings = Some(settings);
-        workspace_worker_classes::set(&configured, tenant.workspace_id, WorkerClass::TenantPrivate)
-            .await.unwrap();
+        prepare_workspace(&request, &ctx, &tenant, &auth).await;
 
         let node = request.post("/api/compute/nodes").add_header("Authorization", &auth)
             .json(&json!({"model": "private", "capacity": 1})).await;
         node.assert_status(StatusCode::OK);
         let node = node.json::<Value>();
         let session = json!({"node_id": node["node_id"], "generation": node["generation"]});
-        let mcp = initialize(&request).await;
-        let job = mcp_call(&request, &mcp, &tenant.api_key, 2, "tools/call",
-            json!({"name":"reindex_workspace","arguments":{}})).await;
-        assert_eq!(job["result"]["isError"], false, "{job}");
-        let parent: Uuid = serde_json::from_value(tool_result_json(&job)["migration_job_id"].clone()).unwrap();
+        let parent = enqueue_reindex(&request, &tenant.api_key).await;
         let status_path = format!("/api/migration-jobs/{parent}");
         tokio::join!(
             biased;
@@ -90,6 +122,28 @@ async fn reindex_node_claim_replays_and_submits_once() {
         let replay = request.post(&path).add_header("Authorization", &auth).json(&session).await;
         replay.assert_status(StatusCode::OK);
         assert_eq!(replay.json::<Value>(), work);
+
+        let replacement = request.post("/api/compute/nodes").add_header("Authorization", &auth)
+            .json(&json!({"model": "private", "capacity": 1})).await;
+        replacement.assert_status(StatusCode::OK);
+        let replacement = replacement.json::<Value>();
+        let failure = json!({"session": session, "chunk_id": chunk_id, "attempt": work["attempt"]});
+        for accepted in [true, false] {
+            let reported = request.post("/api/compute/chunks/fail").add_header("Authorization", &auth)
+                .json(&failure).await;
+            reported.assert_status(StatusCode::OK);
+            assert_eq!(reported.json::<bool>(), accepted);
+        }
+        let refused = request.post(&path).add_header("Authorization", &auth).json(&session).await;
+        refused.assert_status(StatusCode::OK);
+        assert!(refused.json::<Value>().is_null());
+        let session = json!({"node_id": replacement["node_id"], "generation": replacement["generation"]});
+        let retried = request.post(&path).add_header("Authorization", &auth).json(&session).await;
+        retried.assert_status(StatusCode::OK);
+        let previous_attempt = work["attempt"].as_i64().unwrap();
+        let work = retried.json::<Value>();
+        assert_eq!(work["attempt"], previous_attempt + 1);
+
         request.post("/api/compute/nodes/stop").add_header("Authorization", &auth)
             .json(&session).await.assert_status(StatusCode::OK);
         let stopped = request.post(&path).add_header("Authorization", &auth).json(&session).await;

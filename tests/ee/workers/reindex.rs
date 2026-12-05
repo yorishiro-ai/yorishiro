@@ -59,9 +59,9 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
     use axum::http::StatusCode;
     use serde_json::{Value, json};
 
-    use yorishiro::edition::ee::models::{compute_nodes, workspace_worker_classes};
+    use yorishiro::edition::ee::models::workspace_worker_classes;
     use yorishiro::models::_entities::compute_chunks;
-    use yorishiro::models::{access_keys::AuthContext, queue_job_lifecycles, tenancy};
+    use yorishiro::models::queue_job_lifecycles;
     use yorishiro::workers::{embedding_sync::WorkerClass, target::WorkerTarget};
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
@@ -84,14 +84,14 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
         let calls = Arc::new(Mutex::new(0));
         let (provider, _server) = provider("private", 2, 1.0, calls.clone()).await;
         ctx.shared_store.insert(provider);
-        let (key, _) = tenancy::issue_login_key(&ctx.db, setup.owner_id, None, Some(setup.tenant_id))
-            .await.unwrap();
-        let actor = AuthContext {
-            access_key_id: key.id, tenant_id: setup.tenant_id, workspace_id: Some(setup.workspace_id),
-            user_id: Some(setup.owner_id),
-        };
-        let node = compute_nodes::register_at(&ctx.db, &actor, "private", 1, chrono::Utc::now().fixed_offset())
-            .await.unwrap();
+        let mut sessions = Vec::new();
+        for _ in 0..2 {
+            let node = request.post("/api/compute/nodes").add_header("Authorization", &auth)
+                .json(&json!({"model": "private", "capacity": 1})).await;
+            node.assert_status(StatusCode::OK);
+            let node = node.json::<Value>();
+            sessions.push(json!({"node_id": node["node_id"], "generation": node["generation"]}));
+        }
 
         let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
         job.assert_status(StatusCode::OK);
@@ -108,7 +108,20 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
                 let chunk = compute_chunks::Entity::find()
                     .filter(compute_chunks::Column::ParentJobId.eq(id)).one(&ctx.db).await.unwrap().unwrap();
                 assert!(chunk.completed_at.is_none());
-                compute_nodes::stop(&ctx.db, &actor, (&node).into()).await.unwrap();
+                let claim_path = format!("/api/compute/chunks/{}/claim", chunk.id);
+                for (index, session) in [0, 1, 0].into_iter().map(|index| &sessions[index]).enumerate() {
+                    let claim = request.post(&claim_path).add_header("Authorization", &auth).json(session).await;
+                    claim.assert_status(StatusCode::OK);
+                    let claim = claim.json::<Value>();
+                    assert_eq!(claim["attempt"], index + 1);
+                    let report = request.post("/api/compute/chunks/fail").add_header("Authorization", &auth)
+                        .json(&json!({"session": session, "chunk_id": chunk.id, "attempt": claim["attempt"]})).await;
+                    report.assert_status(StatusCode::OK);
+                    assert!(report.json::<bool>());
+                }
+                let exhausted = request.post(&claim_path).add_header("Authorization", &auth).json(&sessions[1]).await;
+                exhausted.assert_status(StatusCode::OK);
+                assert!(exhausted.json::<Value>().is_null());
                 chunk.id
             },
         );
