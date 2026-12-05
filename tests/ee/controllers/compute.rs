@@ -80,6 +80,24 @@ async fn enqueue_reindex(request: &TestServer, key: &str) -> Uuid {
     serde_json::from_value(tool_result_json(&job)["migration_job_id"].clone()).unwrap()
 }
 
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+async fn assert_node_slots(
+    request: &TestServer,
+    auth: &str,
+    path: &str,
+    occupied: u64,
+    available: u64,
+) {
+    let response = request.get(path).add_header("Authorization", auth).await;
+    response.assert_status(StatusCode::OK);
+    let state = response.json::<Value>();
+    assert_eq!(state["occupied"], occupied);
+    assert_eq!(state["available"], available);
+}
+
 #[tokio::test]
 async fn reindex_node_claim_replays_and_submits_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -92,6 +110,8 @@ async fn reindex_node_claim_replays_and_submits_once() {
         node.assert_status(StatusCode::OK);
         let node = node.json::<Value>();
         let session = json!({"node_id": node["node_id"], "generation": node["generation"]});
+        let node_path = format!("/api/compute/nodes/{}", node["node_id"].as_str().unwrap());
+        assert_node_slots(&request, &auth, &node_path, 0, 1).await;
         let parent = enqueue_reindex(&request, &tenant.api_key).await;
         let status_path = format!("/api/migration-jobs/{parent}");
         tokio::join!(
@@ -122,6 +142,7 @@ async fn reindex_node_claim_replays_and_submits_once() {
         let replay = request.post(&path).add_header("Authorization", &auth).json(&session).await;
         replay.assert_status(StatusCode::OK);
         assert_eq!(replay.json::<Value>(), work);
+        assert_node_slots(&request, &auth, &node_path, 1, 0).await;
 
         let replacement = request.post("/api/compute/nodes").add_header("Authorization", &auth)
             .json(&json!({"model": "private", "capacity": 1})).await;
@@ -137,6 +158,7 @@ async fn reindex_node_claim_replays_and_submits_once() {
         let refused = request.post(&path).add_header("Authorization", &auth).json(&session).await;
         refused.assert_status(StatusCode::OK);
         assert!(refused.json::<Value>().is_null());
+        assert_node_slots(&request, &auth, &node_path, 0, 1).await;
         let session = json!({"node_id": replacement["node_id"], "generation": replacement["generation"]});
         let retried = request.post(&path).add_header("Authorization", &auth).json(&session).await;
         retried.assert_status(StatusCode::OK);

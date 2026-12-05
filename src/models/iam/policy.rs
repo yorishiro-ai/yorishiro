@@ -237,6 +237,7 @@ actions! {
     DiscardInferenceProposals: Inference, Write, Workspace;
     GetInferenceConfirmation: Inference, Read, Workspace;
     RegisterComputeNode: Compute, Write, Tenant;
+    GetComputeNode: Compute, Read, Tenant;
     UpdateComputeNode: Compute, Write, Tenant;
     ClaimComputeChunk: Compute, Write, Workspace;
     CompleteComputeChunk: Compute, Write, Workspace;

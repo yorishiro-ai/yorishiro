@@ -34,6 +34,21 @@ pub(crate) struct NodeState {
     pub lease_until: Option<DateTime<FixedOffset>>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct NodePath {
+    pub node_id: Uuid,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct NodeAvailability {
+    #[serde(flatten)]
+    pub state: NodeState,
+    pub model: String,
+    pub capacity: i32,
+    pub occupied: u64,
+    pub available: u64,
+}
+
 impl From<crate::models::compute_nodes::Model> for NodeState {
     fn from(node: crate::models::compute_nodes::Model) -> Self {
         Self {

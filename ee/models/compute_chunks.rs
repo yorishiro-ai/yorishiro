@@ -3,13 +3,14 @@
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    PaginatorTrait, QueryFilter, QuerySelect, Set,
+    PaginatorTrait, QueryFilter, QuerySelect, QueryTrait, Set,
 };
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::compute_chunks::{ActiveModel, Column, Entity, Model};
+use crate::models::iam::access::run_tenant;
 use crate::models::queue_job_lifecycles::{self as jobs, LifecycleStatus};
 use crate::models::{access_keys::AuthContext, iam::policy::Action};
 use crate::workers::target::WorkerTarget;
@@ -521,7 +522,7 @@ pub(crate) async fn next_reindex_at(
     now: DateTime<FixedOffset>,
 ) -> Result<Option<Uuid>, YorishiroError> {
     use crate::workers::reindex::ReindexArgs;
-    use sea_orm::{QueryOrder, QueryTrait};
+    use sea_orm::QueryOrder;
 
     let workspace = actor.require_workspace()?;
     let txn = workspace_transaction(db, actor, Action::ClaimComputeChunk).await?;
@@ -532,16 +533,9 @@ pub(crate) async fn next_reindex_at(
     {
         return Ok(None);
     }
-    let parents = jobs::Entity::find()
-        .select_only()
-        .column(jobs::Column::Id)
+    let parents = open_parent_ids()
         .filter(jobs::Column::WorkspaceId.eq(workspace))
         .filter(jobs::Column::JobName.eq(ReindexArgs::JOB_NAME))
-        .filter(jobs::Column::Status.is_in([
-            LifecycleStatus::Queued.as_db_str(),
-            LifecycleStatus::Running.as_db_str(),
-            LifecycleStatus::Retrying.as_db_str(),
-        ]))
         .into_query();
     let mut candidates = Entity::find()
         .filter(Column::TenantId.eq(actor.tenant_id))
@@ -597,10 +591,10 @@ pub(crate) async fn claim_reindex_at(
         return Ok(None);
     }
     // A retry after a lost response reuses the same attempt and consumes no capacity.
-    let attempt = if chunk.status == ChunkStatus::Claimed.as_db_str()
+    let replay = chunk.status == ChunkStatus::Claimed.as_db_str()
         && chunk.claimed_node_id == Some(session.id)
-        && chunk.claim_generation == session.generation
-    {
+        && chunk.claim_generation == session.generation;
+    let attempt = if replay {
         chunk.claim_attempt
     } else {
         if !permits_node_attempt(&chunk, node.id)
@@ -622,6 +616,16 @@ pub(crate) async fn claim_reindex_at(
     }
     let inputs = load_reindex_inputs(&txn, &chunk).await?;
     txn.commit().await.internal()?;
+    if !replay {
+        tracing::info!(
+            event = "compute_chunk_claimed",
+            tenant_id = %actor.tenant_id,
+            %chunk_id,
+            attempt,
+            retry = attempt > 1,
+            "compute node claims reindex chunk"
+        );
+    }
     Ok(Some(ReindexClaim {
         chunk_id,
         attempt,
@@ -636,18 +640,71 @@ async fn has_capacity(
     txn: &DatabaseTransaction,
     node: &crate::models::compute_nodes::Model,
 ) -> Result<bool, YorishiroError> {
-    let occupied = Entity::find()
+    let capacity = u64::try_from(node.capacity).internal()?;
+    Ok(occupied_slots(txn, node).await? < capacity)
+}
+
+async fn occupied_slots(
+    txn: &DatabaseTransaction,
+    node: &crate::models::compute_nodes::Model,
+) -> Result<u64, YorishiroError> {
+    // Use the identity transaction to count this node's claims across tenant workspaces.
+    Entity::find()
         .filter(Column::TenantId.eq(node.tenant_id))
         .filter(Column::ClaimedNodeId.eq(node.id))
         .filter(Column::ClaimGeneration.eq(node.generation))
         .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
         .filter(Column::CompletedAt.is_null())
+        .filter(Column::ParentJobId.in_subquery(open_parent_ids().into_query()))
         .count(txn)
         .await
-        .internal()?;
-    let capacity =
-        u64::try_from(node.capacity).map_err(|error| YorishiroError::Internal(error.into()))?;
-    Ok(occupied < capacity)
+        .internal()
+}
+
+fn open_parent_ids() -> sea_orm::Select<jobs::Entity> {
+    jobs::Entity::find()
+        .select_only()
+        .column(jobs::Column::Id)
+        .filter(jobs::Column::Status.is_in([
+            LifecycleStatus::Queued.as_db_str(),
+            LifecycleStatus::Running.as_db_str(),
+            LifecycleStatus::Retrying.as_db_str(),
+        ]))
+}
+
+pub(crate) struct NodeAvailability {
+    pub node: crate::models::compute_nodes::Model,
+    pub occupied: u64,
+    pub available: u64,
+}
+
+pub(crate) async fn node_availability(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    node_id: Uuid,
+    now: DateTime<FixedOffset>,
+) -> Result<NodeAvailability, YorishiroError> {
+    run_tenant(db, actor, Action::GetComputeNode, async |txn| {
+        let node = compute_nodes::lock_owned(txn, actor, node_id).await?;
+        let occupied = if node.lease_until.is_some_and(|until| until > now) {
+            occupied_slots(txn, &node).await?
+        } else {
+            0
+        };
+        let available = if compute_nodes::is_live(&node, now) {
+            u64::try_from(node.capacity)
+                .internal()?
+                .saturating_sub(occupied)
+        } else {
+            0
+        };
+        Ok(NodeAvailability {
+            node,
+            occupied,
+            available,
+        })
+    })
+    .await
 }
 
 /// Lets trusted tenant-private workers complete a chunk when contributed compute cannot take it.
@@ -773,6 +830,13 @@ pub async fn try_reindex_fallback(
     };
     let inputs = load_reindex_inputs(&txn, &prepared).await?;
     txn.commit().await.internal()?;
+    tracing::info!(
+        event = "compute_chunk_fallback_selected",
+        tenant_id = %actor.tenant_id,
+        %chunk_id,
+        prior_attempts = prepared.claim_attempt,
+        "tenant-private worker starts reindex fallback"
+    );
 
     let provider = workspaces::embedding_provider(ctx, prepared.workspace_id)
         .await?
@@ -816,6 +880,13 @@ pub async fn try_reindex_fallback(
     }
     stage_vectors(&txn, &chunk, current, &vectors, provider.dimensions()).await?;
     txn.commit().await.internal()?;
+    tracing::info!(
+        event = "compute_chunk_fallback",
+        tenant_id = %actor.tenant_id,
+        %chunk_id,
+        prior_attempts = chunk.claim_attempt,
+        "tenant-private worker completes reindex chunk"
+    );
     Ok(true)
 }
 
@@ -846,6 +917,13 @@ pub(crate) async fn fail_reindex_at(
         return Err(invalid("only reindex chunks accept node failure reports"));
     }
     txn.commit().await.internal()?;
+    tracing::info!(
+        event = "compute_chunk_failed",
+        tenant_id = %actor.tenant_id,
+        %chunk_id,
+        attempt,
+        "compute node reports failed reindex attempt"
+    );
     Ok(true)
 }
 

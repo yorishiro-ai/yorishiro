@@ -1147,6 +1147,24 @@ async fn competing_claims_respect_chunk_uniqueness_and_node_capacity() {
             1
         );
         assert_eq!(rows.iter().filter(|row| row.status == "pending").count(), 1);
+
+        let next_job = parent(db, &owner).await;
+        let next = chunks::issue(db, &owner, next_job, split(0)).await.unwrap();
+        assert!(
+            chunks::claim_at(db, &owner, session, next, now())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        jobs::Entity::finish(db, job, None, jobs::LifecycleStatus::Cancelled, None)
+            .await
+            .unwrap();
+        assert!(
+            chunks::claim_at(db, &owner, session, next, now())
+                .await
+                .unwrap()
+                .is_some()
+        );
     })
     .await;
 }
