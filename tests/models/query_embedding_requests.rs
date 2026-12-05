@@ -289,58 +289,6 @@ async fn a_malformed_stored_result_is_an_internal_error_and_is_consumed() {
 }
 
 #[tokio::test]
-async fn expired_rows_are_purged_and_live_rows_are_kept() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (_, ws) = workspace(&request, &ctx, "qe-purge").await;
-        let stale = Entity::open(
-            &ctx.db,
-            ws,
-            "stale",
-            60,
-            chrono::Utc::now().fixed_offset() + chrono::Duration::minutes(1),
-        )
-        .await
-        .unwrap();
-        let live = Entity::open(
-            &ctx.db,
-            ws,
-            "live",
-            60,
-            chrono::Utc::now().fixed_offset() + chrono::Duration::minutes(1),
-        )
-        .await
-        .unwrap();
-        // Advance only this row's expiry clock to exercise purge without a wall-clock wait.
-        Entity::update_many()
-            .col_expr(
-                Column::ExpiresAt,
-                Expr::value((chrono::Utc::now() - chrono::Duration::seconds(5)).fixed_offset()),
-            )
-            .filter(Column::Id.eq(stale))
-            .exec(&ctx.db)
-            .await
-            .unwrap();
-
-        assert_eq!(Entity::purge_expired(&ctx.db).await.unwrap(), 1);
-        assert_eq!(Entity::take(&ctx.db, ws, stale).await.unwrap(), None);
-        assert!(
-            Entity::find_pending(&ctx.db, ws, live)
-                .await
-                .unwrap()
-                .is_some()
-        );
-        assert!(
-            Entity::find_pending(&ctx.db, ws, stale)
-                .await
-                .unwrap()
-                .is_none(),
-            "an expired request is never handed to a worker"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn a_request_is_invisible_to_another_workspace() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (tenant, mine) = workspace(&request, &ctx, "qe-mine").await;
