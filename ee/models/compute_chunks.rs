@@ -45,30 +45,6 @@ pub struct ChunkSpec<'a> {
     pub range: std::ops::Range<i64>,
 }
 
-/// Issues a stable chunk ID for a fixed parent, model and input range.
-pub async fn issue(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    parent_job_id: Uuid,
-    split: ChunkSpec<'_>,
-) -> Result<Uuid, YorishiroError> {
-    compute_nodes::validate_model(split.model_version)?;
-    if split.order < 0
-        || split.order >= split.split_count
-        || split.range.start < 0
-        || split.range.is_empty()
-    {
-        return Err(invalid("chunk split order or input range is invalid"));
-    }
-    let workspace = actor.require_workspace()?;
-    let txn = workspace_transaction(db, actor, Action::CreateComputeChunk).await?;
-    let parent = lock_parent(&txn, workspace, parent_job_id).await?;
-    let range = serde_json::json!({"start": split.range.start, "end": split.range.end});
-    let id = issue_split(&txn, actor, &parent, &split, range).await?;
-    txn.commit().await.internal()?;
-    Ok(id)
-}
-
 async fn issue_split(
     txn: &DatabaseTransaction,
     actor: &AuthContext,
@@ -401,16 +377,6 @@ fn reindex_split(chunk: &Model) -> Result<ReindexSplit, YorishiroError> {
     Ok(split)
 }
 
-#[derive(Debug)]
-pub struct Claim {
-    pub chunk_id: Uuid,
-    pub attempt: i32,
-    pub model_version: String,
-    pub split: Value,
-    pub reindex_inputs: Option<Vec<ReindexInput>>,
-}
-
-#[derive(PartialEq, Eq)]
 pub struct ReindexInput {
     pub entity_id: Uuid,
     pub sync_token: String,
@@ -465,55 +431,6 @@ async fn load_reindex_inputs(
         }
     }
     Ok(inputs)
-}
-
-/// Claims a pending chunk or replaces an unfinished claim whose node session is no longer valid.
-pub async fn claim_at(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    session: NodeSession,
-    chunk_id: Uuid,
-    now: DateTime<FixedOffset>,
-) -> Result<Option<Claim>, YorishiroError> {
-    let workspace = actor.require_workspace()?;
-    let txn = workspace_transaction(db, actor, Action::ClaimComputeChunk).await?;
-    let node = compute_nodes::lock_owned(&txn, actor, session.id).await?;
-    if node.generation != session.generation || !compute_nodes::is_live(&node, now) {
-        return Ok(None);
-    }
-    let chunk = Entity::find_by_id(chunk_id)
-        .filter(Column::TenantId.eq(actor.tenant_id))
-        .filter(Column::WorkspaceId.eq(workspace))
-        .one(&txn)
-        .await
-        .internal()?
-        .or_not_found("compute chunk was not found")?;
-    if chunk.model_version != node.model_version || chunk.completed_at.is_some() {
-        return Ok(None);
-    }
-    let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
-    if !parent_is_open(&parent)? || !claim_is_available(&txn, &chunk, now).await? {
-        return Ok(None);
-    }
-    if !permits_node_attempt(&chunk, node.id) || !has_capacity(&txn, &node).await? {
-        return Ok(None);
-    }
-    let Some(attempt) = admit(&txn, &chunk, session, now).await? else {
-        return Ok(None);
-    };
-    let reindex_inputs = if is_reindex(&chunk) {
-        Some(load_reindex_inputs(&txn, &chunk).await?)
-    } else {
-        None
-    };
-    txn.commit().await.internal()?;
-    Ok(Some(Claim {
-        chunk_id,
-        attempt,
-        model_version: chunk.model_version,
-        split: chunk.split,
-        reindex_inputs,
-    }))
 }
 
 pub(crate) async fn next_reindex_at(
@@ -616,12 +533,6 @@ pub(crate) async fn claim_reindex_at(
         ));
     }
     let inputs = load_reindex_inputs(&txn, &chunk).await?;
-    if metadata.model == SYNTHETIC_REINDEX_MODEL
-        && (ctx.shared_store.get::<SyntheticReindexVerifier>().is_none()
-            || !is_synthetic_fixture(&inputs, &metadata))
-    {
-        return Ok(None);
-    }
     if !replay && !reserve_reindex_tokens(ctx, &txn, &chunk, &metadata, &inputs, now).await? {
         return Ok(None);
     }
@@ -767,36 +678,6 @@ pub(crate) async fn node_availability(
         })
     })
     .await
-}
-
-/// Lets trusted tenant-private workers complete a chunk when contributed compute cannot take it.
-///
-/// Only a process started with the tenant's embedding worker tag can execute the fallback.
-/// When nobody serves that target, nothing changes the chunk and it stays available for a later claim.
-/// The callback must compute from the stored split and apply its result in the supplied transaction.
-pub async fn try_fallback_at(
-    ctx: &loco_rs::app::AppContext,
-    actor: &AuthContext,
-    chunk_id: Uuid,
-    now: DateTime<FixedOffset>,
-    perform: impl AsyncFnOnce(&DatabaseTransaction, &Model) -> Result<(), YorishiroError>,
-) -> Result<bool, YorishiroError> {
-    if !serves_fallback(ctx, actor)? {
-        return Ok(false);
-    }
-    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
-    let Some(chunk) = fallback_candidate(&txn, actor, chunk_id, now).await? else {
-        return Ok(false);
-    };
-    if is_reindex(&chunk) {
-        return Err(invalid("reindex completion requires staged vectors"));
-    }
-    if !mark_fallback_completed(&txn, &chunk, now).await? {
-        return Ok(false);
-    }
-    perform(&txn, &chunk).await?;
-    txn.commit().await.internal()?;
-    Ok(true)
 }
 
 fn serves_fallback(
@@ -1014,73 +895,6 @@ async fn claim_is_available(
         || previous.lease_until.is_none_or(|until| until <= now))
 }
 
-/// Records completion of the current attempt once, without storing or applying a result.
-/// A stopped node can finish its existing attempt until its lease expires.
-pub async fn complete_at(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    session: NodeSession,
-    chunk_id: Uuid,
-    attempt: i32,
-    now: DateTime<FixedOffset>,
-) -> Result<bool, YorishiroError> {
-    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
-    let completed = mark_completed(&txn, actor, session, chunk_id, attempt, now).await?;
-    if completed.as_ref().is_some_and(is_reindex) {
-        return Err(invalid("reindex completion requires staged vectors"));
-    }
-    txn.commit().await.internal()?;
-    Ok(completed.is_some())
-}
-
-pub struct SubmittedEmbedding<'a> {
-    pub chunk_id: Uuid,
-    pub attempt: i32,
-    pub vector: &'a [f32],
-}
-
-/// Verifies a submitted embedding against a trusted recomputation for the stored chunk.
-///
-/// Both callbacks run inside the completion transaction.
-/// They must use the stored model and split, resolve the same immutable input, and keep application writes in this transaction.
-pub async fn complete_verified_at(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    session: NodeSession,
-    submitted: SubmittedEmbedding<'_>,
-    now: DateTime<FixedOffset>,
-    recompute: impl AsyncFnOnce(&DatabaseTransaction, &Model) -> Result<Vec<f32>, YorishiroError>,
-    apply: impl AsyncFnOnce(&DatabaseTransaction, &Model, Vec<f32>) -> Result<(), YorishiroError>,
-) -> Result<bool, YorishiroError> {
-    use crate::models::entity_embeddings::validate_vector;
-
-    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
-    let Some(chunk) = mark_completed(
-        &txn,
-        actor,
-        session,
-        submitted.chunk_id,
-        submitted.attempt,
-        now,
-    )
-    .await?
-    else {
-        return Ok(false);
-    };
-    if is_reindex(&chunk) {
-        return Err(invalid("reindex completion requires staged vectors"));
-    }
-    let expected = recompute(&txn, &chunk).await?;
-    validate_vector(&expected, expected.len())?;
-    validate_vector(submitted.vector, expected.len())?;
-    if submitted.vector != expected.as_slice() {
-        return Err(invalid("embedding does not match the trusted result"));
-    }
-    apply(&txn, &chunk, expected).await?;
-    txn.commit().await.internal()?;
-    Ok(true)
-}
-
 fn is_reindex(chunk: &Model) -> bool {
     chunk.split.get("revision").is_some()
 }
@@ -1099,59 +913,6 @@ pub struct ReindexSubmission<'a> {
     pub vectors: &'a [ReindexVector<'a>],
 }
 
-/// Reserved for the synthetic verification probe. No deployment registers a verifier by default.
-pub const SYNTHETIC_REINDEX_MODEL: &str = "synthetic-wasm-reindex-v1";
-pub const SYNTHETIC_REINDEX_TEXT: &str = "title: A note about a green bicycle.";
-
-#[derive(Clone)]
-pub struct SyntheticReindexVerifier(
-    pub std::sync::Arc<dyn crate::services::embedding::EmbeddingProvider>,
-);
-
-fn is_synthetic_fixture(
-    inputs: &[ReindexInput],
-    metadata: &crate::services::embedding::EmbeddingMetadata,
-) -> bool {
-    metadata.document_prefix == "document: "
-        && matches!(inputs, [input] if input.text == SYNTHETIC_REINDEX_TEXT)
-}
-
-pub(crate) async fn submit_reindex(
-    ctx: &loco_rs::app::AppContext,
-    actor: &AuthContext,
-    session: NodeSession,
-    submitted: ReindexSubmission<'_>,
-) -> Result<bool, YorishiroError> {
-    use crate::data::time::{database_instant, now};
-    use crate::services::embedding::EmbedKind;
-
-    if submitted.model != SYNTHETIC_REINDEX_MODEL {
-        return stage_reindex_at(ctx, actor, session, submitted, database_instant(now())).await;
-    }
-    let verifier = ctx
-        .shared_store
-        .get::<SyntheticReindexVerifier>()
-        .or_not_found("synthetic reindex verification is disabled")?;
-    stage_verified_reindex(ctx, actor, session, submitted, async |metadata, inputs| {
-        if !is_synthetic_fixture(inputs, metadata)
-            || metadata.model != verifier.0.model_name()
-            || metadata.dimensions != verifier.0.dimensions()
-            || metadata.document_prefix != verifier.0.document_prefix()
-        {
-            return Err(invalid(
-                "reindex input does not match the synthetic fixture",
-            ));
-        }
-        Ok(vec![
-            verifier
-                .0
-                .embed_as(EmbedKind::Document, SYNTHETIC_REINDEX_TEXT)
-                .await?,
-        ])
-    })
-    .await
-}
-
 /// Stages a trusted tenant node's vectors and completes its attempt in one transaction.
 pub async fn stage_reindex_at(
     ctx: &loco_rs::app::AppContext,
@@ -1160,9 +921,6 @@ pub async fn stage_reindex_at(
     submitted: ReindexSubmission<'_>,
     now: DateTime<FixedOffset>,
 ) -> Result<bool, YorishiroError> {
-    if submitted.model == SYNTHETIC_REINDEX_MODEL {
-        return Err(invalid("synthetic reindex results require verification"));
-    }
     let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
     let Some(chunk) = mark_completed(
         &txn,
@@ -1176,154 +934,15 @@ pub async fn stage_reindex_at(
     else {
         return Ok(false);
     };
-    let (inputs, metadata) = reindex_completion_inputs(ctx, &txn, &chunk, submitted.model).await?;
+    let inputs = load_reindex_inputs(&txn, &chunk).await?;
+    let metadata = reindex_metadata(ctx, &txn, chunk.workspace_id).await?;
+    if submitted.model != chunk.model_version || metadata.model != chunk.model_version {
+        return Err(invalid("embedding model does not match the reindex chunk"));
+    }
     stage_vectors(&txn, &chunk, inputs, submitted.vectors, metadata.dimensions).await?;
     super::compute_daily_token_usage::settle(&txn, chunk.tenant_id, chunk.id).await?;
     txn.commit().await.internal()?;
     Ok(true)
-}
-
-/// Recomputes outside database locks and stages only the trusted vectors after rechecking the attempt and input.
-pub async fn stage_verified_reindex(
-    ctx: &loco_rs::app::AppContext,
-    actor: &AuthContext,
-    session: NodeSession,
-    submitted: ReindexSubmission<'_>,
-    recompute: impl AsyncFnOnce(
-        &crate::services::embedding::EmbeddingMetadata,
-        &[ReindexInput],
-    ) -> Result<Vec<Vec<f32>>, YorishiroError>,
-) -> Result<bool, YorishiroError> {
-    use crate::data::time::{database_instant, now};
-
-    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
-    let Some(chunk) = lock_node_attempt(
-        &txn,
-        actor,
-        session,
-        submitted.chunk_id,
-        submitted.attempt,
-        database_instant(now()),
-    )
-    .await?
-    else {
-        return Ok(false);
-    };
-    let (inputs, metadata) = reindex_completion_inputs(ctx, &txn, &chunk, submitted.model).await?;
-    txn.commit().await.internal()?;
-
-    let reported = ordered_vectors(&inputs, submitted.vectors, metadata.dimensions)?;
-    let expected = recompute(&metadata, &inputs).await?;
-    let verified = verify_vectors(&inputs, &reported, &expected, &metadata)?;
-
-    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
-    let Some(chunk) = mark_completed(
-        &txn,
-        actor,
-        session,
-        submitted.chunk_id,
-        submitted.attempt,
-        database_instant(now()),
-    )
-    .await?
-    else {
-        return Ok(false);
-    };
-    let (current, current_metadata) =
-        reindex_completion_inputs(ctx, &txn, &chunk, submitted.model).await?;
-    if inputs != current || metadata != current_metadata {
-        return Err(conflict("reindex inputs changed during verification"));
-    }
-    stage_vectors(&txn, &chunk, current, &verified, metadata.dimensions).await?;
-    super::compute_daily_token_usage::settle(&txn, chunk.tenant_id, chunk.id).await?;
-    txn.commit().await.internal()?;
-    Ok(true)
-}
-
-async fn reindex_completion_inputs(
-    ctx: &loco_rs::app::AppContext,
-    txn: &DatabaseTransaction,
-    chunk: &Model,
-    model: &str,
-) -> Result<
-    (
-        Vec<ReindexInput>,
-        crate::services::embedding::EmbeddingMetadata,
-    ),
-    YorishiroError,
-> {
-    let inputs = load_reindex_inputs(txn, chunk).await?;
-    let metadata = reindex_metadata(ctx, txn, chunk.workspace_id).await?;
-    if model != chunk.model_version || metadata.model != chunk.model_version {
-        return Err(invalid("embedding model does not match the reindex chunk"));
-    }
-    Ok((inputs, metadata))
-}
-
-fn verify_vectors<'a>(
-    inputs: &'a [ReindexInput],
-    reported: &[&[f32]],
-    expected: &'a [Vec<f32>],
-    metadata: &crate::services::embedding::EmbeddingMetadata,
-) -> Result<Vec<ReindexVector<'a>>, YorishiroError> {
-    if expected.len() != inputs.len() {
-        return Err(invalid(
-            "trusted recomputation returned the wrong number of vectors",
-        ));
-    }
-    inputs
-        .iter()
-        .zip(reported)
-        .zip(expected)
-        .map(|((input, reported), expected)| {
-            crate::models::entity_embeddings::validate_vector(expected, metadata.dimensions)?;
-            // The measured tolerance applies only to the synthetic WASM probe.
-            let matches = if metadata.model == SYNTHETIC_REINDEX_MODEL {
-                reported
-                    .iter()
-                    .zip(expected)
-                    .all(|(a, b)| (a - b).abs() <= 1e-6)
-            } else {
-                *reported == expected.as_slice()
-            };
-            if !matches {
-                return Err(invalid("embedding does not match the trusted result"));
-            }
-            Ok(ReindexVector {
-                entity_id: input.entity_id,
-                sync_token: &input.sync_token,
-                vector: expected,
-            })
-        })
-        .collect()
-}
-
-fn ordered_vectors<'a>(
-    inputs: &[ReindexInput],
-    vectors: &[ReindexVector<'a>],
-    dimensions: usize,
-) -> Result<Vec<&'a [f32]>, YorishiroError> {
-    use std::collections::HashMap;
-
-    let supplied: HashMap<_, _> = vectors.iter().map(|row| (row.entity_id, row)).collect();
-    if supplied.len() != vectors.len() || supplied.len() != inputs.len() {
-        return Err(invalid(
-            "reindex result must cover each embedding input exactly once",
-        ));
-    }
-    inputs
-        .iter()
-        .map(|input| {
-            let row = supplied
-                .get(&input.entity_id)
-                .ok_or_else(|| invalid("reindex result is missing an entity"))?;
-            if row.sync_token != input.sync_token {
-                return Err(conflict("entity changed since its vector was computed"));
-            }
-            crate::models::entity_embeddings::validate_vector(row.vector, dimensions)?;
-            Ok(row.vector)
-        })
-        .collect()
 }
 
 async fn reindex_metadata(
@@ -1609,40 +1228,6 @@ async fn finish_node_attempt(
 ) -> Result<Option<Model>, YorishiroError> {
     use sea_orm::sea_query::Expr;
 
-    let Some(chunk) = lock_node_attempt(txn, actor, session, chunk_id, attempt, now).await? else {
-        return Ok(None);
-    };
-    let update = Entity::update_many();
-    let update = match outcome {
-        AttemptOutcome::Completed => update.col_expr(Column::CompletedAt, Expr::value(now)),
-        AttemptOutcome::Failed => {
-            update.col_expr(Column::Status, Expr::value(ChunkStatus::Failed.as_db_str()))
-        }
-    };
-    let result = update
-        .col_expr(Column::UpdatedAt, Expr::value(now))
-        .filter(Column::Id.eq(chunk_id))
-        .filter(Column::TenantId.eq(actor.tenant_id))
-        .filter(Column::WorkspaceId.eq(chunk.workspace_id))
-        .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
-        .filter(Column::ClaimedNodeId.eq(session.id))
-        .filter(Column::ClaimGeneration.eq(session.generation))
-        .filter(Column::ClaimAttempt.eq(attempt))
-        .filter(Column::CompletedAt.is_null())
-        .exec(txn)
-        .await
-        .internal()?;
-    Ok((result.rows_affected == 1).then_some(chunk))
-}
-
-async fn lock_node_attempt(
-    txn: &DatabaseTransaction,
-    actor: &AuthContext,
-    session: NodeSession,
-    chunk_id: Uuid,
-    attempt: i32,
-    now: DateTime<FixedOffset>,
-) -> Result<Option<Model>, YorishiroError> {
     let workspace = actor.require_workspace()?;
     let node = compute_nodes::lock_owned(txn, actor, session.id).await?;
     if node.generation != session.generation || node.lease_until.is_none_or(|until| until <= now) {
@@ -1656,13 +1241,30 @@ async fn lock_node_attempt(
         .internal()?
         .or_not_found("compute chunk was not found")?;
     let parent = lock_parent(txn, workspace, chunk.parent_job_id).await?;
-    Ok((parent_is_open(&parent)?
-        && chunk.status == ChunkStatus::Claimed.as_db_str()
-        && chunk.claimed_node_id == Some(session.id)
-        && chunk.claim_generation == session.generation
-        && chunk.claim_attempt == attempt
-        && chunk.completed_at.is_none())
-    .then_some(chunk))
+    if !parent_is_open(&parent)? {
+        return Ok(None);
+    }
+    let update = Entity::update_many();
+    let update = match outcome {
+        AttemptOutcome::Completed => update.col_expr(Column::CompletedAt, Expr::value(now)),
+        AttemptOutcome::Failed => {
+            update.col_expr(Column::Status, Expr::value(ChunkStatus::Failed.as_db_str()))
+        }
+    };
+    let result = update
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::Id.eq(chunk_id))
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .filter(Column::Status.eq(ChunkStatus::Claimed.as_db_str()))
+        .filter(Column::ClaimedNodeId.eq(session.id))
+        .filter(Column::ClaimGeneration.eq(session.generation))
+        .filter(Column::ClaimAttempt.eq(attempt))
+        .filter(Column::CompletedAt.is_null())
+        .exec(txn)
+        .await
+        .internal()?;
+    Ok((result.rows_affected == 1).then_some(chunk))
 }
 
 async fn admit(
