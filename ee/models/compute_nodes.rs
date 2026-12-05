@@ -118,7 +118,9 @@ pub async fn renew_at(
         let node = lock_owned(txn, actor, session.id).await?;
         require_generation(&node, session)?;
         if !is_live(&node, now) {
-            return Err(conflict("node is stopped or its lease has expired"));
+            return Err(YorishiroError::conflict(
+                "node is stopped or its lease has expired",
+            ));
         }
         let until = std::cmp::max(node.lease_until, Some(lease_after(now)?));
         let mut active = ActiveModel::from(node);
@@ -140,12 +142,12 @@ pub async fn rejoin_at(
         require_generation(&node, session)?;
         require_not_removed(&node)?;
         if is_live(&node, now) {
-            return Err(conflict("node already has a live session"));
+            return Err(YorishiroError::conflict("node already has a live session"));
         }
         let generation = node
             .generation
             .checked_add(1)
-            .ok_or_else(|| conflict("node generation exhausted"))?;
+            .ok_or_else(|| YorishiroError::conflict("node generation exhausted"))?;
         let mut active = ActiveModel::from(node);
         active.generation = Set(generation);
         active.status = Set(NodeStatus::Active.as_db_str().into());
@@ -179,14 +181,14 @@ pub(super) fn is_live(node: &Model, now: DateTime<FixedOffset>) -> bool {
 
 fn require_generation(node: &Model, session: NodeSession) -> Result<(), YorishiroError> {
     if node.generation != session.generation {
-        return Err(conflict("compute node session is stale"));
+        return Err(YorishiroError::conflict("compute node session is stale"));
     }
     Ok(())
 }
 
 fn require_not_removed(node: &Model) -> Result<(), YorishiroError> {
     if node.status == NodeStatus::Removed.as_db_str() {
-        return Err(conflict("compute node was removed"));
+        return Err(YorishiroError::conflict("compute node was removed"));
     }
     Ok(())
 }
@@ -215,11 +217,5 @@ pub(super) fn invalid(message: &str) -> YorishiroError {
         message: message.into(),
         details: Vec::new(),
         hint: String::new(),
-    }
-}
-
-pub(super) fn conflict(message: &str) -> YorishiroError {
-    YorishiroError::Conflict {
-        message: message.into(),
     }
 }

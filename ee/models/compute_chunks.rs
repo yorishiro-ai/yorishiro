@@ -16,7 +16,7 @@ use crate::models::{access_keys::AuthContext, iam::policy::Action};
 use crate::workers::target::WorkerTarget;
 
 use super::{
-    compute_nodes::{self, NodeSession, conflict, invalid},
+    compute_nodes::{self, NodeSession, invalid},
     iam::access::workspace_transaction,
 };
 
@@ -66,12 +66,14 @@ async fn issue_split(
             || row.model_version != split.model_version
             || row.split != range
         {
-            return Err(conflict("chunk already records a different split"));
+            return Err(YorishiroError::conflict(
+                "chunk already records a different split",
+            ));
         }
         row.id
     } else {
         if !parent_is_open(parent)? {
-            return Err(conflict("parent job no longer admits work"));
+            return Err(YorishiroError::conflict("parent job no longer admits work"));
         }
         ActiveModel {
             tenant_id: Set(actor.tenant_id),
@@ -126,7 +128,7 @@ pub async fn issue_reindex(
         .await
         .internal()?;
     if current_total != unsigned_total {
-        return Err(conflict(
+        return Err(YorishiroError::conflict(
             "workspace entity count changed before chunk issuance",
         ));
     }
@@ -206,7 +208,9 @@ pub async fn prepare_worker_reindex(
     let txn = workspace_transaction(&ctx.db, actor, Action::ReindexWorkspace).await?;
     let parent = lock_parent(&txn, workspace, parent_id).await?;
     if parent.job_name != ReindexArgs::JOB_NAME || !parent_is_open(&parent)? {
-        return Err(conflict("parent is not an open workspace reindex job"));
+        return Err(YorishiroError::conflict(
+            "parent is not an open workspace reindex job",
+        ));
     }
     let revision = workspaces::embedding_revision(&txn, workspace).await?;
     workspaces::fence_embedding(&txn, workspace, revision).await?;
@@ -340,7 +344,9 @@ async fn chunk_entity_ids_in(
     if workspaces::embedding_content_revision(txn, chunk.workspace_id).await?
         != split.content_revision
     {
-        return Err(conflict("workspace entities changed since chunk issuance"));
+        return Err(YorishiroError::conflict(
+            "workspace entities changed since chunk issuance",
+        ));
     }
     let size = split.end - split.start;
     let ids = EntityRow::find()
@@ -355,7 +361,9 @@ async fn chunk_entity_ids_in(
         .await
         .internal()?;
     if u64::try_from(ids.len()).ok() != Some(size) {
-        return Err(conflict("workspace no longer covers the chunk range"));
+        return Err(YorishiroError::conflict(
+            "workspace no longer covers the chunk range",
+        ));
     }
     Ok(ids)
 }
@@ -370,9 +378,11 @@ struct ReindexSplit {
 
 fn reindex_split(chunk: &Model) -> Result<ReindexSplit, YorishiroError> {
     let split: ReindexSplit = serde_json::from_value(chunk.split.clone())
-        .map_err(|_| conflict("chunk has no valid reindex split"))?;
+        .map_err(|_| YorishiroError::conflict("chunk has no valid reindex split"))?;
     if split.start >= split.end {
-        return Err(conflict("reindex chunk has an empty or reversed range"));
+        return Err(YorishiroError::conflict(
+            "reindex chunk has an empty or reversed range",
+        ));
     }
     Ok(split)
 }
@@ -528,7 +538,7 @@ pub(crate) async fn claim_reindex_at(
     };
     let metadata = reindex_metadata(ctx, &txn, workspace).await?;
     if metadata.model != chunk.model_version {
-        return Err(conflict(
+        return Err(YorishiroError::conflict(
             "workspace embedding model changed since chunk issuance",
         ));
     }
@@ -790,7 +800,7 @@ pub async fn try_reindex_fallback(
     if provider.model_name() != prepared.model_version
         || provider.workspace_revision() != Some(reindex_split(&prepared)?.revision)
     {
-        return Err(conflict(
+        return Err(YorishiroError::conflict(
             "workspace embedding provider changed since chunk issuance",
         ));
     }
@@ -1008,7 +1018,9 @@ pub async fn publish_reindex(
     if workspaces::embedding_content_revision(&txn, workspace).await?
         != first_split.content_revision
     {
-        return Err(conflict("workspace entities changed since chunk issuance"));
+        return Err(YorishiroError::conflict(
+            "workspace entities changed since chunk issuance",
+        ));
     }
     let metadata = reindex_metadata(ctx, &txn, workspace).await?;
     let mut end = 0;
@@ -1021,7 +1033,7 @@ pub async fn publish_reindex(
             || split.content_revision != first_split.content_revision
             || split.start != end
         {
-            return Err(conflict(
+            return Err(YorishiroError::conflict(
                 "completed chunks do not cover one reindex snapshot",
             ));
         }
@@ -1033,7 +1045,9 @@ pub async fn publish_reindex(
         .await
         .internal()?;
     if end != total {
-        return Err(conflict("completed chunks do not cover the workspace"));
+        return Err(YorishiroError::conflict(
+            "completed chunks do not cover the workspace",
+        ));
     }
     copy_staged_vectors(&txn, actor.tenant_id, workspace, parent_id).await?;
     entity_embeddings::restamp_workspace_embedding(
@@ -1126,7 +1140,9 @@ async fn copy_staged_vectors(
         .await
         .internal()?;
     if written.rows_affected() != staged {
-        return Err(conflict("an entity changed since its vector was staged"));
+        return Err(YorishiroError::conflict(
+            "an entity changed since its vector was staged",
+        ));
     }
     Ok(())
 }
@@ -1155,7 +1171,9 @@ async fn stage_vectors(
             .remove(&input.entity_id)
             .ok_or_else(|| invalid("reindex result is missing an entity"))?;
         if row.sync_token != input.sync_token {
-            return Err(conflict("entity changed since its vector was computed"));
+            return Err(YorishiroError::conflict(
+                "entity changed since its vector was computed",
+            ));
         }
         entity_embeddings::validate_vector(row.vector, dimensions)?;
         let vector = entity_embeddings::vector_value(backend, row.vector.to_vec())?;
@@ -1278,7 +1296,7 @@ async fn admit(
     let attempt = chunk
         .claim_attempt
         .checked_add(1)
-        .ok_or_else(|| conflict("chunk attempt exhausted"))?;
+        .ok_or_else(|| YorishiroError::conflict("chunk attempt exhausted"))?;
     let result = Entity::update_many()
         .col_expr(
             Column::Status,
