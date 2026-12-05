@@ -244,7 +244,7 @@ pub(crate) async fn reindex_workspace_as(
                 .into(),
             )
         })?;
-        super::stamp::restamp_workspace_embedding(
+        super::restamp_workspace_embedding(
             &txn,
             workspace_id,
             provider.model_name(),
