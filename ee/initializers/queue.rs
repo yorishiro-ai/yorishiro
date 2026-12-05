@@ -8,6 +8,10 @@ use crate::edition::ee::{data, workers};
 
 pub(crate) fn install(ctx: &AppContext) -> Result<()> {
     ctx.shared_store
+        .insert(data::compute_daily_limits::DailyTokenLimits::from_config(
+            &ctx.config,
+        )?);
+    ctx.shared_store
         .insert(Arc::new(data::plan::PlanPolicySetting {
             enabled: data::plan::plan_policy_enabled(&ctx.config)?,
         }));

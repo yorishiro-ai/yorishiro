@@ -615,6 +615,9 @@ pub(crate) async fn claim_reindex_at(
         ));
     }
     let inputs = load_reindex_inputs(&txn, &chunk).await?;
+    if !replay && !reserve_reindex_tokens(ctx, &txn, &chunk, &metadata, &inputs, now).await? {
+        return Ok(None);
+    }
     txn.commit().await.internal()?;
     if !replay {
         tracing::info!(
@@ -634,6 +637,58 @@ pub(crate) async fn claim_reindex_at(
         document_prefix: metadata.document_prefix,
         inputs,
     }))
+}
+
+async fn reserve_reindex_tokens(
+    ctx: &loco_rs::app::AppContext,
+    txn: &DatabaseTransaction,
+    chunk: &Model,
+    metadata: &crate::services::embedding::EmbeddingMetadata,
+    inputs: &[ReindexInput],
+    now: DateTime<FixedOffset>,
+) -> Result<bool, YorishiroError> {
+    use std::sync::Arc;
+
+    use crate::edition::ee::data::compute_daily_limits::DailyTokenLimits;
+    use crate::services::embedding::EmbeddingProvider;
+
+    use super::compute_daily_token_usage::{Reservation, reserve};
+
+    let Some(limit) = ctx
+        .shared_store
+        .get::<DailyTokenLimits>()
+        .and_then(|limits| limits.for_tenant(chunk.tenant_id))
+    else {
+        return Ok(true);
+    };
+    let provider = if super::workspace_embedding_keys::metadata(txn, chunk.workspace_id)
+        .await?
+        .is_some()
+    {
+        None
+    } else {
+        ctx.shared_store.get::<Arc<dyn EmbeddingProvider>>()
+    };
+    let tokens = inputs
+        .iter()
+        .map(|input| {
+            let text = format!("{}{}", metadata.document_prefix, input.text);
+            i64::from(provider.as_ref().map_or_else(
+                || crate::services::embedding::estimate_tokens(&text),
+                |provider| provider.count_tokens(&text),
+            ))
+        })
+        .sum();
+    let reservation = reserve(txn, chunk.tenant_id, chunk.id, tokens, limit, now).await?;
+    if reservation == Reservation::Exhausted {
+        tracing::debug!(
+            event = "compute_daily_token_limit_reached",
+            tenant_id = %chunk.tenant_id,
+            chunk_id = %chunk.id,
+            "daily token limit blocks a new node attempt"
+        );
+    }
+    Ok(reservation == Reservation::Admitted)
 }
 
 async fn has_capacity(
@@ -879,6 +934,7 @@ pub async fn try_reindex_fallback(
         return Ok(false);
     }
     stage_vectors(&txn, &chunk, current, &vectors, provider.dimensions()).await?;
+    super::compute_daily_token_usage::settle(&txn, chunk.tenant_id, chunk.id).await?;
     txn.commit().await.internal()?;
     tracing::info!(
         event = "compute_chunk_fallback",
@@ -1063,6 +1119,7 @@ pub async fn stage_reindex_at(
         return Err(invalid("embedding model does not match the reindex chunk"));
     }
     stage_vectors(&txn, &chunk, inputs, submitted.vectors, metadata.dimensions).await?;
+    super::compute_daily_token_usage::settle(&txn, chunk.tenant_id, chunk.id).await?;
     txn.commit().await.internal()?;
     Ok(true)
 }

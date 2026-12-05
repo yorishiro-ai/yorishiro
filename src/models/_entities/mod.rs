@@ -7,6 +7,7 @@ pub mod api_events;
 pub mod compute_chunk_results;
 pub mod compute_chunks;
 pub mod compute_credit_ledger;
+pub mod compute_daily_token_usage;
 pub mod compute_nodes;
 pub mod entity_column_preferences;
 pub mod entity_embeddings;

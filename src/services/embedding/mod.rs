@@ -56,7 +56,7 @@ pub fn deployment_embedding_metadata(
         ResolvedProvider::Local(def) => Some(EmbeddingMetadata {
             model: def.id.to_owned(),
             dimensions: def.dimensions,
-            document_prefix: String::new(),
+            document_prefix: def.document_prefix.to_owned(),
         }),
     })
 }
@@ -81,6 +81,10 @@ pub enum EmbedKind {
 pub enum EmbeddingProviderAvailability {
     Enabled,
     Disabled,
+}
+
+pub(crate) fn estimate_tokens(text: &str) -> u32 {
+    u32::try_from(text.len().div_ceil(4)).unwrap_or(u32::MAX)
 }
 
 /// Storage accepts any nonempty finite vector with the workspace's effective width.
@@ -117,7 +121,7 @@ pub trait EmbeddingProvider: Send + Sync {
     ///
     /// Four bytes per token is the usual English rule of thumb and overestimates Japanese text, which suits a quota: overcharging throttles a heavy caller early, while undercharging lets it past the limit it was supposed to hit.
     fn count_tokens(&self, text: &str) -> u32 {
-        u32::try_from(text.len().div_ceil(4)).unwrap_or(u32::MAX)
+        estimate_tokens(text)
     }
 
     /// Must return vectors in the same order and count as the input.

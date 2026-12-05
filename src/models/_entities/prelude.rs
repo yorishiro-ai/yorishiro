@@ -5,6 +5,7 @@ pub use super::api_events::Entity as ApiEvents;
 pub use super::compute_chunk_results::Entity as ComputeChunkResults;
 pub use super::compute_chunks::Entity as ComputeChunks;
 pub use super::compute_credit_ledger::Entity as ComputeCreditLedger;
+pub use super::compute_daily_token_usage::Entity as ComputeDailyTokenUsage;
 pub use super::compute_nodes::Entity as ComputeNodes;
 pub use super::entity_column_preferences::Entity as EntityColumnPreferences;
 pub use super::entity_embeddings::Entity as EntityEmbeddings;
