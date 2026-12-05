@@ -11,9 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use yorishiro::App;
 use yorishiro::models::query_embedding_requests;
-use yorishiro::models::{
-    entity_embeddings, entity_entities, entity_relations, recall, schema_schemas,
-};
+use yorishiro::models::{entity_embeddings, entity_entities, schema_schemas};
 use yorishiro::services::embedding::EmbeddingProvider;
 
 /// Creates the `note` schema and one embedded entity per title, embedding each with `provider` directly.
@@ -141,107 +139,120 @@ async fn postgres_search_and_listing_match_equivalent_numeric_filters() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one nested schema exercises document indexing, search, and recall"
+)]
 async fn semantic_search_indexes_only_marked_nested_fields() {
-    let (provider, _server, inputs) = keyword_provider(768).await;
-    boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let auth = format!("Bearer {}", setup.api_key);
-        let definition = serde_json::json!({
-            "name":"profiles",
-            "entity_types":{"note":{"fields":{
-                "title":{"type":"string"},
-                "contacts":{"type":"array","items":{"type":"object","properties":{
-                    "label":{"type":"string","x-embed":true},
-                    "private":{"type":"string"}
+    use sea_orm::PaginatorTrait;
+    use serde_json::{Value, json};
+    use yorishiro::models::_entities::entity_embeddings::{Column, Entity};
+
+    let (provider, server, inputs) = keyword_provider(768).await;
+    let model = provider.model_name();
+    boot_with_query_worker_and_drain(
+        provider,
+        &[
+            ("settings.embedding.provider", "openai".into()),
+            ("settings.embedding.base_url", server.url.clone().into()),
+            ("settings.embedding.model", model.into()),
+            ("settings.embedding.dimensions", 768.into()),
+        ],
+        |request, ctx| async move {
+            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", setup.api_key);
+            let post = async |path: &str, body: Value| {
+                let response = request
+                    .post(path)
+                    .add_header("Authorization", &auth)
+                    .json(&body)
+                    .await;
+                response.assert_status(StatusCode::CREATED);
+                response
+            };
+            let create_note = async |data| {
+                post(
+                    "/api/entities",
+                    json!({"schema_name":"profiles","entity_type":"note","data":data}),
+                )
+                .await
+                .json::<entity_entities::EntityRecord>()
+                .id
+            };
+            let definition = serde_json::json!({
+                "name":"profiles",
+                "entity_types":{"note":{"fields":{
+                    "title":{"type":"string"},
+                    "contacts":{"type":"array","items":{"type":"object","properties":{
+                        "label":{"type":"string","x-embed":true},
+                        "private":{"type":"string"}
+                    }}},
+                    "profile":{"type":"object","properties":{
+                        "bio":{"type":"string","x-embed":true},
+                        "private":{"type":"string"}
+                    }}
                 }}},
-                "profile":{"type":"object","properties":{
-                    "bio":{"type":"string","x-embed":true},
-                    "private":{"type":"string"}
-                }}
-            }}},
-            "relation_types":{"links_to":{"source":"note","target":"note"}}
-        });
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&definition)
-            .await
-            .assert_status(StatusCode::CREATED);
-        let record = entity_entities::create(
-            &ctx.db,
-            setup.workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "profiles".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({
-                    "title":"profile note",
-                    "contacts":[{"private":"private contact"},{"label":"beta"}],
-                    "profile":{"bio":"alpha","private":"do not embed"}
-                }),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        entity_embeddings::sync_embedding_for_record(
-            &ctx.db,
-            setup.workspace_id,
-            &record,
-            provider.as_ref(),
-        )
-        .await
-        .unwrap();
-
-        let captured = inputs.lock().unwrap().clone();
-        assert_eq!(captured.len(), 1, "the nested field produces a document");
-        assert!(captured[0].contains("alpha"));
-        assert!(captured[0].contains("beta"));
-        assert!(!captured[0].contains("do not embed"));
-        assert!(!captured[0].contains("private contact"));
-        let response = request
-            .get("/api/search?query_text=alpha")
-            .add_header("Authorization", &auth)
+                "relation_types":{"links_to":{"source":"note","target":"note"}}
+            });
+            post("/api/schemas", definition).await;
+            let entity_id = create_note(json!({
+                "title":"profile note",
+                "contacts":[{"private":"private contact"},{"label":"beta"}],
+                "profile":{"bio":"alpha","private":"do not embed"}
+            }))
             .await;
-        response.assert_status_ok();
-        assert_eq!(titles(&response.json()), ["profile note"]);
+            crate::requests::jobs::wait_until(
+                "document embedding",
+                Duration::from_secs(15),
+                || async {
+                    (Entity::find_by_id((setup.workspace_id, entity_id))
+                        .filter(Column::Embedding.is_not_null())
+                        .count(&ctx.db)
+                        .await
+                        .expect("read embedding")
+                        == 1)
+                        .then_some(())
+                },
+            )
+            .await;
 
-        let root = entity_entities::create(
-            &ctx.db,
-            setup.workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "profiles".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({"title":"root"}),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        entity_relations::create(
-            &ctx.db,
-            setup.workspace_id,
-            entity_relations::CreateRelationInput {
-                source_id: root.id,
-                target_id: record.id,
-                relation_type: "links_to".into(),
-                properties: serde_json::json!({}),
-            },
-        )
-        .await
-        .unwrap();
-        let recalled = recall::recall_context(
-            &ctx.db,
-            setup.workspace_id,
-            root.id,
-            recall::RecallQuery::default(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            recalled.relations[0].neighbor.data,
-            serde_json::json!({"profile":{"bio":"alpha"},"contacts":[null,{"label":"beta"}]})
-        );
-    })
+            let captured = inputs.lock().unwrap().clone();
+            assert_eq!(captured.len(), 1, "the nested field produces a document");
+            assert!(captured[0].contains("alpha"));
+            assert!(captured[0].contains("beta"));
+            assert!(!captured[0].contains("do not embed"));
+            assert!(!captured[0].contains("private contact"));
+            let response = request
+                .get("/api/search?query_text=alpha")
+                .add_header("Authorization", &auth)
+                .await;
+            response.assert_status_ok();
+            assert_eq!(titles(&response.json()), ["profile note"]);
+
+            let root_id = create_note(json!({"title":"root"})).await;
+            post(
+                "/api/relations",
+                json!({
+                    "source_id":root_id,"target_id":entity_id,"relation_type":"links_to"
+                }),
+            )
+            .await;
+            let session = super::mcp::initialize(&request).await;
+            let recalled = super::mcp::call_tool(
+                &request,
+                &session,
+                &setup.api_key,
+                "recall_entity_context",
+                json!({"entity_id":root_id}),
+            )
+            .await;
+            assert_eq!(
+                super::mcp::tool_result_json(&recalled)["relations"][0]["neighbor"]["data"],
+                json!({"profile":{"bio":"alpha"},"contacts":[null,{"label":"beta"}]})
+            );
+        },
+        |_| async {},
+    )
     .await;
 }
 

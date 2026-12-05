@@ -204,43 +204,9 @@ async fn proposals_require_explicit_confirmation_and_undo_reverses_it() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let entity = crate::requests::fixtures::rest_create_entity(&request, &setup).await;
+        let entity = create_inference_candidate(&request, &setup).await;
 
-        let job_id = Uuid::new_v4();
-        inference_jobs::create(&ctx.db, job_id, setup.workspace_id, "note")
-            .await
-            .expect("create proposal job");
-        inference_jobs::claim(&ctx.db, job_id)
-            .await
-            .expect("claim proposal job");
-        {
-            let txn = crate::requests::workspace_txn(&ctx, setup.tenant_id, setup.workspace_id).await;
-            let schema = yorishiro::models::schema_schemas::get_active_schema(
-                &txn,
-                setup.workspace_id,
-                "note",
-            )
-            .await
-            .expect("active schema");
-            crate::ee::inference_fixtures::record_batch(
-                &txn,
-                setup.workspace_id,
-                job_id,
-                schema.id,
-                schema.version,
-                [(
-                    entity,
-                    "summary".into(),
-                    serde_json::json!("a stub summary"),
-                )],
-            )
-            .await
-            .expect("record proposal");
-            crate::ee::inference_fixtures::complete(&txn, job_id, 0, 0)
-                .await
-                .expect("complete proposal job");
-            txn.commit().await.expect("commit apply");
-        }
+        let job_id = create_completed_proposal(&request, &ctx, &setup, "a stub summary".into()).await;
 
         let get_entity = request
             .get(&format!("/api/entities/{entity}"))
@@ -397,43 +363,37 @@ async fn proposals_require_explicit_confirmation_and_undo_reverses_it() {
 #[tokio::test]
 async fn invalid_proposals_do_not_leave_a_snapshot() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let entity = crate::requests::fixtures::rest_create_entity(&request, &setup).await;
+        let entity = create_inference_candidate(&request, &setup).await;
+        let job_id = create_completed_proposal(&request, &ctx, &setup, 12345.into()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        let accepted = request
+            .post(&format!("/api/inference-jobs/{job_id}/confirm"))
+            .add_header("Authorization", &auth)
+            .await;
+        accepted.assert_status(StatusCode::ACCEPTED);
+        let id: Uuid = accepted.json::<serde_json::Value>()["confirmation_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let path = format!("/api/inference-jobs/confirmations/{id}");
+        crate::requests::jobs::finish_via_api(&request, &ctx, id, &setup.api_key, &path).await;
+        let report = request.get(&path).add_header("Authorization", &auth).await;
+        report.assert_status_ok();
+        assert_eq!(report.json::<serde_json::Value>()["result"]["invalid"], 1);
 
-        let job_id = Uuid::new_v4();
-        inference_jobs::create(&ctx.db, job_id, setup.workspace_id, "note")
-            .await
-            .expect("create proposal job");
-        inference_jobs::claim(&ctx.db, job_id)
-            .await
-            .expect("claim proposal job");
-        let txn = crate::requests::workspace_txn(&ctx, setup.tenant_id, setup.workspace_id).await;
-        let schema =
-            yorishiro::models::schema_schemas::get_active_schema(&txn, setup.workspace_id, "note")
-                .await
-                .expect("active schema");
-        crate::ee::inference_fixtures::record_batch(
-            &txn,
-            setup.workspace_id,
-            job_id,
-            schema.id,
-            schema.version,
-            [(entity, "summary".into(), serde_json::json!(12345))],
-        )
-        .await
-        .expect("record invalid proposal");
-        crate::ee::inference_fixtures::complete(&txn, job_id, 0, 0)
-            .await
-            .expect("complete proposal job");
-        let report = yorishiro::edition::ee::models::inference_proposals::confirm(
-            &txn,
-            setup.workspace_id,
-            job_id,
-            None,
-        )
-        .await
-        .expect("confirm invalid proposal");
-        assert_eq!(report.invalid, 1);
+        let fetched = request
+            .get(&format!("/api/entities/{entity}"))
+            .add_header("Authorization", &auth)
+            .await;
+        fetched.assert_status_ok();
+        assert!(
+            fetched.json::<serde_json::Value>()["data"]
+                .get("summary")
+                .is_none()
+        );
 
         let remaining = yorishiro::models::_entities::entity_snapshots::Entity::find()
             .filter(
@@ -441,48 +401,92 @@ async fn invalid_proposals_do_not_leave_a_snapshot() {
                     .eq(setup.workspace_id),
             )
             .filter(yorishiro::models::_entities::entity_snapshots::Column::JobId.eq(job_id))
-            .count(&txn)
+            .count(&ctx.db)
             .await
             .expect("count snapshots");
         assert_eq!(remaining, 0, "a rejected write must not leave a snapshot");
-
-        txn.rollback().await.expect("rollback txn");
     })
     .await;
 }
 
+#[expect(
+    clippy::future_not_send,
+    reason = "the test server uses thread-local HTTP futures"
+)]
+async fn create_inference_candidate(request: &loco_rs::TestServer, setup: &TestTenant) -> Uuid {
+    use serde_json::{Value, json};
+
+    let auth = format!("Bearer {}", setup.api_key);
+    let mut schema = crate::requests::fixtures::note_schema("note", false);
+    request
+        .post("/api/schemas")
+        .add_header("Authorization", &auth)
+        .json(&schema)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let entity = request
+        .post("/api/entities")
+        .add_header("Authorization", &auth)
+        .json(&json!({"schema_name":"note","entity_type":"note","data":{"title":"original"}}))
+        .await;
+    entity.assert_status(StatusCode::CREATED);
+    schema["entity_types"]["note"]["fields"]["summary"] = json!({"type":"string"});
+    request
+        .post("/api/schemas")
+        .add_header("Authorization", &auth)
+        .json(&schema)
+        .await
+        .assert_status(StatusCode::CREATED);
+    entity.json::<Value>()["entity_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "the test server uses thread-local HTTP futures"
+)]
 async fn create_completed_proposal(
+    request: &loco_rs::TestServer,
     ctx: &loco_rs::app::AppContext,
     setup: &TestTenant,
-    entity: Uuid,
-    job_id: Uuid,
-    value: serde_json::Value,
-) {
-    inference_jobs::create(&ctx.db, job_id, setup.workspace_id, "note")
+    summary: serde_json::Value,
+) -> Uuid {
+    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+
+    let provider =
+        crate::http_stub::llm_provider_returning(serde_json::json!({"summary":summary})).await;
+    let auth = format!("Bearer {}", setup.api_key);
+    request
+        .put("/api/workspace/llm-provider")
+        .add_header("Authorization", &auth)
+        .json(
+            &serde_json::json!({"base_url":provider.url,"model":"test-model","api_key":"sk-test"}),
+        )
         .await
-        .expect("create proposal job");
-    inference_jobs::claim(&ctx.db, job_id)
+        .assert_status(StatusCode::NO_CONTENT);
+    let response = request
+        .post("/api/schemas/active/note/infer-fill")
+        .add_header("Authorization", &auth)
+        .await;
+    response.assert_status_ok();
+    let job_id = response.json::<serde_json::Value>()["inference_job_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dispatch = outbox::Entity::find()
+        .filter(outbox::Column::WorkspaceId.eq(setup.workspace_id))
+        .all(&ctx.db)
         .await
-        .expect("claim proposal job");
-    let txn = crate::requests::workspace_txn(ctx, setup.tenant_id, setup.workspace_id).await;
-    let schema =
-        yorishiro::models::schema_schemas::get_active_schema(&txn, setup.workspace_id, "note")
-            .await
-            .expect("active schema");
-    crate::ee::inference_fixtures::record_batch(
-        &txn,
-        setup.workspace_id,
-        job_id,
-        schema.id,
-        schema.version,
-        [(entity, "summary".into(), value)],
-    )
-    .await
-    .expect("record proposal");
-    crate::ee::inference_fixtures::complete(&txn, job_id, 0, 0)
-        .await
-        .expect("complete proposal job");
-    txn.commit().await.expect("commit proposal");
+        .unwrap()
+        .into_iter()
+        .find(|row| row.payload["job_id"] == job_id)
+        .expect("infer-fill dispatch");
+    let path = format!("/api/inference-jobs/{job_id}");
+    crate::requests::jobs::finish_via_api(request, ctx, dispatch.id, &setup.api_key, &path).await;
+    job_id.parse().expect("inference job UUID")
 }
 
 #[tokio::test]
@@ -495,25 +499,9 @@ async fn proposals_can_be_listed_and_discarded() {
         crate::requests::require_licence(&ctx);
         let session = crate::controllers::mcp::initialize(&request).await;
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let entity = crate::requests::fixtures::rest_create_entity(&request, &setup).await;
-        let rejected_job = Uuid::new_v4();
-        let discarded_job = Uuid::new_v4();
-        create_completed_proposal(
-            &ctx,
-            &setup,
-            entity,
-            rejected_job,
-            serde_json::json!("reject me"),
-        )
-        .await;
-        create_completed_proposal(
-            &ctx,
-            &setup,
-            entity,
-            discarded_job,
-            serde_json::json!("discard me"),
-        )
-        .await;
+        create_inference_candidate(&request, &setup).await;
+        let rejected_job = create_completed_proposal(&request, &ctx, &setup, "reject me".into()).await;
+        let discarded_job = create_completed_proposal(&request, &ctx, &setup, "discard me".into()).await;
 
         let iam_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
         let txn = ctx.db.begin().await.unwrap();
@@ -636,16 +624,9 @@ async fn proposals_cannot_be_listed_by_another_tenant() {
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let entity = crate::requests::fixtures::rest_create_entity(&request, &setup).await;
-        let rejected_job = Uuid::new_v4();
-        create_completed_proposal(
-            &ctx,
-            &setup,
-            entity,
-            rejected_job,
-            serde_json::json!("reject me"),
-        )
-        .await;
+        create_inference_candidate(&request, &setup).await;
+        let rejected_job =
+            create_completed_proposal(&request, &ctx, &setup, "reject me".into()).await;
         let rejected = request
             .post(&format!("/api/inference-jobs/{rejected_job}/discard"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))

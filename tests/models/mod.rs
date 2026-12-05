@@ -9,7 +9,6 @@ mod iam;
 mod inference_jobs;
 #[cfg(feature = "enterprise")]
 mod inference_proposals;
-mod recall;
 mod search;
 mod system_maintenance;
 mod template_templates;
