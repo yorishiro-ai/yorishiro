@@ -78,11 +78,8 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
             SecurityScheme::Http {
                 scheme: "bearer".into(),
                 bearer_format: Some("yorishiro-access-key".into()),
-                description: Some(
-                    "Legacy `Authorization: Bearer ysr_...` credentials are deprecated."
-                        .into(),
-                ),
-                extensions: std::iter::once(("x-deprecated".to_owned(), serde_json::Value::Bool(true))).collect(),
+                description: Some("Use an `ysr_...` key directly as the Bearer token.".into()),
+                extensions: [].into(),
             },
         )
 }

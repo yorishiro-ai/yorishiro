@@ -102,6 +102,7 @@ workers:
   mode: BackgroundQueue
 
 settings:
+  docs_enabled: <%= get_env(name="YORISHIRO_DOCS_ENABLED", default="true") %>
   http_allowed_networks: <%= get_env(name="YORISHIRO_HTTP_ALLOWED_NETWORKS", default="[]") %>
   # Deployment routing declaration, not live worker discovery.
   worker_targets: <%= get_env(name="YORISHIRO_WORKER_TARGETS", default='["worker-target:shared"]') %>
