@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::controllers::{ApiError, extractors::AuthContext as Authenticated, openapi::Routes};
 
 use super::super::dtos::compute::{
-    ChunkInput, ChunkPath, ChunkWork, NodeState, RegisterNode, Session, SubmitChunk,
+    ChunkInput, ChunkPath, ChunkWork, FailChunk, NodeState, RegisterNode, Session, SubmitChunk,
 };
 use super::super::models::{compute_chunks, compute_nodes};
 use super::middleware::auth::WorkspaceAuthenticated;
@@ -131,6 +131,23 @@ async fn submit(
     Ok(Json(accepted))
 }
 
+async fn fail(
+    State(ctx): State<AppContext>,
+    WorkspaceAuthenticated(actor): WorkspaceAuthenticated,
+    Json(body): Json<FailChunk>,
+) -> Result<Json<bool>, ApiError> {
+    let recorded = compute_chunks::fail_reindex_at(
+        &ctx.db,
+        &actor,
+        body.session.into(),
+        body.chunk_id,
+        body.attempt,
+        now(),
+    )
+    .await?;
+    Ok(Json(recorded))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .tag("enterprise")
@@ -142,6 +159,7 @@ pub fn routes() -> Routes {
         .add("/nodes/remove", post_with(remove, |op| op.id("RemoveComputeNode")))
         .add("/chunks/next", post_with(next, |op| op.id("FindReindexChunk")))
         .add("/chunks/{chunk_id}/claim", post_with(claim, |op| op.id("ClaimReindexChunk")))
+        .add("/chunks/fail", post_with(fail, |op| op.id("FailReindexChunk")))
         // A full chunk of high-dimensional vectors can exceed Axum's default JSON limit.
         .add("/chunks/submit", post_with(submit, |op| op.id("SubmitReindexChunk")).layer(DefaultBodyLimit::max(8 * 1024 * 1024)))
 }

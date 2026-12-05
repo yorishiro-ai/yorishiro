@@ -77,6 +77,13 @@ pub(crate) struct SubmitChunk {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub(crate) struct FailChunk {
+    pub session: Session,
+    pub chunk_id: Uuid,
+    pub attempt: i32,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub(crate) struct ChunkVector {
     pub entity_id: Uuid,
     pub sync_token: String,

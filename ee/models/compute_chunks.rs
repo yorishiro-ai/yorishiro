@@ -24,7 +24,17 @@ crate::models::db_enum::db_enum! {
     pub enum ChunkStatus {
         Pending = "pending",
         Claimed = "claimed",
+        Failed = "failed",
     }
+}
+
+const MAX_REINDEX_NODE_ATTEMPTS: i32 = 3;
+
+fn permits_node_attempt(chunk: &Model, node_id: Uuid) -> bool {
+    !is_reindex(chunk)
+        || (chunk.claim_attempt < MAX_REINDEX_NODE_ATTEMPTS
+            && (chunk.status != ChunkStatus::Failed.as_db_str()
+                || chunk.claimed_node_id != Some(node_id)))
 }
 
 pub struct ChunkSpec<'a> {
@@ -483,7 +493,7 @@ pub async fn claim_at(
     if !parent_is_open(&parent)? || !claim_is_available(&txn, &chunk, now).await? {
         return Ok(None);
     }
-    if !has_capacity(&txn, &node).await? {
+    if !permits_node_attempt(&chunk, node.id) || !has_capacity(&txn, &node).await? {
         return Ok(None);
     }
     let Some(attempt) = admit(&txn, &chunk, session, now).await? else {
@@ -544,7 +554,10 @@ pub(crate) async fn next_reindex_at(
         .paginate(&txn, 32);
     while let Some(batch) = candidates.fetch_and_next().await.internal()? {
         for chunk in batch {
-            if is_reindex(&chunk) && claim_is_available(&txn, &chunk, now).await? {
+            if is_reindex(&chunk)
+                && permits_node_attempt(&chunk, node.id)
+                && claim_is_available(&txn, &chunk, now).await?
+            {
                 return Ok(Some(chunk.id));
             }
         }
@@ -584,12 +597,16 @@ pub(crate) async fn claim_reindex_at(
         return Ok(None);
     }
     // A retry after a lost response reuses the same attempt and consumes no capacity.
-    let attempt = if chunk.claimed_node_id == Some(session.id)
+    let attempt = if chunk.status == ChunkStatus::Claimed.as_db_str()
+        && chunk.claimed_node_id == Some(session.id)
         && chunk.claim_generation == session.generation
     {
         chunk.claim_attempt
     } else {
-        if !has_capacity(&txn, &node).await? || !claim_is_available(&txn, &chunk, now).await? {
+        if !permits_node_attempt(&chunk, node.id)
+            || !has_capacity(&txn, &node).await?
+            || !claim_is_available(&txn, &chunk, now).await?
+        {
             return Ok(None);
         }
         let Some(attempt) = admit(&txn, &chunk, session, now).await? else {
@@ -706,7 +723,10 @@ async fn fallback_candidate(
         .await
         .internal()?;
     for node in candidates {
-        if compute_nodes::is_live(&node, now) && has_capacity(txn, &node).await? {
+        if permits_node_attempt(&chunk, node.id)
+            && compute_nodes::is_live(&node, now)
+            && has_capacity(txn, &node).await?
+        {
             return Ok(None);
         }
     }
@@ -799,6 +819,36 @@ pub async fn try_reindex_fallback(
     Ok(true)
 }
 
+/// Releases a failed reindex attempt without shortening the node's lease.
+pub(crate) async fn fail_reindex_at(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    session: NodeSession,
+    chunk_id: Uuid,
+    attempt: i32,
+    now: DateTime<FixedOffset>,
+) -> Result<bool, YorishiroError> {
+    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
+    let Some(chunk) = finish_node_attempt(
+        &txn,
+        actor,
+        session,
+        chunk_id,
+        attempt,
+        now,
+        AttemptOutcome::Failed,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    if !is_reindex(&chunk) {
+        return Err(invalid("only reindex chunks accept node failure reports"));
+    }
+    txn.commit().await.internal()?;
+    Ok(true)
+}
+
 async fn claim_is_available(
     txn: &DatabaseTransaction,
     chunk: &Model,
@@ -806,6 +856,9 @@ async fn claim_is_available(
 ) -> Result<bool, YorishiroError> {
     use crate::models::_entities::compute_nodes::{Column as NodeColumn, Entity as NodeEntity};
 
+    if chunk.status == ChunkStatus::Failed.as_db_str() {
+        return Ok(true);
+    }
     let Some(node_id) = chunk.claimed_node_id else {
         return Ok(chunk.status == ChunkStatus::Pending.as_db_str());
     };
@@ -1191,6 +1244,32 @@ async fn mark_completed(
     attempt: i32,
     now: DateTime<FixedOffset>,
 ) -> Result<Option<Model>, YorishiroError> {
+    finish_node_attempt(
+        txn,
+        actor,
+        session,
+        chunk_id,
+        attempt,
+        now,
+        AttemptOutcome::Completed,
+    )
+    .await
+}
+
+enum AttemptOutcome {
+    Completed,
+    Failed,
+}
+
+async fn finish_node_attempt(
+    txn: &DatabaseTransaction,
+    actor: &AuthContext,
+    session: NodeSession,
+    chunk_id: Uuid,
+    attempt: i32,
+    now: DateTime<FixedOffset>,
+    outcome: AttemptOutcome,
+) -> Result<Option<Model>, YorishiroError> {
     use sea_orm::sea_query::Expr;
 
     let workspace = actor.require_workspace()?;
@@ -1209,8 +1288,14 @@ async fn mark_completed(
     if !parent_is_open(&parent)? {
         return Ok(None);
     }
-    let result = Entity::update_many()
-        .col_expr(Column::CompletedAt, Expr::value(now))
+    let update = Entity::update_many();
+    let update = match outcome {
+        AttemptOutcome::Completed => update.col_expr(Column::CompletedAt, Expr::value(now)),
+        AttemptOutcome::Failed => {
+            update.col_expr(Column::Status, Expr::value(ChunkStatus::Failed.as_db_str()))
+        }
+    };
+    let result = update
         .col_expr(Column::UpdatedAt, Expr::value(now))
         .filter(Column::Id.eq(chunk_id))
         .filter(Column::TenantId.eq(actor.tenant_id))
