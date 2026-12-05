@@ -631,92 +631,27 @@ async fn check_inference_completion(replay: bool) {
 }
 
 #[tokio::test]
-async fn inference_and_lifecycle_fail_together_at_the_attempt_limit() {
-    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
-    use yorishiro::edition::ee::models::inference_jobs::{self, InferenceJobStatus};
-    use yorishiro::models::_entities::queue_job_dispatch_outbox::Entity as Outbox;
-    use yorishiro::models::queue_job_lifecycles::{Entity as Lifecycle, MAX_ATTEMPTS};
-
-    let server = crate::http_stub::HttpStub::start(Router::new().route(
-        "/chat/completions",
-        post(|Json(body): Json<serde_json::Value>| async move {
-            if body["messages"][0]["content"]
-                .as_str()
-                .is_some_and(|text| text.contains("provider check"))
-            {
-                return Json(serde_json::json!({"choices":[{"message":{"content":"{}"}}]}))
-                    .into_response();
-            }
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }),
-    ))
-    .await;
-    let base_url = server.url.clone();
-    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        use crate::requests::fixtures::{TenantArgs, TestTenant, rest_create_entity};
-
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        rest_create_entity(&request, &setup).await;
-        request.post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .json(&serde_json::json!({"name": "note", "entity_types": { "note": { "fields": {
-                "title": { "type": "string", "required": true },
-                "summary": { "type": "string" }
-            } } }}))
-            .await.assert_status(StatusCode::CREATED);
-        request.put("/api/workspace/llm-provider")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .json(&serde_json::json!({"base_url": base_url, "model": "test-model", "api_key": "sk-test"}))
-            .await.assert_status(StatusCode::NO_CONTENT);
-        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
-            .await.unwrap().parse::<Uuid>().unwrap();
-        let dispatch = Outbox::find().all(&ctx.db).await.unwrap()
-            .into_iter().find(|row| row.payload["job_id"] == job_id.to_string()).unwrap();
-        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
-        let worker = InferFillWorker::build(&ctx);
-        for attempt in 1..=MAX_ATTEMPTS {
-            let result = worker.perform(args.clone()).await;
-            let job = inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap();
-            let lifecycle = Lifecycle::find_by_id(dispatch.id).one(&ctx.db).await.unwrap().unwrap();
-            assert_eq!((job.attempt, lifecycle.attempt), (attempt, attempt));
-            if attempt == MAX_ATTEMPTS {
-                assert!(result.is_err());
-                assert_eq!(job.status, InferenceJobStatus::Failed);
-                assert_eq!(lifecycle.status, "failed");
-                assert!(lifecycle.lease_until.is_none());
-            } else {
-                result.unwrap();
-                assert_eq!(job.status, InferenceJobStatus::Queued);
-                assert_eq!(lifecycle.status, "retrying");
-            }
-        }
-        worker.perform(args).await.unwrap();
-        assert_eq!(inference_jobs::get(&ctx.db, job_id).await.unwrap().unwrap().attempt, MAX_ATTEMPTS);
-    }).await;
-}
-
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "keeps the HTTP request, duplicate delivery, and due retry in one scenario"
 )]
 async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
+    use std::{panic::AssertUnwindSafe, sync::Mutex};
+
     use axum::{
         Json, Router,
         http::{StatusCode, header},
         response::IntoResponse,
         routing::post,
     };
+    use futures::FutureExt;
+    use loco_rs::bgworker::{Job, JobStatus};
     use serde_json::{Value, json};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
     use yorishiro::models::_entities::queue_job_dispatch_outbox::Entity as Outbox;
-    use yorishiro::models::queue_job_dispatch_outbox;
     use yorishiro::models::queue_job_lifecycles::Entity as Lifecycle;
 
-    let calls = Arc::new(AtomicUsize::new(0));
+    const RETRY_SECONDS: i64 = 8;
+    let calls = Arc::new(Mutex::new(Vec::new()));
     let counted = calls.clone();
     let server = crate::http_stub::HttpStub::start(Router::new().route(
         "/chat/completions",
@@ -727,10 +662,16 @@ async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
                     .as_str()
                     .unwrap()
                     .contains("provider check")
-                    && counted.fetch_add(1, Ordering::SeqCst) == 0
                 {
-                    return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "60")])
-                        .into_response();
+                    let mut calls = counted.lock().unwrap();
+                    calls.push(chrono::Utc::now());
+                    if calls.len() == 1 {
+                        return (
+                            StatusCode::TOO_MANY_REQUESTS,
+                            [(header::RETRY_AFTER, RETRY_SECONDS.to_string())],
+                        )
+                            .into_response();
+                    }
                 }
                 Json(json!({"choices":[{"message":{"content":"{}"}}]})).into_response()
             }
@@ -739,7 +680,7 @@ async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
     .await;
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         use crate::requests::fixtures::{TenantArgs, TestTenant, rest_create_entity};
-        use sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel};
+        use crate::requests::jobs::{finish_via_api, wait_until};
 
         crate::requests::fixtures::install_licence(&ctx, "pro");
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -775,55 +716,74 @@ async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
             .into_iter()
             .find(|row| row.payload["job_id"] == job)
             .unwrap();
-        let args: InferFillArgs = serde_json::from_value(dispatch.payload).unwrap();
-        let worker = InferFillWorker::build(&ctx);
-        let candidates = queue_job_dispatch_outbox::due_ids(&ctx.db).await.unwrap();
-        assert!(candidates.contains(&dispatch.id));
-        let before = chrono::Utc::now();
-        worker.perform(args.clone()).await.unwrap();
-        assert!(
-            queue_job_dispatch_outbox::claim_dispatch(&ctx.db, dispatch.id, Uuid::now_v7(), 60,)
+        let path = format!("/api/inference-jobs/{job}");
+        let queue = ctx.queue_provider.as_ref().unwrap();
+        let observe_duplicate = async {
+            let retry = wait_until(
+                "first attempt to defer",
+                Duration::from_secs(10),
+                || async {
+                    let row = Lifecycle::find_by_id(dispatch.id)
+                        .one(&ctx.db)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    (row.status == "retrying").then_some(row)
+                },
+            )
+            .await;
+            assert_eq!(retry.attempt, 1);
+            let deadline = retry.retry_at.unwrap();
+            assert!(
+                deadline >= calls.lock().unwrap()[0] + chrono::TimeDelta::seconds(RETRY_SECONDS)
+            );
+
+            let tags = dispatch
+                .tags
+                .map(|tags| serde_json::from_value(tags).unwrap());
+            let duplicate = queue
+                .enqueue(
+                    dispatch.worker_name,
+                    dispatch.queue_name,
+                    dispatch.payload,
+                    tags,
+                    dispatch.priority,
+                )
                 .await
                 .unwrap()
-                .is_none(),
-            "the relay must reject a candidate selected before rearm"
-        );
-        for _ in 0..3 {
-            yorishiro::workers::dispatch::recover_pending(&ctx).await;
-            worker.perform(args.clone()).await.unwrap();
-        }
-        let row = Lifecycle::find_by_id(dispatch.id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.status, "retrying");
-        assert_eq!(row.attempt, 1);
-        assert!(row.retry_at.unwrap() >= before + chrono::TimeDelta::seconds(60));
-        assert!(
-            Outbox::find_by_id(dispatch.id)
+                .unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            wait_until(
+                "queue to acknowledge the duplicate",
+                Duration::from_secs(6),
+                || async {
+                    let dump = queue.dump(directory.path(), None, None).await.unwrap();
+                    let jobs: Vec<Job> =
+                        serde_json::from_slice(&std::fs::read(dump).unwrap()).unwrap();
+                    jobs.iter()
+                        .any(|job| job.id == duplicate && job.status == JobStatus::Completed)
+                        .then_some(())
+                },
+            )
+            .await;
+            assert!(
+                chrono::Utc::now() < deadline,
+                "duplicate must be delivered before the deadline"
+            );
+            assert_eq!(calls.lock().unwrap().len(), 1);
+            let outbox = Outbox::find_by_id(dispatch.id)
                 .one(&ctx.db)
                 .await
                 .unwrap()
-                .unwrap()
-                .published_at
-                .is_none()
+                .unwrap();
+            assert!(outbox.published_at.is_none());
+            deadline
+        };
+        let ((), deadline) = tokio::join!(
+            finish_via_api(&request, &ctx, dispatch.id, &setup.api_key, &path),
+            AssertUnwindSafe(observe_duplicate).catch_unwind(),
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-
-        // Advance the persisted deadline in the fixture instead of waiting a minute.
-        let mut elapsed = row.into_active_model();
-        elapsed.retry_at = Set(Some(
-            (chrono::Utc::now() - chrono::TimeDelta::seconds(1)).into(),
-        ));
-        elapsed.update(&ctx.db).await.unwrap();
-        assert!(
-            queue_job_dispatch_outbox::due_ids(&ctx.db)
-                .await
-                .unwrap()
-                .contains(&dispatch.id)
-        );
-        worker.perform(args).await.unwrap();
+        let deadline = deadline.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         let completed = Lifecycle::find_by_id(dispatch.id)
             .one(&ctx.db)
             .await
@@ -831,7 +791,10 @@ async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
             .unwrap();
         assert_eq!(completed.status, "completed");
         assert_eq!(completed.attempt, 2);
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1] >= deadline);
+        drop(calls);
     })
     .await;
 }

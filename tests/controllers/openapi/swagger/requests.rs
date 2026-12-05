@@ -38,6 +38,7 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
             ["application/x-www-form-urlencoded"].is_object());
         let invalid = request.post("/auth/root/login").json(&serde_json::json!({"email":12,"password":"invalid"})).await;
         invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(invalid.headers()["x-content-type-options"], "nosniff");
         assert!(invalid.headers()["content-type"].to_str().unwrap().starts_with("text/plain"));
         assert!(
             document["paths"]["/api/export"]["get"]["responses"]["200"]["content"]

@@ -2,12 +2,12 @@ use std::future::Future;
 use std::str::FromStr;
 
 use futures::FutureExt;
-use loco_rs::{TestServer, app::Hooks};
+use loco_rs::{TestServer, app::Hooks, config::Config};
 use sea_orm::sqlx::sqlite::SqliteConnectOptions;
 
-use super::{Override, apply_config_overrides, serve};
+use super::serve;
 
-pub(super) fn sqlite_queue_path(config: &loco_rs::config::Config) -> Option<String> {
+pub(super) fn sqlite_queue_path(config: &Config) -> Option<String> {
     let loco_rs::config::QueueConfig::Sqlite(queue) = config.queue.as_ref()? else {
         return None;
     };
@@ -40,7 +40,7 @@ pub(crate) async fn close_app_pools_sqlite(ctx: &loco_rs::app::AppContext, db_pa
     remove_sqlite_files(db_path);
 }
 
-pub(super) async fn boot_sqlite<H: Hooks, F, Fut>(overrides: &[Override], callback: F)
+pub(super) async fn boot_sqlite<H: Hooks, F, Fut>(config: Config, callback: F)
 where
     F: FnOnce(TestServer, loco_rs::app::AppContext) -> Fut,
     Fut: Future<Output = ()>,
@@ -53,7 +53,7 @@ where
         .join(format!("yorishiro_test_{}.sqlite3", uuid::Uuid::new_v4()))
         .to_string_lossy()
         .into_owned();
-    request_with_create_sqlite::<H, _, _>(db_path.clone(), overrides, |request, ctx| {
+    request_with_create_sqlite::<H, _, _>(db_path.clone(), config, |request, ctx| {
         let result =
             std::panic::AssertUnwindSafe(Box::pin(callback(request, ctx.clone()))).catch_unwind();
         async move {
@@ -72,16 +72,12 @@ where
 /// Instead of `CREATE DATABASE` (which SQLite has no equivalent for), this generates a
 async fn request_with_create_sqlite<H: Hooks, F, Fut>(
     db_path: String,
-    overrides: &[Override],
+    mut config: Config,
     callback: F,
 ) where
     F: FnOnce(TestServer, loco_rs::app::AppContext) -> Fut,
     Fut: Future<Output = ()>,
 {
-    let mut config = H::load_config(&loco_rs::environment::Environment::Test)
-        .await
-        .map(|config| apply_config_overrides(config, overrides))
-        .expect("load sqlite config");
     config.database.uri = format!("sqlite://{db_path}?mode=rwc");
     if let Some(loco_rs::config::QueueConfig::Sqlite(queue)) = config.queue.as_mut() {
         let queue_path = std::path::Path::new(&db_path)
