@@ -16,13 +16,7 @@ impl Task for InspectCreditReservations {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        let workspace_id = vars.cli_arg("workspace_id")?.parse::<Uuid>().map_err(|_| {
-            YorishiroError::ValidationFailed {
-                message: "workspace_id is not a valid UUID".into(),
-                details: vec![],
-                hint: "provide the workspace that holds the reservations".into(),
-            }
-        })?;
+        let workspace_id = crate::tasks::uuid_arg(vars, "workspace_id")?;
         let offset = vars
             .cli_arg("offset")
             .unwrap_or("0")

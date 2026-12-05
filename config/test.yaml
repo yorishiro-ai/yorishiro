@@ -35,7 +35,7 @@ scheduler:
       run: "reindex_scheduler"
       schedule: "0 * * * * *"
       run_on_start: true
-    worker_dispatch_recovery:
+    recover_worker_dispatches:
       run: "recover_worker_dispatches"
       schedule: "0 * * * * *"
       run_on_start: true

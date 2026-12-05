@@ -1,6 +1,5 @@
 use loco_rs::prelude::*;
 
-use crate::YorishiroError;
 use crate::edition::ee::dtos::compute::NodeAvailability;
 use crate::edition::ee::models::compute_chunks::inspect_node;
 
@@ -16,13 +15,7 @@ impl Task for InspectComputeNode {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        let node_id = vars.cli_arg("node_id")?.parse::<Uuid>().map_err(|_| {
-            YorishiroError::ValidationFailed {
-                message: "node_id is not a valid UUID".into(),
-                details: vec![],
-                hint: "provide the node returned when it was registered".into(),
-            }
-        })?;
+        let node_id = crate::tasks::uuid_arg(vars, "node_id")?;
         let stats = inspect_node(&ctx.db, node_id, chrono::Utc::now().fixed_offset()).await?;
         let report = NodeAvailability {
             model: stats.node.model_version.clone(),

@@ -1,6 +1,5 @@
 use loco_rs::prelude::*;
 
-use crate::YorishiroError;
 use crate::models::queue_job_lifecycles::diagnostics;
 
 pub(crate) struct InspectQueueJob;
@@ -15,13 +14,7 @@ impl Task for InspectQueueJob {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        let id = vars.cli_arg("job_id")?.parse::<Uuid>().map_err(|_| {
-            YorishiroError::ValidationFailed {
-                message: "job_id is not a valid UUID".into(),
-                details: vec![],
-                hint: "provide the queue lifecycle UUID".into(),
-            }
-        })?;
+        let id = super::uuid_arg(vars, "job_id")?;
         let job = diagnostics::inspect(ctx, id).await?;
         println!("{}", serde_json::to_string_pretty(&job)?);
         Ok(())

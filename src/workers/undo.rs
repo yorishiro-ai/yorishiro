@@ -47,66 +47,34 @@ impl BackgroundWorker<UndoArgs> for UndoWorker {
 impl UndoWorker {
     async fn restore(&self, args: &UndoArgs) -> Result<(), YorishiroError> {
         let id = args.lifecycle_id.or_internal("undo lifecycle missing")?;
-        // Hold control-plane permission stable until snapshot restoration commits.
-        let authorization = crate::db::begin_authorization(&self.ctx.db)
-            .await
-            .internal()?;
-        let txn = crate::db::begin_workspace_write(
+        job_results::run_once(
             &self.ctx,
-            args.actor.tenant_id,
-            args.actor.workspace_id,
-        )
-        .await?;
-        // Concurrent redeliveries serialize with the completion marker and restoration.
-        crate::db::lock_for_update(&txn, &format!("undo:{id}"))
-            .await
-            .internal()?;
-        if job_results::job_completed(
-            &txn,
-            args.actor.workspace_id,
-            id,
-            job_results::JobKind::UndoMigrationJob,
-        )
-        .await?
-        {
-            txn.commit().await.internal()?;
-            return Ok(());
-        }
-        crate::models::iam::access::require_iam_action(
-            authorization.as_ref().unwrap_or(&txn),
-            &args.actor.auth_context(),
-            crate::models::iam::policy::Action::UndoMigrationJob,
-            crate::models::iam::policy::Resource::Workspace {
-                tenant_id: args.actor.tenant_id,
-                workspace_id: args.actor.workspace_id,
-            },
-        )
-        .await?;
-        let report =
-            entity_entities::undo_job(&txn, args.actor.workspace_id, args.snapshot_job_id).await?;
-        for &entity_id in &report.restored_ids {
-            super::embedding_sync::enqueue_after_write(
-                &self.ctx,
-                args.actor.workspace_id,
-                entity_id,
-                &txn,
-            )
-            .await?;
-        }
-        job_results::record(
-            &txn,
             args.actor,
             job_results::JobKind::UndoMigrationJob,
-            serde_json::json!({"job_id": id, "snapshot_job_id": args.snapshot_job_id,
-                "restored": report.restored, "missing": report.missing,
-                "changed_since_job": report.changed_since_job}),
+            id,
+            "undo",
+            crate::models::iam::policy::Action::UndoMigrationJob,
+            async |txn| {
+                let report =
+                    entity_entities::undo_job(txn, args.actor.workspace_id, args.snapshot_job_id)
+                        .await?;
+                for &entity_id in &report.restored_ids {
+                    super::embedding_sync::enqueue_after_write(
+                        &self.ctx,
+                        args.actor.workspace_id,
+                        entity_id,
+                        txn,
+                    )
+                    .await?;
+                }
+                Ok(
+                    serde_json::json!({"job_id": id, "snapshot_job_id": args.snapshot_job_id,
+                    "restored": report.restored, "missing": report.missing,
+                    "changed_since_job": report.changed_since_job}),
+                )
+            },
         )
-        .await?;
-        txn.commit().await.internal()?;
-        if let Some(authorization) = authorization {
-            authorization.commit().await.internal()?;
-        }
-        Ok(())
+        .await
     }
 }
 

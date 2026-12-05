@@ -24,18 +24,23 @@ pub(crate) mod db_load_guard;
 pub mod maintenance;
 pub(crate) mod maintenance_status;
 
+/// A required UUID argument, with one error shape for every task.
+pub(crate) fn uuid_arg(vars: &loco_rs::task::Vars, name: &str) -> loco_rs::Result<uuid::Uuid> {
+    vars.cli_arg(name)?.parse().map_err(|_| {
+        crate::YorishiroError::ValidationFailed {
+            message: format!("{name} is not a valid UUID"),
+            details: vec![],
+            hint: format!("{name} must be a UUID"),
+        }
+        .into()
+    })
+}
+
 fn tenant_confirmation(vars: &loco_rs::task::Vars) -> loco_rs::Result<(uuid::Uuid, uuid::Uuid)> {
-    let parse = |name: &str| -> loco_rs::Result<uuid::Uuid> {
-        vars.cli_arg(name)?.parse::<uuid::Uuid>().map_err(|_| {
-            crate::YorishiroError::ValidationFailed {
-                message: format!("{name} is not a valid UUID"),
-                details: vec![],
-                hint: "provide matching tenant_id and confirmed_tenant_id UUIDs".into(),
-            }
-            .into()
-        })
-    };
-    Ok((parse("tenant_id")?, parse("confirmed_tenant_id")?))
+    Ok((
+        uuid_arg(vars, "tenant_id")?,
+        uuid_arg(vars, "confirmed_tenant_id")?,
+    ))
 }
 
 pub(crate) struct Audited<T> {

@@ -15,8 +15,8 @@ use tokio::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
 
+use crate::error::ResultExt;
 use crate::error::YorishiroError;
-use crate::error::{OptionExt, ResultExt};
 use crate::models::query_embedding_requests::{Entity as Requests, QueryOutcome};
 use crate::models::search;
 use crate::services::embedding::EmbedKind;
@@ -147,11 +147,7 @@ async fn embed(
         .ok_or_else(|| YorishiroError::BackendUnavailable {
             message: "no embedding provider is configured on the worker".into(),
         })?;
-    let concurrency = ctx
-        .shared_store
-        .get::<std::sync::Arc<tokio::sync::Semaphore>>()
-        .or_internal("embedding concurrency missing")?;
-    let _permit = concurrency.acquire_owned().await.internal()?;
+    let _permit = crate::workers::embedding_permit(ctx).await?;
     if deadline_at <= crate::data::time::now().fixed_offset() {
         return Err(YorishiroError::ProviderBusy {
             message: "query embedding caller deadline elapsed before provider start".into(),

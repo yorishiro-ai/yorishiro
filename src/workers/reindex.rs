@@ -84,14 +84,7 @@ async fn perform_reindex(ctx: &AppContext, args: &ReindexArgs) -> loco_rs::Resul
         .map_err(loco_rs::Error::wrap)?;
         txn.commit().await?;
     }
-    let concurrency = ctx
-        .shared_store
-        .get::<std::sync::Arc<tokio::sync::Semaphore>>()
-        .ok_or_else(|| loco_rs::Error::Message("embedding concurrency missing".into()))?;
-    let _permit = concurrency
-        .acquire_owned()
-        .await
-        .map_err(loco_rs::Error::wrap)?;
+    let _permit = crate::workers::embedding_permit(ctx).await?;
     crate::models::entity_embeddings::with_reindex_lock(ctx, args.workspace_id, async || {
         // A provider change or entity write can invalidate a reindex even while it holds the reindex lock.
         for _ in 1..MAX_REINDEX_ATTEMPTS {
