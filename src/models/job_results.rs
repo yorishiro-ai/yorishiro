@@ -154,3 +154,42 @@ pub(crate) async fn record(
     active.insert(conn).await.internal()?;
     Ok(())
 }
+
+/// Runs `work` once for `job_id` and records the report it returns, in one workspace transaction.
+///
+/// Concurrent redeliveries serialize on `{lock}:{job_id}`, and a job already recorded is a no-op.
+/// The IAM check runs on the control-plane transaction that is held until the workspace write commits.
+pub(crate) async fn run_once(
+    ctx: &loco_rs::app::AppContext,
+    actor: JobActor,
+    kind: JobKind,
+    job_id: Uuid,
+    lock: &str,
+    action: crate::models::iam::policy::Action,
+    work: impl AsyncFnOnce(&sea_orm::DatabaseTransaction) -> Result<serde_json::Value, YorishiroError>,
+) -> Result<(), YorishiroError> {
+    let authorization = crate::db::begin_authorization(&ctx.db).await.internal()?;
+    let txn = crate::db::begin_workspace_write(ctx, actor.tenant_id, actor.workspace_id).await?;
+    crate::db::lock_for_update(&txn, &format!("{lock}:{job_id}"))
+        .await
+        .internal()?;
+    if !job_completed(&txn, actor.workspace_id, job_id, kind).await? {
+        crate::models::iam::access::require_iam_action(
+            authorization.as_ref().unwrap_or(&txn),
+            &actor.auth_context(),
+            action,
+            crate::models::iam::policy::Resource::Workspace {
+                tenant_id: actor.tenant_id,
+                workspace_id: actor.workspace_id,
+            },
+        )
+        .await?;
+        let detail = Box::pin(work(&txn)).await?;
+        record(&txn, actor, kind, detail).await?;
+    }
+    txn.commit().await.internal()?;
+    if let Some(authorization) = authorization {
+        authorization.commit().await.internal()?;
+    }
+    Ok(())
+}

@@ -1,6 +1,5 @@
 use loco_rs::prelude::*;
 use loco_rs::task::Vars;
-use uuid::Uuid;
 
 use crate::error::YorishiroError;
 use crate::models::entity_entities;
@@ -24,14 +23,7 @@ impl Task for ResyncEmbeddings {
     }
 
     async fn run(&self, app_context: &AppContext, vars: &Vars) -> Result<()> {
-        let workspace_id: Uuid = vars.cli_arg("workspace_id")?.parse().map_err(|_| {
-            YorishiroError::ValidationFailed {
-                message: "workspace_id is not a valid UUID".into(),
-                details: vec![],
-                hint: "workspace_id must be a UUID, e.g. 00000000-0000-0000-0000-000000000000"
-                    .into(),
-            }
-        })?;
+        let workspace_id = super::uuid_arg(vars, "workspace_id")?;
 
         let candidates = entity_entities::missing_embeddings(&app_context.db, workspace_id).await?;
         let worker_class =

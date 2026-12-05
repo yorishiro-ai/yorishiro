@@ -16,3 +16,17 @@ pub mod queue;
 pub mod registry;
 pub mod start;
 pub mod target;
+
+/// Bounds the embedding work one process runs at once; every worker that embeds takes a permit first.
+pub(crate) async fn embedding_permit(
+    ctx: &loco_rs::app::AppContext,
+) -> Result<tokio::sync::OwnedSemaphorePermit, crate::YorishiroError> {
+    use crate::error::{OptionExt, ResultExt};
+
+    ctx.shared_store
+        .get::<std::sync::Arc<tokio::sync::Semaphore>>()
+        .or_internal("embedding concurrency missing")?
+        .acquire_owned()
+        .await
+        .internal()
+}

@@ -50,67 +50,42 @@ impl BackgroundWorker<ImportArgs> for ImportWorker {
 impl ImportWorker {
     async fn import(&self, args: &ImportArgs) -> Result<(), YorishiroError> {
         let id = args.lifecycle_id.or_internal("import lifecycle missing")?;
-        // Hold control-plane permission stable until the workspace write commits.
-        let authorization = crate::db::begin_authorization(&self.ctx.db)
-            .await
-            .internal()?;
-        let txn = crate::db::begin_workspace_write(
+        job_results::run_once(
             &self.ctx,
-            args.actor.tenant_id,
-            args.actor.workspace_id,
-        )
-        .await?;
-        crate::db::lock_for_update(&txn, &format!("import:{id}"))
-            .await
-            .internal()?;
-        if !job_results::job_completed(
-            &txn,
-            args.actor.workspace_id,
-            id,
+            args.actor,
             JobKind::BackgroundJobCompleted,
-        )
-        .await?
-        {
-            crate::models::iam::access::require_iam_action(
-                authorization.as_ref().unwrap_or(&txn),
-                &args.actor.auth_context(),
-                crate::models::iam::policy::Action::CreateImportJob,
-                crate::models::iam::policy::Resource::Workspace {
-                    tenant_id: args.actor.tenant_id,
-                    workspace_id: args.actor.workspace_id,
-                },
-            )
-            .await?;
-            let body = crate::models::import_staging::body(&txn, args.staging_id)
-                .await?
-                .or_internal("the import body is missing")?;
-            let quotas = crate::data::quotas::for_tenant(&self.ctx, args.actor.tenant_id).await?;
-            let result = crate::models::transfer::import::import_with_quota(
-                &txn,
-                args.actor.tenant_id,
-                args.actor.workspace_id,
-                args.actor.user_id,
-                body.as_bytes(),
-                quotas.entities,
-            )
-            .await?;
-            for entity in &result.entity_ids {
-                super::embedding_sync::enqueue_after_write(
-                    &self.ctx,
+            id,
+            "import",
+            crate::models::iam::policy::Action::CreateImportJob,
+            async |txn| {
+                let body = crate::models::import_staging::body(txn, args.staging_id)
+                    .await?
+                    .or_internal("the import body is missing")?;
+                let quotas =
+                    crate::data::quotas::for_tenant(&self.ctx, args.actor.tenant_id).await?;
+                let result = crate::models::transfer::import::import_with_quota(
+                    txn,
+                    args.actor.tenant_id,
                     args.actor.workspace_id,
-                    *entity,
-                    &txn,
+                    args.actor.user_id,
+                    body.as_bytes(),
+                    quotas.entities,
                 )
                 .await?;
-            }
-            crate::models::import_staging::remove(&txn, args.staging_id).await?;
-            job_results::record(&txn, args.actor, JobKind::BackgroundJobCompleted, serde_json::json!({"job_id": id, "schemas": result.schemas, "entities": result.entities, "relations": result.relations})).await?;
-        }
-        txn.commit().await.internal()?;
-        if let Some(authorization) = authorization {
-            authorization.commit().await.internal()?;
-        }
-        Ok(())
+                for entity in &result.entity_ids {
+                    super::embedding_sync::enqueue_after_write(
+                        &self.ctx,
+                        args.actor.workspace_id,
+                        *entity,
+                        txn,
+                    )
+                    .await?;
+                }
+                crate::models::import_staging::remove(txn, args.staging_id).await?;
+                Ok(serde_json::json!({"job_id": id, "schemas": result.schemas, "entities": result.entities, "relations": result.relations}))
+            },
+        )
+        .await
     }
 }
 

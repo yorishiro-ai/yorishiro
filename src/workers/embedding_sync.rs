@@ -7,8 +7,6 @@
 //! An empty tag list makes loco's dequeue query `AND (tags IS NULL)` (confirmed against the pinned `loco-rs` 1.2.0 `bgworker/pg.rs`, and the matching logic in `sqlt.rs`/`redis.rs`), so a worker that names no target would take none of them.
 //! `App::boot` therefore refuses a bare `--worker` and any tag that names no target.
 
-use std::sync::Arc;
-
 use loco_rs::app::AppContext;
 use loco_rs::bgworker::BackgroundWorker;
 use loco_rs::prelude::async_trait;
@@ -115,14 +113,7 @@ async fn perform_embedding_with_lifecycle(
     ctx: &AppContext,
     args: &EmbeddingSyncArgs,
 ) -> loco_rs::Result<()> {
-    let concurrency = ctx
-        .shared_store
-        .get::<Arc<tokio::sync::Semaphore>>()
-        .ok_or_else(|| loco_rs::Error::Message("embedding concurrency missing".into()))?;
-    let _permit = concurrency
-        .acquire_owned()
-        .await
-        .map_err(loco_rs::Error::wrap)?;
+    let _permit = crate::workers::embedding_permit(ctx).await?;
     let Some(id) = args.lifecycle_id else {
         return perform_embedding_sync(ctx, args)
             .await

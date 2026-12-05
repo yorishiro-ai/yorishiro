@@ -8,14 +8,8 @@ impl Task for DeleteUser {
         TaskInfo { name: "delete_user".into(), detail: "Delete an account after removing every tenant membership: user_id:<uuid> confirmed_user_id:<same-uuid>".into() }
     }
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        let user_id = vars
-            .cli_arg("user_id")?
-            .parse::<Uuid>()
-            .map_err(|_| Error::Message("user_id must be a UUID".into()))?;
-        let confirmation = vars
-            .cli_arg("confirmed_user_id")?
-            .parse::<Uuid>()
-            .map_err(|_| Error::Message("confirmed_user_id must be a UUID".into()))?;
+        let user_id = super::uuid_arg(vars, "user_id")?;
+        let confirmation = super::uuid_arg(vars, "confirmed_user_id")?;
         let outcome =
             crate::models::user_users::delete_by_operator(&ctx.db, user_id, confirmation).await?;
         let report = match outcome {

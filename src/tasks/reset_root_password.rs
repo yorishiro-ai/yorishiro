@@ -23,14 +23,8 @@ impl Task for ResetRootPassword {
                 "only user_id and confirmed_user_id arguments are accepted; supply the password through piped stdin",
             ));
         }
-        let user_id = vars
-            .cli_arg("user_id")?
-            .parse::<Uuid>()
-            .map_err(|_| Error::string("user_id must be a UUID"))?;
-        let confirmation = vars
-            .cli_arg("confirmed_user_id")?
-            .parse::<Uuid>()
-            .map_err(|_| Error::string("confirmed_user_id must be a UUID"))?;
+        let user_id = super::uuid_arg(vars, "user_id")?;
+        let confirmation = super::uuid_arg(vars, "confirmed_user_id")?;
         if user_id != confirmation {
             return Err(Error::string("confirmed_user_id must match user_id"));
         }

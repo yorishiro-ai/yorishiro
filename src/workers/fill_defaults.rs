@@ -5,6 +5,7 @@ use loco_rs::{app::AppContext, bgworker::BackgroundWorker, prelude::async_trait}
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::error::OptionExt;
 use crate::models::{entity_entities, job_results};
 use crate::workers::{
     dispatch::{JobSpec, dispatch_job},
@@ -36,86 +37,48 @@ impl BackgroundWorker<FillDefaultsArgs> for FillDefaultsWorker {
             args.worker_class,
             args.actor.workspace_id,
             Self::class_name(),
-            || self.fill(&args),
+            || async { self.fill(&args).await.map_err(loco_rs::Error::wrap) },
         )
         .await
     }
 }
 
 impl FillDefaultsWorker {
-    async fn fill(&self, args: &FillDefaultsArgs) -> loco_rs::Result<()> {
+    async fn fill(&self, args: &FillDefaultsArgs) -> Result<(), crate::YorishiroError> {
         let job_id = args
             .lifecycle_id
-            .ok_or_else(|| loco_rs::Error::Message("fill-defaults lifecycle missing".into()))?;
-        // Keep control-plane authorization fenced until the workspace mutation commits.
-        let authorization = crate::db::begin_authorization(&self.ctx.db).await?;
-        let txn = crate::db::begin_workspace_write(
+            .or_internal("fill-defaults lifecycle missing")?;
+        job_results::run_once(
             &self.ctx,
-            args.actor.tenant_id,
-            args.actor.workspace_id,
-        )
-        .await
-        .map_err(loco_rs::Error::wrap)?;
-        crate::db::lock_for_update(&txn, &format!("fill-defaults:{job_id}"))
-            .await
-            .map_err(loco_rs::Error::wrap)?;
-        if job_results::job_completed(
-            &txn,
-            args.actor.workspace_id,
-            job_id,
+            args.actor,
             job_results::JobKind::FillDefaults,
-        )
-        .await
-        .map_err(loco_rs::Error::wrap)?
-        {
-            txn.commit().await?;
-            return Ok(());
-        }
-        crate::models::iam::access::require_iam_action(
-            authorization.as_ref().unwrap_or(&txn),
-            &args.actor.auth_context(),
+            job_id,
+            "fill-defaults",
             crate::models::iam::policy::Action::FillEntityDefaults,
-            crate::models::iam::policy::Resource::Workspace {
-                tenant_id: args.actor.tenant_id,
-                workspace_id: args.actor.workspace_id,
+            async |txn| {
+                let report = entity_entities::fill_defaults(
+                    txn,
+                    args.actor.workspace_id,
+                    &args.schema_name,
+                    job_id,
+                    args.actor.user_id,
+                )
+                .await?;
+                for &entity_id in report.updated_tokens.keys() {
+                    super::embedding_sync::enqueue_after_write(
+                        &self.ctx,
+                        args.actor.workspace_id,
+                        entity_id,
+                        txn,
+                    )
+                    .await?;
+                }
+                Ok(serde_json::json!({"schema_name": args.schema_name, "job_id": job_id,
+                    "entities_updated": report.entities_updated, "fields_filled": report.fields_filled,
+                    (entity_entities::FILL_UNDO_TOKENS): report.updated_tokens}))
             },
         )
         .await
-        .map_err(loco_rs::Error::wrap)?;
-        let report = entity_entities::fill_defaults(
-            &txn,
-            args.actor.workspace_id,
-            &args.schema_name,
-            job_id,
-            args.actor.user_id,
-        )
-        .await
-        .map_err(loco_rs::Error::wrap)?;
-        for &entity_id in report.updated_tokens.keys() {
-            super::embedding_sync::enqueue_after_write(
-                &self.ctx,
-                args.actor.workspace_id,
-                entity_id,
-                &txn,
-            )
-            .await
-            .map_err(loco_rs::Error::wrap)?;
-        }
-        job_results::record(
-            &txn,
-            args.actor,
-            job_results::JobKind::FillDefaults,
-            serde_json::json!({"schema_name": args.schema_name, "job_id": job_id,
-                "entities_updated": report.entities_updated, "fields_filled": report.fields_filled,
-                (entity_entities::FILL_UNDO_TOKENS): report.updated_tokens}),
-        )
-        .await
-        .map_err(loco_rs::Error::wrap)?;
-        txn.commit().await?;
-        if let Some(authorization) = authorization {
-            authorization.commit().await?;
-        }
-        Ok(())
     }
 }
 
