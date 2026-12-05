@@ -501,7 +501,7 @@ fn sql_queue_connections_and_logging_are_independent_of_the_database() {
             .unwrap();
             let local = directory.path().join(format!("{env}.local.yaml"));
             for (expected, overlay) in [
-                ((1, 20, 500, 500, false), "{}"),
+                ((1, 20, 5000, 60000, false), "{}"),
                 (
                     (3, 5, 2000, 3000, true),
                     "queue: { min_connections: 3, max_connections: 5, connect_timeout: 2000, idle_timeout: 3000, enable_logging: true }",
