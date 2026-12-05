@@ -103,10 +103,7 @@ async fn begin_reindex(
     actor: Option<&crate::models::access_keys::AuthContext>,
     startup: bool,
 ) -> Result<Option<(i64, i64)>, YorishiroError> {
-    use crate::models::_entities::workspace_workspaces::Column;
     use crate::models::workspace_workspaces;
-    use sea_orm::sea_query::Expr;
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
     let txn = crate::db::begin_write(conn).await.internal()?;
     authorize_reindex(&txn, workspace_id, actor).await?;
@@ -122,18 +119,9 @@ async fn begin_reindex(
     workspace_workspaces::check_embedding_assignment(&txn, workspace_id, provider).await?;
     let content_revision =
         workspace_workspaces::embedding_content_revision(&txn, workspace_id).await?;
-    workspace_workspaces::Entity::update_many()
-        .col_expr(
-            Column::EmbeddingRevision,
-            Expr::col(Column::EmbeddingRevision).add(1),
-        )
-        .filter(Column::Id.eq(workspace_id))
-        .exec(&txn)
-        .await
-        .internal()?;
-    workspace_workspaces::set_embedding_reindexing(&txn, workspace_id, true).await?;
+    let next = workspace_workspaces::mark_reindex_started(&txn, workspace_id, revision).await?;
     txn.commit().await.internal()?;
-    Ok(Some((revision + 1, content_revision)))
+    Ok(Some((next, content_revision)))
 }
 
 async fn clear_workspace_vectors(

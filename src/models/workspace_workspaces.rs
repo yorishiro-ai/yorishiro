@@ -279,6 +279,28 @@ pub(crate) async fn set_embedding_reindexing(
     Ok(())
 }
 
+/// Starts a reindex generation while the caller holds the workspace revision fence.
+pub(crate) async fn mark_reindex_started(
+    txn: &sea_orm::DatabaseTransaction,
+    workspace: Uuid,
+    revision: i64,
+) -> Result<i64, YorishiroError> {
+    use crate::models::_entities::workspace_workspaces::Column;
+    use sea_orm::sea_query::Expr;
+
+    let next = revision
+        .checked_add(1)
+        .ok_or_else(|| YorishiroError::Internal("workspace embedding revision exhausted".into()))?;
+    Entity::update_many()
+        .col_expr(Column::EmbeddingRevision, Expr::value(next))
+        .col_expr(Column::EmbeddingReindexing, Expr::value(true))
+        .filter(Column::Id.eq(workspace))
+        .exec(txn)
+        .await
+        .internal()?;
+    Ok(next)
+}
+
 pub(crate) async fn embedding_reindexing(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
