@@ -75,3 +75,4 @@ pub(crate) fn vector_value(
 }
 
 pub(crate) use reindex::reindex_workspace_as;
+pub(crate) use stamp::restamp_workspace_embedding;

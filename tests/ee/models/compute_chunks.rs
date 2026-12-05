@@ -631,6 +631,80 @@ async fn assert_staged_vectors(
 }
 
 #[tokio::test]
+async fn reindex_publication_waits_for_all_chunks_and_rolls_back_stale_vectors() {
+    use std::sync::Arc;
+
+    use axum::http::StatusCode;
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+    use serde_json::json;
+
+    use yorishiro::models::_entities::{
+        compute_chunk_results as staged, entity_embeddings as vectors,
+        workspace_workspaces as workspaces,
+    };
+    use yorishiro::services::embedding::{
+        EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+    };
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let db = &ctx.db;
+        let owner = actor(db, &tenant, tenant.owner_id).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
+            .await.assert_status(StatusCode::CREATED);
+        for title in ["first", "second"] {
+            request.post("/api/entities").add_header("Authorization", &auth)
+                .json(&json!({"schema_name":"note","entity_type":"note","data":{"title":title}}))
+                .await.assert_status(StatusCode::CREATED);
+        }
+        ctx.shared_store.insert(Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+            base_url: "http://127.0.0.1:1".into(), api_key: "test".into(), model: VERSION.into(),
+            dimensions: 2, send_dimensions_param: false, query_instruction: String::new(),
+            document_prefix: "doc: ".into(),
+        })) as Arc<dyn EmbeddingProvider>);
+        let job = parent(db, &owner).await;
+        let chunk_ids = chunks::issue_reindex(db, &owner, job, VERSION, 2, 1).await.unwrap();
+        let node = nodes::register_at(db, &owner, VERSION, 1, now()).await.unwrap();
+        let session = (&node).into();
+        for (id, vector) in chunk_ids.into_iter().zip([[1.0, 0.0], [0.0, 1.0]]) {
+            assert!(!chunks::publish_reindex(&ctx, &owner, job).await.unwrap());
+            assert_eq!(vectors::Entity::find().count(db).await.unwrap(), 0);
+            let claim = chunks::claim_at(db, &owner, session, id, now()).await.unwrap().unwrap();
+            let inputs = claim.reindex_inputs.unwrap();
+            assert_eq!(inputs.len(), 1);
+            let input = &inputs[0];
+            let rows = [chunks::ReindexVector {
+                entity_id: input.entity_id,
+                sync_token: &input.sync_token,
+                vector: &vector,
+            }];
+            let submission = chunks::ReindexSubmission {
+                chunk_id: id, attempt: claim.attempt, model: VERSION, vectors: &rows,
+            };
+            assert!(chunks::stage_reindex_at(&ctx, &owner, session, submission, now()).await.unwrap());
+        }
+        assert!(chunks::publish_reindex(&ctx, &owner, job).await.unwrap());
+        assert_eq!(vectors::Entity::find().count(db).await.unwrap(), 2);
+        let workspace = workspaces::Entity::find_by_id(tenant.workspace_id).one(db).await.unwrap().unwrap();
+        assert_eq!(workspace.embedding_model.as_deref(), Some(VERSION));
+        assert_eq!(workspace.embedding_dimensions, Some(2));
+        assert_eq!(workspace.embedding_document_prefix, "doc: ");
+        assert!(!workspace.embedding_reindexing);
+
+        // Change only the staged token to exercise the publication fence independently of workspace revisions.
+        staged::Entity::update_many()
+            .col_expr(staged::Column::EmbeddingSyncToken, sea_orm::sea_query::Expr::val("stale"))
+            .filter(staged::Column::WorkspaceId.eq(tenant.workspace_id))
+            .exec(db).await.unwrap();
+        assert!(matches!(chunks::publish_reindex(&ctx, &owner, job).await,
+            Err(YorishiroError::Conflict { .. })));
+        assert_eq!(vectors::Entity::find().count(db).await.unwrap(), 2);
+    }).await;
+}
+
+#[tokio::test]
 async fn stopped_node_can_complete_its_current_attempt_only_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

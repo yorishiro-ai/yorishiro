@@ -187,37 +187,20 @@ async fn chunk_entity_ids_in(
     use crate::models::workspace_workspaces as workspaces;
     use sea_orm::QueryOrder;
 
-    let bound = |key| {
-        chunk
-            .split
-            .get(key)
-            .and_then(Value::as_u64)
-            .ok_or_else(|| YorishiroError::Internal("chunk split range is malformed".into()))
-    };
-    let (start, end) = (bound("start")?, bound("end")?);
-    let size = end
-        .checked_sub(start)
-        .filter(|size| *size > 0)
-        .ok_or_else(|| invalid("chunk split range is malformed"))?;
-    let revision = |key| {
-        chunk
-            .split
-            .get(key)
-            .and_then(Value::as_i64)
-            .ok_or_else(|| conflict("chunk has no recorded workspace revision"))
-    };
-    workspaces::fence_embedding(txn, chunk.workspace_id, revision("revision")?).await?;
+    let split = reindex_split(chunk)?;
+    workspaces::fence_embedding(txn, chunk.workspace_id, split.revision).await?;
     if workspaces::embedding_content_revision(txn, chunk.workspace_id).await?
-        != revision("content_revision")?
+        != split.content_revision
     {
         return Err(conflict("workspace entities changed since chunk issuance"));
     }
+    let size = split.end - split.start;
     let ids = EntityRow::find()
         .select_only()
         .column(EntityColumn::Id)
         .filter(EntityColumn::WorkspaceId.eq(chunk.workspace_id))
         .order_by_asc(EntityColumn::Id)
-        .offset(start)
+        .offset(split.start)
         .limit(size)
         .into_tuple()
         .all(txn)
@@ -227,6 +210,23 @@ async fn chunk_entity_ids_in(
         return Err(conflict("workspace no longer covers the chunk range"));
     }
     Ok(ids)
+}
+
+#[derive(serde::Deserialize)]
+struct ReindexSplit {
+    start: u64,
+    end: u64,
+    revision: i64,
+    content_revision: i64,
+}
+
+fn reindex_split(chunk: &Model) -> Result<ReindexSplit, YorishiroError> {
+    let split: ReindexSplit = serde_json::from_value(chunk.split.clone())
+        .map_err(|_| conflict("chunk has no valid reindex split"))?;
+    if split.start >= split.end {
+        return Err(conflict("reindex chunk has an empty or reversed range"));
+    }
+    Ok(split)
 }
 
 #[derive(Debug)]
@@ -539,10 +539,6 @@ pub async fn stage_reindex_at(
     submitted: ReindexSubmission<'_>,
     now: DateTime<FixedOffset>,
 ) -> Result<bool, YorishiroError> {
-    use std::sync::Arc;
-
-    use crate::services::embedding::EmbeddingProvider;
-
     let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
     let Some(chunk) = mark_completed(
         &txn,
@@ -557,23 +553,199 @@ pub async fn stage_reindex_at(
         return Ok(false);
     };
     let inputs = load_reindex_inputs(&txn, &chunk).await?;
-    let (model, dimensions) = if let Some(metadata) =
-        super::workspace_embedding_keys::metadata(&txn, chunk.workspace_id).await?
-    {
-        (metadata.model, metadata.dimensions)
-    } else {
-        let provider = ctx
-            .shared_store
-            .get::<Arc<dyn EmbeddingProvider>>()
-            .or_not_found("workspace embedding provider is not configured")?;
-        (provider.model_name(), provider.dimensions())
-    };
-    if submitted.model != chunk.model_version || model != chunk.model_version {
+    let metadata = reindex_metadata(ctx, &txn, chunk.workspace_id).await?;
+    if submitted.model != chunk.model_version || metadata.model != chunk.model_version {
         return Err(invalid("embedding model does not match the reindex chunk"));
     }
-    stage_vectors(&txn, &chunk, inputs, submitted.vectors, dimensions).await?;
+    stage_vectors(&txn, &chunk, inputs, submitted.vectors, metadata.dimensions).await?;
     txn.commit().await.internal()?;
     Ok(true)
+}
+
+async fn reindex_metadata(
+    ctx: &loco_rs::app::AppContext,
+    txn: &DatabaseTransaction,
+    workspace: Uuid,
+) -> Result<crate::services::embedding::EmbeddingMetadata, YorishiroError> {
+    use std::sync::Arc;
+
+    use crate::services::embedding::{EmbeddingMetadata, EmbeddingProvider};
+
+    if let Some(metadata) = super::workspace_embedding_keys::metadata(txn, workspace).await? {
+        return Ok(metadata);
+    }
+    let provider = ctx
+        .shared_store
+        .get::<Arc<dyn EmbeddingProvider>>()
+        .or_not_found("workspace embedding provider is not configured")?;
+    Ok(EmbeddingMetadata {
+        model: provider.model_name(),
+        dimensions: provider.dimensions(),
+        document_prefix: provider.document_prefix().to_owned(),
+    })
+}
+
+/// Replaces the full workspace index after all chunks of this parent have staged a result.
+pub async fn publish_reindex(
+    ctx: &loco_rs::app::AppContext,
+    actor: &AuthContext,
+    parent_id: Uuid,
+) -> Result<bool, YorishiroError> {
+    use crate::models::{
+        _entities::entity_entities as entities, entity_embeddings,
+        workspace_workspaces as workspaces,
+    };
+    use sea_orm::QueryOrder;
+
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(&ctx.db, actor, Action::ReindexWorkspace).await?;
+    let parent = lock_parent(&txn, workspace, parent_id).await?;
+    if !parent_is_open(&parent)? {
+        return Ok(false);
+    }
+    let chunks = Entity::find()
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .filter(Column::ParentJobId.eq(parent_id))
+        .order_by_asc(Column::SplitOrder)
+        .all(&txn)
+        .await
+        .internal()?;
+    let Some(first) = chunks.first() else {
+        return Ok(false);
+    };
+    if i32::try_from(chunks.len()).ok() != Some(first.split_count)
+        || chunks.iter().any(|chunk| chunk.completed_at.is_none())
+    {
+        return Ok(false);
+    }
+
+    let first_split = reindex_split(first)?;
+    workspaces::fence_embedding(&txn, workspace, first_split.revision).await?;
+    if workspaces::embedding_content_revision(&txn, workspace).await?
+        != first_split.content_revision
+    {
+        return Err(conflict("workspace entities changed since chunk issuance"));
+    }
+    let metadata = reindex_metadata(ctx, &txn, workspace).await?;
+    let mut end = 0;
+    for (order, chunk) in (0..first.split_count).zip(&chunks) {
+        let split = reindex_split(chunk)?;
+        if chunk.split_order != order
+            || chunk.split_count != first.split_count
+            || chunk.model_version != metadata.model
+            || split.revision != first_split.revision
+            || split.content_revision != first_split.content_revision
+            || split.start != end
+        {
+            return Err(conflict(
+                "completed chunks do not cover one reindex snapshot",
+            ));
+        }
+        end = split.end;
+    }
+    let total = entities::Entity::find()
+        .filter(entities::Column::WorkspaceId.eq(workspace))
+        .count(&txn)
+        .await
+        .internal()?;
+    if end != total {
+        return Err(conflict("completed chunks do not cover the workspace"));
+    }
+    copy_staged_vectors(&txn, actor.tenant_id, workspace, parent_id).await?;
+    entity_embeddings::restamp_workspace_embedding(
+        &txn,
+        workspace,
+        metadata.model,
+        i32::try_from(metadata.dimensions).internal()?,
+        &metadata.document_prefix,
+    )
+    .await?;
+    txn.commit().await.internal()?;
+    Ok(true)
+}
+
+async fn copy_staged_vectors(
+    txn: &DatabaseTransaction,
+    tenant: Uuid,
+    workspace: Uuid,
+    parent_id: Uuid,
+) -> Result<(), YorishiroError> {
+    use crate::models::_entities::{
+        compute_chunk_results as results, entity_embeddings as vectors, entity_entities as entities,
+    };
+    use entities::Column as EntityColumn;
+    use results::Column as ResultColumn;
+    use sea_orm::sea_query::{Expr, JoinType, Query};
+    use sea_orm::{ConnectionTrait, ExprTrait, QueryTrait};
+    use vectors::Column as VectorColumn;
+
+    let scope = results::Entity::find()
+        .filter(results::Column::TenantId.eq(tenant))
+        .filter(results::Column::WorkspaceId.eq(workspace))
+        .filter(
+            results::Column::ChunkId.in_subquery(
+                Entity::find()
+                    .select_only()
+                    .column(Column::Id)
+                    .filter(Column::ParentJobId.eq(parent_id))
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::WorkspaceId.eq(workspace))
+                    .into_query(),
+            ),
+        );
+    let staged = scope.clone().count(txn).await.internal()?;
+    vectors::Entity::delete_many()
+        .filter(vectors::Column::WorkspaceId.eq(workspace))
+        .filter(vectors::Column::TenantId.eq(tenant))
+        .exec(txn)
+        .await
+        .internal()?;
+
+    let source = scope
+        .select_only()
+        .columns([
+            ResultColumn::WorkspaceId,
+            ResultColumn::EntityId,
+            ResultColumn::TenantId,
+            ResultColumn::Embedding,
+        ])
+        .into_query()
+        .join(
+            JoinType::InnerJoin,
+            entities::Entity,
+            Expr::col((results::Entity, ResultColumn::EntityId))
+                .equals((entities::Entity, EntityColumn::Id))
+                .and(
+                    Expr::col((results::Entity, ResultColumn::WorkspaceId))
+                        .equals((entities::Entity, EntityColumn::WorkspaceId)),
+                )
+                .and(
+                    Expr::col((results::Entity, ResultColumn::EmbeddingSyncToken))
+                        .equals((entities::Entity, EntityColumn::EmbeddingSyncToken)),
+                ),
+        )
+        .to_owned();
+    // Copy database-native vector values directly so both backends keep their storage format.
+    let insert = Query::insert()
+        .into_table(vectors::Entity)
+        .columns([
+            VectorColumn::WorkspaceId,
+            VectorColumn::EntityId,
+            VectorColumn::TenantId,
+            VectorColumn::Embedding,
+        ])
+        .select_from(source)
+        .internal()?
+        .to_owned();
+    let written = txn
+        .execute_raw(txn.get_database_backend().build(&insert))
+        .await
+        .internal()?;
+    if written.rows_affected() != staged {
+        return Err(conflict("an entity changed since its vector was staged"));
+    }
+    Ok(())
 }
 
 async fn stage_vectors(

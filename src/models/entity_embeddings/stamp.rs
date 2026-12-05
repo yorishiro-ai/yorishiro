@@ -22,7 +22,7 @@ pub(super) async fn stamp_workspace_embedding(
 }
 
 /// Restamps the workspace after every candidate has been reindexed successfully.
-pub(super) async fn restamp_workspace_embedding(
+pub(crate) async fn restamp_workspace_embedding(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     model: String,
