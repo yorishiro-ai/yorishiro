@@ -59,6 +59,7 @@ When workspace inputs change, the worker replaces the outdated snapshot and retr
 ## Inspect a waiting job
 
 The node owner can call `GET /api/compute/nodes/{node_id}` with `compute:GetComputeNode` to see the lease, model, capacity, occupied slots, and available slots.
+The server operator can print the same fields with `yorishiro task inspect_compute_node node_id:<node-id>`.
 A stopped or removed node has no available slots, even while it finishes current work.
 In server logs, count `compute_chunk_claimed`, `compute_chunk_failed`, and `compute_chunk_fallback` events for claims, failure reports, and completed fallbacks.
 The `retry` field on `compute_chunk_claimed` identifies claims after the first attempt.
@@ -137,6 +138,7 @@ Enterprise では、テナント内のノードで再インデックス用の埋
 
 ノードの所有者は `compute:GetComputeNode` の権限で `GET /api/compute/nodes/{node_id}` を呼べます。
 リース、モデル、同時に処理できる件数、処理中の件数、空き枠を確認してください。
+サーバー運用者は `yorishiro task inspect_compute_node node_id:<node-id>` で同じ項目を表示できます。
 停止中や除外済みのノードは、取得済みの作業を処理していても新しい作業を取れません。
 
 | 確認したいこと | ログのイベント |

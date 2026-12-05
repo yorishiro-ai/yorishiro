@@ -140,6 +140,12 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
         )
         .reading(),
     );
+    tasks.register(
+        crate::tasks::Audited::operator(
+            crate::edition::ee::tasks::inspect_compute_node::InspectComputeNode,
+        )
+        .reading(),
+    );
     // tasks-inject (do not remove)
 }
 
