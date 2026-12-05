@@ -99,6 +99,38 @@ async fn assert_node_slots(
     assert_eq!(state["available"], available);
 }
 
+async fn inspect_node(ctx: &AppContext, node_id: &str) -> Value {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = ctx.config.clone();
+    config.logger.enable = false;
+    config.database.auto_migrate = false;
+    config.database.dangerously_truncate = false;
+    config.database.dangerously_recreate = false;
+    std::fs::write(
+        directory.path().join("development.yaml"),
+        serde_yaml::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    let node_id = format!("node_id:{node_id}");
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_yorishiro"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("LOCO_ENV", "development")
+            .env("LOCO_CONFIG_FOLDER", directory.path())
+            .args(["task", "inspect_compute_node", &node_id])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "inspect_compute_node failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -169,6 +201,8 @@ async fn reindex_node_claim_replays_and_submits_once() {
         replay.assert_status(StatusCode::OK);
         assert_eq!(replay.json::<Value>(), work);
         assert_node_slots(&request, &auth, &node_path, 1, 0).await;
+        let inspected = inspect_node(&ctx, node["node_id"].as_str().unwrap()).await;
+        assert_eq!((inspected["occupied"].as_u64(), inspected["available"].as_u64()), (Some(1), Some(0)));
 
         let replacement = request.post("/api/compute/nodes").add_header("Authorization", &auth)
             .json(&json!({"model": "private", "capacity": 1})).await;
