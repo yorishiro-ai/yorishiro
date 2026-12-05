@@ -53,6 +53,78 @@ async fn record_delivery(ctx: &loco_rs::app::AppContext, workspace_id: Uuid) -> 
 }
 
 #[tokio::test]
+async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
+    use std::time::Duration;
+
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    use yorishiro::edition::ee::models::{compute_nodes, workspace_worker_classes};
+    use yorishiro::models::_entities::compute_chunks;
+    use yorishiro::models::{access_keys::AuthContext, queue_job_lifecycles, tenancy};
+    use yorishiro::workers::{embedding_sync::WorkerClass, target::WorkerTarget};
+
+    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let setup = crate::requests::fixtures::TestTenant::create(
+            &request, &ctx, crate::requests::fixtures::TenantArgs::default(),
+        ).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
+            .await.assert_status(StatusCode::CREATED);
+        request.post("/api/entities").add_header("Authorization", &auth)
+            .json(&json!({"schema_name":"notes","entity_type":"note","data":{"title":"example"}}))
+            .await.assert_status(StatusCode::CREATED);
+        let mut configured = ctx.clone();
+        let mut settings = configured.config.settings::<Value>().unwrap();
+        settings["worker_targets"] = json!([WorkerTarget::Tenant(setup.tenant_id).tag()]);
+        configured.config.settings = Some(settings);
+        workspace_worker_classes::set(&configured, setup.workspace_id, WorkerClass::TenantPrivate)
+            .await.unwrap();
+        let calls = Arc::new(Mutex::new(0));
+        let (provider, _server) = provider("private", 2, 1.0, calls.clone()).await;
+        ctx.shared_store.insert(provider);
+        let (key, _) = tenancy::issue_login_key(&ctx.db, setup.owner_id, None, Some(setup.tenant_id))
+            .await.unwrap();
+        let actor = AuthContext {
+            access_key_id: key.id, tenant_id: setup.tenant_id, workspace_id: Some(setup.workspace_id),
+            user_id: Some(setup.owner_id),
+        };
+        let node = compute_nodes::register_at(&ctx.db, &actor, "private", 1, chrono::Utc::now().fixed_offset())
+            .await.unwrap();
+
+        let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
+        job.assert_status(StatusCode::OK);
+        let id = job.json::<Value>()["migration_job_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        let path = format!("/api/migration-jobs/{id}");
+        let ((), waiting_chunk) = tokio::join!(
+            crate::requests::jobs::finish_via_api(&request, &ctx, id, &setup.api_key, &path),
+            async {
+                crate::requests::jobs::wait_until("the reindex to defer", Duration::from_secs(10), || async {
+                    let job = queue_job_lifecycles::Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
+                    (job.status == "retrying").then(|| assert_eq!(job.attempt, 0))
+                }).await;
+                assert_eq!(*calls.lock().unwrap(), 0);
+                let chunk = compute_chunks::Entity::find()
+                    .filter(compute_chunks::Column::ParentJobId.eq(id)).one(&ctx.db).await.unwrap().unwrap();
+                assert!(chunk.completed_at.is_none());
+                compute_nodes::stop(&ctx.db, &actor, (&node).into()).await.unwrap();
+                chunk.id
+            },
+        );
+        let chunk = compute_chunks::Entity::find()
+            .filter(compute_chunks::Column::ParentJobId.eq(id)).one(&ctx.db).await.unwrap().unwrap();
+        assert!(chunk.completed_at.is_some());
+        assert_eq!(chunk.id, waiting_chunk);
+        assert_eq!(*calls.lock().unwrap(), 1);
+        let workspace = workspace_workspaces::Entity::find_by_id(setup.workspace_id)
+            .one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(workspace.embedding_model.as_deref(), Some("private"));
+        assert!(!workspace.embedding_reindexing);
+    }).await;
+}
+
+#[tokio::test]
 async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
     use axum::{Json, Router, http::StatusCode, routing::post};
     use loco_rs::bgworker::BackgroundWorker;

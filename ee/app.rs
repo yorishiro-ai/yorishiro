@@ -87,6 +87,8 @@ pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
     Ok(())
 }
 
+pub(crate) use super::workers::reindex::perform_partitioned_reindex;
+
 /// Adds the enterprise workers after the base's, so their tags and queue come from the worker type like every other worker's.
 pub(crate) fn workers(registry: WorkerRegistry) -> WorkerRegistry {
     registry.register::<InferFillArgs, InferFillWorker>()

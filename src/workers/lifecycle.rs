@@ -28,8 +28,39 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = loco_rs::Result<()>>,
 {
+    perform_with_lifecycle(
+        ctx,
+        lifecycle_id,
+        class,
+        workspace_id,
+        worker_name,
+        || async { work().await.map(|()| WorkStatus::COMPLETE) },
+    )
+    .await
+}
+
+pub(crate) struct WorkStatus {
+    pub retry_after: Option<std::time::Duration>,
+}
+
+impl WorkStatus {
+    pub(crate) const COMPLETE: Self = Self { retry_after: None };
+}
+
+pub(crate) async fn perform_with_lifecycle<F, Fut>(
+    ctx: &AppContext,
+    lifecycle_id: Option<Uuid>,
+    class: WorkerClass,
+    workspace_id: Uuid,
+    worker_name: String,
+    work: F,
+) -> loco_rs::Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = loco_rs::Result<WorkStatus>>,
+{
     let Some(id) = lifecycle_id else {
-        return work().await;
+        return work().await.map(|_| ());
     };
     let job = Entity::find_by_id(id)
         .one(&ctx.db)
@@ -65,7 +96,28 @@ where
     .await;
     heartbeat.abort();
     match result {
-        Ok(()) => {
+        Ok(WorkStatus {
+            retry_after: Some(delay),
+        }) => {
+            // Join the heartbeat before returning the attempt to the queue.
+            let _ = heartbeat.await;
+            let target = WorkerTarget::for_job(&ctx.db, class, workspace_id)
+                .await
+                .map_err(loco_rs::Error::wrap)?;
+            let tag = super::registry::routing_tag(ctx, &worker_name, target)?;
+            let txn = crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
+                .await
+                .map_err(loco_rs::Error::wrap)?;
+            Entity::release_admission_after(&txn, id, attempt, "waiting for reindex chunks", delay)
+                .await
+                .map_err(|error| message(&error))?;
+            crate::models::queue_job_dispatch_outbox::rearm(&txn, id, tag)
+                .await
+                .map_err(|error| message(&error))?;
+            txn.commit().await.map_err(loco_rs::Error::wrap)?;
+            Ok(())
+        }
+        Ok(WorkStatus { retry_after: None }) => {
             Entity::finish_with_trail(
                 &ctx.db,
                 id,

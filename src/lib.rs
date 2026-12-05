@@ -82,6 +82,13 @@ pub mod edition {
         active::workspace_embedding_metadata(conn, workspace_id).await
     }
 
+    pub(crate) async fn perform_partitioned_reindex(
+        ctx: &AppContext,
+        args: &crate::workers::reindex::ReindexArgs,
+    ) -> Result<Option<crate::workers::lifecycle::WorkStatus>> {
+        active::perform_partitioned_reindex(ctx, args).await
+    }
+
     #[async_trait]
     impl Hooks for App {
         fn app_name() -> &'static str {
@@ -258,6 +265,17 @@ pub mod edition {
         }
         pub(super) const fn register_tasks(_tasks: &mut Tasks) {}
 
+        #[expect(
+            clippy::unused_async,
+            reason = "matches the application composition seam"
+        )]
+        pub(super) async fn perform_partitioned_reindex(
+            _ctx: &AppContext,
+            _args: &crate::workers::reindex::ReindexArgs,
+        ) -> Result<Option<crate::workers::lifecycle::WorkStatus>> {
+            Ok(None)
+        }
+
         #[expect(clippy::unused_async, reason = "Loco declares this hook async")]
         pub(super) async fn seed(_ctx: &AppContext) -> Result<()> {
             Ok(())
@@ -273,7 +291,7 @@ pub mod workers;
 
 pub use edition::App;
 pub(crate) use edition::{
-    quota_override, workspace_embedding_metadata, workspace_embedding_provider,
-    workspace_worker_class,
+    perform_partitioned_reindex, quota_override, workspace_embedding_metadata,
+    workspace_embedding_provider, workspace_worker_class,
 };
 pub use error::YorishiroError;
