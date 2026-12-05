@@ -17,11 +17,13 @@ async fn auth_endpoints_are_rate_limited() {
             last_status, 429,
             "YORISHIRO_AUTH_RATE_LIMIT_MAX defaults to 10 per window; 15 attempts must exhaust it"
         );
-        request
+        let limited = request
             .post("/auth/tenant/login")
             .json(&serde_json::json!({"tenant_id":uuid::Uuid::new_v4(),"user_name":"nobody", "password":"wrong"}))
-            .await
-            .assert_status(StatusCode::TOO_MANY_REQUESTS);
+            .await;
+        limited.assert_status(StatusCode::TOO_MANY_REQUESTS);
+        assert!(limited.headers().contains_key(axum::http::header::RETRY_AFTER));
+        assert_eq!(limited.json::<serde_json::Value>()["error"]["code"], "rate_limited");
     })
     .await;
 }

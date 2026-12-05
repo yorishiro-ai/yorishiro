@@ -78,8 +78,28 @@ impl<T: loco_rs::task::Task> loco_rs::task::Task for Audited<T> {
         ctx: &loco_rs::app::AppContext,
         vars: &loco_rs::task::Vars,
     ) -> loco_rs::Result<()> {
+        // Scheduled runs hold a named lock, so a second scheduler or an overlapping tick skips instead of doubling the work.
+        let lock = if self.identity_type == "service" {
+            let txn = sea_orm::TransactionTrait::begin(&ctx.db)
+                .await
+                .map_err(loco_rs::Error::wrap)?;
+            let name = self.task.task().name;
+            if !crate::db::try_lock_for_update(&txn, &format!("task:{name}"))
+                .await
+                .map_err(loco_rs::Error::wrap)?
+            {
+                tracing::info!(task = %name, "another run holds this task's lock; skipping");
+                return Ok(());
+            }
+            Some(txn)
+        } else {
+            None
+        };
         let started = std::time::Instant::now();
         let result = self.task.run(ctx, vars).await;
+        if let Some(txn) = lock {
+            txn.commit().await.map_err(loco_rs::Error::wrap)?;
+        }
         let recorded = crate::models::api_events::record_task(
             &ctx.db,
             &self.task.task().name,

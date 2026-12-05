@@ -2,10 +2,9 @@
 //!
 //! Model operations open and authorize their own scoped transactions.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::extract::{ConnectInfo, FromRef, FromRequestParts};
+use axum::extract::{FromRef, FromRequestParts};
 use axum::http::request::Parts;
 use loco_rs::app::AppContext;
 
@@ -18,13 +17,8 @@ use super::ApiError;
 /// Emits a `warn` for a request rejected before it reaches a handler (bad or missing key).
 /// The presented key is never logged: only the caller IP (when `ConnectInfo` is present), the path, and the reason.
 fn log_auth_rejection(parts: &Parts, err: &YorishiroError) {
-    let client = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map_or_else(
-            || "unknown".to_string(),
-            |ConnectInfo(addr)| addr.ip().to_string(),
-        );
+    let client = super::middleware::client_network::client_ip(&parts.extensions)
+        .map_or_else(|| "unknown".to_string(), |address| address.to_string());
     tracing::warn!(client = %client, path = %parts.uri.path(), error = %err, "request rejected during authentication");
 }
 

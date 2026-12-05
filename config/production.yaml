@@ -32,6 +32,24 @@ server:
       enable: true
     logger:
       enable: true
+    # Resolves the caller address for the auth limiter, the network allow-list and the audit trail.
+    # Behind one trusted reverse proxy set YORISHIRO_CLIENT_IP_SOURCE to the header that proxy sets,
+    # for example RightmostXForwardedFor, CfConnectingIp or XRealIp. The default ignores forwarding headers.
+    remote_ip:
+      enable: true
+      source: <%= get_env(name="YORISHIRO_CLIENT_IP_SOURCE", default="ConnectInfo") %>
+    secure_headers:
+      enable: true
+      preset: empty
+      overrides:
+        X-Content-Type-Options: nosniff
+        X-Frame-Options: sameorigin
+        Referrer-Policy: no-referrer
+        Strict-Transport-Security: max-age=31536000
+    # Bounds the time to the first response byte; it must exceed settings.embedding.query_timeout_ms.
+    timeout_request:
+      enable: true
+      timeout: <%= get_env(name="YORISHIRO_REQUEST_TIMEOUT_MS", default="150000") %>
 
 # Run `cargo loco scheduler` in a dedicated process to recover durable dispatch records and interrupted reindexes.
 scheduler:
