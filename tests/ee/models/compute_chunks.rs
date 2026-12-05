@@ -496,6 +496,10 @@ async fn reindex_chunks_cover_the_entities_in_id_order_and_stay_stable() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Assertions share one reindex snapshot and its staged rows"
+)]
 async fn reindex_completion_stages_vectors_atomically_without_publishing() {
     use std::sync::Arc;
 
@@ -540,6 +544,7 @@ async fn reindex_completion_stages_vectors_atomically_without_publishing() {
         ctx.shared_store.insert(provider);
         let job = parent(db, &owner).await;
         let id = chunks::issue_reindex(db, &owner, job, VERSION, 3, 3).await.unwrap()[0];
+        let now = || chrono::Utc::now().fixed_offset();
         let node = nodes::register_at(db, &owner, VERSION, 1, now()).await.unwrap();
         let session = (&node).into();
         let claim = chunks::claim_at(db, &owner, session, id, now()).await.unwrap().unwrap();
@@ -576,7 +581,21 @@ async fn reindex_completion_stages_vectors_atomically_without_publishing() {
             Err(YorishiroError::Conflict { .. })));
         assert!(saved(db, id).await.completed_at.is_none());
         assert_eq!(compute_chunk_results::Entity::find().count(db).await.unwrap(), 0);
-        assert!(chunks::stage_reindex_at(&ctx, &owner, session, submit(&vectors), now()).await.unwrap());
+        let disagreement = chunks::stage_verified_reindex(&ctx, &owner, session, submit(&vectors), async |_, _| {
+            Ok(vec![vec![1.0, 0.0], vec![0.0, 2.0]])
+        }).await;
+        assert!(matches!(disagreement, Err(YorishiroError::ValidationFailed { .. })));
+        assert!(saved(db, id).await.completed_at.is_none());
+        assert_eq!(compute_chunk_results::Entity::find().count(db).await.unwrap(), 0);
+        let reversed = [second, first];
+        assert!(chunks::stage_verified_reindex(&ctx, &owner, session, submit(&reversed), async |metadata, inputs| {
+            assert_eq!(metadata.model, VERSION);
+            assert_eq!(inputs[0].entity_id, ids[0]);
+            Ok(vec![vec![1.0, 0.0], vec![0.0, 1.0]])
+        }).await.unwrap());
+        assert!(!chunks::stage_verified_reindex(&ctx, &owner, session, submit(&vectors), async |_, _| {
+            panic!("completed attempts do not run the verifier")
+        }).await.unwrap());
         assert!(!chunks::stage_reindex_at(&ctx, &owner, session, submit(&vectors), now()).await.unwrap());
         assert!(saved(db, id).await.completed_at.is_some());
         assert_eq!(compute_chunk_results::Entity::find().count(db).await.unwrap(), 2);
@@ -586,14 +605,16 @@ async fn reindex_completion_stages_vectors_atomically_without_publishing() {
         let stale_job = parent(db, &owner).await;
         let stale_chunk = chunks::issue_reindex(db, &owner, stale_job, VERSION, 3, 3).await.unwrap()[0];
         let stale_claim = chunks::claim_at(db, &owner, session, stale_chunk, now()).await.unwrap().unwrap();
-        request.put(&format!("/api/entities/{}", ids[1])).add_header("Authorization", &auth)
-            .json(&serde_json::json!({"data":{"title":"updated"}})).await.assert_status(StatusCode::OK);
         let stale_submission = chunks::ReindexSubmission {
             chunk_id: stale_chunk,
             attempt: stale_claim.attempt,
             ..submit(&vectors)
         };
-        assert!(matches!(chunks::stage_reindex_at(&ctx, &owner, session, stale_submission, now()).await,
+        assert!(matches!(chunks::stage_verified_reindex(&ctx, &owner, session, stale_submission, async |_, _| {
+            request.put(&format!("/api/entities/{}", ids[1])).add_header("Authorization", &auth)
+                .json(&serde_json::json!({"data":{"title":"updated"}})).await.assert_status(StatusCode::OK);
+            Ok(vec![vec![1.0, 0.0], vec![0.0, 1.0]])
+        }).await,
             Err(YorishiroError::Conflict { .. })));
         assert!(saved(db, stale_chunk).await.completed_at.is_none());
         assert_eq!(compute_chunk_results::Entity::find().count(db).await.unwrap(), 2);
