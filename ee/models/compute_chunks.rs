@@ -364,48 +364,81 @@ pub async fn try_fallback_at(
     now: DateTime<FixedOffset>,
     perform: impl AsyncFnOnce(&DatabaseTransaction, &Model) -> Result<(), YorishiroError>,
 ) -> Result<bool, YorishiroError> {
-    use crate::models::_entities::compute_nodes::{Column as NodeColumn, Entity as NodeEntity};
-    use sea_orm::sea_query::Expr;
+    if !serves_fallback(ctx, actor)? {
+        return Ok(false);
+    }
+    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
+    let Some(chunk) = fallback_candidate(&txn, actor, chunk_id, now).await? else {
+        return Ok(false);
+    };
+    if is_reindex(&chunk) {
+        return Err(invalid("reindex completion requires staged vectors"));
+    }
+    if !mark_fallback_completed(&txn, &chunk, now).await? {
+        return Ok(false);
+    }
+    perform(&txn, &chunk).await?;
+    txn.commit().await.internal()?;
+    Ok(true)
+}
 
+fn serves_fallback(
+    ctx: &loco_rs::app::AppContext,
+    actor: &AuthContext,
+) -> Result<bool, YorishiroError> {
     let settings = ctx
         .config
         .settings::<crate::data::settings::Settings>()
         .internal()?;
-    if !settings.serves_worker_queue(&WorkerTarget::Tenant(actor.tenant_id).tag()) {
-        return Ok(false);
-    }
+    Ok(settings.serves_worker_queue(&WorkerTarget::Tenant(actor.tenant_id).tag()))
+}
+
+async fn fallback_candidate(
+    txn: &DatabaseTransaction,
+    actor: &AuthContext,
+    chunk_id: Uuid,
+    now: DateTime<FixedOffset>,
+) -> Result<Option<Model>, YorishiroError> {
+    use crate::models::_entities::compute_nodes::{Column as NodeColumn, Entity as NodeEntity};
+
     let workspace = actor.require_workspace()?;
-    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
     let chunk = Entity::find_by_id(chunk_id)
         .filter(Column::TenantId.eq(actor.tenant_id))
         .filter(Column::WorkspaceId.eq(workspace))
-        .one(&txn)
+        .one(txn)
         .await
         .internal()?
         .or_not_found("compute chunk was not found")?;
     if chunk.completed_at.is_some() {
-        return Ok(false);
+        return Ok(None);
     }
-    if is_reindex(&chunk) {
-        return Err(invalid("reindex completion requires staged vectors"));
-    }
-    let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
-    if !parent_is_open(&parent)? || !claim_is_available(&txn, &chunk, now).await? {
-        return Ok(false);
+    let parent = lock_parent(txn, workspace, chunk.parent_job_id).await?;
+    if !parent_is_open(&parent)? || !claim_is_available(txn, &chunk, now).await? {
+        return Ok(None);
     }
     let candidates = NodeEntity::find()
         .filter(NodeColumn::TenantId.eq(chunk.tenant_id))
         .filter(NodeColumn::OwnerUserId.is_not_null())
         .filter(NodeColumn::ModelVersion.eq(&chunk.model_version))
         .filter(NodeColumn::Status.eq(compute_nodes::NodeStatus::Active.as_db_str()))
-        .all(&txn)
+        .all(txn)
         .await
         .internal()?;
     for node in candidates {
-        if compute_nodes::is_live(&node, now) && has_capacity(&txn, &node).await? {
-            return Ok(false);
+        if compute_nodes::is_live(&node, now) && has_capacity(txn, &node).await? {
+            return Ok(None);
         }
     }
+    Ok(Some(chunk))
+}
+
+async fn mark_fallback_completed(
+    txn: &DatabaseTransaction,
+    chunk: &Model,
+    now: DateTime<FixedOffset>,
+) -> Result<bool, YorishiroError> {
+    use sea_orm::sea_query::Expr;
+
     let changed = Entity::update_many()
         .col_expr(Column::CompletedAt, Expr::value(now))
         .col_expr(Column::UpdatedAt, Expr::value(now))
@@ -414,13 +447,73 @@ pub async fn try_fallback_at(
         .filter(Column::WorkspaceId.eq(chunk.workspace_id))
         .filter(Column::ClaimAttempt.eq(chunk.claim_attempt))
         .filter(Column::CompletedAt.is_null())
-        .exec(&txn)
+        .exec(txn)
         .await
         .internal()?;
-    if changed.rows_affected != 1 {
+    Ok(changed.rows_affected == 1)
+}
+
+/// Computes a reindex chunk on its tenant's fallback worker when no node can take it.
+pub async fn try_reindex_fallback(
+    ctx: &loco_rs::app::AppContext,
+    actor: &AuthContext,
+    chunk_id: Uuid,
+) -> Result<bool, YorishiroError> {
+    use crate::models::workspace_workspaces as workspaces;
+    use crate::services::embedding::{EmbedKind, EmbeddingProviderAvailability};
+
+    if !serves_fallback(ctx, actor)? {
         return Ok(false);
     }
-    perform(&txn, &chunk).await?;
+    let now = || crate::data::time::database_instant(crate::data::time::now());
+    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
+    let Some(prepared) = fallback_candidate(&txn, actor, chunk_id, now()).await? else {
+        return Ok(false);
+    };
+    let inputs = load_reindex_inputs(&txn, &prepared).await?;
+    txn.commit().await.internal()?;
+
+    let provider = workspaces::embedding_provider(ctx, prepared.workspace_id)
+        .await?
+        .filter(|provider| provider.availability() != EmbeddingProviderAvailability::Disabled)
+        .ok_or_else(|| YorishiroError::BackendUnavailable {
+            message: "no embedding provider is configured".into(),
+        })?;
+    if provider.model_name() != prepared.model_version
+        || provider.workspace_revision() != Some(reindex_split(&prepared)?.revision)
+    {
+        return Err(conflict(
+            "workspace embedding provider changed since chunk issuance",
+        ));
+    }
+    let mut embeddings = Vec::with_capacity(inputs.len());
+    for input in &inputs {
+        embeddings.push(provider.embed_as(EmbedKind::Document, &input.text).await?);
+    }
+    let vectors = inputs
+        .iter()
+        .zip(&embeddings)
+        .map(|(input, vector)| ReindexVector {
+            entity_id: input.entity_id,
+            sync_token: &input.sync_token,
+            vector,
+        })
+        .collect::<Vec<_>>();
+
+    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
+    let completed_at = now();
+    let Some(chunk) = fallback_candidate(&txn, actor, chunk_id, completed_at).await? else {
+        return Ok(false);
+    };
+    if chunk.claim_attempt != prepared.claim_attempt || chunk.split != prepared.split {
+        return Ok(false);
+    }
+    let current = load_reindex_inputs(&txn, &chunk).await?;
+    workspaces::check_embedding_assignment(&txn, chunk.workspace_id, provider.as_ref()).await?;
+    if !mark_fallback_completed(&txn, &chunk, completed_at).await? {
+        return Ok(false);
+    }
+    stage_vectors(&txn, &chunk, current, &vectors, provider.dimensions()).await?;
     txn.commit().await.internal()?;
     Ok(true)
 }
