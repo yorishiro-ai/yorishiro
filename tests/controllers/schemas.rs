@@ -226,7 +226,11 @@ async fn create_schema_rejects_an_unknown_template_id() {
 }
 
 #[tokio::test]
-async fn list_templates_and_get_template_over_rest() {
+async fn list_and_get_builtin_templates_agree_across_rest_and_mcp() {
+    use serde_json::json;
+
+    use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
+
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key =
@@ -246,6 +250,28 @@ async fn list_templates_and_get_template_over_rest() {
             .await;
         assert_eq!(response.status_code(), StatusCode::OK);
         let body: serde_json::Value = response.json();
+        let session = initialize(&request).await;
+        let list = call_tool(
+            &request,
+            &session,
+            &key,
+            "list_builtin_templates",
+            json!({}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&list), body);
+        let denied = call_tool(
+            &request,
+            &session,
+            &member,
+            "list_builtin_templates",
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            denied["result"]["structuredContent"]["error"]["code"],
+            "access_denied"
+        );
         let ids: Vec<&str> = body
             .as_array()
             .unwrap()
@@ -273,6 +299,15 @@ async fn list_templates_and_get_template_over_rest() {
         assert_eq!(response.status_code(), StatusCode::OK);
         let body: serde_json::Value = response.json();
         assert_eq!(body["name"], "task-management");
+        let get = call_tool(
+            &request,
+            &session,
+            &key,
+            "get_builtin_template",
+            json!({"template_id":"task-management"}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&get), body);
 
         let response = request
             .get("/api/templates/worldbuilding")

@@ -14,10 +14,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{YorishiroMcpServer, ok_json};
-use crate::error::YorishiroError;
+use crate::dtos::schemas::CreateSchemaSource;
 use crate::models::schema_schemas;
-use crate::models::schema_schemas::CreateSchemaSource;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
+use crate::models::template_templates;
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct GetActiveSchemaArgs {
@@ -64,33 +64,6 @@ pub(crate) struct CreateSchemaArgs {
     /// Other identifiers name built-in templates (see `list_builtin_templates`).
     /// Mutually exclusive with `definition`; exactly one of the two must be set.
     pub template_id: Option<String>,
-}
-
-impl TryFrom<CreateSchemaArgs> for CreateSchemaSource {
-    type Error = YorishiroError;
-
-    fn try_from(args: CreateSchemaArgs) -> Result<Self, Self::Error> {
-        match (args.definition, args.template_id) {
-            (Some(_), Some(_)) => Err(YorishiroError::ValidationFailed {
-                message: "definition and template_id are mutually exclusive".into(),
-                details: vec![],
-                hint: "Set exactly one of `definition` or `template_id`".into(),
-            }),
-            (None, None) => Err(YorishiroError::ValidationFailed {
-                message: "one of definition or template_id is required".into(),
-                details: vec![],
-                hint: "Set exactly one of `definition` or `template_id`".into(),
-            }),
-            (Some(definition), None) => serde_json::from_value(definition)
-                .map(Self::Definition)
-                .map_err(|err| YorishiroError::ValidationFailed {
-                    message: format!("invalid schema definition: {err}"),
-                    details: vec![],
-                    hint: "Check the structure of MetaSchemaDefinition (name/description/entity_types/relation_types)".into(),
-                }),
-            (None, Some(template_id)) => Ok(Self::Template { template_id }),
-        }
-    }
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_schemas)]
@@ -165,7 +138,10 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        let source = try_tool!(CreateSchemaSource::try_from(args));
+        let source = try_tool!(CreateSchemaSource::from_parts(
+            args.definition,
+            args.template_id
+        ));
         render(schema_schemas::create_for_actor(self.app_context(), actor, source).await)
     }
 
@@ -178,16 +154,7 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        if let Err(error) = crate::models::template_templates::authorize_builtin(
-            &self.app_context().db,
-            &auth,
-            crate::models::iam::policy::Action::ListBuiltinTemplates,
-        )
-        .await
-        {
-            return render(Err::<(), _>(error));
-        }
-        ok_json(crate::data::templates::list_templates())
+        render(template_templates::list_builtin_as(&self.app_context().db, &auth).await)
     }
 
     #[tool(description = "Get a built-in schema template definition by ID")]
@@ -198,16 +165,8 @@ impl YorishiroMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
         render(
-            async {
-                crate::models::template_templates::authorize_builtin(
-                    &self.app_context().db,
-                    &auth,
-                    crate::models::iam::policy::Action::GetBuiltinTemplate,
-                )
-                .await?;
-                crate::data::templates::get_template(&args.template_id)
-            }
-            .await,
+            template_templates::get_builtin_as(&self.app_context().db, &auth, &args.template_id)
+                .await,
         )
     }
 

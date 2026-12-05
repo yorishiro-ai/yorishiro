@@ -9,6 +9,52 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+async fn rest_and_mcp_reject_a_definition_with_a_template() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let definition = json!({
+            "name": "ambiguous",
+            "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
+        });
+        let mut body = definition.clone();
+        body["template_id"] = json!("task-management");
+        let rest = request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&body)
+            .await;
+        rest.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let rest_error = rest.json::<Value>()["error"].clone();
+        assert_eq!(rest_error["code"], "validation_failed");
+        assert_eq!(
+            rest_error["message"],
+            "definition and template_id are mutually exclusive"
+        );
+
+        let session = initialize(&request).await;
+        let mcp = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "create_schema",
+            json!({"definition": definition, "template_id": "task-management"}),
+        )
+        .await;
+        assert_eq!(mcp["result"]["isError"], true);
+        assert_eq!(mcp["result"]["structuredContent"]["error"], rest_error);
+        for name in ["ambiguous", "task-management"] {
+            request
+                .get(&format!("/api/schemas/active/{name}"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(StatusCode::NOT_FOUND);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn create_schema_advertises_the_inline_definition_contract() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

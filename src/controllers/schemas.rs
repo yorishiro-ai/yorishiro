@@ -10,10 +10,11 @@ use uuid::Uuid;
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
-use crate::data::templates::{self, TemplateSummary};
+use crate::data::templates::TemplateSummary;
 use crate::dtos::schemas::{CreateSchemaRequest, CreateSchemaResponse};
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
 use crate::models::schema_schemas::{self, SchemaRecord, SchemaSummary};
+use crate::models::template_templates;
 
 pub(crate) async fn archive_schema(
     State(ctx): State<AppContext>,
@@ -54,7 +55,7 @@ async fn create_schema(
     Json(body): Json<CreateSchemaRequest>,
 ) -> Result<Created<CreateSchemaResponse>, ApiError> {
     Ok(Created(
-        schema_schemas::create_for_actor(&ctx, actor, body).await?,
+        schema_schemas::create_for_actor(&ctx, actor, body.try_into()?).await?,
     ))
 }
 
@@ -86,13 +87,9 @@ pub(crate) async fn list_templates(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
 ) -> Result<Json<Vec<TemplateSummary>>, ApiError> {
-    crate::models::template_templates::authorize_builtin(
-        &ctx.db,
-        &actor,
-        crate::models::iam::policy::Action::ListBuiltinTemplates,
-    )
-    .await?;
-    Ok(Json(templates::list_templates()))
+    Ok(Json(
+        template_templates::list_builtin_as(&ctx.db, &actor).await?,
+    ))
 }
 
 async fn get_template(
@@ -102,14 +99,9 @@ async fn get_template(
         crate::dtos::common::TemplateIdPath<String>,
     >,
 ) -> Result<Json<MetaSchemaDefinition>, ApiError> {
-    crate::models::template_templates::authorize_builtin(
-        &ctx.db,
-        &actor,
-        crate::models::iam::policy::Action::GetBuiltinTemplate,
-    )
-    .await?;
-    let definition = templates::get_template(&template_id)?;
-    Ok(Json(definition))
+    Ok(Json(
+        template_templates::get_builtin_as(&ctx.db, &actor, &template_id).await?,
+    ))
 }
 
 pub(crate) async fn get_entity_type_json_schema(
