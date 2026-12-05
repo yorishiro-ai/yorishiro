@@ -233,7 +233,56 @@ async fn chunk_entity_ids_in(
 pub struct Claim {
     pub chunk_id: Uuid,
     pub attempt: i32,
+    pub model_version: String,
     pub split: Value,
+    pub reindex_inputs: Option<Vec<ReindexInput>>,
+}
+
+pub struct ReindexInput {
+    pub entity_id: Uuid,
+    pub sync_token: String,
+    /// Unprefixed document text. The model's document provider applies its configured prefix.
+    pub text: String,
+}
+
+impl std::fmt::Debug for ReindexInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ReindexInput")
+            .field("entity_id", &self.entity_id)
+            .finish_non_exhaustive()
+    }
+}
+
+async fn load_reindex_inputs(
+    txn: &DatabaseTransaction,
+    chunk: &Model,
+) -> Result<Vec<ReindexInput>, YorishiroError> {
+    use crate::models::{entity_embeddings, entity_entities};
+
+    let ids = chunk_entity_ids_in(txn, chunk).await?;
+    let mut schemas = std::collections::HashMap::new();
+    let mut inputs = Vec::new();
+    for id in ids {
+        let record = entity_entities::get_with_token(txn, chunk.workspace_id, id)
+            .await
+            .internal()?;
+        if let Some(text) = entity_embeddings::reindex::reindex_document(
+            txn,
+            chunk.workspace_id,
+            &record,
+            &mut schemas,
+        )
+        .await?
+        {
+            inputs.push(ReindexInput {
+                entity_id: id,
+                sync_token: record.embedding_sync_token,
+                text,
+            });
+        }
+    }
+    Ok(inputs)
 }
 
 /// Claims a pending chunk or replaces an unfinished claim whose node session is no longer valid.
@@ -267,11 +316,22 @@ pub async fn claim_at(
     if !has_capacity(&txn, &node).await? {
         return Ok(None);
     }
-    let Some(claim) = admit(&txn, chunk, session, now).await? else {
+    let Some(attempt) = admit(&txn, &chunk, session, now).await? else {
         return Ok(None);
     };
+    let reindex_inputs = if is_reindex(&chunk) {
+        Some(load_reindex_inputs(&txn, &chunk).await?)
+    } else {
+        None
+    };
     txn.commit().await.internal()?;
-    Ok(Some(claim))
+    Ok(Some(Claim {
+        chunk_id,
+        attempt,
+        model_version: chunk.model_version,
+        split: chunk.split,
+        reindex_inputs,
+    }))
 }
 
 async fn has_capacity(
@@ -496,7 +556,7 @@ pub async fn stage_reindex_at(
     else {
         return Ok(false);
     };
-    let ids = chunk_entity_ids_in(&txn, &chunk).await?;
+    let inputs = load_reindex_inputs(&txn, &chunk).await?;
     let (model, dimensions) = if let Some(metadata) =
         super::workspace_embedding_keys::metadata(&txn, chunk.workspace_id).await?
     {
@@ -511,7 +571,7 @@ pub async fn stage_reindex_at(
     if submitted.model != chunk.model_version || model != chunk.model_version {
         return Err(invalid("embedding model does not match the reindex chunk"));
     }
-    stage_vectors(&txn, &chunk, ids, submitted.vectors, dimensions).await?;
+    stage_vectors(&txn, &chunk, inputs, submitted.vectors, dimensions).await?;
     txn.commit().await.internal()?;
     Ok(true)
 }
@@ -519,13 +579,11 @@ pub async fn stage_reindex_at(
 async fn stage_vectors(
     txn: &DatabaseTransaction,
     chunk: &Model,
-    ids: Vec<Uuid>,
+    inputs: Vec<ReindexInput>,
     vectors: &[ReindexVector<'_>],
     dimensions: usize,
 ) -> Result<(), YorishiroError> {
-    use crate::models::{
-        _entities::compute_chunk_results as results, entity_embeddings, entity_entities,
-    };
+    use crate::models::{_entities::compute_chunk_results as results, entity_embeddings};
     use results::Column;
     use sea_orm::{ConnectionTrait, sea_query::Query};
 
@@ -537,29 +595,11 @@ async fn stage_vectors(
         return Err(invalid("reindex result repeats an entity"));
     }
     let backend = txn.get_database_backend();
-    let mut schemas = std::collections::HashMap::new();
-    for id in ids {
-        let record = entity_entities::get_with_token(txn, chunk.workspace_id, id)
-            .await
-            .internal()?;
-        let text = entity_embeddings::reindex::reindex_document(
-            txn,
-            chunk.workspace_id,
-            &record,
-            &mut schemas,
-        )
-        .await?;
-        let row = supplied.remove(&id);
-        if text.is_none() {
-            if row.is_some() {
-                return Err(invalid(
-                    "reindex result includes an entity without embedding text",
-                ));
-            }
-            continue;
-        }
-        let row = row.ok_or_else(|| invalid("reindex result is missing an entity"))?;
-        if row.sync_token != record.embedding_sync_token {
+    for input in inputs {
+        let row = supplied
+            .remove(&input.entity_id)
+            .ok_or_else(|| invalid("reindex result is missing an entity"))?;
+        if row.sync_token != input.sync_token {
             return Err(conflict("entity changed since its vector was computed"));
         }
         entity_embeddings::validate_vector(row.vector, dimensions)?;
@@ -577,10 +617,10 @@ async fn stage_vectors(
             .values(
                 [
                     chunk.id.into(),
-                    id.into(),
+                    input.entity_id.into(),
                     chunk.tenant_id.into(),
                     chunk.workspace_id.into(),
-                    record.embedding_sync_token.into(),
+                    input.sync_token.into(),
                     vector,
                 ]
                 .map(Into::into),
@@ -591,7 +631,7 @@ async fn stage_vectors(
     }
     if !supplied.is_empty() {
         return Err(invalid(
-            "reindex result includes an entity outside the chunk",
+            "reindex result includes an entity outside the chunk's embedding inputs",
         ));
     }
     Ok(())
@@ -642,10 +682,10 @@ async fn mark_completed(
 
 async fn admit(
     txn: &DatabaseTransaction,
-    chunk: Model,
+    chunk: &Model,
     session: NodeSession,
     now: DateTime<FixedOffset>,
-) -> Result<Option<Claim>, YorishiroError> {
+) -> Result<Option<i32>, YorishiroError> {
     use sea_orm::sea_query::Expr;
 
     let attempt = chunk
@@ -664,17 +704,13 @@ async fn admit(
         .filter(Column::Id.eq(chunk.id))
         .filter(Column::TenantId.eq(chunk.tenant_id))
         .filter(Column::WorkspaceId.eq(chunk.workspace_id))
-        .filter(Column::Status.eq(chunk.status))
+        .filter(Column::Status.eq(&chunk.status))
         .filter(Column::ClaimAttempt.eq(chunk.claim_attempt))
         .filter(Column::CompletedAt.is_null())
         .exec(txn)
         .await
         .internal()?;
-    Ok((result.rows_affected == 1).then_some(Claim {
-        chunk_id: chunk.id,
-        attempt,
-        split: chunk.split,
-    }))
+    Ok((result.rows_affected == 1).then_some(attempt))
 }
 
 async fn lock_parent(
