@@ -3,7 +3,7 @@
 mod indexes;
 mod lock;
 mod persistence;
-mod reindex;
+pub(crate) mod reindex;
 mod resolution;
 mod stamp;
 mod write;
@@ -57,6 +57,21 @@ pub(crate) fn validate_vector(
         });
     }
     Ok(())
+}
+
+pub(crate) fn vector_value(
+    backend: sea_orm::DatabaseBackend,
+    vector: Vec<f32>,
+) -> Result<sea_orm::Value, crate::YorishiroError> {
+    use sea_orm::{DatabaseBackend, entity::prelude::PgVector};
+
+    match backend {
+        DatabaseBackend::Sqlite => Ok(crate::db::sqlite_vec_blob(&vector).into()),
+        DatabaseBackend::Postgres => Ok(PgVector::from(vector).into()),
+        _ => Err(crate::YorishiroError::BackendUnsupported {
+            message: "embedding storage backend is unsupported".into(),
+        }),
+    }
 }
 
 pub(crate) use reindex::reindex_workspace_as;

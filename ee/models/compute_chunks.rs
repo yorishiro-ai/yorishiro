@@ -173,6 +173,16 @@ pub async fn chunk_entity_ids(
     db: &DatabaseConnection,
     chunk: &Model,
 ) -> Result<Vec<Uuid>, YorishiroError> {
+    let txn = crate::db::begin_write(db).await.internal()?;
+    let ids = chunk_entity_ids_in(&txn, chunk).await?;
+    txn.commit().await.internal()?;
+    Ok(ids)
+}
+
+async fn chunk_entity_ids_in(
+    txn: &DatabaseTransaction,
+    chunk: &Model,
+) -> Result<Vec<Uuid>, YorishiroError> {
     use crate::models::_entities::entity_entities::{Column as EntityColumn, Entity as EntityRow};
     use crate::models::workspace_workspaces as workspaces;
     use sea_orm::QueryOrder;
@@ -196,9 +206,8 @@ pub async fn chunk_entity_ids(
             .and_then(Value::as_i64)
             .ok_or_else(|| conflict("chunk has no recorded workspace revision"))
     };
-    let txn = crate::db::begin_write(db).await.internal()?;
-    workspaces::fence_embedding(&txn, chunk.workspace_id, revision("revision")?).await?;
-    if workspaces::embedding_content_revision(&txn, chunk.workspace_id).await?
+    workspaces::fence_embedding(txn, chunk.workspace_id, revision("revision")?).await?;
+    if workspaces::embedding_content_revision(txn, chunk.workspace_id).await?
         != revision("content_revision")?
     {
         return Err(conflict("workspace entities changed since chunk issuance"));
@@ -211,13 +220,12 @@ pub async fn chunk_entity_ids(
         .offset(start)
         .limit(size)
         .into_tuple()
-        .all(&txn)
+        .all(txn)
         .await
         .internal()?;
     if u64::try_from(ids.len()).ok() != Some(size) {
         return Err(conflict("workspace no longer covers the chunk range"));
     }
-    txn.commit().await.internal()?;
     Ok(ids)
 }
 
@@ -318,6 +326,9 @@ pub async fn try_fallback_at(
     if chunk.completed_at.is_some() {
         return Ok(false);
     }
+    if is_reindex(&chunk) {
+        return Err(invalid("reindex completion requires staged vectors"));
+    }
     let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
     if !parent_is_open(&parent)? || !claim_is_available(&txn, &chunk, now).await? {
         return Ok(false);
@@ -387,6 +398,9 @@ pub async fn complete_at(
 ) -> Result<bool, YorishiroError> {
     let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
     let completed = mark_completed(&txn, actor, session, chunk_id, attempt, now).await?;
+    if completed.as_ref().is_some_and(is_reindex) {
+        return Err(invalid("reindex completion requires staged vectors"));
+    }
     txn.commit().await.internal()?;
     Ok(completed.is_some())
 }
@@ -425,6 +439,9 @@ pub async fn complete_verified_at(
     else {
         return Ok(false);
     };
+    if is_reindex(&chunk) {
+        return Err(invalid("reindex completion requires staged vectors"));
+    }
     let expected = recompute(&txn, &chunk).await?;
     validate_vector(&expected, expected.len())?;
     validate_vector(submitted.vector, expected.len())?;
@@ -434,6 +451,150 @@ pub async fn complete_verified_at(
     apply(&txn, &chunk, expected).await?;
     txn.commit().await.internal()?;
     Ok(true)
+}
+
+fn is_reindex(chunk: &Model) -> bool {
+    chunk.split.get("revision").is_some()
+}
+
+#[derive(Clone, Copy)]
+pub struct ReindexVector<'a> {
+    pub entity_id: Uuid,
+    pub sync_token: &'a str,
+    pub vector: &'a [f32],
+}
+
+pub struct ReindexSubmission<'a> {
+    pub chunk_id: Uuid,
+    pub attempt: i32,
+    pub model: &'a str,
+    pub vectors: &'a [ReindexVector<'a>],
+}
+
+/// Stages a trusted tenant node's vectors and completes its attempt in one transaction.
+pub async fn stage_reindex_at(
+    ctx: &loco_rs::app::AppContext,
+    actor: &AuthContext,
+    session: NodeSession,
+    submitted: ReindexSubmission<'_>,
+    now: DateTime<FixedOffset>,
+) -> Result<bool, YorishiroError> {
+    use std::sync::Arc;
+
+    use crate::services::embedding::EmbeddingProvider;
+
+    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
+    let Some(chunk) = mark_completed(
+        &txn,
+        actor,
+        session,
+        submitted.chunk_id,
+        submitted.attempt,
+        now,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    let ids = chunk_entity_ids_in(&txn, &chunk).await?;
+    let (model, dimensions) = if let Some(metadata) =
+        super::workspace_embedding_keys::metadata(&txn, chunk.workspace_id).await?
+    {
+        (metadata.model, metadata.dimensions)
+    } else {
+        let provider = ctx
+            .shared_store
+            .get::<Arc<dyn EmbeddingProvider>>()
+            .or_not_found("workspace embedding provider is not configured")?;
+        (provider.model_name(), provider.dimensions())
+    };
+    if submitted.model != chunk.model_version || model != chunk.model_version {
+        return Err(invalid("embedding model does not match the reindex chunk"));
+    }
+    stage_vectors(&txn, &chunk, ids, submitted.vectors, dimensions).await?;
+    txn.commit().await.internal()?;
+    Ok(true)
+}
+
+async fn stage_vectors(
+    txn: &DatabaseTransaction,
+    chunk: &Model,
+    ids: Vec<Uuid>,
+    vectors: &[ReindexVector<'_>],
+    dimensions: usize,
+) -> Result<(), YorishiroError> {
+    use crate::models::{
+        _entities::compute_chunk_results as results, entity_embeddings, entity_entities,
+    };
+    use results::Column;
+    use sea_orm::{ConnectionTrait, sea_query::Query};
+
+    let mut supplied = vectors
+        .iter()
+        .map(|row| (row.entity_id, row))
+        .collect::<std::collections::HashMap<_, _>>();
+    if supplied.len() != vectors.len() {
+        return Err(invalid("reindex result repeats an entity"));
+    }
+    let backend = txn.get_database_backend();
+    let mut schemas = std::collections::HashMap::new();
+    for id in ids {
+        let record = entity_entities::get_with_token(txn, chunk.workspace_id, id)
+            .await
+            .internal()?;
+        let text = entity_embeddings::reindex::reindex_document(
+            txn,
+            chunk.workspace_id,
+            &record,
+            &mut schemas,
+        )
+        .await?;
+        let row = supplied.remove(&id);
+        if text.is_none() {
+            if row.is_some() {
+                return Err(invalid(
+                    "reindex result includes an entity without embedding text",
+                ));
+            }
+            continue;
+        }
+        let row = row.ok_or_else(|| invalid("reindex result is missing an entity"))?;
+        if row.sync_token != record.embedding_sync_token {
+            return Err(conflict("entity changed since its vector was computed"));
+        }
+        entity_embeddings::validate_vector(row.vector, dimensions)?;
+        let vector = entity_embeddings::vector_value(backend, row.vector.to_vec())?;
+        let insert = Query::insert()
+            .into_table(results::Entity)
+            .columns([
+                Column::ChunkId,
+                Column::EntityId,
+                Column::TenantId,
+                Column::WorkspaceId,
+                Column::EmbeddingSyncToken,
+                Column::Embedding,
+            ])
+            .values(
+                [
+                    chunk.id.into(),
+                    id.into(),
+                    chunk.tenant_id.into(),
+                    chunk.workspace_id.into(),
+                    record.embedding_sync_token.into(),
+                    vector,
+                ]
+                .map(Into::into),
+            )
+            .internal()?
+            .to_owned();
+        txn.execute_raw(backend.build(&insert)).await.internal()?;
+    }
+    if !supplied.is_empty() {
+        return Err(invalid(
+            "reindex result includes an entity outside the chunk",
+        ));
+    }
+    Ok(())
 }
 
 async fn mark_completed(

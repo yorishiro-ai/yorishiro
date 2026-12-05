@@ -1,9 +1,7 @@
 //! The guarded write of one embedding vector: it lands only while the entity still carries the token it was computed from.
 
 use sea_orm::sea_query::{Alias, Expr, OnConflict, Query};
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, ExprTrait, QueryFilter, SelectExt,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, SelectExt};
 use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
@@ -36,15 +34,7 @@ pub(super) async fn embed_and_write(
     let backend = conn.get_database_backend();
     let table = super::TABLE;
 
-    let vector: sea_orm::Value = match backend {
-        DatabaseBackend::Sqlite => crate::db::sqlite_vec_blob(&input.vector).into(),
-        DatabaseBackend::Postgres => sea_orm::entity::prelude::PgVector::from(input.vector).into(),
-        _ => {
-            return Err(YorishiroError::BackendUnsupported {
-                message: "embedding storage backend is unsupported".into(),
-            });
-        }
-    };
+    let vector = super::vector_value(backend, input.vector)?;
     let table = Alias::new(table);
     let id = Alias::new("entity_id");
     let embedding = Alias::new("embedding");
