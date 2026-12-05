@@ -77,14 +77,8 @@ pub(crate) fn unlicensed() -> Override {
 }
 
 /// Applies the overrides to a freshly loaded configuration; the process environment is never touched.
-fn apply_config_overrides(
-    config: loco_rs::config::Config,
-    overrides: &[Override],
-) -> loco_rs::config::Config {
-    if overrides.is_empty() {
-        return config;
-    }
-    let mut document = serde_json::to_value(&config).expect("serialise config");
+fn apply_config_overrides(config: Config, overrides: &[Override]) -> Config {
+    let mut document = serde_json::to_value(config).expect("serialise config");
     for (path, value) in overrides {
         let mut node = &mut document;
         for key in path.split('.') {
@@ -107,7 +101,36 @@ fn apply_config_overrides(
 use futures::FutureExt;
 use loco_rs::TestServer;
 use loco_rs::app::Hooks;
+use loco_rs::{config::Config, environment::Environment};
 use std::net::SocketAddr;
+
+fn request_config(overrides: &[Override]) -> Config {
+    // Load the shipped file without picking up a local deployment's connection settings.
+    let folder = tempfile::tempdir().expect("create request test config directory");
+    std::fs::write(
+        folder.path().join("production.yaml"),
+        include_str!("../../config/production.yaml"),
+    )
+    .expect("write shipped production config");
+    let config = Config::from_folder(&Environment::Production, folder.path())
+        .expect("load production config for request test");
+    // Keep the docs available to request tests and avoid downloading a model by default.
+    let overrides: Vec<Override> = [
+        (
+            "YORISHIRO_DOCS_ENABLED",
+            ("settings.docs_enabled", true.into()),
+        ),
+        (
+            "YORISHIRO_EMBEDDING_PROVIDER",
+            ("settings.embedding.provider", "none".into()),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(env, setting)| std::env::var_os(env).is_none().then_some(setting))
+    .chain(overrides.iter().cloned())
+    .collect();
+    apply_config_overrides(config, &overrides)
+}
 
 /// Close every connection pool this app opens on a PostgreSQL test database.
 pub(crate) async fn close_app_pools(ctx: &loco_rs::app::AppContext) {
@@ -158,14 +181,11 @@ where
     Fut: Future<Output = ()>,
 {
     let _environment = crate::EnvironmentRead::enter();
+    let mut config = request_config(overrides);
     if is_sqlite_backend() {
-        boot_sqlite::<H, _, _>(overrides, callback).await;
+        boot_sqlite::<H, _, _>(config, callback).await;
         return;
     }
-    let mut config = H::load_config(&loco_rs::environment::Environment::Test)
-        .await
-        .map(|config| apply_config_overrides(config, overrides))
-        .expect("load postgres config");
     let database_uri = postgres::create(&config.database.uri).await;
     if let Some(loco_rs::config::QueueConfig::Postgres(queue)) = config.queue.as_mut()
         && queue.uri == config.database.uri
@@ -207,9 +227,7 @@ pub(crate) async fn boot_request_with_timezone<H: Hooks, F, Fut>(
 }
 
 /// Boots the app with a free port and wraps its router in a `TestServer`, as loco's own `request_internal` does.
-async fn serve<H: Hooks>(
-    mut config: loco_rs::config::Config,
-) -> (TestServer, loco_rs::app::AppContext) {
+async fn serve<H: Hooks>(mut config: Config) -> (TestServer, loco_rs::app::AppContext) {
     static NEXT_DATABASE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     if let Some(loco_rs::config::QueueConfig::Redis(queue)) = config.queue.as_mut() {
         let database = NEXT_DATABASE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -224,7 +242,7 @@ async fn serve<H: Hooks>(
     config.server.port = loco_rs::testing::prelude::get_available_port().await;
     let boot = H::boot(
         loco_rs::boot::StartMode::ServerOnly,
-        &loco_rs::environment::Environment::Test,
+        &Environment::Test,
         config,
     )
     .await
@@ -236,16 +254,4 @@ async fn serve<H: Hooks>(
     let server = TestServer::new(routes.into_make_service_with_connect_info::<SocketAddr>())
         .expect("build TestServer");
     (server, boot.app_context)
-}
-
-#[cfg(feature = "enterprise")]
-/// The transaction a workspace-scoped model call runs in, the way the handlers open it: scoped through the tenant pool on PostgreSQL, on the application connection on SQLite.
-pub(crate) async fn workspace_txn(
-    ctx: &loco_rs::app::AppContext,
-    tenant_id: uuid::Uuid,
-    workspace_id: uuid::Uuid,
-) -> sea_orm::DatabaseTransaction {
-    yorishiro::db::begin_workspace(ctx, tenant_id, workspace_id)
-        .await
-        .expect("begin workspace transaction")
 }

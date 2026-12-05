@@ -454,16 +454,32 @@ async fn create_completed_proposal(
     setup: &TestTenant,
     summary: serde_json::Value,
 ) -> Uuid {
-    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
-
     let provider =
         crate::http_stub::llm_provider_returning(serde_json::json!({"summary":summary})).await;
+    let (job_id, lifecycle_id) = enqueue_inference(request, ctx, setup, &provider.url).await;
+    let path = format!("/api/inference-jobs/{job_id}");
+    crate::requests::jobs::finish_via_api(request, ctx, lifecycle_id, &setup.api_key, &path).await;
+    job_id
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "the test server uses thread-local HTTP futures"
+)]
+async fn enqueue_inference(
+    request: &loco_rs::TestServer,
+    ctx: &loco_rs::app::AppContext,
+    setup: &TestTenant,
+    provider_url: &str,
+) -> (Uuid, Uuid) {
+    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+
     let auth = format!("Bearer {}", setup.api_key);
     request
         .put("/api/workspace/llm-provider")
         .add_header("Authorization", &auth)
         .json(
-            &serde_json::json!({"base_url":provider.url,"model":"test-model","api_key":"sk-test"}),
+            &serde_json::json!({"base_url":provider_url,"model":"test-model","api_key":"sk-test"}),
         )
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -484,9 +500,7 @@ async fn create_completed_proposal(
         .into_iter()
         .find(|row| row.payload["job_id"] == job_id)
         .expect("infer-fill dispatch");
-    let path = format!("/api/inference-jobs/{job_id}");
-    crate::requests::jobs::finish_via_api(request, ctx, dispatch.id, &setup.api_key, &path).await;
-    job_id.parse().expect("inference job UUID")
+    (job_id.parse().expect("inference job UUID"), dispatch.id)
 }
 
 #[tokio::test]
@@ -649,81 +663,90 @@ async fn proposals_cannot_be_listed_by_another_tenant() {
 }
 
 #[tokio::test]
-async fn incomplete_and_failed_jobs_cannot_confirm_proposals() {
+async fn queued_and_exhausted_inference_jobs_cannot_confirm_proposals() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicI32, Ordering},
+    };
+
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+    use serde_json::{Value, json};
+    use yorishiro::models::queue_job_lifecycles::{Entity as Lifecycle, MAX_ATTEMPTS};
+
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let entity = crate::requests::fixtures::rest_create_entity(&request, &setup).await;
-        let queued_job = Uuid::new_v4();
-        create_pending_proposal(&ctx, &setup, entity, queued_job).await;
-        let queued = request
-            .post(&format!("/api/inference-jobs/{queued_job}/confirm"))
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .await;
-        assert_eq!(
-            queued.status_code(),
-            StatusCode::CONFLICT,
-            "response: {:?}",
-            queued.text()
-        );
-
-        crate::ee::inference_fixtures::fail(&ctx.db, queued_job, "stopped")
+        create_inference_candidate(&request, &setup).await;
+        let calls = Arc::new(AtomicI32::new(0));
+        let counted = calls.clone();
+        let provider = crate::http_stub::HttpStub::start(Router::new().route(
+            "/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let counted = counted.clone();
+                async move {
+                    if body["messages"][0]["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("provider check")
+                    {
+                        return Json(json!({"choices":[{"message":{"content":"{}"}}]}))
+                            .into_response();
+                    }
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                }
+            }),
+        ))
+        .await;
+        let (job_id, lifecycle_id) = enqueue_inference(&request, &ctx, &setup, &provider.url).await;
+        let path = format!("/api/inference-jobs/{job_id}");
+        let auth = format!("Bearer {}", setup.api_key);
+        let confirm = format!("{path}/confirm");
+        request
+            .post(&confirm)
+            .add_header("Authorization", &auth)
             .await
-            .expect("stop the first job");
-        let failed_job = Uuid::new_v4();
-        create_pending_proposal(&ctx, &setup, entity, failed_job).await;
-        crate::ee::inference_fixtures::fail(&ctx.db, failed_job, "provider failed")
-            .await
-            .expect("fail proposal job");
-        let failed = request
-            .post(&format!("/api/inference-jobs/{failed_job}/confirm"))
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .await;
-        assert_eq!(
-            failed.status_code(),
-            StatusCode::CONFLICT,
-            "response: {:?}",
-            failed.text()
-        );
+            .assert_status(StatusCode::CONFLICT);
 
-        let listed = request
-            .get(&format!("/api/inference-jobs/{failed_job}/proposals"))
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+        crate::requests::jobs::fail_via_api(&request, &ctx, lifecycle_id, &setup.api_key, &path)
             .await;
-        let proposals: serde_json::Value = listed.json();
-        assert_eq!(proposals[0]["status"], "discarded");
+        assert_eq!(calls.load(Ordering::Relaxed), MAX_ATTEMPTS);
+        let lifecycle = Lifecycle::find_by_id(lifecycle_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(lifecycle.status, "failed");
+        assert_eq!(lifecycle.attempt, MAX_ATTEMPTS);
+        assert!(lifecycle.lease_until.is_none());
+        let job = rows::Entity::find_by_id(job_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.attempt, lifecycle.attempt);
+        let response = request.get(&path).add_header("Authorization", &auth).await;
+        response.assert_status_ok();
+        let status = response.json::<Value>();
+        assert_eq!(status["status"], "failed");
+        assert!(
+            status["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("500"))
+        );
+        request
+            .post(&confirm)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::CONFLICT);
+        let proposals = request
+            .get(&format!("{path}/proposals"))
+            .add_header("Authorization", &auth)
+            .await;
+        proposals.assert_status_ok();
+        assert_eq!(proposals.json::<Value>(), json!([]));
     })
     .await;
-}
-
-async fn create_pending_proposal(
-    ctx: &loco_rs::app::AppContext,
-    setup: &TestTenant,
-    entity: Uuid,
-    job_id: Uuid,
-) {
-    inference_jobs::create(&ctx.db, job_id, setup.workspace_id, "note")
-        .await
-        .expect("create proposal job");
-    inference_jobs::claim(&ctx.db, job_id)
-        .await
-        .expect("claim proposal job");
-    let txn = crate::requests::workspace_txn(ctx, setup.tenant_id, setup.workspace_id).await;
-    let schema =
-        yorishiro::models::schema_schemas::get_active_schema(&txn, setup.workspace_id, "note")
-            .await
-            .expect("active schema");
-    crate::ee::inference_fixtures::record_batch(
-        &txn,
-        setup.workspace_id,
-        job_id,
-        schema.id,
-        schema.version,
-        [(entity, "summary".into(), serde_json::json!("pending"))],
-    )
-    .await
-    .expect("record proposal");
-    txn.commit().await.expect("commit proposal");
 }
 
 /// The status endpoint returns the same `inference_job_id` as the submission endpoint.
