@@ -762,36 +762,6 @@ pub(crate) async fn node_availability(
     .await
 }
 
-/// Lets trusted tenant-private workers complete a chunk when contributed compute cannot take it.
-///
-/// Only a process started with the tenant's embedding worker tag can execute the fallback.
-/// When nobody serves that target, nothing changes the chunk and it stays available for a later claim.
-/// The callback must compute from the stored split and apply its result in the supplied transaction.
-pub async fn try_fallback_at(
-    ctx: &loco_rs::app::AppContext,
-    actor: &AuthContext,
-    chunk_id: Uuid,
-    now: DateTime<FixedOffset>,
-    perform: impl AsyncFnOnce(&DatabaseTransaction, &Model) -> Result<(), YorishiroError>,
-) -> Result<bool, YorishiroError> {
-    if !serves_fallback(ctx, actor)? {
-        return Ok(false);
-    }
-    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
-    let Some(chunk) = fallback_candidate(&txn, actor, chunk_id, now).await? else {
-        return Ok(false);
-    };
-    if is_reindex(&chunk) {
-        return Err(invalid("reindex completion requires staged vectors"));
-    }
-    if !mark_fallback_completed(&txn, &chunk, now).await? {
-        return Ok(false);
-    }
-    perform(&txn, &chunk).await?;
-    txn.commit().await.internal()?;
-    Ok(true)
-}
-
 fn serves_fallback(
     ctx: &loco_rs::app::AppContext,
     actor: &AuthContext,
@@ -1024,54 +994,6 @@ pub async fn complete_at(
     }
     txn.commit().await.internal()?;
     Ok(completed.is_some())
-}
-
-pub struct SubmittedEmbedding<'a> {
-    pub chunk_id: Uuid,
-    pub attempt: i32,
-    pub vector: &'a [f32],
-}
-
-/// Verifies a submitted embedding against a trusted recomputation for the stored chunk.
-///
-/// Both callbacks run inside the completion transaction.
-/// They must use the stored model and split, resolve the same immutable input, and keep application writes in this transaction.
-pub async fn complete_verified_at(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    session: NodeSession,
-    submitted: SubmittedEmbedding<'_>,
-    now: DateTime<FixedOffset>,
-    recompute: impl AsyncFnOnce(&DatabaseTransaction, &Model) -> Result<Vec<f32>, YorishiroError>,
-    apply: impl AsyncFnOnce(&DatabaseTransaction, &Model, Vec<f32>) -> Result<(), YorishiroError>,
-) -> Result<bool, YorishiroError> {
-    use crate::models::entity_embeddings::validate_vector;
-
-    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
-    let Some(chunk) = mark_completed(
-        &txn,
-        actor,
-        session,
-        submitted.chunk_id,
-        submitted.attempt,
-        now,
-    )
-    .await?
-    else {
-        return Ok(false);
-    };
-    if is_reindex(&chunk) {
-        return Err(invalid("reindex completion requires staged vectors"));
-    }
-    let expected = recompute(&txn, &chunk).await?;
-    validate_vector(&expected, expected.len())?;
-    validate_vector(submitted.vector, expected.len())?;
-    if submitted.vector != expected.as_slice() {
-        return Err(invalid("embedding does not match the trusted result"));
-    }
-    apply(&txn, &chunk, expected).await?;
-    txn.commit().await.internal()?;
-    Ok(true)
 }
 
 fn is_reindex(chunk: &Model) -> bool {
