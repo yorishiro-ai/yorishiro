@@ -68,14 +68,18 @@ pub async fn reserve(
     amount: i64,
 ) -> Result<Reservation, YorishiroError> {
     if amount <= 0 {
-        return Err(conflict("reservation amount must be positive"));
+        return Err(YorishiroError::conflict(
+            "reservation amount must be positive",
+        ));
     }
     let txn = lock_balance(db, workspace_id).await?;
     if let Some(existing) =
         event(&txn, workspace_id, reservation_id, TransactionType::Spend).await?
     {
         if existing.amount != -amount {
-            return Err(conflict("reservation already records a different amount"));
+            return Err(YorishiroError::conflict(
+                "reservation already records a different amount",
+            ));
         }
         let settled = event(&txn, workspace_id, reservation_id, TransactionType::Earn)
             .await?
@@ -121,7 +125,7 @@ pub async fn settle(
         .filter(|amount| *amount > 0)
         .ok_or_else(|| YorishiroError::Internal("invalid reserved credit ledger amount".into()))?;
     if !(0..=amount).contains(&actual) {
-        return Err(conflict(
+        return Err(YorishiroError::conflict(
             "actual charge must be between zero and the reserved amount",
         ));
     }
@@ -129,7 +133,7 @@ pub async fn settle(
     if let Some(existing) = event(&txn, workspace_id, reservation_id, TransactionType::Earn).await?
     {
         if existing.amount != refund {
-            return Err(conflict(
+            return Err(YorishiroError::conflict(
                 "reservation already settled with a different charge",
             ));
         }
@@ -171,10 +175,4 @@ async fn event(
         .one(txn)
         .await
         .internal()
-}
-
-fn conflict(message: &str) -> YorishiroError {
-    YorishiroError::Conflict {
-        message: message.into(),
-    }
 }

@@ -30,7 +30,9 @@ pub async fn reserve(
     now: DateTime<FixedOffset>,
 ) -> Result<Reservation, YorishiroError> {
     if tokens < 0 || limit < 0 {
-        return Err(conflict("daily token amounts must be nonnegative"));
+        return Err(YorishiroError::conflict(
+            "daily token amounts must be nonnegative",
+        ));
     }
     lock_tenant(txn, tenant_id).await?;
     let day = now.with_timezone(&Utc).date_naive();
@@ -40,7 +42,9 @@ pub async fn reserve(
             return Ok(Reservation::Settled);
         }
         if row.reserved_tokens != tokens {
-            return Err(conflict("chunk already reserves a different token count"));
+            return Err(YorishiroError::conflict(
+                "chunk already reserves a different token count",
+            ));
         }
         if row.usage_day == day {
             return Ok(Reservation::Admitted);
@@ -126,10 +130,4 @@ async fn lock_tenant(txn: &DatabaseTransaction, tenant_id: Uuid) -> Result<(), Y
     crate::db::lock_for_update(txn, &format!("compute-daily-tokens:{tenant_id}"))
         .await
         .internal()
-}
-
-fn conflict(message: &str) -> YorishiroError {
-    YorishiroError::Conflict {
-        message: message.into(),
-    }
 }
