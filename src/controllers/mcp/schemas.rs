@@ -45,7 +45,7 @@ pub(crate) struct GetEntityTypeJsonSchemaArgs {
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct ListSchemasArgs {
-    /// Maximum number of results (defaults to 50 if omitted).
+    /// Maximum number of results (defaults to 25 if omitted).
     pub limit: Option<i64>,
     /// Number of records to skip (defaults to 0 if omitted).
     pub offset: Option<i64>,

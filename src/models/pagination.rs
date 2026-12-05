@@ -2,7 +2,7 @@
 
 /// Applies to every paginated list.
 /// Search ranks by relevance rather than paging over a stable order, so it keeps its own smaller default.
-pub(crate) const DEFAULT_LIST_LIMIT: i64 = 50;
+pub(crate) const DEFAULT_LIST_LIMIT: i64 = 25;
 
 pub const MAX_LIST_LIMIT: i64 = 200;
 
