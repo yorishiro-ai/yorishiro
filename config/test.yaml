@@ -89,6 +89,11 @@ queue:
 <% else %>
   num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="2") %>
 <% endif %>
+<% if queue_kind != "Redis" %>
+  # Waiting for a pooled connection longer than connect_timeout fails the call, so it must outlast a busy moment.
+  connect_timeout: 5000
+  idle_timeout: 60000
+<% endif %>
   reaper:
     age_minutes: <%= get_env(name="YORISHIRO_QUEUE_REAPER_AGE_MINUTES", default="30") %>
 <% if queue_kind != "Redis" %>
@@ -132,8 +137,8 @@ database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
   uri: '<%= database_uri | replace(from="'", to="''") %>'
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
-  connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="500") %>
-  idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="500") %>
+  connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="5000") %>
+  idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
   # Maximum number of connections for a pool. SQLite has a single writer, so it defaults to 10 rather than 100.
 <% if database_scheme == "sqlite" %>
