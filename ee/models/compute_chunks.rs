@@ -406,6 +406,15 @@ pub struct ReindexInput {
     pub text: String,
 }
 
+pub(crate) struct ReindexClaim {
+    pub chunk_id: Uuid,
+    pub attempt: i32,
+    pub model: String,
+    pub dimensions: usize,
+    pub document_prefix: String,
+    pub inputs: Vec<ReindexInput>,
+}
+
 impl std::fmt::Debug for ReindexInput {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -492,6 +501,117 @@ pub async fn claim_at(
         model_version: chunk.model_version,
         split: chunk.split,
         reindex_inputs,
+    }))
+}
+
+pub(crate) async fn next_reindex_at(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    session: NodeSession,
+    now: DateTime<FixedOffset>,
+) -> Result<Option<Uuid>, YorishiroError> {
+    use crate::workers::reindex::ReindexArgs;
+    use sea_orm::{QueryOrder, QueryTrait};
+
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(db, actor, Action::ClaimComputeChunk).await?;
+    let node = compute_nodes::lock_owned(&txn, actor, session.id).await?;
+    if node.generation != session.generation
+        || !compute_nodes::is_live(&node, now)
+        || !has_capacity(&txn, &node).await?
+    {
+        return Ok(None);
+    }
+    let parents = jobs::Entity::find()
+        .select_only()
+        .column(jobs::Column::Id)
+        .filter(jobs::Column::WorkspaceId.eq(workspace))
+        .filter(jobs::Column::JobName.eq(ReindexArgs::JOB_NAME))
+        .filter(jobs::Column::Status.is_in([
+            LifecycleStatus::Queued.as_db_str(),
+            LifecycleStatus::Running.as_db_str(),
+            LifecycleStatus::Retrying.as_db_str(),
+        ]))
+        .into_query();
+    let mut candidates = Entity::find()
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .filter(Column::ModelVersion.eq(&node.model_version))
+        .filter(Column::CompletedAt.is_null())
+        .filter(Column::ParentJobId.in_subquery(parents))
+        .order_by_asc(Column::ParentJobId)
+        .order_by_asc(Column::SplitOrder)
+        .paginate(&txn, 32);
+    while let Some(batch) = candidates.fetch_and_next().await.internal()? {
+        for chunk in batch {
+            if is_reindex(&chunk) && claim_is_available(&txn, &chunk, now).await? {
+                return Ok(Some(chunk.id));
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) async fn claim_reindex_at(
+    ctx: &loco_rs::app::AppContext,
+    actor: &AuthContext,
+    session: NodeSession,
+    chunk_id: Uuid,
+    now: DateTime<FixedOffset>,
+) -> Result<Option<ReindexClaim>, YorishiroError> {
+    use crate::workers::reindex::ReindexArgs;
+
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(&ctx.db, actor, Action::ClaimComputeChunk).await?;
+    let node = compute_nodes::lock_owned(&txn, actor, session.id).await?;
+    if node.generation != session.generation || !compute_nodes::is_live(&node, now) {
+        return Ok(None);
+    }
+    let chunk = Entity::find_by_id(chunk_id)
+        .filter(Column::TenantId.eq(actor.tenant_id))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .one(&txn)
+        .await
+        .internal()?
+        .filter(is_reindex)
+        .or_not_found("reindex chunk was not found")?;
+    let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
+    if parent.job_name != ReindexArgs::JOB_NAME
+        || !parent_is_open(&parent)?
+        || chunk.model_version != node.model_version
+        || chunk.completed_at.is_some()
+    {
+        return Ok(None);
+    }
+    // A retry after a lost response reuses the same attempt and consumes no capacity.
+    let attempt = if chunk.claimed_node_id == Some(session.id)
+        && chunk.claim_generation == session.generation
+    {
+        chunk.claim_attempt
+    } else {
+        if !has_capacity(&txn, &node).await? || !claim_is_available(&txn, &chunk, now).await? {
+            return Ok(None);
+        }
+        let Some(attempt) = admit(&txn, &chunk, session, now).await? else {
+            return Ok(None);
+        };
+        attempt
+    };
+    let metadata = reindex_metadata(ctx, &txn, workspace).await?;
+    if metadata.model != chunk.model_version {
+        return Err(conflict(
+            "workspace embedding model changed since chunk issuance",
+        ));
+    }
+    let inputs = load_reindex_inputs(&txn, &chunk).await?;
+    txn.commit().await.internal()?;
+    Ok(Some(ReindexClaim {
+        chunk_id,
+        attempt,
+        model: chunk.model_version,
+        dimensions: metadata.dimensions,
+        document_prefix: metadata.document_prefix,
+        inputs,
     }))
 }
 

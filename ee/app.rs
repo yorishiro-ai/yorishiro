@@ -99,6 +99,7 @@ pub(crate) fn workers(registry: WorkerRegistry) -> WorkerRegistry {
 pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
     let gate = axum::middleware::from_fn_with_state(ctx.clone(), edition::licence_gate);
     for routes in [
+        controllers::compute::routes(),
         controllers::embedding::routes(),
         controllers::entity_columns::routes(),
         controllers::inference::routes(),

@@ -1,0 +1,113 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::http::{StatusCode, header};
+use sea_orm::EntityTrait;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use yorishiro::App;
+use yorishiro::edition::ee::models::workspace_worker_classes;
+use yorishiro::models::queue_job_lifecycles;
+use yorishiro::services::embedding::{
+    EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+};
+use yorishiro::workers::{embedding_sync::WorkerClass, target::WorkerTarget};
+
+use crate::controllers::mcp::{initialize, mcp_call, tool_result_json};
+use crate::requests::{
+    boot_request,
+    fixtures::{TenantArgs, TestTenant},
+    jobs::{finish_via_api, wait_until},
+};
+
+#[tokio::test]
+async fn reindex_node_claim_replays_and_submits_once() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
+            .await.assert_status(StatusCode::CREATED);
+        request.post("/api/entities").add_header("Authorization", &auth)
+            .json(&json!({"schema_name":"notes","entity_type":"note","data":{"title":"example"}}))
+            .await.assert_status(StatusCode::CREATED);
+        let provider: Arc<dyn EmbeddingProvider> = Arc::new(OpenAiCompatibleProvider::new(
+            OpenAiCompatibleConfig {
+                base_url: "http://127.0.0.1:1".into(),
+                api_key: "test".into(),
+                model: "private".into(),
+                dimensions: 2,
+                send_dimensions_param: false,
+                query_instruction: String::new(),
+                document_prefix: "document: ".into(),
+            },
+        ));
+        ctx.shared_store.insert(provider);
+        let mut configured = ctx.clone();
+        let mut settings = configured.config.settings::<Value>().unwrap();
+        settings["worker_targets"] = json!([WorkerTarget::Tenant(tenant.tenant_id).tag()]);
+        configured.config.settings = Some(settings);
+        workspace_worker_classes::set(&configured, tenant.workspace_id, WorkerClass::TenantPrivate)
+            .await.unwrap();
+
+        let node = request.post("/api/compute/nodes").add_header("Authorization", &auth)
+            .json(&json!({"model": "private", "capacity": 1})).await;
+        node.assert_status(StatusCode::OK);
+        let node = node.json::<Value>();
+        let session = json!({"node_id": node["node_id"], "generation": node["generation"]});
+        let mcp = initialize(&request).await;
+        let job = mcp_call(&request, &mcp, &tenant.api_key, 2, "tools/call",
+            json!({"name":"reindex_workspace","arguments":{}})).await;
+        assert_eq!(job["result"]["isError"], false, "{job}");
+        let parent: Uuid = serde_json::from_value(tool_result_json(&job)["migration_job_id"].clone()).unwrap();
+        let status_path = format!("/api/migration-jobs/{parent}");
+        tokio::join!(
+            biased;
+            async {
+        let chunk_id = wait_until("available reindex chunk", Duration::from_secs(10), || async {
+            let job = queue_job_lifecycles::Entity::find_by_id(parent)
+                .one(&ctx.db).await.unwrap().unwrap();
+            assert_ne!(job.status, "failed", "{:?}", job.error);
+            let next = request.post("/api/compute/chunks/next").add_header("Authorization", &auth)
+                .json(&session).await;
+            next.assert_status(StatusCode::OK);
+            next.json::<Option<Uuid>>()
+        }).await;
+        let path = format!("/api/compute/chunks/{chunk_id}/claim");
+        request.post(&path).json(&session).await.assert_status(StatusCode::UNAUTHORIZED);
+        let forged = request.post(&path).add_header("Authorization", &auth)
+            .json(&json!({"node_id": node["node_id"], "generation": 999})).await;
+        forged.assert_status(StatusCode::OK);
+        assert!(forged.json::<Value>().is_null());
+        let claim = request.post(&path).add_header("Authorization", &auth).json(&session).await;
+        claim.assert_status(StatusCode::OK);
+        assert_eq!(claim.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+        let work = claim.json::<Value>();
+        assert_eq!(work["dimensions"], 2);
+        assert_eq!(work["document_prefix"], "document: ");
+        assert_eq!(work["inputs"][0]["text"], "title: example");
+        let replay = request.post(&path).add_header("Authorization", &auth).json(&session).await;
+        replay.assert_status(StatusCode::OK);
+        assert_eq!(replay.json::<Value>(), work);
+        request.post("/api/compute/nodes/stop").add_header("Authorization", &auth)
+            .json(&session).await.assert_status(StatusCode::OK);
+        let stopped = request.post(&path).add_header("Authorization", &auth).json(&session).await;
+        stopped.assert_status(StatusCode::OK);
+        assert!(stopped.json::<Value>().is_null());
+        let input = &work["inputs"][0];
+        let submission = json!({
+            "session": session, "chunk_id": chunk_id, "attempt": work["attempt"], "model": work["model"],
+            "vectors": [{"entity_id": input["entity_id"], "sync_token": input["sync_token"], "vector": [1.0, 0.0]}],
+        });
+        for accepted in [true, false] {
+            let response = request.post("/api/compute/chunks/submit").add_header("Authorization", &auth)
+                .json(&submission).await;
+            response.assert_status(StatusCode::OK);
+            assert_eq!(response.json::<bool>(), accepted);
+        }
+        },
+            finish_via_api(&request, &ctx, parent, &tenant.api_key, &status_path),
+        );
+    }).await;
+}
