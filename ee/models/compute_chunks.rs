@@ -45,30 +45,6 @@ pub struct ChunkSpec<'a> {
     pub range: std::ops::Range<i64>,
 }
 
-/// Issues a stable chunk ID for a fixed parent, model and input range.
-pub async fn issue(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    parent_job_id: Uuid,
-    split: ChunkSpec<'_>,
-) -> Result<Uuid, YorishiroError> {
-    compute_nodes::validate_model(split.model_version)?;
-    if split.order < 0
-        || split.order >= split.split_count
-        || split.range.start < 0
-        || split.range.is_empty()
-    {
-        return Err(invalid("chunk split order or input range is invalid"));
-    }
-    let workspace = actor.require_workspace()?;
-    let txn = workspace_transaction(db, actor, Action::CreateComputeChunk).await?;
-    let parent = lock_parent(&txn, workspace, parent_job_id).await?;
-    let range = serde_json::json!({"start": split.range.start, "end": split.range.end});
-    let id = issue_split(&txn, actor, &parent, &split, range).await?;
-    txn.commit().await.internal()?;
-    Ok(id)
-}
-
 async fn issue_split(
     txn: &DatabaseTransaction,
     actor: &AuthContext,
@@ -401,15 +377,6 @@ fn reindex_split(chunk: &Model) -> Result<ReindexSplit, YorishiroError> {
     Ok(split)
 }
 
-#[derive(Debug)]
-pub struct Claim {
-    pub chunk_id: Uuid,
-    pub attempt: i32,
-    pub model_version: String,
-    pub split: Value,
-    pub reindex_inputs: Option<Vec<ReindexInput>>,
-}
-
 pub struct ReindexInput {
     pub entity_id: Uuid,
     pub sync_token: String,
@@ -464,55 +431,6 @@ async fn load_reindex_inputs(
         }
     }
     Ok(inputs)
-}
-
-/// Claims a pending chunk or replaces an unfinished claim whose node session is no longer valid.
-pub async fn claim_at(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    session: NodeSession,
-    chunk_id: Uuid,
-    now: DateTime<FixedOffset>,
-) -> Result<Option<Claim>, YorishiroError> {
-    let workspace = actor.require_workspace()?;
-    let txn = workspace_transaction(db, actor, Action::ClaimComputeChunk).await?;
-    let node = compute_nodes::lock_owned(&txn, actor, session.id).await?;
-    if node.generation != session.generation || !compute_nodes::is_live(&node, now) {
-        return Ok(None);
-    }
-    let chunk = Entity::find_by_id(chunk_id)
-        .filter(Column::TenantId.eq(actor.tenant_id))
-        .filter(Column::WorkspaceId.eq(workspace))
-        .one(&txn)
-        .await
-        .internal()?
-        .or_not_found("compute chunk was not found")?;
-    if chunk.model_version != node.model_version || chunk.completed_at.is_some() {
-        return Ok(None);
-    }
-    let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
-    if !parent_is_open(&parent)? || !claim_is_available(&txn, &chunk, now).await? {
-        return Ok(None);
-    }
-    if !permits_node_attempt(&chunk, node.id) || !has_capacity(&txn, &node).await? {
-        return Ok(None);
-    }
-    let Some(attempt) = admit(&txn, &chunk, session, now).await? else {
-        return Ok(None);
-    };
-    let reindex_inputs = if is_reindex(&chunk) {
-        Some(load_reindex_inputs(&txn, &chunk).await?)
-    } else {
-        None
-    };
-    txn.commit().await.internal()?;
-    Ok(Some(Claim {
-        chunk_id,
-        attempt,
-        model_version: chunk.model_version,
-        split: chunk.split,
-        reindex_inputs,
-    }))
 }
 
 pub(crate) async fn next_reindex_at(
@@ -975,25 +893,6 @@ async fn claim_is_available(
         .or_not_found("previous compute node was not found")?;
     Ok(previous.generation != chunk.claim_generation
         || previous.lease_until.is_none_or(|until| until <= now))
-}
-
-/// Records completion of the current attempt once, without storing or applying a result.
-/// A stopped node can finish its existing attempt until its lease expires.
-pub async fn complete_at(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    session: NodeSession,
-    chunk_id: Uuid,
-    attempt: i32,
-    now: DateTime<FixedOffset>,
-) -> Result<bool, YorishiroError> {
-    let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
-    let completed = mark_completed(&txn, actor, session, chunk_id, attempt, now).await?;
-    if completed.as_ref().is_some_and(is_reindex) {
-        return Err(invalid("reindex completion requires staged vectors"));
-    }
-    txn.commit().await.internal()?;
-    Ok(completed.is_some())
 }
 
 fn is_reindex(chunk: &Model) -> bool {
