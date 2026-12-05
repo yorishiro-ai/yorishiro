@@ -111,7 +111,7 @@ async fn up_compute_nodes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 )
                 .check((
                     Alias::new("compute_nodes_status_check"),
-                    Expr::col(Alias::new("status")).is_in(["active", "stopped"]),
+                    Expr::col(Alias::new("status")).is_in(["active", "stopped", "removed"]),
                 ))
                 .check((
                     Alias::new("compute_nodes_capacity_check"),

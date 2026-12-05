@@ -55,6 +55,15 @@ async fn rejoin(
     Ok(Json(node.into()))
 }
 
+async fn remove(
+    State(ctx): State<AppContext>,
+    Authenticated(actor): Authenticated,
+    Json(session): Json<Session>,
+) -> Result<Json<NodeState>, ApiError> {
+    let node = compute_nodes::remove(&ctx.db, &actor, session.into()).await?;
+    Ok(Json(node.into()))
+}
+
 async fn next(
     State(ctx): State<AppContext>,
     WorkspaceAuthenticated(actor): WorkspaceAuthenticated,
@@ -130,6 +139,7 @@ pub fn routes() -> Routes {
         .add("/nodes/renew", post_with(renew, |op| op.id("RenewComputeNode")))
         .add("/nodes/stop", post_with(stop, |op| op.id("StopComputeNode")))
         .add("/nodes/rejoin", post_with(rejoin, |op| op.id("RejoinComputeNode")))
+        .add("/nodes/remove", post_with(remove, |op| op.id("RemoveComputeNode")))
         .add("/chunks/next", post_with(next, |op| op.id("FindReindexChunk")))
         .add("/chunks/{chunk_id}/claim", post_with(claim, |op| op.id("ClaimReindexChunk")))
         // A full chunk of high-dimensional vectors can exceed Axum's default JSON limit.

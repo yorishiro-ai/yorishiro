@@ -95,6 +95,16 @@ async fn reindex_node_claim_replays_and_submits_once() {
         let stopped = request.post(&path).add_header("Authorization", &auth).json(&session).await;
         stopped.assert_status(StatusCode::OK);
         assert!(stopped.json::<Value>().is_null());
+        for _ in 0..2 {
+            let removed = request.post("/api/compute/nodes/remove").add_header("Authorization", &auth)
+                .json(&session).await;
+            removed.assert_status(StatusCode::OK);
+            assert_eq!(removed.json::<Value>()["status"], "removed");
+        }
+        for action in ["renew", "stop", "rejoin"] {
+            request.post(&format!("/api/compute/nodes/{action}")).add_header("Authorization", &auth)
+                .json(&session).await.assert_status(StatusCode::CONFLICT);
+        }
         let input = &work["inputs"][0];
         let submission = json!({
             "session": session, "chunk_id": chunk_id, "attempt": work["attempt"], "model": work["model"],

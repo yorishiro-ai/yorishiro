@@ -19,6 +19,7 @@ crate::models::db_enum::db_enum! {
     pub enum NodeStatus {
         Active = "active",
         Stopped = "stopped",
+        Removed = "removed",
     }
 }
 
@@ -73,11 +74,34 @@ pub async fn stop(
     actor: &AuthContext,
     session: NodeSession,
 ) -> Result<Model, YorishiroError> {
+    stop_admission(db, actor, session, NodeStatus::Stopped).await
+}
+
+/// Permanently stops admission while letting this generation finish within its existing lease.
+pub(crate) async fn remove(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    session: NodeSession,
+) -> Result<Model, YorishiroError> {
+    stop_admission(db, actor, session, NodeStatus::Removed).await
+}
+
+async fn stop_admission(
+    db: &DatabaseConnection,
+    actor: &AuthContext,
+    session: NodeSession,
+    status: NodeStatus,
+) -> Result<Model, YorishiroError> {
     run_tenant(db, actor, Action::UpdateComputeNode, async |txn| {
         let node = lock_owned(txn, actor, session.id).await?;
         require_generation(&node, session)?;
+        let status = status.as_db_str();
+        if node.status == status {
+            return Ok(node);
+        }
+        require_not_removed(&node)?;
         let mut active = ActiveModel::from(node);
-        active.status = Set(NodeStatus::Stopped.as_db_str().into());
+        active.status = Set(status.into());
         active.update(txn).await.internal()
     })
     .await
@@ -114,6 +138,7 @@ pub async fn rejoin_at(
     run_tenant(db, actor, Action::UpdateComputeNode, async |txn| {
         let node = lock_owned(txn, actor, session.id).await?;
         require_generation(&node, session)?;
+        require_not_removed(&node)?;
         if is_live(&node, now) {
             return Err(conflict("node already has a live session"));
         }
@@ -155,6 +180,13 @@ pub(super) fn is_live(node: &Model, now: DateTime<FixedOffset>) -> bool {
 fn require_generation(node: &Model, session: NodeSession) -> Result<(), YorishiroError> {
     if node.generation != session.generation {
         return Err(conflict("compute node session is stale"));
+    }
+    Ok(())
+}
+
+fn require_not_removed(node: &Model) -> Result<(), YorishiroError> {
+    if node.status == NodeStatus::Removed.as_db_str() {
+        return Err(conflict("compute node was removed"));
     }
     Ok(())
 }
