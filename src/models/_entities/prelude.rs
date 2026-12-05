@@ -26,7 +26,6 @@ pub use super::job_results::Entity as JobResults;
 pub use super::query_embedding_requests::Entity as QueryEmbeddingRequests;
 pub use super::queue_job_dispatch_outbox::Entity as QueueJobDispatchOutbox;
 pub use super::queue_job_lifecycles::Entity as QueueJobLifecycles;
-pub use super::queue_worker_polls::Entity as QueueWorkerPolls;
 pub use super::schema_schemas::Entity as SchemaSchemas;
 pub use super::stripe_events::Entity as StripeEvents;
 pub use super::system_maintenance::Entity as SystemMaintenance;

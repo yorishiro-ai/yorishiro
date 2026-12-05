@@ -75,7 +75,6 @@ pub mod transfer;
 pub mod import_staging;
 pub mod queue_job_dispatch_outbox;
 pub mod queue_job_lifecycles;
-mod queue_worker_polls;
 pub mod system_maintenance;
 
 // Billing.

@@ -34,26 +34,10 @@ impl MigrationTrait for Migration {
                     ))
                     .to_owned(),
             )
-            .await?;
-        manager
-            .create_table(
-                Table::create()
-                    .table(Alias::new("queue_worker_polls"))
-                    .col(ColumnDef::new(Alias::new("tag")).text().primary_key())
-                    .col(crate::helpers::ts_tz_col(manager, Alias::new("last_poll_at")).not_null())
-                    .to_owned(),
-            )
             .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .drop_table(
-                Table::drop()
-                    .table(Alias::new("queue_worker_polls"))
-                    .to_owned(),
-            )
-            .await?;
         manager
             .alter_table(
                 Table::alter()
