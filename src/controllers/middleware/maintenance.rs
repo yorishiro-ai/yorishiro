@@ -23,6 +23,7 @@ fn is_write(request: &Request) -> bool {
         return false;
     }
     !matches!(request.method().as_str(), "GET" | "HEAD" | "OPTIONS")
+        && !super::access_log::is_read_only_post(request.uri().path())
 }
 
 pub(crate) async fn maintenance_guard(

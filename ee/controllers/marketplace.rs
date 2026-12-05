@@ -31,7 +31,7 @@ async fn list_marketplace(
     AuthContext(actor): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<MarketplaceListing>>, ApiError> {
-    let listings = marketplace_models::list_as(&ctx.db, &actor, page.try_into()?).await?;
+    let listings = marketplace_models::list_as(&ctx.db, &actor, page.into()).await?;
     Ok(Json(listings))
 }
 
@@ -66,7 +66,7 @@ async fn list_versions(
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<TemplateVersionRecord>>, ApiError> {
     let versions =
-        marketplace_models::versions_as(&ctx.db, &actor, template_id, page.try_into()?).await?;
+        marketplace_models::versions_as(&ctx.db, &actor, template_id, page.into()).await?;
     Ok(Json(versions))
 }
 
@@ -91,8 +91,7 @@ async fn list_reviews(
     Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<TemplateReviewRecord>>, ApiError> {
-    let reviews =
-        marketplace_models::reviews_as(&ctx.db, &actor, template_id, page.try_into()?).await?;
+    let reviews = marketplace_models::reviews_as(&ctx.db, &actor, template_id, page.into()).await?;
     Ok(Json(reviews))
 }
 

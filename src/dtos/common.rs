@@ -2,20 +2,40 @@
 
 use crate::error::YorishiroError;
 
-/// The `page`/`page_size` query-string pair every list endpoint accepts.
+/// The `limit`/`offset` query-string pair every list endpoint accepts, the same pair the MCP list tools take.
 /// `#[serde(flatten)]` this into a request's own `Params` struct alongside its filters.
 #[derive(Default, serde::Deserialize, schemars::JsonSchema)]
-#[serde(transparent)]
 #[schemars(inline)]
-pub struct PageParams(
-    #[schemars(with = "PaginationSchema")] pub loco_rs::model::query::PaginationQuery,
-);
+pub struct PageParams {
+    #[serde(default, deserialize_with = "number_or_text")]
+    #[schemars(with = "Option<i64>")]
+    pub limit: Option<i64>,
+    #[serde(default, deserialize_with = "number_or_text")]
+    #[schemars(with = "Option<i64>")]
+    pub offset: Option<i64>,
+}
 
-impl TryFrom<PageParams> for crate::models::pagination::ListParams {
-    type Error = YorishiroError;
+impl From<PageParams> for crate::models::pagination::ListParams {
+    fn from(params: PageParams) -> Self {
+        Self::new(params.limit, params.offset)
+    }
+}
 
-    fn try_from(params: PageParams) -> Result<Self, Self::Error> {
-        Self::from_pagination_query(params.0.page, params.0.page_size)
+/// A flattened query string reaches serde as text, so a number may arrive quoted.
+fn number_or_text<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Number(i64),
+        Text(String),
+    }
+    match <Option<Value> as serde::Deserialize>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(Value::Number(number)) => Ok(Some(number)),
+        Some(Value::Text(text)) => text.parse().map(Some).map_err(serde::de::Error::custom),
     }
 }
 
@@ -44,17 +64,6 @@ pub(crate) fn parse_filter_param(
         details: vec![],
         hint: format!("filter must be a JSON object, e.g. {{\"status\":\"active\"}}: {err}"),
     })
-}
-
-#[derive(schemars::JsonSchema)]
-#[schemars(inline)]
-#[expect(
-    dead_code,
-    reason = "Schema projection for Loco's external pagination type"
-)]
-struct PaginationSchema {
-    page: Option<u64>,
-    page_size: Option<u64>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]

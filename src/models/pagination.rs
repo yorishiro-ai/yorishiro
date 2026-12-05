@@ -41,25 +41,4 @@ impl ListParams {
     pub fn offset(&self) -> u64 {
         self.offset.max(0).cast_unsigned()
     }
-
-    pub(crate) fn from_pagination_query(
-        page: u64,
-        page_size: u64,
-    ) -> Result<Self, crate::YorishiroError> {
-        let page_size = page_size
-            .clamp(1, MAX_LIST_LIMIT.cast_unsigned())
-            .cast_signed();
-        let offset = i64::try_from(page.max(1) - 1)
-            .ok()
-            .and_then(|page| page.checked_mul(page_size))
-            .ok_or_else(|| crate::YorishiroError::ValidationFailed {
-                message: "pagination offset is too large".into(),
-                details: vec![],
-                hint: "use a smaller page number".into(),
-            })?;
-        Ok(Self {
-            limit: page_size,
-            offset,
-        })
-    }
 }

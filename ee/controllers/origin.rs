@@ -22,7 +22,7 @@ async fn list_upstream_changes(
     AuthContext(actor): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<UpstreamChange>>, ApiError> {
-    let changes = origin::list_for_actor(&ctx, &actor, page.try_into()?).await?;
+    let changes = origin::list_for_actor(&ctx, &actor, page.into()).await?;
     Ok(Json(changes))
 }
 
