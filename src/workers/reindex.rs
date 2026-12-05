@@ -152,12 +152,19 @@ async fn reindex_current_assignment(
         });
     }
 
+    note_publication(ctx, args.workspace_id).await
+}
+
+pub(crate) async fn note_publication(
+    ctx: &AppContext,
+    workspace_id: Uuid,
+) -> Result<(), YorishiroError> {
     // The row that ends the job names the index it published.
     let embedding_revision =
-        crate::models::workspace_workspaces::embedding_revision(&ctx.db, args.workspace_id).await?;
+        crate::models::workspace_workspaces::embedding_revision(&ctx.db, workspace_id).await?;
     crate::controllers::middleware::access_log::noted(
         crate::models::iam::policy::Action::ReindexWorkspace,
-        &serde_json::json!({"workspace_id": args.workspace_id, "embedding_revision": embedding_revision}),
+        &serde_json::json!({"workspace_id": workspace_id, "embedding_revision": embedding_revision}),
     );
     Ok(())
 }
@@ -174,13 +181,21 @@ impl BackgroundWorker<ReindexArgs> for ReindexWorker {
     }
 
     async fn perform(&self, args: ReindexArgs) -> loco_rs::Result<()> {
-        crate::workers::lifecycle::perform_with_terminal_lifecycle(
+        use crate::workers::lifecycle::WorkStatus;
+
+        crate::workers::lifecycle::perform_with_lifecycle(
             &self.ctx,
             args.lifecycle_id,
             args.worker_class,
             args.workspace_id,
             Self::class_name(),
-            || perform_reindex(&self.ctx, &args),
+            || async {
+                if let Some(outcome) = crate::perform_partitioned_reindex(&self.ctx, &args).await? {
+                    return Ok(outcome);
+                }
+                perform_reindex(&self.ctx, &args).await?;
+                Ok(WorkStatus::COMPLETE)
+            },
         )
         .await
     }

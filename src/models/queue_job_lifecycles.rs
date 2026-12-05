@@ -354,7 +354,17 @@ impl Entity {
         attempt: i32,
         error: &str,
     ) -> Result<(), DbErr> {
-        Self::defer(txn, id, Some(attempt), error).await?;
+        Self::release_admission_after(txn, id, attempt, error, std::time::Duration::ZERO).await
+    }
+
+    pub(crate) async fn release_admission_after(
+        txn: &DatabaseTransaction,
+        id: Uuid,
+        attempt: i32,
+        error: &str,
+        delay: std::time::Duration,
+    ) -> Result<(), DbErr> {
+        Self::defer_for(txn, id, Some(attempt), error, delay).await?;
         Self::update_many()
             .col_expr(Column::Attempt, Expr::value(attempt - 1))
             .filter(Column::Id.eq(id))

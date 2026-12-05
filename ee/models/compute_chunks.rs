@@ -627,7 +627,7 @@ pub async fn try_reindex_fallback(
         return Ok(false);
     }
     let now = || crate::data::time::database_instant(crate::data::time::now());
-    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
+    let txn = workspace_transaction(&ctx.db, actor, Action::ReindexWorkspace).await?;
     let Some(prepared) = fallback_candidate(&txn, actor, chunk_id, now()).await? else {
         return Ok(false);
     };
@@ -661,7 +661,7 @@ pub async fn try_reindex_fallback(
         })
         .collect::<Vec<_>>();
 
-    let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
+    let txn = workspace_transaction(&ctx.db, actor, Action::ReindexWorkspace).await?;
     let completed_at = now();
     let Some(chunk) = fallback_candidate(&txn, actor, chunk_id, completed_at).await? else {
         return Ok(false);
