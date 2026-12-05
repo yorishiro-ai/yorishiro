@@ -8,6 +8,7 @@ use sea_orm::{ActiveValue, ExprTrait, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::dtos::schemas::CreateSchemaSource;
 use crate::error::{ResultExt, YorishiroError};
 pub use crate::models::_entities::schema_schemas::{ActiveModel, Entity, Model};
 use crate::models::db_enum::db_enum;
@@ -646,9 +647,6 @@ pub(crate) async fn create_schema_with_status(
 
     Ok((row.try_into()?, diff))
 }
-
-/// What a new schema is created from.
-pub(crate) type CreateSchemaSource = crate::dtos::schemas::CreateSchemaRequest;
 
 /// Archives a schema version.
 pub(crate) async fn archive_for_actor(

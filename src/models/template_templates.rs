@@ -226,7 +226,34 @@ pub(crate) async fn create_template(
     row.try_into()
 }
 
-pub(crate) async fn authorize_builtin(
+pub(crate) async fn list_builtin_as(
+    db: &DatabaseConnection,
+    actor: &crate::models::access_keys::AuthContext,
+) -> Result<Vec<crate::data::templates::TemplateSummary>, YorishiroError> {
+    authorize_builtin(
+        db,
+        actor,
+        crate::models::iam::policy::Action::ListBuiltinTemplates,
+    )
+    .await?;
+    Ok(crate::data::templates::list_templates())
+}
+
+pub(crate) async fn get_builtin_as(
+    db: &DatabaseConnection,
+    actor: &crate::models::access_keys::AuthContext,
+    template_id: &str,
+) -> Result<MetaSchemaDefinition, YorishiroError> {
+    authorize_builtin(
+        db,
+        actor,
+        crate::models::iam::policy::Action::GetBuiltinTemplate,
+    )
+    .await?;
+    crate::data::templates::get_template(template_id)
+}
+
+async fn authorize_builtin(
     db: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
     action: crate::models::iam::policy::Action,
