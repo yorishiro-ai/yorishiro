@@ -131,7 +131,7 @@ async fn submit(
             vector: &row.vector,
         })
         .collect::<Vec<_>>();
-    let accepted = compute_chunks::stage_reindex_at(
+    let accepted = compute_chunks::submit_reindex(
         &ctx,
         &actor,
         body.session.into(),
@@ -141,7 +141,6 @@ async fn submit(
             model: &body.model,
             vectors: &vectors,
         },
-        now(),
     )
     .await?;
     Ok(Json(accepted))

@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 use yorishiro::App;
 use yorishiro::edition::ee::data::compute_daily_limits::DailyTokenLimits;
+use yorishiro::edition::ee::models::compute_chunks::{
+    SYNTHETIC_REINDEX_MODEL, SyntheticReindexVerifier,
+};
 use yorishiro::edition::ee::models::workspace_worker_classes;
 use yorishiro::models::{compute_daily_token_usage, queue_job_lifecycles};
 use yorishiro::services::embedding::{
@@ -33,20 +36,35 @@ async fn prepare_workspace(
     tenant: &TestTenant,
     auth: &str,
 ) {
+    prepare_workspace_with(request, ctx, tenant, auth, "private", "example").await;
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+async fn prepare_workspace_with(
+    request: &TestServer,
+    ctx: &AppContext,
+    tenant: &TestTenant,
+    auth: &str,
+    model: &str,
+    title: &str,
+) {
     request.post("/api/schemas").add_header("Authorization", auth)
             .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
             .await.assert_status(StatusCode::CREATED);
     request
         .post("/api/entities")
         .add_header("Authorization", auth)
-        .json(&json!({"schema_name":"notes","entity_type":"note","data":{"title":"example"}}))
+        .json(&json!({"schema_name":"notes","entity_type":"note","data":{"title":title}}))
         .await
         .assert_status(StatusCode::CREATED);
     let provider: Arc<dyn EmbeddingProvider> =
         Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
             base_url: "http://127.0.0.1:1".into(),
             api_key: "test".into(),
-            model: "private".into(),
+            model: model.into(),
             dimensions: 2,
             send_dimensions_param: false,
             query_instruction: String::new(),
@@ -60,6 +78,72 @@ async fn prepare_workspace(
     workspace_worker_classes::set(&configured, tenant.workspace_id, WorkerClass::TenantPrivate)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn synthetic_reindex_rest_stores_only_the_recomputed_vector() {
+    use sea_orm::{DatabaseBackend, QuerySelect, entity::prelude::PgVector};
+    use yorishiro::models::_entities::compute_chunk_results::{Column, Entity};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        prepare_workspace_with(&request, &ctx, &tenant, &auth, SYNTHETIC_REINDEX_MODEL, "A note about a green bicycle.").await;
+        let verifier = crate::http_stub::HttpStub::start(axum::Router::new().route(
+            "/embeddings", axum::routing::post(async |axum::Json(body): axum::Json<Value>| {
+                assert_eq!(body["input"], json!(["document: title: A note about a green bicycle."]));
+                axum::Json(json!({"data":[{"index":0,"embedding":[1.0,0.0]}]}))
+            }),
+        )).await;
+        let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+            base_url: verifier.url.clone(), api_key: "fixture".into(),
+            model: SYNTHETIC_REINDEX_MODEL.into(), dimensions: 2, send_dimensions_param: false,
+            query_instruction: String::new(), document_prefix: "document: ".into(),
+        });
+        let node = request.post("/api/compute/nodes").add_header("Authorization", &auth)
+            .json(&json!({"model": SYNTHETIC_REINDEX_MODEL, "capacity": 1})).await;
+        node.assert_status_ok();
+        let session = node.json::<Value>();
+        let parent = enqueue_reindex(&request, &tenant.api_key).await;
+        let status = format!("/api/migration-jobs/{parent}");
+        tokio::join!(biased; async {
+            let chunk_id = wait_until("synthetic reindex chunk", Duration::from_secs(10), || async {
+                let next = request.post("/api/compute/chunks/next").add_header("Authorization", &auth).json(&session).await;
+                next.assert_status_ok();
+                next.json::<Option<Uuid>>()
+            }).await;
+            let claim = format!("/api/compute/chunks/{chunk_id}/claim");
+            let unavailable = request.post(&claim).add_header("Authorization", &auth).json(&session).await;
+            unavailable.assert_status_ok();
+            assert!(unavailable.json::<Value>().is_null());
+            ctx.shared_store.insert(SyntheticReindexVerifier(Arc::new(provider)));
+            let work = request.post(&claim).add_header("Authorization", &auth).json(&session).await;
+            work.assert_status_ok();
+            let work = work.json::<Value>();
+            let input = &work["inputs"][0];
+            let entity_id = serde_json::from_value::<Uuid>(input["entity_id"].clone()).unwrap();
+            let endpoint = "/api/compute/chunks/submit";
+            let mut submitted = json!({"session":session,"chunk_id":chunk_id,"attempt":work["attempt"],"model":work["model"],
+                "vectors":[{"entity_id":entity_id,"sync_token":input["sync_token"],"vector":[0.0,1.0]}]});
+            request.post(endpoint).json(&submitted).await.assert_status(StatusCode::UNAUTHORIZED);
+            request.post(endpoint).add_header("Authorization", &auth).json(&submitted).await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+            let saved = || Entity::find_by_id((chunk_id, entity_id)).select_only().column(Column::Embedding);
+            assert!(Entity::find_by_id((chunk_id, entity_id)).select_only().column(Column::EmbeddingSyncToken).into_tuple::<String>()
+                .one(&ctx.db).await.unwrap().is_none());
+            submitted["vectors"][0]["vector"] = json!([1.000_000_5, 0.0]);
+            let accepted = request.post(endpoint).add_header("Authorization", &auth).json(&submitted).await;
+            accepted.assert_status_ok();
+            assert!(accepted.json::<bool>());
+            if ctx.db.get_database_backend() == DatabaseBackend::Sqlite {
+                let bytes = saved().into_tuple::<Vec<u8>>().one(&ctx.db).await.unwrap().unwrap();
+                assert_eq!(bytes, yorishiro::db::sqlite_vec_blob(&[1.0, 0.0]));
+            } else {
+                let vector = saved().into_tuple::<PgVector>().one(&ctx.db).await.unwrap().unwrap();
+                assert_eq!(vector.as_slice(), &[1.0, 0.0]);
+            }
+        }, finish_via_api(&request, &ctx, parent, &tenant.api_key, &status));
+    }).await;
 }
 
 #[expect(
