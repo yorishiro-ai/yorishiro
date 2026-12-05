@@ -496,8 +496,26 @@ async fn a_replacement_worker_recovers_stalled_work_on_the_original_target() {
             )
             .await;
         }
+
+        assert_recovered_attempts_in_trail(&ctx, id, attempt).await;
     })
     .await;
+}
+
+async fn assert_recovered_attempts_in_trail(ctx: &AppContext, id: Uuid, attempt: i32) {
+    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
+    use yorishiro::models::_entities::api_events;
+
+    let events = api_events::Entity::find()
+        .filter(api_events::Column::JobId.eq(id))
+        .filter(api_events::Column::Phase.eq("started"))
+        .order_by_asc(api_events::Column::Id)
+        .all(&ctx.db)
+        .await
+        .unwrap();
+    let attempts: Vec<_> = events.iter().map(|event| event.attempt).collect();
+    assert_eq!(attempts, [Some(attempt), Some(attempt + 1)]);
+    assert!(events.iter().all(|event| event.outcome.is_none()));
 }
 
 async fn assert_stopped_worker_lease_expires(

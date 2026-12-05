@@ -345,30 +345,39 @@ async fn timed_out_submission_cannot_be_answered_by_a_late_delivery() {
 }
 
 #[tokio::test]
-async fn the_scheduled_task_removes_expired_queries() {
-    use loco_rs::task::{Tasks, Vars};
+async fn the_worker_ignores_elapsed_retention_and_the_scheduled_task_purges_it() {
+    use loco_rs::task::Vars;
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let workspace_id = workspace(&request, &ctx).await;
-        let now = chrono::Utc::now().fixed_offset();
-        let expired = Requests::open(&ctx.db, workspace_id, "expired", 0, now)
+        let (provider, _server, calls) = provider().await;
+        ctx.shared_store
+            .insert(provider as Arc<dyn EmbeddingProvider>);
+        // Keep the delivery deadline in the future so this tests retention independently.
+        let deadline = chrono::Utc::now().fixed_offset() + chrono::Duration::minutes(1);
+        let expired = Requests::open(&ctx.db, workspace_id, "expired", 0, deadline)
             .await
             .unwrap();
-        let pending = Requests::open(
-            &ctx.db,
-            workspace_id,
-            "pending",
-            300,
-            now + chrono::Duration::seconds(60),
+        let pending = Requests::open(&ctx.db, workspace_id, "pending", 300, deadline)
+            .await
+            .unwrap();
+        deliver_stale_request(&ctx, workspace_id, expired).await;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let row = Requests::find_by_id(expired)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.status, "pending");
+        assert!(row.result_vector.is_none());
+
+        loco_rs::boot::run_task::<App>(
+            &ctx,
+            Some(&"purge_query_embeddings".into()),
+            &Vars::default(),
         )
         .await
         .unwrap();
-        let mut tasks = Tasks::default();
-        App::register_tasks(&mut tasks);
-        tasks
-            .run(&ctx, "purge_query_embeddings", &Vars::default())
-            .await
-            .unwrap();
         assert!(
             Requests::find_by_id(expired)
                 .one(&ctx.db)
