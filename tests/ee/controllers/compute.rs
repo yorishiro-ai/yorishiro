@@ -65,7 +65,11 @@ async fn prepare_workspace_with(
             base_url: "http://127.0.0.1:1".into(),
             api_key: "test".into(),
             model: model.into(),
-            dimensions: 2,
+            dimensions: if model == SYNTHETIC_REINDEX_MODEL {
+                384
+            } else {
+                2
+            },
             send_dimensions_param: false,
             query_instruction: String::new(),
             document_prefix: "document: ".into(),
@@ -82,22 +86,117 @@ async fn prepare_workspace_with(
 
 #[tokio::test]
 async fn synthetic_reindex_rest_stores_only_the_recomputed_vector() {
+    verify_synthetic_reindex_rest(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned WASM benchmark artifacts, Node.js, bubblewrap and user systemd"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The opt-in test reads the local benchmark directory"
+)]
+async fn synthetic_reindex_rest_uses_pinned_wasm() {
+    let assets = std::path::PathBuf::from(
+        std::env::var_os("YORISHIRO_WASM_BENCHMARK_DIR")
+            .expect("set YORISHIRO_WASM_BENCHMARK_DIR to the prepared benchmark directory"),
+    );
+    let manifest = std::fs::read(assets.join("artifacts.sha256")).unwrap();
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &manifest);
+    assert_eq!(
+        hex::encode(digest.as_ref()),
+        "40848aaa8f79cd76dc70712c31eb3ab2312c231f07958376fae4d88a7bccad13"
+    );
+    let output = std::process::Command::new("sha256sum")
+        .args(["--check", "artifacts.sha256"])
+        .current_dir(&assets)
+        .output()
+        .expect("verify the pinned model, tokenizer and WASM files");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    verify_synthetic_reindex_rest(Some(assets)).await;
+}
+
+async fn wasm_fixture(assets: std::path::PathBuf) -> Vec<f32> {
+    tokio::task::spawn_blocking(move || {
+        let output = std::process::Command::new("systemd-run")
+            .args([
+                "--user",
+                "--scope",
+                "--quiet",
+                "-p",
+                "MemoryMax=1G",
+                "-p",
+                "CPUQuota=100%",
+                "-p",
+                "TasksMax=32",
+                "timeout",
+                "--kill-after=1s",
+                "10s",
+                "bwrap",
+                "--unshare-net",
+                "--ro-bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "node",
+                "--input-type=module",
+                "--eval",
+                include_str!("wasm_reindex_fixture.mjs"),
+            ])
+            .current_dir(assets)
+            .output()
+            .expect("launch the isolated WASM fixture");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("WASM fixture vector")
+    })
+    .await
+    .unwrap()
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+async fn verify_synthetic_reindex_rest(assets: Option<std::path::PathBuf>) {
     use sea_orm::{DatabaseBackend, QuerySelect, entity::prelude::PgVector};
     use yorishiro::models::_entities::compute_chunk_results::{Column, Entity};
 
+    let expected = if let Some(path) = &assets {
+        wasm_fixture(path.clone()).await
+    } else {
+        let mut vector = vec![0.0; 384];
+        vector[0] = 1.0;
+        vector
+    };
+    let stub_vector = expected.clone();
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         prepare_workspace_with(&request, &ctx, &tenant, &auth, SYNTHETIC_REINDEX_MODEL, "A note about a green bicycle.").await;
         let verifier = crate::http_stub::HttpStub::start(axum::Router::new().route(
-            "/embeddings", axum::routing::post(async |axum::Json(body): axum::Json<Value>| {
-                assert_eq!(body["input"], json!(["document: title: A note about a green bicycle."]));
-                axum::Json(json!({"data":[{"index":0,"embedding":[1.0,0.0]}]}))
+            "/embeddings", axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let assets = assets.clone();
+                let stub_vector = stub_vector.clone();
+                async move {
+                    assert_eq!(body["input"], json!(["document: title: A note about a green bicycle."]));
+                    let vector = if let Some(path) = assets { wasm_fixture(path).await } else { stub_vector };
+                    axum::Json(json!({"data":[{"index":0,"embedding":vector}]}))
+                }
             }),
         )).await;
         let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
             base_url: verifier.url.clone(), api_key: "fixture".into(),
-            model: SYNTHETIC_REINDEX_MODEL.into(), dimensions: 2, send_dimensions_param: false,
+            model: SYNTHETIC_REINDEX_MODEL.into(), dimensions: 384, send_dimensions_param: false,
             query_instruction: String::new(), document_prefix: "document: ".into(),
         });
         let node = request.post("/api/compute/nodes").add_header("Authorization", &auth)
@@ -123,24 +222,28 @@ async fn synthetic_reindex_rest_stores_only_the_recomputed_vector() {
             let input = &work["inputs"][0];
             let entity_id = serde_json::from_value::<Uuid>(input["entity_id"].clone()).unwrap();
             let endpoint = "/api/compute/chunks/submit";
+            let mut reported = expected.clone();
+            reported[0] += 0.1;
             let mut submitted = json!({"session":session,"chunk_id":chunk_id,"attempt":work["attempt"],"model":work["model"],
-                "vectors":[{"entity_id":entity_id,"sync_token":input["sync_token"],"vector":[0.0,1.0]}]});
+                "vectors":[{"entity_id":entity_id,"sync_token":input["sync_token"],"vector":reported}]});
             request.post(endpoint).json(&submitted).await.assert_status(StatusCode::UNAUTHORIZED);
             request.post(endpoint).add_header("Authorization", &auth).json(&submitted).await
                 .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
             let saved = || Entity::find_by_id((chunk_id, entity_id)).select_only().column(Column::Embedding);
             assert!(Entity::find_by_id((chunk_id, entity_id)).select_only().column(Column::EmbeddingSyncToken).into_tuple::<String>()
                 .one(&ctx.db).await.unwrap().is_none());
-            submitted["vectors"][0]["vector"] = json!([1.000_000_5, 0.0]);
+            reported[0] = expected[0] + 0.000_000_5;
+            assert_ne!(reported[0].to_bits(), expected[0].to_bits());
+            submitted["vectors"][0]["vector"] = json!(reported);
             let accepted = request.post(endpoint).add_header("Authorization", &auth).json(&submitted).await;
             accepted.assert_status_ok();
             assert!(accepted.json::<bool>());
             if ctx.db.get_database_backend() == DatabaseBackend::Sqlite {
                 let bytes = saved().into_tuple::<Vec<u8>>().one(&ctx.db).await.unwrap().unwrap();
-                assert_eq!(bytes, yorishiro::db::sqlite_vec_blob(&[1.0, 0.0]));
+                assert_eq!(bytes, yorishiro::db::sqlite_vec_blob(&expected));
             } else {
                 let vector = saved().into_tuple::<PgVector>().one(&ctx.db).await.unwrap().unwrap();
-                assert_eq!(vector.as_slice(), &[1.0, 0.0]);
+                assert_eq!(vector.as_slice(), expected.as_slice());
             }
         }, finish_via_api(&request, &ctx, parent, &tenant.api_key, &status));
     }).await;
