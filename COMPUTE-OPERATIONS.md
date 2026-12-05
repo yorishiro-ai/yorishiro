@@ -34,6 +34,14 @@ For chunk requests, select the workspace with `x-workspace-id` when the tenant h
    Each vector entry contains `entity_id`, the unchanged `sync_token`, and `vector` with exactly `dimensions` finite coordinates.
    A `true` response means the result is staged; the index changes only after the parent job publishes every chunk together.
 
+## Set a daily token limit
+
+To cap contributed compute, set `YORISHIRO_COMPUTE_DAILY_TOKEN_LIMITS` to a JSON object that maps tenant UUIDs to nonnegative token limits.
+Set the same values on every API instance. Tenants absent from the object have no daily cap.
+The server counts the input when a node claims a chunk and reserves that count against the UTC day.
+A claim that would exceed the cap returns `null`. Current attempts can submit results, and new attempts can claim against the next UTC day's allowance.
+The cap applies to contributed nodes. Tenant-private fallback follows the workspace's existing worker policy.
+
 ## Stop, remove, or recover a node
 
 | If you need to… | Do this |
@@ -100,6 +108,15 @@ Enterprise では、テナント内のノードで再インデックス用の埋
    `vectors` の各要素に `entity_id`、変更していない `sync_token`、有限値を `dimensions` 個並べた `vector` を含めます。
    `true` が返ると結果が保存されます。
    検索インデックスへの反映は、親ジョブで全チャンクの処理が終わったときにまとめて行います。
+
+### 日次トークン上限を設定する
+
+ノードの利用量を制限するには、テナント UUID をキー、日次トークン上限を値とする JSON オブジェクトを `YORISHIRO_COMPUTE_DAILY_TOKEN_LIMITS` に設定します。
+上限には 0 以上の整数を指定し、すべての API インスタンスに同じ設定を適用します。
+設定に含まれないテナントには日次上限がありません。
+ノードがチャンクを取得すると、サーバーが入力のトークン数を算出し、その UTC 日付の利用枠を予約します。
+上限を超える取得には `null` が返ります。取得済みの試行は結果を送信でき、UTC 日付が変わると翌日の利用枠で取得できます。
+日次上限の対象はノードです。テナント専用ワーカーが引き継ぐ条件は、ワークスペースのワーカー設定に従います。
 
 ### 停止・除外・復旧
 

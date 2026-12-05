@@ -161,6 +161,7 @@ database:
 # Authentication uses API keys through RequestAuth, not Loco's JWT configuration.
 
 initializers:
+  compute_daily_token_limits: <%= get_env(name="YORISHIRO_COMPUTE_DAILY_TOKEN_LIMITS", default="{}") %>
   plan_policy_enabled: '<%= get_env(name="YORISHIRO_PLAN_POLICY_ENABLED", default="false") | replace(from="'", to="''") %>'
   worker_admission:
     shared: '<%= get_env(name="YORISHIRO_WORKER_CLASS_SHARED_LIMIT", default="") | replace(from="'", to="''") %>'

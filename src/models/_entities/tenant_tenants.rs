@@ -24,6 +24,8 @@ pub enum Relation {
     ComputeChunkResults,
     #[sea_orm(has_many = "super::compute_chunks::Entity")]
     ComputeChunks,
+    #[sea_orm(has_many = "super::compute_daily_token_usage::Entity")]
+    ComputeDailyTokenUsage,
     #[sea_orm(has_many = "super::compute_nodes::Entity")]
     ComputeNodes,
     #[sea_orm(has_many = "super::iam_groups::Entity")]
@@ -67,6 +69,12 @@ impl Related<super::compute_chunk_results::Entity> for Entity {
 impl Related<super::compute_chunks::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::ComputeChunks.def()
+    }
+}
+
+impl Related<super::compute_daily_token_usage::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ComputeDailyTokenUsage.def()
     }
 }
 

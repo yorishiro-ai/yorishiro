@@ -281,6 +281,10 @@ pub fn mean_pool_normalized(
 
 #[async_trait]
 impl EmbeddingProvider for LocalEmbeddingProvider {
+    fn document_prefix(&self) -> &str {
+        self.inner.def.document_prefix
+    }
+
     fn dimensions(&self) -> usize {
         self.inner.def.dimensions
     }

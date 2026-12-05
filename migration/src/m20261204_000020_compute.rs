@@ -17,15 +17,81 @@ impl MigrationTrait for Migration {
         Box::pin(up_credit_reservations(manager)).await?;
         Box::pin(up_compute_nodes(manager)).await?;
         Box::pin(up_compute_chunks(manager)).await?;
-        Box::pin(up_chunk_results(manager)).await
+        Box::pin(up_chunk_results(manager)).await?;
+        Box::pin(up_daily_token_usage(manager)).await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .drop_table(
+                Table::drop()
+                    .table(Alias::new("compute_daily_token_usage"))
+                    .to_owned(),
+            )
+            .await?;
         drop_chunk_results(manager).await?;
         Box::pin(down_compute_chunks(manager)).await?;
         Box::pin(down_compute_nodes(manager)).await?;
         Box::pin(down_credit_reservations(manager)).await
     }
+}
+
+async fn up_daily_token_usage(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let table = Alias::new("compute_daily_token_usage");
+    let tenant = Alias::new("tenant_id");
+    let day = Alias::new("usage_day");
+    let reserved = Alias::new("reserved_tokens");
+    let actual = Alias::new("actual_tokens");
+    let mut chunk = helpers::uuid_col(manager, Alias::new("chunk_id"));
+    // Charges outlive chunk cleanup, so the logical chunk ID has no foreign key.
+    manager
+        .create_table(
+            Table::create()
+                .table(table.clone())
+                .col(chunk.not_null().primary_key())
+                .col(helpers::uuid_col(manager, tenant.clone()).not_null())
+                .col(ColumnDef::new(day.clone()).date().not_null())
+                .col(ColumnDef::new(reserved.clone()).big_integer().not_null())
+                .col(ColumnDef::new(actual.clone()).big_integer())
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(table.clone(), tenant.clone())
+                        .to(Alias::new("tenant_tenants"), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::Cascade),
+                )
+                .check((
+                    Alias::new("compute_daily_reserved_nonnegative"),
+                    Expr::col(reserved.clone()).gte(0),
+                ))
+                .check((
+                    Alias::new("compute_daily_actual_within_reservation"),
+                    Expr::col(actual.clone())
+                        .gte(0)
+                        .and(Expr::col(actual).lte(Expr::col(reserved))),
+                ))
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("compute_daily_token_usage_tenant_day_idx")
+                .table(table)
+                .col(tenant)
+                .col(day)
+                .to_owned(),
+        )
+        .await?;
+    helpers::enable_rls_with_policy(
+        manager,
+        "compute_daily_token_usage",
+        "tenant_isolation",
+        "tenant_id",
+        "app.current_tenant",
+        false,
+    )
+    .await?;
+    helpers::grant(manager, MUTABLE, "compute_daily_token_usage").await
 }
 
 async fn up_credit_reservations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

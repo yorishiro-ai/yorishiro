@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use yorishiro::App;
+use yorishiro::edition::ee::data::compute_daily_limits::DailyTokenLimits;
 use yorishiro::edition::ee::models::workspace_worker_classes;
-use yorishiro::models::queue_job_lifecycles;
+use yorishiro::models::{compute_daily_token_usage, queue_job_lifecycles};
 use yorishiro::services::embedding::{
     EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
@@ -99,11 +100,24 @@ async fn assert_node_slots(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One queue run exercises admission, retry, and completion against the same reservation"
+)]
 async fn reindex_node_claim_replays_and_submits_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         prepare_workspace(&request, &ctx, &tenant, &auth).await;
+        let configure_limit = |limit: i64| {
+            let mut config = ctx.config.clone();
+            config.initializers.get_or_insert_with(Default::default).insert(
+                "compute_daily_token_limits".into(),
+                json!({(tenant.tenant_id.to_string()): limit}),
+            );
+            ctx.shared_store.insert(DailyTokenLimits::from_config(&config).unwrap());
+        };
+        configure_limit(5);
 
         let node = request.post("/api/compute/nodes").add_header("Authorization", &auth)
             .json(&json!({"model": "private", "capacity": 1})).await;
@@ -132,13 +146,25 @@ async fn reindex_node_claim_replays_and_submits_once() {
             .json(&json!({"node_id": node["node_id"], "generation": 999})).await;
         forged.assert_status(StatusCode::OK);
         assert!(forged.json::<Value>().is_null());
+        let exhausted = request.post(&path).add_header("Authorization", &auth).json(&session).await;
+        exhausted.assert_status(StatusCode::OK);
+        assert!(exhausted.json::<Value>().is_null());
+        assert_node_slots(&request, &auth, &node_path, 0, 1).await;
+        assert!(compute_daily_token_usage::Entity::find_by_id(chunk_id)
+            .one(&ctx.db).await.unwrap().is_none());
+        configure_limit(6);
         let claim = request.post(&path).add_header("Authorization", &auth).json(&session).await;
         claim.assert_status(StatusCode::OK);
         assert_eq!(claim.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
         let work = claim.json::<Value>();
+        assert_eq!(work["attempt"], 1);
         assert_eq!(work["dimensions"], 2);
         assert_eq!(work["document_prefix"], "document: ");
         assert_eq!(work["inputs"][0]["text"], "title: example");
+        let usage = compute_daily_token_usage::Entity::find_by_id(chunk_id)
+            .one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(usage.reserved_tokens, 6);
+        assert_eq!(usage.actual_tokens, None);
         let replay = request.post(&path).add_header("Authorization", &auth).json(&session).await;
         replay.assert_status(StatusCode::OK);
         assert_eq!(replay.json::<Value>(), work);
@@ -192,6 +218,9 @@ async fn reindex_node_claim_replays_and_submits_once() {
             response.assert_status(StatusCode::OK);
             assert_eq!(response.json::<bool>(), accepted);
         }
+        let usage = compute_daily_token_usage::Entity::find_by_id(chunk_id)
+            .one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(usage.actual_tokens, Some(6));
         },
             finish_via_api(&request, &ctx, parent, &tenant.api_key, &status_path),
         );

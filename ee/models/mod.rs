@@ -4,6 +4,7 @@
 
 pub mod compute_chunks;
 pub mod compute_credit_ledger;
+pub mod compute_daily_token_usage;
 pub mod compute_nodes;
 pub mod stripe_events;
 pub mod tenant_billing;
