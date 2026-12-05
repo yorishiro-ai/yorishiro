@@ -1,4 +1,4 @@
-use aide::axum::routing::post_with;
+use aide::axum::routing::{get_with, post_with};
 use axum::Json;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::header::{self, HeaderName};
@@ -9,7 +9,8 @@ use uuid::Uuid;
 use crate::controllers::{ApiError, extractors::AuthContext as Authenticated, openapi::Routes};
 
 use super::super::dtos::compute::{
-    ChunkInput, ChunkPath, ChunkWork, FailChunk, NodeState, RegisterNode, Session, SubmitChunk,
+    ChunkInput, ChunkPath, ChunkWork, FailChunk, NodeAvailability, NodePath, NodeState,
+    RegisterNode, Session, SubmitChunk,
 };
 use super::super::models::{compute_chunks, compute_nodes};
 use super::middleware::auth::WorkspaceAuthenticated;
@@ -35,6 +36,21 @@ async fn renew(
 ) -> Result<Json<NodeState>, ApiError> {
     let node = compute_nodes::renew_at(&ctx.db, &actor, session.into(), now()).await?;
     Ok(Json(node.into()))
+}
+
+async fn availability(
+    State(ctx): State<AppContext>,
+    Authenticated(actor): Authenticated,
+    Path(NodePath { node_id }): Path<NodePath>,
+) -> Result<Json<NodeAvailability>, ApiError> {
+    let stats = compute_chunks::node_availability(&ctx.db, &actor, node_id, now()).await?;
+    Ok(Json(NodeAvailability {
+        model: stats.node.model_version.clone(),
+        capacity: stats.node.capacity,
+        occupied: stats.occupied,
+        available: stats.available,
+        state: stats.node.into(),
+    }))
 }
 
 async fn stop(
@@ -153,6 +169,7 @@ pub fn routes() -> Routes {
         .tag("enterprise")
         .prefix("api/compute")
         .add("/nodes", post_with(register, |op| op.id("RegisterComputeNode")))
+        .add("/nodes/{node_id}", get_with(availability, |op| op.id("GetComputeNode")))
         .add("/nodes/renew", post_with(renew, |op| op.id("RenewComputeNode")))
         .add("/nodes/stop", post_with(stop, |op| op.id("StopComputeNode")))
         .add("/nodes/rejoin", post_with(rejoin, |op| op.id("RejoinComputeNode")))
