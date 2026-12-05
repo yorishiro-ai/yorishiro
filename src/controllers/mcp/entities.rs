@@ -51,7 +51,7 @@ pub struct ListEntitiesArgs {
     pub filter: Option<Value>,
     /// Restricts results to entities created against this schema version.
     pub schema_version: Option<i32>,
-    /// Maximum number of results (defaults to 50 if omitted).
+    /// Maximum number of results (defaults to 25 if omitted).
     pub limit: Option<i64>,
     /// Number of records to skip (defaults to 0 if omitted).
     pub offset: Option<i64>,
