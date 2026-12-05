@@ -127,8 +127,6 @@ pub async fn issue_reindex(
         return Err(invalid("reindex size and chunk size must be positive"));
     }
     let (unsigned_total, unsigned_size) = (total.unsigned_abs(), chunk_size.unsigned_abs());
-    let split_count = i32::try_from(unsigned_total.div_ceil(unsigned_size))
-        .map_err(|_| invalid("reindex splits into too many chunks"))?;
     let workspace = actor.require_workspace()?;
     let txn = workspace_transaction(db, actor, Action::CreateComputeChunk).await?;
     let parent = lock_parent(&txn, workspace, parent_job_id).await?;
@@ -145,14 +143,43 @@ pub async fn issue_reindex(
             "workspace entity count changed before chunk issuance",
         ));
     }
+    let ids = issue_reindex_ranges(
+        &txn,
+        actor,
+        &parent,
+        model_version,
+        unsigned_total,
+        unsigned_size,
+        (revision, content_revision),
+    )
+    .await?;
+    txn.commit().await.internal()?;
+    Ok(ids)
+}
+
+async fn issue_reindex_ranges(
+    txn: &DatabaseTransaction,
+    actor: &AuthContext,
+    parent: &jobs::Model,
+    model_version: &str,
+    total: u64,
+    chunk_size: u64,
+    (revision, content_revision): (i64, i64),
+) -> Result<Vec<Uuid>, YorishiroError> {
+    let split_count = i32::try_from(total.div_ceil(chunk_size))
+        .map_err(|_| invalid("reindex splits into too many chunks"))?;
+    let (total, chunk_size) = (
+        i64::try_from(total).internal()?,
+        i64::try_from(chunk_size).internal()?,
+    );
     let mut ids = Vec::new();
     for order in 0..split_count {
         let start = i64::from(order) * chunk_size;
         let end = total.min(start.saturating_add(chunk_size));
         let id = issue_split(
-            &txn,
+            txn,
             actor,
-            &parent,
+            parent,
             &ChunkSpec {
                 order,
                 split_count,
@@ -164,8 +191,142 @@ pub async fn issue_reindex(
         .await?;
         ids.push(id);
     }
-    txn.commit().await.internal()?;
     Ok(ids)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReindexPreparation {
+    Waiting,
+    Ready(Vec<Uuid>),
+    Published,
+}
+
+/// Starts or resumes a worker's snapshot, replacing any stale staging from the same job.
+pub async fn prepare_worker_reindex(
+    ctx: &loco_rs::app::AppContext,
+    actor: &AuthContext,
+    parent_id: Uuid,
+) -> Result<ReindexPreparation, YorishiroError> {
+    use crate::models::{
+        _entities::entity_embeddings as vectors, _entities::entity_entities as entities,
+        entity_embeddings, workspace_workspaces as workspaces,
+    };
+    use crate::workers::reindex::ReindexArgs;
+    use sea_orm::QueryOrder;
+
+    const CHUNK_SIZE: u64 = 64;
+    let workspace = actor.require_workspace()?;
+    let txn = workspace_transaction(&ctx.db, actor, Action::ReindexWorkspace).await?;
+    let parent = lock_parent(&txn, workspace, parent_id).await?;
+    if parent.job_name != ReindexArgs::JOB_NAME || !parent_is_open(&parent)? {
+        return Err(conflict("parent is not an open workspace reindex job"));
+    }
+    let revision = workspaces::embedding_revision(&txn, workspace).await?;
+    workspaces::fence_embedding(&txn, workspace, revision).await?;
+    let content = workspaces::embedding_content_revision(&txn, workspace).await?;
+    let metadata = reindex_metadata(ctx, &txn, workspace).await?;
+    let own = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace))
+        .filter(Column::ParentJobId.eq(parent_id))
+        .order_by_asc(Column::SplitOrder)
+        .all(&txn)
+        .await
+        .internal()?;
+    if let Some(first) = own.first() {
+        let split = reindex_split(first)?;
+        if split.revision == revision
+            && split.content_revision == content
+            && first.model_version == metadata.model
+        {
+            let outcome = if !workspaces::embedding_reindexing(&txn, workspace).await?
+                && own.iter().all(|chunk| chunk.completed_at.is_some())
+            {
+                ReindexPreparation::Published
+            } else {
+                ReindexPreparation::Ready(own.into_iter().map(|chunk| chunk.id).collect())
+            };
+            txn.commit().await.internal()?;
+            return Ok(outcome);
+        }
+    }
+
+    if another_reindex_owns_revision(&txn, workspace, parent_id, revision).await? {
+        return Ok(ReindexPreparation::Waiting);
+    }
+    Entity::delete_many()
+        .filter(Column::WorkspaceId.eq(workspace))
+        .filter(Column::ParentJobId.eq(parent_id))
+        .exec(&txn)
+        .await
+        .internal()?;
+    let total = entities::Entity::find()
+        .filter(entities::Column::WorkspaceId.eq(workspace))
+        .count(&txn)
+        .await
+        .internal()?;
+    let next = workspaces::mark_reindex_started(&txn, workspace, revision).await?;
+    let outcome = if total == 0 {
+        vectors::Entity::delete_many()
+            .filter(vectors::Column::WorkspaceId.eq(workspace))
+            .exec(&txn)
+            .await
+            .internal()?;
+        entity_embeddings::restamp_workspace_embedding(
+            &txn,
+            workspace,
+            metadata.model,
+            i32::try_from(metadata.dimensions).internal()?,
+            &metadata.document_prefix,
+        )
+        .await?;
+        ReindexPreparation::Published
+    } else {
+        ReindexPreparation::Ready(
+            issue_reindex_ranges(
+                &txn,
+                actor,
+                &parent,
+                &metadata.model,
+                total,
+                CHUNK_SIZE,
+                (next, content),
+            )
+            .await?,
+        )
+    };
+    txn.commit().await.internal()?;
+    Ok(outcome)
+}
+
+async fn another_reindex_owns_revision(
+    txn: &DatabaseTransaction,
+    workspace: Uuid,
+    parent_id: Uuid,
+    revision: i64,
+) -> Result<bool, YorishiroError> {
+    use sea_orm::QueryTrait;
+
+    let other_open = jobs::Entity::find()
+        .select_only()
+        .column(jobs::Column::Id)
+        .filter(jobs::Column::WorkspaceId.eq(workspace))
+        .filter(jobs::Column::Id.ne(parent_id))
+        .filter(jobs::Column::Status.is_in([
+            LifecycleStatus::Queued.as_db_str(),
+            LifecycleStatus::Running.as_db_str(),
+            LifecycleStatus::Retrying.as_db_str(),
+        ]))
+        .into_query();
+    let first_chunks = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace))
+        .filter(Column::SplitOrder.eq(0))
+        .filter(Column::ParentJobId.in_subquery(other_open))
+        .all(txn)
+        .await
+        .internal()?;
+    Ok(first_chunks
+        .iter()
+        .any(|chunk| reindex_split(chunk).is_ok_and(|split| split.revision == revision)))
 }
 
 /// The entities a reindex chunk covers: the workspace's entities in ID order, from the chunk's start to its end.

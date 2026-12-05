@@ -197,12 +197,16 @@ async fn actor(db: &DatabaseConnection, tenant: &TestTenant, user_id: Uuid) -> A
 }
 
 async fn parent(db: &DatabaseConnection, actor: &AuthContext) -> Uuid {
+    parent_named(db, actor, "compute-fixture").await
+}
+
+async fn parent_named(db: &DatabaseConnection, actor: &AuthContext, name: &str) -> Uuid {
     let id = Uuid::now_v7();
     jobs::Entity::record_enqueue(
         db,
         jobs::Enqueue {
             id,
-            job_name: "compute-fixture",
+            job_name: name,
             worker_class: WorkerClass::Shared,
             workspace_id: actor.workspace_id,
             plan: None,
@@ -701,6 +705,72 @@ async fn reindex_publication_waits_for_all_chunks_and_rolls_back_stale_vectors()
         assert!(matches!(chunks::publish_reindex(&ctx, &owner, job).await,
             Err(YorishiroError::Conflict { .. })));
         assert_eq!(vectors::Entity::find().count(db).await.unwrap(), 2);
+    }).await;
+}
+
+#[tokio::test]
+async fn worker_reindex_preserves_live_chunks_and_replaces_stale_staging() {
+    use std::sync::Arc;
+
+    use axum::http::StatusCode;
+    use sea_orm::PaginatorTrait;
+    use serde_json::json;
+
+    use yorishiro::models::compute_chunk_results;
+    use yorishiro::services::embedding::{
+        EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+    };
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let owner = actor(&ctx.db, &tenant, tenant.owner_id).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
+            .await.assert_status(StatusCode::CREATED);
+        request.post("/api/entities").add_header("Authorization", &auth)
+            .json(&json!({"schema_name":"note","entity_type":"note","data":{"title":"first"}}))
+            .await.assert_status(StatusCode::CREATED);
+        let provider: Arc<dyn EmbeddingProvider> = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+            base_url: "http://127.0.0.1:1".into(), api_key: "test".into(), model: VERSION.into(),
+            dimensions: 2, send_dimensions_param: false, query_instruction: String::new(),
+            document_prefix: String::new(),
+        }));
+        ctx.shared_store.insert(provider);
+        let job = parent_named(&ctx.db, &owner, "reindex").await;
+        let other = parent_named(&ctx.db, &owner, "reindex").await;
+        let prepare = async |id| chunks::prepare_worker_reindex(&ctx, &owner, id).await.unwrap();
+        let chunks::ReindexPreparation::Ready(original) = prepare(job).await else {
+            panic!("reindex should issue work");
+        };
+        assert_eq!(prepare(job).await, chunks::ReindexPreparation::Ready(original.clone()));
+        assert_eq!(prepare(other).await, chunks::ReindexPreparation::Waiting);
+
+        let node = nodes::register_at(&ctx.db, &owner, VERSION, 1, now()).await.unwrap();
+        let session = (&node).into();
+        let claim = chunks::claim_at(&ctx.db, &owner, session, original[0], now()).await.unwrap().unwrap();
+        let inputs = claim.reindex_inputs.unwrap();
+        let input = &inputs[0];
+        let rows = [chunks::ReindexVector {
+            entity_id: input.entity_id, sync_token: &input.sync_token, vector: &[1.0, 0.0],
+        }];
+        let submission = chunks::ReindexSubmission {
+            chunk_id: original[0], attempt: claim.attempt, model: VERSION, vectors: &rows,
+        };
+        assert!(chunks::stage_reindex_at(&ctx, &owner, session, submission, now()).await.unwrap());
+        request.put(&format!("/api/entities/{}", input.entity_id)).add_header("Authorization", &auth)
+            .json(&json!({"data":{"title":"edited"}})).await.assert_status(StatusCode::OK);
+        let chunks::ReindexPreparation::Ready(replacement) = prepare(job).await else {
+            panic!("stale work should be reissued");
+        };
+        assert_ne!(replacement, original);
+        assert_eq!(compute_chunk_results::Entity::find().count(&ctx.db).await.unwrap(), 0);
+        assert!(matches!(
+            chunks::claim_at(&ctx.db, &owner, session, original[0], now()).await,
+            Err(YorishiroError::NotFound { .. })
+        ));
+        let retry = chunks::claim_at(&ctx.db, &owner, session, replacement[0], now()).await.unwrap().unwrap();
+        assert_eq!(retry.reindex_inputs.unwrap()[0].text, "title: edited");
     }).await;
 }
 
