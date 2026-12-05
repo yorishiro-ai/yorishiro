@@ -9,6 +9,7 @@ mod entities;
 mod export;
 mod iam;
 mod import;
+mod recall;
 mod schemas;
 mod search;
 mod template_library;
