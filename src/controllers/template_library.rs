@@ -20,7 +20,7 @@ async fn list_templates(
     AuthContext(auth): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<TemplateRecord>>, ApiError> {
-    let templates = template_templates::list_as(&ctx.db, &auth, page.try_into()?).await?;
+    let templates = template_templates::list_as(&ctx.db, &auth, page.into()).await?;
     Ok(Json(templates))
 }
 

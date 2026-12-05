@@ -309,10 +309,10 @@ mod input_parity_tests {
             entity_type: Some("note".into()),
             filter: Some(r#"{"title":"hello"}"#.into()),
             schema_version: Some(2),
-            page: yorishiro::dtos::common::PageParams(loco_rs::model::query::PaginationQuery {
-                page: 3,
-                page_size: 7,
-            }),
+            page: yorishiro::dtos::common::PageParams {
+                limit: Some(7),
+                offset: Some(14),
+            },
         }
         .try_into()
         .expect("REST entity query");
@@ -343,10 +343,10 @@ mod input_parity_tests {
                 target_id: Some(target_id),
                 relation_type: Some("knows".into()),
                 status: Some(entity_relations::RelationStatus::Deprecated),
-                page: yorishiro::dtos::common::PageParams(loco_rs::model::query::PaginationQuery {
-                    page: 2,
-                    page_size: 5,
-                }),
+                page: yorishiro::dtos::common::PageParams {
+                    limit: Some(5),
+                    offset: Some(5),
+                },
             }
             .try_into()
             .expect("REST relation query");

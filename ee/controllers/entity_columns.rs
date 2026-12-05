@@ -20,7 +20,7 @@ async fn list_columns(
     AuthContext(actor): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<ColumnPreference>>, ApiError> {
-    let stored = entity_column_preferences::list_for_actor(&ctx, &actor, page.try_into()?).await?;
+    let stored = entity_column_preferences::list_for_actor(&ctx, &actor, page.into()).await?;
     Ok(Json(stored))
 }
 

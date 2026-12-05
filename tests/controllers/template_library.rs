@@ -35,9 +35,9 @@ async fn template_library_pages_break_creation_time_ties_by_id() {
             .await
             .unwrap();
         }
-        for (page, expected) in [(1, "item-1"), (2, "item-2")] {
+        for (offset, expected) in [(0, "item-1"), (1, "item-2")] {
             let response = request
-                .get(&format!("/api/template-library?page={page}&page_size=1"))
+                .get(&format!("/api/template-library?limit=1&offset={offset}"))
                 .add_header("Authorization", format!("Bearer {key}"))
                 .await;
             response.assert_status_ok();

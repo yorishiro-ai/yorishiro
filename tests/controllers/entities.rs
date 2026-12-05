@@ -7,21 +7,6 @@ use yorishiro::models::{entity_entities, schema_schemas};
 
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
-#[tokio::test]
-async fn list_entities_rejects_pages_whose_offset_would_overflow() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        for (page, size) in [(u64::MAX, 50), (184_467_440_737_095_517, 100)] {
-            request
-                .get(&format!("/api/entities?page={page}&page_size={size}"))
-                .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-                .await
-                .assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
-        }
-    })
-    .await;
-}
-
 #[cfg(feature = "enterprise")]
 #[tokio::test]
 async fn entity_plan_quota_expires_but_manual_limit_remains() {

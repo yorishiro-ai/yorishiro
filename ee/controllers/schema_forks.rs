@@ -17,7 +17,7 @@ async fn list(
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<model::ForkRecord>>, ApiError> {
     Ok(Json(
-        model::list_for_actor(&ctx, &actor, page.try_into()?).await?,
+        model::list_for_actor(&ctx, &actor, page.into()).await?,
     ))
 }
 

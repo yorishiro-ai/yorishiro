@@ -44,7 +44,7 @@ pub(crate) async fn list_schemas(
     AuthContext(actor): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<SchemaSummary>>, ApiError> {
-    let summaries = schema_schemas::list_for_actor(&ctx, &actor, page.try_into()?).await?;
+    let summaries = schema_schemas::list_for_actor(&ctx, &actor, page.into()).await?;
     Ok(Json(summaries))
 }
 

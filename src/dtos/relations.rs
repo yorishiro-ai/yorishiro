@@ -53,7 +53,7 @@ impl TryFrom<ListRelationsParams> for entity_relations::ListRelationsQuery {
             target_id: params.target_id,
             relation_type: params.relation_type,
             status: params.status,
-            page: params.page.try_into()?,
+            page: params.page.into(),
         })
     }
 }

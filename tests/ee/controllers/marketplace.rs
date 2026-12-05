@@ -17,9 +17,9 @@ fn note_definition() -> serde_json::Value {
 )]
 async fn listings(request: &loco_rs::TestServer, key: &str) -> Vec<serde_json::Value> {
     let mut templates = Vec::new();
-    for page in 1.. {
+    for page in 0.. {
         let response = request
-            .get(&format!("/api/marketplace?page={page}&page_size=200"))
+            .get(&format!("/api/marketplace?limit=200&offset={}", page * 200))
             .add_header("Authorization", format!("Bearer {key}"))
             .await;
         assert_eq!(response.status_code(), StatusCode::OK);
@@ -588,9 +588,9 @@ async fn publish_list_fork_and_review_round_trip() {
                 updated_at: Set(original.updated_at),
                 ..Default::default()
             }).exec(&ctx.db).await.unwrap();
-            for (page, expected) in [(1, tied_id), (2, original_id)] {
+            for (offset, expected) in [(0, tied_id), (1, original_id)] {
                 let response = request
-                    .get(&format!("{listing_path}/reviews?page={page}&page_size=1"))
+                    .get(&format!("{listing_path}/reviews?limit=1&offset={offset}"))
                     .add_header("Authorization", &foreign_auth)
                     .await;
                 response.assert_status_ok();

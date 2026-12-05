@@ -141,6 +141,11 @@ pub(crate) struct Call<'a> {
     pub parameters: serde_json::Value,
 }
 
+/// `simulate_principal_policy` is a POST only because it carries a body; MCP and IAM both classify it as a read.
+pub(crate) fn is_read_only_post(path: &str) -> bool {
+    path == "/api/simulate-principal-policy"
+}
+
 pub(crate) fn source_ip(extensions: &axum::http::Extensions) -> Option<std::net::IpAddr> {
     super::client_network::client_ip(extensions)
 }
@@ -289,7 +294,9 @@ async fn log_request(
         transport: if is_mcp { "mcp_http" } else { "rest" },
         operation: &operation,
         request_id: request_id.as_ref(),
-        read_only: is_mcp || matches!(request.method().as_str(), "GET" | "HEAD"),
+        read_only: is_mcp
+            || matches!(request.method().as_str(), "GET" | "HEAD")
+            || is_read_only_post(request.uri().path()),
         source_ip: source_ip(request.extensions()),
         user_agent: &user_agent,
         parameters,
