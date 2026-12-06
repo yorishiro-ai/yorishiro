@@ -931,21 +931,22 @@ async fn inference_status_polling_preserves_all_wire_values() {
             .expect("complete job");
         jobs.push((completed, InferenceJobStatus::Completed));
 
+        let failed = Uuid::new_v4();
+        inference_jobs::create(&ctx.db, failed, setup.workspace_id, "notes")
+            .await
+            .expect("create failed job");
+        assert!(inference_jobs::claim(&ctx.db, failed).await.unwrap());
+        crate::ee::inference_fixtures::fail(&ctx.db, failed, "provider failed")
+            .await
+            .expect("fail job");
+        jobs.push((failed, InferenceJobStatus::Failed));
+
         let running = Uuid::new_v4();
         inference_jobs::create(&ctx.db, running, setup.workspace_id, "notes")
             .await
             .expect("create running job");
         assert!(inference_jobs::claim(&ctx.db, running).await.unwrap());
         jobs.push((running, InferenceJobStatus::Running));
-
-        let failed = Uuid::new_v4();
-        inference_jobs::create(&ctx.db, failed, setup.workspace_id, "notes")
-            .await
-            .expect("create failed job");
-        crate::ee::inference_fixtures::fail(&ctx.db, failed, "provider failed")
-            .await
-            .expect("fail job");
-        jobs.push((failed, InferenceJobStatus::Failed));
 
         for (job_id, expected) in jobs {
             let response = request
@@ -961,7 +962,8 @@ async fn inference_status_polling_preserves_all_wire_values() {
             let body: serde_json::Value = response.json();
             assert_eq!(body["status"], expected.as_db_str());
             if expected == InferenceJobStatus::Completed {
-                assert_eq!(body["applied"], 3);
+                assert_eq!(body["applied"], 0);
+                assert_eq!(body["proposed"], 3);
                 assert_eq!(body["skipped"], 1);
             } else if expected == InferenceJobStatus::Failed {
                 assert_eq!(body["error"], "provider failed");
