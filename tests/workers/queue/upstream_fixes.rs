@@ -42,6 +42,41 @@ async fn sql_queue_close_releases_pool_and_retained_worker_context() {
     .await;
 }
 
+/// A new SQLite queue is created with every column.
+/// `ALTER TABLE ADD COLUMN` appends `, <column>` to the stored definition and changes the column count while another connection may hold a prepared `SELECT *`.
+#[tokio::test]
+async fn a_new_sqlite_queue_is_created_with_every_column_and_no_alter() {
+    use loco_rs::config::QueueConfig;
+    use sea_orm::sqlx::{Connection, Row, sqlite::SqliteConnection};
+
+    crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
+        let Some(QueueConfig::Sqlite(queue_config)) = ctx.config.queue.as_ref() else {
+            return;
+        };
+        let mut connection = SqliteConnection::connect(&queue_config.uri).await.unwrap();
+        let definition: String = sea_orm::sqlx::query(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sqlt_loco_queue'",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap()
+        .get(0);
+        assert!(
+            !definition.contains(", attempts") && !definition.contains(", unique_key"),
+            "a column was added by ALTER: {definition}"
+        );
+        let columns: i64 =
+            sea_orm::sqlx::query("SELECT COUNT(*) FROM pragma_table_info('sqlt_loco_queue')")
+                .fetch_one(&mut connection)
+                .await
+                .unwrap()
+                .get(0);
+        assert_eq!(columns, 12);
+        connection.close().await.unwrap();
+    })
+    .await;
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,

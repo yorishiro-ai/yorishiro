@@ -28,6 +28,7 @@ Changing the pinned version requires reviewing these fixes against the new upstr
 | LQ-03 | A reaper or stale worker can overwrite a newer job state. | Atomically compare the record and set membership on reap, and the attempt token on completion or failure. | The LQ-02 test also checks stale success and failure across redelivery. |
 | LQ-04 | Persistence errors on completion or failure log the whole job, including import bodies and credentials. | Log only the job ID. | Review the worker diffs. |
 | LQ-05 | Queue shutdown stops polling without releasing SQL pools or handlers that hold `AppContext`. | Clear handlers and close SQL pools when `close()` runs after workers drain. | `sql_queue_close_releases_pool_and_retained_worker_context` and request teardown. |
+| LQ-06 | A new SQLite queue database is created with ten columns and then given `attempts` and `unique_key` by `ALTER TABLE`, so a connection that prepared `SELECT *` between the two steps reads a row of twelve values through ten or eleven column descriptors and panics. | Create the table with every column. The `ALTER` steps stay for databases created by older releases. | `a_new_sqlite_queue_is_created_with_every_column_and_no_alter`. |
 
 `shutdown()` remains a stop signal.
 Call `close().await` after `run()` drains the workers.
