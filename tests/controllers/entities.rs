@@ -213,65 +213,91 @@ async fn undo_an_unknown_job_is_refused() {
     .await;
 }
 
-/// JSONB containment filter on `GET /api/entities?filter=...` must return HTTP 501
-/// (`BackendUnsupported`) on SQLite, because the column is `TEXT` there and the
-/// JSONB `@>` operator is PostgreSQL-only.
 #[tokio::test]
-async fn list_entities_with_filter_returns_501_on_sqlite() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
+async fn rest_and_mcp_list_entities_apply_json_filter_before_pagination() {
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    use super::mcp::{call_tool, initialize, tool_result_json};
+
     boot_request::<App, _, _>(|request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"note","entity_types":{"note":{"fields":{
+                "title":{"type":"string"},
+                "scores":{"type":"array","items":{"type":"object","properties":{
+                    "score":{"type":"number"}
+                }}},
+                "groups":{"type":"array","items":{"type":"object","properties":{
+                    "labels":{"type":"array","items":{"type":"string"}}
+                }}},
+                "number":{"type":"number"}
+            }}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        for (title, scores) in [
+            ("oldest match", json!([{"score":2},{"score":1}])),
+            ("between matches", json!([{"score":1}])),
+            ("newest match", json!([{"score":1},{"score":2}])),
+            ("newest row", json!([{"score":2}])),
+        ] {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"schema_name":"note","entity_type":"note","data":{
+                    "title":title, "scores":scores, "groups":[{"labels":["a","b"]}],
+                    "number":9_007_199_254_740_993_u64
+                }}))
+                .await
+                .assert_status(StatusCode::CREATED);
+        }
 
-        let definition = serde_json::from_value(serde_json::json!({
-            "name": "note",
-            "entity_types": {
-                "note": { "fields": { "title": { "type": "string", "required": true } } }
-            }
-        }))
-        .expect("parse definition");
-        schema_schemas::create_schema(
-            &ctx.db,
-            setup.tenant_id,
-            setup.workspace_id,
-            definition,
-            schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .expect("create schema");
-
-        entity_entities::create(
-            &ctx.db,
-            setup.workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "test", "status": "active" }),
-            },
-            None,
-        )
-        .await
-        .expect("create entity");
-
-        // Query with a filter: should return 501 on SQLite.
-        // The filter parameter is raw JSON; axum deserializes the raw query value
-        // directly, so we pass it URL-encoded to avoid query-string parsing issues.
-        let response = request
-            .get("/api/entities?filter=%7B%22status%22:%22active%22%7D")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+        let session = initialize(&request).await;
+        let matching = json!({"scores":[{"score":1.0},{"score":2},{"score":2}],
+            "groups":[{"labels":["a"]}]});
+        for (filter, offset, expected) in [
+            (matching.clone(), 0, Some("newest match")),
+            (matching.clone(), 1, Some("oldest match")),
+            (matching, 2, None),
+            (json!({"scores":1}), 0, None),
+            (json!({"groups":[{"labels":"a"}]}), 0, None),
+            (json!({"number":9_007_199_254_740_992.0}), 0, None),
+        ] {
+            let response = request
+                .get("/api/entities")
+                .add_header("Authorization", &auth)
+                .add_query_param("filter", filter.to_string())
+                .add_query_param("limit", 1)
+                .add_query_param("offset", offset)
+                .await;
+            response.assert_status_ok();
+            let records: Value = response.json();
+            let mcp = call_tool(
+                &request,
+                &session,
+                &setup.api_key,
+                "list_entities",
+                json!({
+                    "filter":filter,"limit":1,"offset":offset
+                }),
+            )
             .await;
-        assert_eq!(
-            response.status_code(),
-            501,
-            "filter query on SQLite must return 501, response: {:?}",
-            response.text()
-        );
-        let body: serde_json::Value = response.json();
-        assert_eq!(
-            body["error"]["code"], "backend_unsupported",
-            "response must have backend_unsupported code, body: {body}"
-        );
+            assert_eq!(records, tool_result_json(&mcp), "filter {filter}");
+            let titles: Vec<_> = records
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["data"]["title"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                titles,
+                expected.as_slice(),
+                "filter {filter}, offset {offset}"
+            );
+        }
     })
     .await;
 }

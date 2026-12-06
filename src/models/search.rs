@@ -380,7 +380,7 @@ pub async fn search_by_vector(
     if backend == sea_orm::DatabaseBackend::Sqlite
         && let Some(filter) = &query.filter
     {
-        rows.retain(|row| contains(&row.entity.data, filter));
+        rows.retain(|row| super::json_containment::contains(&row.entity.data, filter));
     }
     rows.sort_by(|a, b| {
         a.distance
@@ -391,22 +391,6 @@ pub async fn search_by_vector(
     let limit = query.limit.clamp(MIN_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
     rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     Ok(rows.into_iter().map(SearchRow::into_hit).collect())
-}
-
-/// Matches objects recursively and requires every requested array element to be present.
-fn contains(data: &Value, filter: &Value) -> bool {
-    match (data, filter) {
-        (Value::Object(data), Value::Object(filter)) => filter
-            .iter()
-            .all(|(key, value)| data.get(key).is_some_and(|found| contains(found, value))),
-        (Value::Array(data), Value::Array(filter)) => filter
-            .iter()
-            .all(|wanted| data.iter().any(|found| contains(found, wanted))),
-        (Value::Array(data), scalar) if !scalar.is_array() && !scalar.is_object() => {
-            data.iter().any(|found| found == scalar)
-        }
-        (left, right) => left == right,
-    }
 }
 
 /// Builds the production vector candidate query for execution or EXPLAIN diagnostics.
