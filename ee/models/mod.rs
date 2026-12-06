@@ -23,6 +23,5 @@ pub mod workspace_embedding_keys;
 pub mod workspace_llm_keys;
 pub mod workspace_worker_classes;
 
-pub mod access_keys;
 pub(crate) mod iam;
 pub mod user_users;

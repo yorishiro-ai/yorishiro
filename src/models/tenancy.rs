@@ -97,9 +97,6 @@ pub(crate) async fn issue_login_session(
     {
         return Err(YorishiroError::Unauthenticated);
     }
-    if !crate::models::tenant_memberships::is_member(&txn, tenant_id, user_id).await? {
-        return Err(YorishiroError::Unauthenticated);
-    }
     let is_root =
         crate::models::iam_tenant_roots::Model::contains(&txn, tenant_id, user_id).await?;
     let seconds = if is_root {

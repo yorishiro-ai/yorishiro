@@ -56,10 +56,7 @@ impl YorishiroMcpServer {
             args.lifetime,
         )
         .await;
-        match created {
-            Ok(created) => ok_json(render_created(self.app_context(), created)),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(created.map(|created| render_created(self.app_context(), created)))
     }
 
     #[tool(

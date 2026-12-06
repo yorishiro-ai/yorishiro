@@ -5,7 +5,7 @@ use rmcp::handler::server::common::Extension;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
 
-use super::{VerifyOutcome, YorishiroMcpServer, err_to_tool_result, ok_json};
+use super::YorishiroMcpServer;
 use crate::dtos::caller_identity::CallerIdentityResponse;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_caller_identity)]
@@ -28,14 +28,11 @@ impl YorishiroMcpServer {
         &self,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        match super::verify(self.app_context(), &parts).await? {
-            VerifyOutcome::Verified(auth) => {
-                match crate::models::iam::access::identity(&self.app_context().db, &auth).await {
-                    Ok(identity) => ok_json(CallerIdentityResponse::from(identity)),
-                    Err(error) => Ok(err_to_tool_result(error)),
-                }
-            }
-            VerifyOutcome::Denied(denied) => Ok(denied),
-        }
+        let auth = verified!(self, parts);
+        render(
+            crate::models::iam::access::identity(&self.app_context().db, &auth)
+                .await
+                .map(CallerIdentityResponse::from),
+        )
     }
 }

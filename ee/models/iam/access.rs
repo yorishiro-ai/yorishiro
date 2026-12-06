@@ -29,11 +29,6 @@ pub(crate) async fn authorize_job_actor(
     actor: &crate::models::job_results::JobActor,
     action: crate::models::iam::policy::Action,
 ) -> Result<Option<DatabaseTransaction>, YorishiroError> {
-    let presented = AuthContext {
-        access_key_id: actor.access_key_id,
-        tenant_id: actor.tenant_id,
-        workspace_id: Some(actor.workspace_id),
-        user_id: actor.user_id,
-    };
+    let presented = actor.auth_context();
     crate::models::iam::access::authorize_workspace_action(txn, identity, &presented, action).await
 }

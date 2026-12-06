@@ -490,12 +490,7 @@ impl<'a> IamEvaluation<'a> {
             Resource::Workspace {
                 tenant_id,
                 workspace_id,
-            } if tenant_id == self.current.tenant_id
-                && self
-                    .current
-                    .workspace_id
-                    .is_none_or(|id| id == workspace_id) =>
-            {
+            } if tenant_id == self.current.tenant_id => {
                 if !tenant_owns_workspace
                     && crate::models::workspace_workspaces::get_workspace_tenant(
                         self.txn,

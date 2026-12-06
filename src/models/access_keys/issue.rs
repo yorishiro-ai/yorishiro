@@ -44,8 +44,6 @@ impl Entity {
         requested_seconds: Option<u32>,
     ) -> Result<(CreatedTenantAccessKey, u32), YorishiroError> {
         let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_key_attribution(&txn, caller.tenant_id, caller.user_id)
-            .await?;
         let key = Self::find_by_id(caller.access_key_id)
             .one(&txn)
             .await

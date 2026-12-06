@@ -22,13 +22,13 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        match crate::models::tenant_tenants::detail_as(&self.app_context().db, &auth).await {
-            Ok(tenant) => ok_json(crate::dtos::tenants::TenantRecord::render(
-                self.app_context(),
-                tenant,
-            )),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            crate::models::tenant_tenants::detail_as(&self.app_context().db, &auth)
+                .await
+                .map(|tenant| {
+                    crate::dtos::tenants::TenantRecord::render(self.app_context(), tenant)
+                }),
+        )
     }
 
     #[tool(
@@ -40,13 +40,13 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        match crate::models::tenant_tenants::update_as(&self.app_context().db, &auth, input).await {
-            Ok(tenant) => ok_json(crate::dtos::tenants::TenantRecord::render(
-                self.app_context(),
-                tenant,
-            )),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            crate::models::tenant_tenants::update_as(&self.app_context().db, &auth, input)
+                .await
+                .map(|tenant| {
+                    crate::dtos::tenants::TenantRecord::render(self.app_context(), tenant)
+                }),
+        )
     }
 
     #[tool(
