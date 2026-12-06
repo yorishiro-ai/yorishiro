@@ -1,13 +1,13 @@
-# Loco 1.3.1 upstream bug fixes
+# Loco 1.4.0 upstream bug fixes
 
 ## Provenance and application
 
-The verifier generates the Git-ignored `source/` directory from the `loco-rs` 1.3.1 registry archive and the diffs under `patches/`.
+The verifier generates the Git-ignored `source/` directory from the `loco-rs` 1.4.0 registry archive and the diffs under `patches/`.
 Each diff mirrors its upstream path, for example `patches/src/bgworker/pg.rs.patch`.
 Run `python3 patches/loco-rs/verify.py --prepare` before direct Cargo commands on a fresh checkout.
 Make build/check targets, CI toolchain setup and Docker builds restore it automatically.
-The archive SHA-256 matches the registry checksum: `8aa30671d3a487b08a61cec5e9d9b9764cdf73e7df074fd1618811935214e076`.
-The crate's upstream revision is `3ddc279740ebf0516403ca8f7028ce481d616a02` in [loco-rs/loco](https://github.com/loco-rs/loco).
+The archive SHA-256 matches the registry checksum: `e3e843a8b7e1541611b48dbbc7da4b04681db1166bd2e2d80c774faa97bbfb60`.
+The crate's upstream revision is `34fe822243e8dff5420ac1afdde893e165e99b64` in [loco-rs/loco](https://github.com/loco-rs/loco).
 Its Apache-2.0 licence remains in `source/LICENSE`.
 The upstream files, including their original whitespace and `Cargo.lock`, are retained byte for byte except for the documented diffs.
 The `.gitattributes` whitespace exception preserves the unified diff's required context prefixes; the verifier still compares every byte.
@@ -21,7 +21,7 @@ Changing the pinned version requires reviewing these fixes against the new upstr
 
 ## Queue fixes
 
-| ID | Bug in upstream 1.3.1 | Fix | Regression check |
+| ID | Bug in upstream 1.4.0 | Fix | Regression check |
 |---|---|---|---|
 | LQ-01 | Redis single-job enqueue writes the payload and queue membership separately. | Write both in one Redis transaction. | Enqueue and dispatch tests and Redis topology suites. |
 | LQ-02 | Claiming a job does not refresh its processing timestamp, so the reaper can redeliver it immediately. | Atomically claim the unchanged candidate, record `processing` and the claim time, and assign an attempt token. | `redis_claim_refreshes_age_and_fences_reaped_completion_and_failure`. |
