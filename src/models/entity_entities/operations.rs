@@ -1,9 +1,9 @@
 //! Entity CRUD and listing, with the entity quota enforced under a workspace advisory lock.
 
-use sea_orm::ConnectionTrait;
+use futures::TryStreamExt;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveValue, QueryOrder, QuerySelect};
+use sea_orm::{ActiveValue, ConnectionTrait, QueryOrder, QuerySelect, StreamTrait};
 use uuid::Uuid;
 
 use super::validation::{resolve_entity_type, validate_data};
@@ -296,14 +296,9 @@ pub async fn delete(
     }
 }
 
-/// Lists workspace entities with optional JSONB containment filtering.
-///
-/// `query.filter` uses `sea_query::extension::postgres::PgExpr::contains` to build `data @> filter` without raw SQL.
-/// `ColumnTrait::contains` instead builds a text `LIKE` expression.
-///
-/// SQLite does not support this filter (`BackendUnsupported` is returned) because `data` is stored as `TEXT` and the JSONB containment operator is a PostgreSQL-specific feature.
+/// Lists workspace entities with optional JSON containment filtering.
 pub async fn list(
-    conn: &impl ConnectionTrait,
+    conn: &(impl ConnectionTrait + StreamTrait),
     workspace_id: Uuid,
     query: ListEntitiesQuery,
 ) -> Result<Vec<EntityRecord>, YorishiroError> {
@@ -412,7 +407,7 @@ pub(crate) async fn delete_for_actor(
 }
 
 async fn list_workspaces(
-    conn: &impl ConnectionTrait,
+    conn: &(impl ConnectionTrait + StreamTrait),
     workspaces: &[Uuid],
     tenant_id: Option<Uuid>,
     query: ListEntitiesQuery,
@@ -430,25 +425,43 @@ async fn list_workspaces(
     if let Some(entity_type) = query.entity_type {
         select = select.filter(Column::EntityType.eq(entity_type));
     }
-    if let Some(filter) = query.filter {
-        if crate::db::is_sqlite(conn) {
-            return Err(YorishiroError::BackendUnsupported {
-                message: "entity filter (JSONB containment) is not supported on SQLite".to_string(),
-            });
-        }
-        select = select.filter(Expr::col(Column::Data).contains(Expr::val(filter)));
-    }
     if let Some(schema_version) = query.schema_version {
         select = select.filter(Column::SchemaVersion.eq(schema_version));
     }
 
-    let select = select
+    select = select
         .order_by_desc(Column::CreatedAt)
-        .order_by_desc(Column::Id)
-        .limit(query.page.limit())
-        .offset(query.page.offset());
-
+        .order_by_desc(Column::Id);
+    if let Some(filter) = query.filter {
+        if crate::db::is_sqlite(conn) {
+            // SQLite has no containment operator. Stream in listing order and count only matches.
+            let mut rows = select
+                .into_model::<EntityRecord>()
+                .stream(conn)
+                .await
+                .internal()?;
+            let mut page = Vec::new();
+            let mut offset = query.page.offset();
+            let mut remaining = query.page.limit();
+            while remaining > 0
+                && let Some(row) = rows.try_next().await.internal()?
+            {
+                if crate::models::json_containment::contains(&row.data, &filter) {
+                    if offset == 0 {
+                        page.push(row);
+                        remaining -= 1;
+                    } else {
+                        offset -= 1;
+                    }
+                }
+            }
+            return Ok(page);
+        }
+        select = select.filter(Expr::col(Column::Data).contains(Expr::val(filter)));
+    }
     select
+        .limit(query.page.limit())
+        .offset(query.page.offset())
         .into_model::<EntityRecord>()
         .all(conn)
         .await

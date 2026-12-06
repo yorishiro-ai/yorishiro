@@ -59,6 +59,7 @@ pub mod entity_relations;
 pub mod entity_snapshots;
 pub mod inference_jobs;
 pub(crate) mod inference_proposals;
+mod json_containment;
 pub mod query_embedding_requests;
 pub mod recall;
 pub mod search;
