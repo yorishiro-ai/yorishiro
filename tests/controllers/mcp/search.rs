@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use yorishiro::models::{entity_entities, schema_schemas};
+use yorishiro::models::entity_entities;
 
 use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 
@@ -8,10 +8,6 @@ use super::*;
 
 /// High-dimensional HNSW retains the nearest original cosine through both transports.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one indexed corpus compares concurrent REST and MCP ranking before and after the nearest vector changes"
-)]
 async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_recovery() {
     use crate::workers::query_embedding::harness::boot_with_query_worker;
     use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
@@ -23,41 +19,9 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
     let (provider, _server, _) = crate::http_stub::keyword_provider(4000).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let definition = serde_json::from_value(json!({
-            "name":"note", "entity_types":{"note":{"fields":{
-                "title":{"type":"string", "required":true, "x-embed":true}
-            }}}
-        }))
-        .unwrap();
-        schema_schemas::create_schema(
-            &ctx.db,
-            setup.tenant_id,
-            setup.workspace_id,
-            definition,
-            schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .unwrap();
-        let nearest = entity_entities::create(
-            &ctx.db,
-            setup.workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
-                entity_type: "note".into(),
-                data: json!({"title":"nearest document"}),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        entity_embeddings::sync_embedding_for_record(
-            &ctx.db,
-            setup.workspace_id,
-            &nearest,
-            provider.as_ref(),
-        )
-        .await
-        .unwrap();
+        let nearest_id =
+            crate::requests::jobs::embedded_notes(&request, &ctx, &setup, &["nearest document"])
+                .await[0];
         let mut embeddings = Vec::new();
         for i in 0..2000 {
             let document = entity_entities::create(
@@ -105,7 +69,7 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
                     vectors::Column::Embedding,
                     sea_orm::sea_query::Expr::val(sea_orm::entity::prelude::PgVector::from(vector)),
                 )
-                .filter(vectors::Column::EntityId.eq(nearest.id))
+                .filter(vectors::Column::EntityId.eq(nearest_id))
                 .exec(&ctx.db)
                 .await
                 .unwrap();
@@ -126,7 +90,7 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
             assert_eq!(hits["hits"].as_array().unwrap().len(), 10);
             assert_eq!(
                 hits["hits"][0]["entity"]["entity_id"],
-                nearest.id.to_string(),
+                nearest_id.to_string(),
                 "phase {phase}: {hits}"
             );
             assert_eq!(mcp["result"]["isError"], false, "{mcp}");
@@ -153,53 +117,16 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
 
     let (provider, _server, inputs) = keyword_provider(4096).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let TestTenant {
-            tenant_id,
-            workspace_id,
-            owner_id,
-            ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let (workspace_id, owner_id) = (setup.workspace_id, setup.owner_id);
         let read_key = issue_access_key(&ctx, workspace_id, owner_id).await;
-        let definition = serde_json::from_value(json!({
-            "name": "note",
-            "entity_types": { "note": { "fields": {
-                "title": { "type": "string", "required": true, "x-embed": true }
-            } } }
-        }))
-        .expect("definition");
-        schema_schemas::create_schema(
-            &ctx.db,
-            tenant_id,
-            workspace_id,
-            definition,
-            schema_schemas::SchemaOrigin::Inherit,
+        let candidates = crate::requests::jobs::embedded_notes(
+            &request,
+            &ctx,
+            &setup,
+            &["alpha plan", "beta plan"],
         )
-        .await
-        .expect("create schema");
-        let mut candidates = Vec::new();
-        for title in ["alpha plan", "beta plan"] {
-            let record = entity_entities::create(
-                &ctx.db,
-                workspace_id,
-                entity_entities::CreateEntityInput {
-                    schema_name: "note".into(),
-                    entity_type: "note".into(),
-                    data: json!({ "title": title }),
-                },
-                None,
-            )
-            .await
-            .expect("create entity");
-            entity_embeddings::sync_embedding_for_record(
-                &ctx.db,
-                workspace_id,
-                &record,
-                provider.as_ref(),
-            )
-            .await
-            .expect("embed entity");
-            candidates.push(record.id);
-        }
+        .await;
 
         let session = initialize(&request).await;
         let found = mcp_call(

@@ -6,7 +6,7 @@ use loco_rs::task::Vars;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 use yorishiro::App;
-use yorishiro::models::{entity_embeddings, entity_entities, schema_schemas};
+use yorishiro::models::{entity_entities, schema_schemas};
 use yorishiro::services::embedding::{
     EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
@@ -27,6 +27,18 @@ async fn deliveries(ctx: &AppContext, workspace: Uuid) -> Vec<serde_json::Value>
         .into_iter()
         .map(|row| row.payload)
         .collect()
+}
+
+async fn outbox_rows(
+    ctx: &AppContext,
+    workspace: Uuid,
+) -> Vec<yorishiro::models::_entities::queue_job_dispatch_outbox::Model> {
+    use yorishiro::models::_entities::queue_job_dispatch_outbox::{Column, Entity};
+    Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace))
+        .all(&ctx.db)
+        .await
+        .unwrap()
 }
 
 async fn run(ctx: &AppContext, task: &str, workspace_id: Uuid) -> loco_rs::Result<()> {
@@ -87,9 +99,6 @@ async fn workspace_with_notes(
 async fn resync_queues_a_job_for_each_entity_without_an_embedding() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (workspace, ids) = workspace_with_notes(&request, &ctx, 3).await;
-        let record = entity_entities::get(&ctx.db, workspace, ids[0])
-            .await
-            .unwrap();
         let server = HttpStub::start(axum::Router::new().route(
             "/embeddings",
             axum::routing::post(|| async {
@@ -106,9 +115,28 @@ async fn resync_queues_a_job_for_each_entity_without_an_embedding() {
             query_instruction: String::new(),
             document_prefix: String::new(),
         });
-        entity_embeddings::sync_embedding_for_record(&ctx.db, workspace, &record, &provider)
-            .await
-            .unwrap();
+        // The real worker embeds the first note; the task must then queue only the others.
+        ctx.shared_store
+            .insert(Arc::new(provider) as Arc<dyn EmbeddingProvider>);
+        yorishiro::workers::embedding_sync::enqueue_for_class(
+            &ctx,
+            EmbeddingSyncArgs {
+                lifecycle_id: None,
+                workspace_id: workspace,
+                entity_id: ids[0],
+                worker_class: WorkerClass::Shared,
+            },
+        )
+        .await
+        .unwrap();
+        let seeded = outbox_rows(&ctx, workspace).await;
+        assert_eq!(seeded.len(), 1);
+        crate::requests::jobs::finish_job(&ctx, seeded[0].id, "completed", None).await;
+        assert!(
+            ctx.shared_store
+                .remove::<Arc<dyn EmbeddingProvider>>()
+                .is_some()
+        );
         assert!(
             ctx.shared_store
                 .get::<Arc<dyn EmbeddingProvider>>()
@@ -120,11 +148,12 @@ async fn resync_queues_a_job_for_each_entity_without_an_embedding() {
             .await
             .expect("the task only queues");
 
-        let mut queued: Vec<Uuid> = deliveries(&ctx, workspace)
+        let mut queued: Vec<Uuid> = outbox_rows(&ctx, workspace)
             .await
             .into_iter()
-            .map(|payload| {
-                let job: EmbeddingSyncArgs = serde_json::from_value(payload).unwrap();
+            .filter(|row| row.id != seeded[0].id)
+            .map(|row| {
+                let job: EmbeddingSyncArgs = serde_json::from_value(row.payload).unwrap();
                 assert_eq!(job.workspace_id, workspace);
                 assert_eq!(job.worker_class, WorkerClass::Shared);
                 job.entity_id

@@ -8,9 +8,7 @@ use uuid::Uuid;
 
 use crate::error::YorishiroError;
 use crate::models::_entities::workspace_workspaces::{Column, Entity};
-use crate::models::entity_entities;
 use crate::models::entity_entities::EmbeddingSnapshot;
-use crate::models::entity_entities::EntityRecord;
 use crate::models::schema_schemas::metaschema::{EntityTypeDef, embedding_fields};
 use crate::services::embedding::{EmbedKind, EmbeddingProvider};
 
@@ -187,29 +185,6 @@ async fn sync_embedding(
     } else {
         EmbeddingWriteOutcome::Noop
     })
-}
-
-/// Resolves the schema definition for an entity record and synchronizes its embedding.
-///
-/// Re-reads the current snapshot so neither stale record data nor a concurrency token travels through the transport record.
-pub async fn sync_embedding_for_record(
-    conn: &DatabaseConnection,
-    workspace_id: Uuid,
-    record: &EntityRecord,
-    provider: &dyn EmbeddingProvider,
-) -> Result<(), YorishiroError> {
-    let snapshot = entity_entities::get_with_token(conn, workspace_id, record.id)
-        .await
-        .map_err(|error| {
-            YorishiroError::not_found_on_missing(
-                error,
-                format!("entity '{}' was not found", record.id),
-            )
-        })?;
-
-    sync_embedding_for_snapshot(conn, workspace_id, &snapshot, Some(provider))
-        .await
-        .map(|_| ())
 }
 
 /// Resolves the schema definition for an entity snapshot and synchronizes its embedding.

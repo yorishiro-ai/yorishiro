@@ -1782,43 +1782,35 @@ mod conflict {
         use loco_rs::{app::Hooks, bgworker::JobStatus};
         boot_request::<App, _, _>(|request, ctx| async move {
             let (workspace_id, entity_id) = seed(&request, &ctx).await;
-            let record = entity_entities::get(&ctx.db, workspace_id, entity_id)
-                .await
-                .expect("read entity");
             let (original_provider, _original_server, _, _) = vector_provider(768, false).await;
-            yorishiro::models::entity_embeddings::sync_embedding_for_record(
-                &ctx.db,
-                workspace_id,
-                &record,
-                original_provider.as_ref(),
-            )
-            .await
-            .expect("persist original vector and workspace stamp");
             let (provider, _server, _, _) = vector_provider(1024, false).await;
             ctx.shared_store.insert(original_provider.clone());
 
             let mut worker_ctx = ctx.clone();
             let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
+            let running = queue.clone();
+            let worker =
+                tokio::spawn(async move { running.run(vec![WorkerTarget::Shared.tag()]).await });
+            let job = || EmbeddingSyncArgs {
+                lifecycle_id: None,
+                workspace_id,
+                entity_id,
+                worker_class: WorkerClass::Shared,
+            };
+            // The real worker persists the original vector and stamps the workspace.
+            yorishiro::workers::embedding_sync::enqueue_for_class(&ctx, job())
+                .await
+                .unwrap();
+            crate::requests::jobs::wait_embedded(&ctx, workspace_id, 1).await;
             assert!(
                 !crate::has_active_job(&ctx.db, "startup_reindex", workspace_id)
                     .await
                     .unwrap()
             );
             ctx.shared_store.insert(provider);
-            yorishiro::workers::embedding_sync::enqueue_for_class(
-                &ctx,
-                EmbeddingSyncArgs {
-                    lifecycle_id: None,
-                    workspace_id,
-                    entity_id,
-                    worker_class: WorkerClass::Shared,
-                },
-            )
-            .await
-            .unwrap();
-            let running = queue.clone();
-            let worker =
-                tokio::spawn(async move { running.run(vec![WorkerTarget::Shared.tag()]).await });
+            yorishiro::workers::embedding_sync::enqueue_for_class(&ctx, job())
+                .await
+                .unwrap();
             let directory = tempfile::tempdir().unwrap();
             let queue_ref = &queue;
             let dir = directory.path();

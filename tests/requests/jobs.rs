@@ -238,3 +238,65 @@ pub(crate) async fn job_target_queue(
 ) -> Arc<loco_rs::bgworker::Queue> {
     queue_for_tag(ctx, target.job_tag()).await
 }
+
+/// Creates the `note` schema and one entity per title through REST, then waits for the real embedding worker to embed each.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn embedded_notes(
+    request: &loco_rs::TestServer,
+    ctx: &AppContext,
+    setup: &crate::requests::fixtures::TestTenant,
+    titles: &[&str],
+) -> Vec<Uuid> {
+    let auth = format!("Bearer {}", setup.api_key);
+    request
+        .post("/api/schemas")
+        .add_header("Authorization", &auth)
+        .add_header("x-workspace-id", setup.workspace_id.to_string())
+        .json(&serde_json::json!({
+            "name": "note",
+            "entity_types": { "note": { "fields": {
+                "title": { "type": "string", "required": true, "x-embed": true }
+            } } }
+        }))
+        .await
+        .assert_status(axum::http::StatusCode::CREATED);
+    let mut ids = Vec::new();
+    for title in titles {
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", setup.workspace_id.to_string())
+            .json(&serde_json::json!({
+                "schema_name": "note", "entity_type": "note", "data": { "title": title }
+            }))
+            .await;
+        created.assert_status(axum::http::StatusCode::CREATED);
+        ids.push(
+            created
+                .json::<yorishiro::models::entity_entities::EntityRecord>()
+                .id,
+        );
+    }
+    wait_embedded(ctx, setup.workspace_id, titles.len() as u64).await;
+    ids
+}
+
+/// Waits until the real embedding worker has stored `count` document vectors for the workspace.
+pub(crate) async fn wait_embedded(ctx: &AppContext, workspace_id: Uuid, count: u64) {
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+    use yorishiro::models::_entities::entity_embeddings::{Column, Entity};
+    wait_until("document embeddings", Duration::from_secs(15), || async {
+        (Entity::find()
+            .filter(Column::WorkspaceId.eq(workspace_id))
+            .filter(Column::Embedding.is_not_null())
+            .count(&ctx.db)
+            .await
+            .expect("count embeddings")
+            == count)
+            .then_some(())
+    })
+    .await;
+}
