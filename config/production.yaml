@@ -1,8 +1,9 @@
 # Production defaults and package example.
+# Settings live in this file. Each get_env is an optional environment override with its default, for Docker and Kubernetes.
 # With no configuration files, Yorishiro uses these defaults and starts with single-tenant SQLite.
 # On a package install, copy /etc/yorishiro/production.yaml.example to production.yaml only if you need a file override.
 # Keep local changes in production.local.yaml beside production.yaml; local values win over this file.
-# In Docker Compose, set TAG and DATABASE_URL. Use PORT for the listener, published port, and health check.
+# In Docker Compose, set TAG and DATABASE_URL, and put any other variable named in this file in .env. Use PORT for the listener, published port, and health check.
 # To use this file in Docker, mount it at /app/config/production.yaml for all four Yorishiro services.
 # Keep server.port and server.binding linked to PORT and BINDING so the listener matches Compose.
 # DATABASE_URL sets application storage. PostgreSQL also becomes the queue default unless a queue provider is selected.
@@ -39,6 +40,11 @@ server:
       allow_headers: [Authorization, Content-Type, Accept, X-Workspace-Id, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID]
       allow_methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
       expose_headers: [Mcp-Session-Id, MCP-Protocol-Version, X-Request-Id]
+      max_age: 600
+    # Bytes. The import and compute-chunk routes set their own 8 MiB limit.
+    limit_payload:
+      enable: true
+      body_limit: '<%= get_env(name="YORISHIRO_BODY_LIMIT", default="2000000") %>'
     request_id:
       enable: true
     logger:
@@ -170,16 +176,25 @@ settings:
     document_prefix: '<%= get_env(name="YORISHIRO_EMBEDDING_DOCUMENT_PREFIX", default="") | replace(from="'", to="''") %>'
     send_dimensions_param: <%= get_env(name="YORISHIRO_EMBEDDING_SEND_DIMENSIONS_PARAM", default="false") %>
     local_model: '<%= get_env(name="YORISHIRO_LOCAL_MODEL", default="multilingual-e5-base") | replace(from="'", to="''") %>'
+  limits:
+    audit_retention_days: <%= get_env(name="YORISHIRO_AUDIT_RETENTION_DAYS", default="365") %>
   rate_limit:
     auth_max_requests: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_MAX", default="10") %>
+    auth_window_seconds: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_WINDOW", default="60") %>
+    search_tokens_per_minute: <%= get_env(name="YORISHIRO_SEARCH_TOKENS_PER_MINUTE", default="100000") %>
+  db_load_guard:
+    # Zero turns the guard off.
+    threshold: <%= get_env(name="YORISHIRO_DB_LOAD_GUARD_THRESHOLD", default="0") %>
 database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
   uri: '<%= database_uri | replace(from="'", to="''") %>'
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="5000") %>
+  acquire_timeout: <%= get_env(name="DB_ACQUIRE_TIMEOUT", default="5000") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
   # Maximum number of connections for a pool. SQLite has a single writer, so it defaults to 10 rather than 100.
+  # On PostgreSQL each process opens two pools (identity and tenant), each up to this size.
 <% if database_scheme == "sqlite" %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
 <% else %>

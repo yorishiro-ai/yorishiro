@@ -1,7 +1,8 @@
 .agents/skills/
-!.agents/skills/loco/
 .codex/
-.claude/
+/.claude/*
+!/.claude/rules
+!/.claude/skills
 .opencode/
 
 /target
@@ -10,7 +11,7 @@ __pycache__/
 *.swp
 *.swo
 .env
-.env.local
+.env.*
 # Development uses separate SQLite files for application and queue data by default.
 *.sqlite3
 *.sqlite3-journal
