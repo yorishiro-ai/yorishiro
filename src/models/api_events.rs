@@ -363,8 +363,18 @@ pub(crate) async fn record_task(
     identity_type: &'static str,
     read_only: bool,
     failure: Option<&loco_rs::Error>,
+    arguments: &std::collections::BTreeMap<String, String>,
     latency_ms: i64,
 ) -> Result<(), DbErr> {
+    let tenant_id = arguments
+        .get("tenant_id")
+        .and_then(|raw| Uuid::parse_str(raw).ok());
+    // Only UUID `*_id` arguments are kept, so the trail names what the task acted on without holding content.
+    let values = arguments
+        .iter()
+        .map(|(key, value)| (key.as_str(), serde_json::Value::String(value.clone())))
+        .collect::<Vec<_>>();
+    let request_parameters = identifiers(values.iter().map(|(key, value)| (*key, value)));
     let request_id = Uuid::now_v7().to_string();
     let caller = if identity_type == "operator" {
         format!("yrn:yorishiro:operator/{}", crate::data::env::operator())
@@ -382,7 +392,8 @@ pub(crate) async fn record_task(
         identity_type: Set(identity_type.to_owned()),
         caller: Set(Some(caller)),
         resources: Set(serde_json::json!([])),
-        request_parameters: Set(serde_json::json!({})),
+        request_parameters: Set(request_parameters),
+        tenant_id: Set(tenant_id),
         permissions: Set(serde_json::json!([])),
         outcome: Set(Some(
             if failure.is_none() {
