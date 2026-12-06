@@ -584,6 +584,7 @@ async fn import_resolves_a_pre_existing_schema_for_every_entity_line() {
             })
             .await
             .unwrap();
+        // Direct write (c): puts the finished lifecycle back to queued to replay a delivery of a completed job, which no operation does.
         let mut lifecycle = yorishiro::models::queue_job_lifecycles::Entity::find_by_id(id)
             .one(&replay)
             .await

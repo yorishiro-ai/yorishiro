@@ -34,6 +34,7 @@ async fn export_uses_one_postgres_snapshot_across_schema_and_entity_reads() {
                     "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT % FROM \"entity_entities\"%'"))
                     .await.unwrap().map(|_| ())
             }).await;
+            // Direct write (c): the concurrent write must land while the export holds its snapshot, at the point the table lock pauses it, which no request can time.
             schema_schemas::Entity::insert(schema_schemas::ActiveModel {
                 id: Set(schema_id), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
                 name: Set("new-note".into()), version: Set(1), status: Set("active".into()),
@@ -106,7 +107,7 @@ async fn export_pages_all_rows_and_rejects_byte_and_record_overflow() {
             .json(&json!({"name":"bounded-export","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
         response.assert_status(StatusCode::CREATED);
         let schema_id: Uuid = serde_json::from_value(response.json::<Value>()["schema"]["schema_id"].clone()).unwrap();
-        // Seed bulk rows with chosen IDs; the request exercises the normal export endpoint.
+        // Direct write (a): bulk rows with chosen IDs, which no operation allows; the request exercises the normal export endpoint.
         let make_row = |id| entity_entities::ActiveModel {
             id: Set(id), workspace_id: Set(tenant.workspace_id), schema_id: Set(schema_id),
             schema_version: Set(1), entity_type: Set("note".into()), data: Set(json!({"title":"small"})),
@@ -127,12 +128,14 @@ async fn export_pages_all_rows_and_rejects_byte_and_record_overflow() {
         assert_eq!(exported, ids);
         assert!(rows.iter().all(|row| row["record"]["embedding_sync_token"].is_null()));
 
+        // Direct write (a): the entity API rejects a payload this large, so the oversized body is stored directly.
         entity_entities::Entity::update_many()
             .col_expr(Column::Data, sea_orm::sea_query::Expr::value(json!({"title":"x".repeat(128 * 1024)})))
             .filter(Column::WorkspaceId.eq(tenant.workspace_id)).exec(&ctx.db).await.unwrap();
         request.get("/api/export")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        // Direct write (a): restores the small body after the oversized one, which the entity API would not accept.
         entity_entities::Entity::update_many()
             .col_expr(Column::Data, sea_orm::sea_query::Expr::value(json!({"title":"small"})))
             .filter(Column::WorkspaceId.eq(tenant.workspace_id)).exec(&ctx.db).await.unwrap();
