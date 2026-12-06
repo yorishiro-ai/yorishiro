@@ -111,6 +111,7 @@ impl<T: loco_rs::task::Task> loco_rs::task::Task for Audited<T> {
             self.identity_type,
             self.read_only,
             result.as_ref().err(),
+            &vars.cli,
             i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
         )
         .await;

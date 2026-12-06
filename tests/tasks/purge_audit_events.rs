@@ -216,3 +216,32 @@ async fn the_task_removes_import_bodies_whose_job_never_completed() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_task_run_records_the_tenant_and_uuid_arguments_it_was_given() {
+    use loco_rs::app::Hooks;
+    use loco_rs::task::Tasks;
+    use sea_orm::{ColumnTrait, QueryFilter};
+    crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
+        let mut tasks = Tasks::default();
+        yorishiro::App::register_tasks(&mut tasks);
+        let tenant = uuid::Uuid::now_v7();
+        let args = Vars::from_args(vec![format!("tenant_id:{tenant}"), "limit:5".into()]);
+        tasks.run(&ctx, "read_audit_events", &args).await.unwrap();
+        let row = api_events::Entity::find()
+            .filter(yorishiro::models::_entities::api_events::Column::Transport.eq("task"))
+            .filter(
+                yorishiro::models::_entities::api_events::Column::EventName.eq("read_audit_events"),
+            )
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.tenant_id, Some(tenant));
+        assert_eq!(
+            row.request_parameters,
+            serde_json::json!({"tenant_id": tenant.to_string()})
+        );
+    })
+    .await;
+}
