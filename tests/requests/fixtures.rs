@@ -411,11 +411,15 @@ pub(crate) fn policy_document(
 }
 
 pub(crate) fn tenant_yrn(tenant_id: Uuid) -> String {
-    format!("yrn:tenant:{tenant_id}")
+    yorishiro::models::iam::policy::Resource::Tenant { tenant_id }.yrn()
 }
 
 pub(crate) fn workspace_yrn(tenant_id: Uuid, workspace_id: Uuid) -> String {
-    format!("yrn:workspace:{tenant_id}:{workspace_id}")
+    yorishiro::models::iam::policy::Resource::Workspace {
+        tenant_id,
+        workspace_id,
+    }
+    .yrn()
 }
 
 /// Creates a policy through the REST API and returns its id.
