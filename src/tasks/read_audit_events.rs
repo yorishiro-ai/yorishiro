@@ -19,6 +19,10 @@ impl Task for ReadAuditEvents {
             .get("limit")
             .map_or(Ok(100), |raw| raw.parse::<u64>())
             .map_err(|_| Error::Message("limit is not a number".into()))?;
+        let max = crate::models::pagination::MAX_LIST_LIMIT.cast_unsigned();
+        if limit > max {
+            return Err(Error::Message(format!("limit is at most {max}")));
+        }
         for row in rows(&ctx.db, vars.cli_arg("tenant_id")?, limit).await? {
             println!(
                 "{}",

@@ -446,3 +446,36 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn sqlite_write_contention_is_a_retryable_service_unavailable() {
+    use axum::http::StatusCode;
+    use sea_orm::sqlx::{Connection, sqlite::SqliteConnection};
+    use serde_json::json;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        if ctx.db.get_database_backend() != sea_orm::DatabaseBackend::Sqlite {
+            return;
+        }
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let mut blocker = SqliteConnection::connect(&ctx.config.database.uri).await.unwrap();
+        sea_orm::sqlx::query("BEGIN IMMEDIATE").execute(&mut blocker).await.unwrap();
+        let response = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"schema_name":"note","entity_type":"note","data":{"title":"x"}}))
+            .await;
+        response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.json::<serde_json::Value>()["error"]["code"], "backend_unavailable");
+        sea_orm::sqlx::query("ROLLBACK").execute(&mut blocker).await.unwrap();
+        blocker.close().await.unwrap();
+    })
+    .await;
+}
