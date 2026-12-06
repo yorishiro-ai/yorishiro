@@ -579,6 +579,7 @@ async fn publish_list_fork_and_review_round_trip() {
             let original = Entity::find_by_id(original_id)
                 .one(&ctx.db).await.unwrap().unwrap();
             let tied_id = Uuid::from_u128(1);
+            // Direct write (a): a review with the original review's timestamp and a chosen ID, which submission cannot produce.
             Entity::insert(ActiveModel {
                 id: Set(tied_id),
                 template_id: Set(template_id),

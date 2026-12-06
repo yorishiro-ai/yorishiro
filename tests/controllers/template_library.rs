@@ -20,6 +20,7 @@ async fn template_library_pages_break_creation_time_ties_by_id() {
             .unwrap()
             .fixed_offset();
         for number in [2, 1] {
+            // Direct write (a): two templates with one creation time and chosen IDs, which creation cannot produce because it stamps the time itself.
             Entity::insert(ActiveModel {
                 id: Set(uuid::Uuid::from_u128(number)),
                 tenant_id: Set(tenant.tenant_id),
