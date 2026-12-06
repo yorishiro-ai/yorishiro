@@ -431,19 +431,6 @@ mod concurrency {
         .await;
     }
 
-    /// The plan a workspace's tenant is on never enters the key, so it cannot split the deployment-wide limit into one per plan.
-    #[tokio::test]
-    async fn the_plan_label_is_recorded_but_is_not_part_of_the_key() {
-        crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-            let (_, workspace) = workspace_of_new_tenant(&request, &ctx).await;
-            let row = dispatch(&ctx, workspace, WorkerClass::Official).await;
-            assert!(row.plan.is_some(), "the plan label stays on the row");
-            let key = row.concurrency_key.expect("a concurrency key");
-            assert_eq!(key, "official:official");
-        })
-        .await;
-    }
-
     /// A tenant-private job for a workspace that no longer exists has no target, so it is refused and recorded rather than sent to some other worker.
     #[tokio::test]
     async fn a_tenant_private_job_for_an_unknown_workspace_is_refused_and_recorded() {

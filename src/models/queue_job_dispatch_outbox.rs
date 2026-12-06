@@ -5,7 +5,7 @@ use std::fmt;
 use sea_orm::entity::prelude::*;
 use sea_orm::{
     ActiveValue::Set, Condition, ConnectionTrait, DatabaseConnection, DbErr, ExprTrait, QueryOrder,
-    QuerySelect, TransactionTrait,
+    QuerySelect,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -107,20 +107,6 @@ fn tags_json(tags: Option<Vec<String>>) -> Result<Option<Value>, DbErr> {
     tags.map(serde_json::to_value)
         .transpose()
         .map_err(|error| DbErr::Custom(error.to_string()))
-}
-
-/// Records the lifecycle row and its dispatch payload in one transaction.
-pub async fn record(
-    db: &DatabaseConnection,
-    lifecycle: crate::models::queue_job_lifecycles::Enqueue<'_>,
-    payload: Value,
-    worker_name: String,
-    queue_name: Option<String>,
-    tags: Option<Vec<String>>,
-) -> Result<(), DbErr> {
-    let txn = db.begin().await?;
-    record_in_transaction(&txn, lifecycle, payload, worker_name, queue_name, tags).await?;
-    txn.commit().await
 }
 
 /// Records a lifecycle row and its outbox row in the caller's transaction.

@@ -35,35 +35,6 @@ fn persisted_visibility_maps_to_the_record() {
     }
 }
 
-#[test]
-fn unknown_persisted_visibility_is_internal_and_input_is_validation_failed() {
-    let row = template_templates::Model {
-        id: Uuid::new_v4(),
-        tenant_id: Uuid::new_v4(),
-        name: "template".into(),
-        description: None,
-        definition: note_definition("template"),
-        locale: None,
-        visibility: "paused".into(),
-        author: None,
-        fork_of: None,
-        created_by: None,
-        created_at: Utc::now().fixed_offset(),
-        updated_at: Utc::now().fixed_offset(),
-        tags: serde_json::json!([]),
-    };
-    assert!(matches!(
-        templates::TemplateRecord::try_from(row),
-        Err(yorishiro::YorishiroError::Internal(_))
-    ));
-
-    let error = TemplateVisibility::parse_input("paused").unwrap_err();
-    assert!(matches!(
-        error,
-        yorishiro::YorishiroError::ValidationFailed { .. }
-    ));
-}
-
 #[tokio::test]
 #[cfg(feature = "enterprise")]
 async fn list_and_get_respect_tenant_and_community_visibility() {

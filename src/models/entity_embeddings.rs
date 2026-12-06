@@ -11,8 +11,7 @@ mod write;
 pub use indexes::maintain_workspace_indexes;
 pub(crate) use lock::with_reindex_lock;
 pub use lock::{
-    WorkspaceReindexLockGuard, acquire_workspace_reindex_lock, reindex_workspace_with_lock,
-    workspace_reindex_lock_key,
+    WorkspaceReindexLockGuard, acquire_workspace_reindex_lock, workspace_reindex_lock_key,
 };
 pub use reindex::{ReindexFailure, ReindexOutcome, reindex_workspace};
 pub(crate) use write::EmbeddingWriteOutcome;

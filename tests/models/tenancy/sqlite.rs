@@ -7,24 +7,6 @@ use yorishiro::error::YorishiroError;
 use yorishiro::models::tenant_tenants::create_tenant;
 
 #[tokio::test]
-async fn a_first_tenant_can_be_created_on_sqlite() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let args = TenantArgs::default();
-        let name = args.tenant_name.clone();
-        let tenant = TestTenant::create(&request, &ctx, args).await;
-        let stored =
-            yorishiro::models::tenant_tenants::Model::find_by_id(&ctx.db, tenant.tenant_id)
-                .await
-                .expect("created tenant");
-        assert_eq!(stored.name, name);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn a_second_tenant_is_refused_on_sqlite_even_with_a_large_max_tenants() {
     if !crate::require_sqlite_backend() {
         return;

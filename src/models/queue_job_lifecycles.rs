@@ -262,16 +262,6 @@ impl Entity {
             .await
     }
 
-    /// Puts a queued, retrying or running attempt back to `retrying`, due now.
-    pub async fn defer(
-        db: &impl ConnectionTrait,
-        id: Uuid,
-        attempt: Option<i32>,
-        error: &str,
-    ) -> Result<(), DbErr> {
-        Self::defer_for(db, id, attempt, error, std::time::Duration::ZERO).await
-    }
-
     pub(crate) async fn defer_for(
         db: &impl ConnectionTrait,
         id: Uuid,
@@ -371,17 +361,6 @@ impl Entity {
             .exec(txn)
             .await?;
         Ok(())
-    }
-
-    /// Defers a running attempt whose lease has lapsed at `now`.
-    pub async fn defer_at(
-        db: &impl ConnectionTrait,
-        id: Uuid,
-        attempt: i32,
-        error: &str,
-        now: DateTimeWithTimeZone,
-    ) -> Result<(), DbErr> {
-        Self::defer_expired_at(db, id, attempt, error, now, None).await
     }
 
     async fn defer_expired_at(

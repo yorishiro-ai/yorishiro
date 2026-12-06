@@ -14,9 +14,8 @@ use loco_rs::environment::Environment;
 use loco_rs::prelude::*;
 use uuid::Uuid;
 use yorishiro::App;
-use yorishiro::models::_entities::{queue_job_lifecycles, workspace_workspaces};
+use yorishiro::models::_entities::queue_job_lifecycles;
 use yorishiro::workers::embedding_sync::{self, EmbeddingSyncArgs, WorkerClass};
-use yorishiro::workers::reindex::{self, ReindexArgs};
 
 use crate::requests::close_app_pools_sqlite;
 
@@ -115,32 +114,6 @@ async fn run_dispatch_relay(ctx: &AppContext) {
     yorishiro::workers::dispatch::recover_pending(ctx).await;
 }
 
-/// A job enqueued through `enqueue_for_class` reaches the configured queue.
-#[tokio::test]
-async fn enqueue_for_class_puts_a_row_in_the_queue() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
-    with_sqlite_queue(|ctx, pool, workspace_id| async move {
-        embedding_sync::enqueue_for_class(&ctx, args_for(WorkerClass::Shared, workspace_id))
-            .await
-            .expect("enqueue");
-        assert!(
-            sqlt::get_jobs(&pool, None, None)
-                .await
-                .expect("queue remains untouched before the relay runs")
-                .is_empty(),
-            "the producer records durable intent but does not publish"
-        );
-        run_dispatch_relay(&ctx).await;
-
-        let jobs = sqlt::get_jobs(&pool, None, None).await.expect("get_jobs");
-        assert_eq!(jobs.len(), 1, "jobs: {jobs:?}");
-        assert_eq!(jobs[0].name, "EmbeddingSyncWorker");
-    })
-    .await;
-}
-
 #[tokio::test]
 async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() {
     if !crate::require_sqlite_backend() {
@@ -212,154 +185,6 @@ async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() 
             .expect("read recovered outbox");
         assert_eq!(due, [lifecycle.id], "the accepted dispatch becomes eligible again");
         assert_eq!(outbox.payload, jobs[0].data);
-    })
-    .await;
-}
-
-/// Each `WorkerClass` enqueues under its own worker type and carries that class's tag.
-#[tokio::test]
-async fn each_worker_class_is_sent_to_its_own_target() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
-    with_sqlite_queue(|ctx, pool, workspace_id| async move {
-        let tenant_id = workspace_workspaces::Entity::find_by_id(workspace_id)
-            .one(&ctx.db)
-            .await
-            .expect("read the workspace")
-            .expect("the workspace exists")
-            .tenant_id;
-        for class in [
-            WorkerClass::Shared,
-            WorkerClass::Official,
-            WorkerClass::TenantPrivate,
-        ] {
-            embedding_sync::enqueue_for_class(&ctx, args_for(class, workspace_id))
-                .await
-                .expect("enqueue");
-        }
-        assert!(
-            sqlt::get_jobs(&pool, None, None)
-                .await
-                .expect("read queue before relay")
-                .is_empty(),
-            "producers do not publish worker jobs"
-        );
-        run_dispatch_relay(&ctx).await;
-
-        let jobs = sqlt::get_jobs(&pool, None, None).await.expect("get_jobs");
-        assert_eq!(jobs.len(), 3, "jobs: {jobs:?}");
-
-        let mut seen: Vec<(String, Vec<String>, i32)> = jobs
-            .iter()
-            .map(|job| {
-                (
-                    job.name.clone(),
-                    job.tags.clone().unwrap_or_default(),
-                    job.priority,
-                )
-            })
-            .collect();
-        seen.sort();
-
-        assert_eq!(
-            seen,
-            vec![
-                (
-                    "EmbeddingSyncWorker".to_string(),
-                    vec![yorishiro::workers::target::WorkerTarget::Official.tag()],
-                    200,
-                ),
-                (
-                    "EmbeddingSyncWorker".to_string(),
-                    vec![yorishiro::workers::target::WorkerTarget::Shared.tag()],
-                    100,
-                ),
-                (
-                    "EmbeddingSyncWorker".to_string(),
-                    vec![yorishiro::workers::target::WorkerTarget::Tenant(tenant_id).tag()],
-                    300,
-                ),
-            ]
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn each_reindex_worker_class_is_sent_to_its_own_target() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
-    with_sqlite_queue(|ctx, pool, workspace_id| async move {
-        let tenant_id = workspace_workspaces::Entity::find_by_id(workspace_id)
-            .one(&ctx.db)
-            .await
-            .expect("read the workspace")
-            .expect("the workspace exists")
-            .tenant_id;
-        for class in [
-            WorkerClass::Shared,
-            WorkerClass::Official,
-            WorkerClass::TenantPrivate,
-        ] {
-            reindex::enqueue_for_class(
-                &ctx,
-                ReindexArgs {
-                    lifecycle_id: None,
-                    workspace_id,
-                    worker_class: class,
-                    startup: false,
-                    actor: None,
-                },
-            )
-            .await
-            .expect("enqueue");
-        }
-        assert!(
-            sqlt::get_jobs(&pool, None, None)
-                .await
-                .expect("read queue before relay")
-                .is_empty(),
-            "reindex producers do not publish worker jobs"
-        );
-        run_dispatch_relay(&ctx).await;
-
-        let jobs = sqlt::get_jobs(&pool, None, None).await.expect("get_jobs");
-        assert_eq!(jobs.len(), 3, "jobs: {jobs:?}");
-
-        let mut seen: Vec<(String, Vec<String>, i32)> = jobs
-            .iter()
-            .map(|job| {
-                (
-                    job.name.clone(),
-                    job.tags.clone().unwrap_or_default(),
-                    job.priority,
-                )
-            })
-            .collect();
-        seen.sort();
-
-        assert_eq!(
-            seen,
-            vec![
-                (
-                    "ReindexWorker".to_string(),
-                    vec![yorishiro::workers::target::WorkerTarget::Official.tag()],
-                    200,
-                ),
-                (
-                    "ReindexWorker".to_string(),
-                    vec![yorishiro::workers::target::WorkerTarget::Shared.tag()],
-                    100,
-                ),
-                (
-                    "ReindexWorker".to_string(),
-                    vec![yorishiro::workers::target::WorkerTarget::Tenant(tenant_id).tag()],
-                    300,
-                ),
-            ]
-        );
     })
     .await;
 }

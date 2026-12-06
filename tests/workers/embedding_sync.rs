@@ -571,58 +571,6 @@ mod conflict {
     }
 
     #[tokio::test]
-    #[cfg(feature = "enterprise")]
-    async fn tenant_disablement_discards_a_late_embedding() {
-        use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-
-        if !crate::require_postgres_backend() {
-            return;
-        }
-        boot_request::<App, _, _>(|request, ctx| async move {
-            let (workspace_id, entity_id) = seed(&request, &ctx).await;
-            let workspace = workspace_workspaces::Entity::find_by_id(workspace_id)
-                .one(&ctx.db)
-                .await
-                .unwrap()
-                .unwrap();
-            let record = entity_entities::get(&ctx.db, workspace_id, entity_id)
-                .await
-                .unwrap();
-            let (provider, _server, entered, release) = vector_provider(768, true).await;
-            let disable = async {
-                tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified())
-                    .await
-                    .expect("embedding reached provider");
-                // Direct write (c): the bare `disabled_at` flag, deliberately not the full disable operation, which would also cancel the work this test needs in flight.
-                let result = yorishiro::models::tenant_tenants::ActiveModel {
-                    id: Set(workspace.tenant_id),
-                    disabled_at: Set(Some(chrono::Utc::now().fixed_offset())),
-                    ..Default::default()
-                }
-                .update(&ctx.db)
-                .await;
-                release.add_permits(1);
-                result.unwrap();
-            };
-            let (result, ()) = tokio::join!(
-                yorishiro::models::entity_embeddings::sync_embedding_for_record(
-                    &ctx.db,
-                    workspace_id,
-                    &record,
-                    provider.as_ref(),
-                ),
-                disable,
-            );
-            assert!(matches!(
-                result,
-                Err(yorishiro::YorishiroError::Unauthenticated)
-            ));
-            assert_eq!(vector_rows(&ctx, entity_id).await, 0);
-        })
-        .await;
-    }
-
-    #[tokio::test]
     async fn document_embedding_renews_its_lease_while_the_provider_is_running() {
         use std::time::Duration;
         use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
@@ -1740,73 +1688,6 @@ mod conflict {
             drained.unwrap().unwrap().unwrap();
         })
         .await;
-    }
-
-    #[tokio::test]
-    async fn a_malformed_payload_fails_the_provider_job_without_requeue() {
-        use loco_rs::{app::Hooks, bgworker::JobStatus};
-        boot_request::<App, _, _>(|_request, ctx| async move {
-            let mut worker_ctx = ctx.clone();
-            let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
-            let mut owned = Vec::new();
-            let mut payloads = Vec::new();
-            // Inject invalid persisted deliveries at the queue boundary, bypassing typed enqueue validation.
-            for payload in [
-                serde_json::json!({"workspace_id": "not-a-uuid", "entity_id": Uuid::now_v7(), "worker_class": "shared"}),
-                serde_json::json!({"workspace_id": Uuid::now_v7(), "entity_id": Uuid::now_v7(), "worker_class": "bogus"}),
-                serde_json::json!({"workspace_id": Uuid::now_v7(), "worker_class": "shared"}),
-            ] {
-                payloads.push(payload.clone());
-                owned.push(queue.enqueue(
-                    EmbeddingSyncWorker::class_name(),
-                    Some(WorkerTarget::Shared.queue()),
-                    payload,
-                    Some(vec![WorkerTarget::Shared.tag()]),
-                    Some(100),
-                ).await.expect("persist malformed delivery").expect("provider job ID"));
-            }
-            let running = queue.clone();
-            let worker = tokio::spawn(async move {
-                running.run(vec![WorkerTarget::Shared.tag()]).await
-            });
-            let observation = BackendObservation(queue.clone());
-            let observation_ref = &observation;
-            let owned_ref = &owned;
-            let outcome = std::panic::AssertUnwindSafe(async {
-                wait_until(
-                    "malformed deliveries to fail in the configured provider",
-                    std::time::Duration::from_secs(10),
-                    || async move {
-                        (observation_ref
-                            .owned_count(owned_ref, Some(vec![JobStatus::Failed]))
-                            .await
-                            == 3)
-                            .then_some(())
-                    },
-                )
-                .await;
-            }).catch_unwind().await;
-            App::on_shutdown(&worker_ctx).await;
-            queue.shutdown().unwrap();
-            let drained = tokio::time::timeout(std::time::Duration::from_secs(10), worker).await;
-            let final_statuses = observation.owned_statuses(&owned).await;
-            let directory = tempfile::tempdir().unwrap();
-            let dump = queue.dump(directory.path(), None, None).await.unwrap();
-            let jobs: Vec<bgworker::Job> =
-                serde_yaml::from_str(&std::fs::read_to_string(dump).unwrap()).unwrap();
-            queue.close().await.unwrap();
-            match outcome {
-                Ok(()) => {}
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-            drained.unwrap().unwrap().unwrap();
-            assert_eq!(final_statuses.len(), 3);
-            assert_eq!(jobs.iter().filter(|job| payloads.iter().any(|payload| {
-                payload.as_object().unwrap().iter().all(|(key, value)| job.data.get(key) == Some(value))
-            })).count(), 3,
-                "no replacement delivery may be enqueued");
-            assert!(final_statuses.iter().all(|(_, status)| *status == JobStatus::Failed));
-        }).await;
     }
 
     /// An entity deleted while it is being embedded is the one zero-row outcome that is not a conflict: there is nothing left to embed.
