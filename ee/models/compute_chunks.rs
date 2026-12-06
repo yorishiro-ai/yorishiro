@@ -97,55 +97,6 @@ async fn issue_split(
     Ok(id)
 }
 
-/// Issues every chunk of one reindex, covering `total` entities in ID order, `chunk_size` entities per chunk.
-///
-/// The entire split is issued against one workspace revision, or none of it is issued.
-pub async fn issue_reindex(
-    db: &DatabaseConnection,
-    actor: &AuthContext,
-    parent_job_id: Uuid,
-    model_version: &str,
-    total: i64,
-    chunk_size: i64,
-) -> Result<Vec<Uuid>, YorishiroError> {
-    use crate::models::_entities::entity_entities as entities;
-    use crate::models::workspace_workspaces as workspaces;
-
-    compute_nodes::validate_model(model_version)?;
-    if total < 0 || chunk_size < 1 {
-        return Err(invalid("reindex size and chunk size must be positive"));
-    }
-    let (unsigned_total, unsigned_size) = (total.unsigned_abs(), chunk_size.unsigned_abs());
-    let workspace = actor.require_workspace()?;
-    let txn = workspace_transaction(db, actor, Action::CreateComputeChunk).await?;
-    let parent = lock_parent(&txn, workspace, parent_job_id).await?;
-    let revision = workspaces::embedding_revision(&txn, workspace).await?;
-    workspaces::fence_embedding(&txn, workspace, revision).await?;
-    let content_revision = workspaces::embedding_content_revision(&txn, workspace).await?;
-    let current_total = entities::Entity::find()
-        .filter(entities::Column::WorkspaceId.eq(workspace))
-        .count(&txn)
-        .await
-        .internal()?;
-    if current_total != unsigned_total {
-        return Err(YorishiroError::conflict(
-            "workspace entity count changed before chunk issuance",
-        ));
-    }
-    let ids = issue_reindex_ranges(
-        &txn,
-        actor,
-        &parent,
-        model_version,
-        unsigned_total,
-        unsigned_size,
-        (revision, content_revision),
-    )
-    .await?;
-    txn.commit().await.internal()?;
-    Ok(ids)
-}
-
 async fn issue_reindex_ranges(
     txn: &DatabaseTransaction,
     actor: &AuthContext,
@@ -318,17 +269,6 @@ async fn another_reindex_owns_revision(
     Ok(first_chunks
         .iter()
         .any(|chunk| reindex_split(chunk).is_ok_and(|split| split.revision == revision)))
-}
-
-/// The entities a reindex chunk covers: the workspace's entities in ID order, from the chunk's start to its end.
-pub async fn chunk_entity_ids(
-    db: &DatabaseConnection,
-    chunk: &Model,
-) -> Result<Vec<Uuid>, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    let ids = chunk_entity_ids_in(&txn, chunk).await?;
-    txn.commit().await.internal()?;
-    Ok(ids)
 }
 
 async fn chunk_entity_ids_in(

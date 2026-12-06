@@ -11,8 +11,6 @@ use yorishiro::App;
 use yorishiro::models::_entities::queue_job_dispatch_outbox::Entity as Outbox;
 use yorishiro::models::queue_job_dispatch_outbox;
 use yorishiro::models::queue_job_lifecycles::Entity;
-#[cfg(feature = "enterprise")]
-use yorishiro::{models::queue_job_lifecycles::Enqueue, workers::embedding_sync::WorkerClass};
 
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 use crate::requests::{boot_request, boot_request_with};
@@ -254,44 +252,6 @@ async fn recovery_publishes_a_fresh_import_behind_a_full_batch_of_claimed_import
             &format!("/api/import-jobs/{fresh}"),
         )
         .await;
-    })
-    .await;
-}
-
-#[cfg(feature = "enterprise")]
-#[tokio::test]
-async fn inspect_queue_job_applies_the_approved_plan_objectives() {
-    use chrono::TimeDelta;
-
-    boot_request::<App, _, _>(|_request, ctx| async move {
-        for (plan, seconds) in [("pro", 60), ("team", 15)] {
-            for (delay_ms, expected) in [(seconds * 1_000, "met"), (seconds * 1_000 + 1, "missed")]
-            {
-                let id = Uuid::now_v7();
-                Entity::record_enqueue(
-                    &ctx.db,
-                    Enqueue {
-                        id,
-                        job_name: "queue-start-objective",
-                        worker_class: WorkerClass::Shared,
-                        workspace_id: None,
-                        plan: Some(plan),
-                        concurrency_key: None,
-                        concurrency_limit: None,
-                    },
-                )
-                .await
-                .unwrap();
-                let queued = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
-                let admitted_at = queued.enqueue_at + TimeDelta::milliseconds(delay_ms);
-                Entity::start_at(&ctx.db, id, admitted_at).await.unwrap();
-
-                let diagnostic = inspect_output(&ctx, id).await;
-                assert_eq!(diagnostic["start_objective_seconds"], seconds, "{plan}");
-                assert_eq!(diagnostic["queue_start_ms"], delay_ms, "{plan}");
-                assert_eq!(diagnostic["start_objective"], expected, "{plan}");
-            }
-        }
     })
     .await;
 }

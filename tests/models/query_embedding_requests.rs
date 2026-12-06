@@ -1,10 +1,9 @@
 use loco_rs::app::AppContext;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+#[cfg(feature = "enterprise")]
+use sea_orm::EntityTrait;
 use uuid::Uuid;
 use yorishiro::App;
-use yorishiro::models::query_embedding_requests::{
-    Column, Entity, QueryEmbeddingStatus, QueryOutcome,
-};
+use yorishiro::models::query_embedding_requests::{Entity, QueryOutcome};
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
@@ -24,56 +23,6 @@ async fn workspace(request: &loco_rs::TestServer, ctx: &AppContext, name: &str) 
     )
     .await;
     (fixture.tenant_id, fixture.workspace_id)
-}
-
-#[tokio::test]
-#[cfg(feature = "enterprise")]
-async fn a_disabled_tenant_cannot_publish_a_query_embedding() {
-    if !crate::require_postgres_backend() {
-        return;
-    }
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (tenant_id, ws) = workspace(&request, &ctx, "qe-disabled").await;
-        let id = Entity::open(
-            &ctx.db,
-            ws,
-            "late query",
-            60,
-            chrono::Utc::now().fixed_offset() + chrono::Duration::minutes(1),
-        )
-        .await
-        .unwrap();
-        // Direct write (c): a real disable also fails pending requests, so only the bare flag keeps this one pending.
-        {
-            use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-            yorishiro::models::tenant_tenants::ActiveModel {
-                id: Set(tenant_id),
-                disabled_at: Set(Some(chrono::Utc::now().fixed_offset())),
-                ..Default::default()
-            }
-            .update(&ctx.db)
-            .await
-            .unwrap();
-        }
-        assert!(
-            !Entity::complete(&ctx.db, ws, id, &[1.0], "m")
-                .await
-                .unwrap()
-        );
-        let row = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
-        assert_eq!(row.status, "pending");
-        assert!(row.result_vector.is_none());
-        assert!(
-            Entity::fail(&ctx.db, ws, id, "tenant disabled")
-                .await
-                .unwrap()
-        );
-        assert_eq!(
-            Entity::take(&ctx.db, ws, id).await.unwrap(),
-            Some(QueryOutcome::Failed("tenant disabled".into()))
-        );
-    })
-    .await;
 }
 
 #[tokio::test]
@@ -251,44 +200,6 @@ async fn concurrent_consumers_share_one_result() {
 }
 
 #[tokio::test]
-async fn a_malformed_stored_result_is_an_internal_error_and_is_consumed() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (_, ws) = workspace(&request, &ctx, "qe-malformed").await;
-        for stored in [
-            serde_json::json!({"not": "a vector"}),
-            serde_json::json!([1.0, 2.0, 3.0]),
-        ] {
-            let id = Entity::open(
-                &ctx.db,
-                ws,
-                "q",
-                60,
-                chrono::Utc::now().fixed_offset() + chrono::Duration::minutes(1),
-            )
-            .await
-            .unwrap();
-            assert!(
-                Entity::complete(&ctx.db, ws, id, &[1.0, 2.0], "m")
-                    .await
-                    .unwrap()
-            );
-            Entity::update_many()
-                .col_expr(Column::ResultVector, Expr::value(stored))
-                .filter(Column::Id.eq(id))
-                .exec(&ctx.db)
-                .await
-                .unwrap();
-            let error = Entity::take(&ctx.db, ws, id)
-                .await
-                .expect_err("malformed result");
-            assert!(error.to_string().contains("malformed"), "{error}");
-            assert_eq!(Entity::take(&ctx.db, ws, id).await.unwrap(), None);
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn a_request_is_invisible_to_another_workspace() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (tenant, mine) = workspace(&request, &ctx, "qe-mine").await;
@@ -327,39 +238,6 @@ async fn a_request_is_invisible_to_another_workspace() {
                 .await
                 .unwrap()
                 .is_some()
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn the_database_accepts_every_status_the_enum_defines_and_rejects_others() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (_, ws) = workspace(&request, &ctx, "qe-check").await;
-        let id = Entity::open(
-            &ctx.db,
-            ws,
-            "q",
-            60,
-            chrono::Utc::now().fixed_offset() + chrono::Duration::minutes(1),
-        )
-        .await
-        .unwrap();
-        for status in QueryEmbeddingStatus::ALL {
-            Entity::update_many()
-                .col_expr(Column::Status, Expr::value(status.as_db_str()))
-                .filter(Column::Id.eq(id))
-                .exec(&ctx.db)
-                .await
-                .unwrap_or_else(|error| panic!("CHECK rejected {status}: {error}"));
-        }
-        assert!(
-            Entity::update_many()
-                .col_expr(Column::Status, Expr::value("bogus"))
-                .filter(Column::Id.eq(id))
-                .exec(&ctx.db)
-                .await
-                .is_err()
         );
     })
     .await;

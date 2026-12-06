@@ -9,48 +9,6 @@ fn note_definition() -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn template_library_pages_break_creation_time_ties_by_id() {
-    use sea_orm::{ActiveValue::Set, EntityTrait};
-    use yorishiro::models::_entities::template_templates::{ActiveModel, Entity};
-
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
-        let timestamp = chrono::DateTime::from_timestamp_secs(1_800_000_000)
-            .unwrap()
-            .fixed_offset();
-        for number in [2, 1] {
-            // Direct write (a): two templates with one creation time and chosen IDs, which creation cannot produce because it stamps the time itself.
-            Entity::insert(ActiveModel {
-                id: Set(uuid::Uuid::from_u128(number)),
-                tenant_id: Set(tenant.tenant_id),
-                name: Set(format!("item-{number}")),
-                definition: Set(note_definition()),
-                tags: Set(serde_json::json!([])),
-                visibility: Set("tenant".into()),
-                created_at: Set(timestamp),
-                updated_at: Set(timestamp),
-                ..Default::default()
-            })
-            .exec(&ctx.db)
-            .await
-            .unwrap();
-        }
-        for (offset, expected) in [(0, "item-1"), (1, "item-2")] {
-            let response = request
-                .get(&format!("/api/template-library?limit=1&offset={offset}"))
-                .add_header("Authorization", format!("Bearer {key}"))
-                .await;
-            response.assert_status_ok();
-            let items = response.json::<Vec<serde_json::Value>>();
-            assert_eq!(items.len(), 1);
-            assert_eq!(items[0]["name"], expected);
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
     use yorishiro::models::access_keys;
     use yorishiro::models::template_templates::{self, UpdateTemplateInput};

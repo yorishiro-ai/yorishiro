@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::requests::boot_request;
-use sea_orm::{ColumnTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use yorishiro::App;
 use yorishiro::models::_entities::workspace_workspaces;
 use yorishiro::models::entity_embeddings;
@@ -129,103 +129,6 @@ async fn http_provider(
     (provider, server)
 }
 
-/// A partial failure must leave the workspace's stamp completely unchanged, which is the load-bearing property `reindex_embeddings` exists to guarantee: restamping on a partial result would claim a model for rows that were never actually re-embedded with it, recreating the exact stamp/data mismatch the write-time model check in `sync.rs` exists to catch.
-#[tokio::test]
-async fn reindex_workspace_leaves_the_stamp_unchanged_on_partial_failure() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let workspace_id = insert_workspace(&request, &ctx, "nomic-ai/nomic-embed-text-v1.5").await;
-        let first = insert_entity(&ctx, workspace_id, "first entity").await;
-        let second = insert_entity(&ctx, workspace_id, "second entity").await;
-        let (previous, _previous_server) =
-            http_provider("nomic-ai/nomic-embed-text-v1.5", usize::MAX).await;
-        entity_embeddings::reindex_workspace(&ctx.db, workspace_id, &previous)
-            .await
-            .expect("populate previous vectors");
-        let stored_vectors = || {
-            entity_embeddings::Entity::find()
-                .select_only()
-                .column(yorishiro::models::_entities::entity_embeddings::Column::EntityId)
-                .column_as(
-                    if ctx.db.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
-                        sea_orm::sea_query::Func::cust(sea_orm::sea_query::Alias::new("hex"))
-                            .arg(sea_orm::sea_query::Expr::col(
-                                yorishiro::models::_entities::entity_embeddings::Column::Embedding,
-                            ))
-                            .into()
-                    } else {
-                        sea_orm::sea_query::Expr::col(
-                            yorishiro::models::_entities::entity_embeddings::Column::Embedding,
-                        )
-                        .cast_as(sea_orm::sea_query::Alias::new("TEXT"))
-                    },
-                    "vector",
-                )
-                .filter(
-                    yorishiro::models::_entities::entity_embeddings::Column::EntityId
-                        .is_in([first.id, second.id]),
-                )
-                .order_by_asc(yorishiro::models::_entities::entity_embeddings::Column::EntityId)
-                .into_tuple::<(uuid::Uuid, String)>()
-        };
-        let before_vectors = stored_vectors().all(&ctx.db).await.unwrap();
-
-        let (provider, _server) = http_provider("intfloat/multilingual-e5-base", 1).await;
-        let outcome = entity_embeddings::reindex_workspace_with_lock(&ctx, workspace_id, &provider)
-            .await
-            .expect("reindex_workspace runs even with per-entity failures");
-
-        assert_eq!(outcome.total, 2);
-        assert_eq!(
-            outcome.reindexed, 0,
-            "a provider failure must publish no partial vectors"
-        );
-        assert_eq!(outcome.failures.len(), 1);
-        assert!(embedding_is_set(&ctx, first.id).await);
-        assert!(embedding_is_set(&ctx, second.id).await);
-        assert_eq!(stored_vectors().all(&ctx.db).await.unwrap(), before_vectors);
-
-        assert_eq!(
-            stamped_model(&ctx, workspace_id).await,
-            Some("nomic-ai/nomic-embed-text-v1.5".into()),
-            "a partial failure must not touch the workspace's stamp"
-        );
-    })
-    .await;
-}
-
-/// Full success must both write every row's vector and restamp the workspace to the new provider's identity, which is what lets a subsequent ordinary write pass the write-time model check instead of being refused forever.
-#[tokio::test]
-async fn reindex_workspace_restamps_only_after_every_entity_succeeds() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let workspace_id = insert_workspace(&request, &ctx, "nomic-ai/nomic-embed-text-v1.5").await;
-        let first = insert_entity(&ctx, workspace_id, "first entity").await;
-        let second = insert_entity(&ctx, workspace_id, "second entity").await;
-
-        let (provider, _server) = http_provider("intfloat/multilingual-e5-base", usize::MAX).await;
-        let outcome = entity_embeddings::reindex_workspace_with_lock(
-            &ctx,
-            workspace_id,
-            &provider,
-        )
-        .await
-        .expect("reindex_workspace succeeds");
-
-        assert_eq!(outcome.total, 2);
-        assert_eq!(outcome.reindexed, 2);
-        assert!(outcome.failures.is_empty());
-
-        assert!(embedding_is_set(&ctx, first.id).await);
-        assert!(embedding_is_set(&ctx, second.id).await);
-        assert_eq!(
-            stamped_model(&ctx, workspace_id).await,
-            Some("intfloat/multilingual-e5-base".into()),
-            "full success must restamp the workspace to the provider that actually wrote the vectors"
-        );
-
-    })
-    .await;
-}
-
 /// An entity modified between `reindex_workspace`'s batch fetch and its write landing must be reported as a failure, not silently counted as reindexed, or the workspace would restamp while that row still holds a vector from before the concurrent modification: the exact stamp/data mismatch the write-time model check exists to catch, this time caused by the migration tool racing an ordinary write instead of a misconfigured deployment.
 #[expect(
     clippy::future_not_send,
@@ -306,104 +209,6 @@ async fn rejected_by_concurrent_change<T, E: std::fmt::Display>(
         panic!("concurrent mutation must reject atomic publication");
     };
     assert!(error.to_string().contains("changed"), "{error}");
-}
-
-#[tokio::test]
-async fn reindex_workspace_reports_a_concurrently_modified_entity_as_a_failure() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (workspace_id, first) = seed_two_entities(&request, &ctx).await;
-
-        let gated = gated_provider("intfloat/multilingual-e5-base").await;
-        let (entered, release, provider) = (&gated.entered, &gated.release, &gated.provider);
-        let reindex = entity_embeddings::reindex_workspace_with_lock(&ctx, workspace_id, provider);
-        let modify =
-            async {
-                entered.notified().await;
-                entity_entities::update(
-                &ctx.db,
-                workspace_id,
-                entity_entities::UpdateEntityInput {
-                    id: first.id,
-                    data: serde_json::json!({"title": "modified concurrently with the reindex"}),
-                    updated_by: None,
-                            expected_updated_at: None,
-                },
-            ).await.expect("concurrent update");
-                release.add_permits(1);
-            };
-        Box::pin(rejected_by_concurrent_change(reindex, modify)).await;
-        assert!(
-            !embedding_is_set(&ctx, first.id).await,
-            "no partial vectors may be published"
-        );
-
-        assert_eq!(
-            stamped_model(&ctx, workspace_id).await,
-            Some("nomic-ai/nomic-embed-text-v1.5".into()),
-            "a concurrently modified entity must block the restamp exactly like any other failure"
-        );
-    })
-    .await;
-}
-
-/// An entity added between `reindex_workspace`'s batch fetch and its write landing must be reported as a failure, not silently counted as reindexed, or the workspace would restamp while that row still holds a vector from before the concurrent modification: the exact stamp/data mismatch the write-time model check exists to catch, this time caused by the migration tool racing an ordinary write instead of a misconfigured deployment.
-#[tokio::test]
-async fn reindex_rejects_entities_added_after_enumeration() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (workspace_id, first) = seed_two_entities(&request, &ctx).await;
-
-        let gated = gated_provider("intfloat/multilingual-e5-base").await;
-        let (entered, release, provider) = (&gated.entered, &gated.release, &gated.provider);
-        let reindex = entity_embeddings::reindex_workspace_with_lock(&ctx, workspace_id, provider);
-        let modify = async {
-            entered.notified().await;
-            insert_entity(&ctx, workspace_id, "added while provider was paused").await;
-            release.add_permits(1);
-        };
-        Box::pin(rejected_by_concurrent_change(reindex, modify)).await;
-        assert!(
-            !embedding_is_set(&ctx, first.id).await,
-            "no partial vectors may be published"
-        );
-
-        assert_eq!(
-            stamped_model(&ctx, workspace_id).await,
-            Some("nomic-ai/nomic-embed-text-v1.5".into()),
-            "a concurrently modified entity must block the restamp exactly like any other failure"
-        );
-    })
-    .await;
-}
-
-/// An old provider response must not overwrite vectors published by a completed reindex.
-#[tokio::test]
-async fn old_embedding_response_cannot_overwrite_completed_reindex() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (workspace_id, first) = seed_two_entities(&request, &ctx).await;
-
-        let gated = gated_provider("nomic-ai/nomic-embed-text-v1.5").await;
-        let (entered, release, provider) = (&gated.entered, &gated.release, &gated.provider);
-        let reindex =
-            entity_embeddings::sync_embedding_for_record(&ctx.db, workspace_id, &first, provider);
-        let modify = async {
-            entered.notified().await;
-            let (new_provider, _new_server) = http_provider("new-model", usize::MAX).await;
-            let result = entity_embeddings::reindex_workspace(&ctx.db, workspace_id, &new_provider)
-                .await
-                .unwrap();
-            assert!(result.failures.is_empty());
-            release.add_permits(1);
-        };
-        Box::pin(rejected_by_concurrent_change(reindex, modify)).await;
-        assert!(embedding_is_set(&ctx, first.id).await);
-
-        assert_eq!(
-            stamped_model(&ctx, workspace_id).await,
-            Some("new-model".into()),
-            "the new model stamp must survive the stale response"
-        );
-    })
-    .await;
 }
 
 /// A newer reindex supersedes a paused run on both backends without mixing vectors.

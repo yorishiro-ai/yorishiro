@@ -71,19 +71,6 @@ pub async fn acquire_workspace_reindex_lock(
     Ok(WorkspaceReindexLockGuard { conn: Some(conn) })
 }
 
-/// Runs a reindex with the backend's workspace serialization policy.
-/// PostgreSQL holds a detached session lock; SQLite retains the model's transactional writes without a session lock.
-pub async fn reindex_workspace_with_lock(
-    ctx: &loco_rs::app::AppContext,
-    workspace_id: Uuid,
-    provider: &dyn crate::services::embedding::EmbeddingProvider,
-) -> Result<crate::models::entity_embeddings::ReindexOutcome, crate::YorishiroError> {
-    with_reindex_lock(ctx, workspace_id, async || {
-        crate::models::entity_embeddings::reindex_workspace(&ctx.db, workspace_id, provider).await
-    })
-    .await
-}
-
 pub(crate) async fn with_reindex_lock<T>(
     ctx: &loco_rs::app::AppContext,
     workspace_id: Uuid,
