@@ -7,6 +7,17 @@
 # Keep server.port and server.binding linked to PORT and BINDING so the listener matches Compose.
 # DATABASE_URL sets application storage. PostgreSQL also becomes the queue default unless a queue provider is selected.
 # Set YORISHIRO_QUEUE_KIND=Redis and QUEUE_URL to use a separate Redis-compatible queue; the supplied Compose stack already does this.
+#
+# Roles and start commands (systemd unit, Compose service):
+#   API (yorishiro, app): yorishiro start
+#   Embedding worker (yorishiro-worker, worker): yorishiro start --worker=worker-target:shared
+#   Job worker (yorishiro-jobs, jobs): yorishiro start --worker=job-target:shared
+#   Scheduler (yorishiro-scheduler, scheduler): yorishiro scheduler
+# --all and --server-and-worker are rejected at startup because the workers cannot be given a worker target.
+# Roles can run on separate servers when they share the database and a Postgres or Redis queue.
+# With a SQLite queue, which is a local file, every role must stay on one server.
+# depends_on in Compose and After= in systemd order startup on one host only.
+# They are not requirements for separate servers.
 
 logger:
   enable: true
