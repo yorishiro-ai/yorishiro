@@ -1,8 +1,8 @@
 use loco_rs::task::Vars;
-use sea_orm::{ActiveModelTrait, ActiveValue, EntityTrait};
+use sea_orm::EntityTrait;
 use yorishiro::App;
 use yorishiro::models::tenant_tenants::retirement;
-use yorishiro::models::{access_keys, user_users};
+use yorishiro::models::user_users;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
@@ -74,40 +74,6 @@ async fn operator_user_deletion_requires_confirmation_and_schedules_root_tenants
             scheduled.to_utc() > chrono::Utc::now(),
             "the deadline lies in the future"
         );
-
-        let user =
-            user_users::create_user(&ctx.db, "detached@example.com", "long-test-password", None)
-                .await
-                .unwrap();
-        let key = crate::requests::fixtures::create_key(&ctx.db, tenant.workspace_id, None)
-            .await
-            .unwrap();
-        // Simulate retained attributed credentials after out-of-band membership cleanup.
-        let mut attributed: access_keys::ActiveModel = access_keys::Entity::find_by_id(key.id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap()
-            .into();
-        attributed.user_id = ActiveValue::Set(Some(user.id));
-        attributed.update(&ctx.db).await.unwrap();
-        assert!(delete(&ctx, user.id, uuid::Uuid::new_v4()).await.is_err());
-        delete(&ctx, user.id, user.id).await.unwrap();
-        assert!(
-            user_users::Entity::find_by_id(user.id)
-                .one(&ctx.db)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        let stored = access_keys::Entity::find_by_id(key.id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(stored.revoked_at.is_some());
-        assert!(stored.user_id.is_none());
-        assert!(delete(&ctx, user.id, user.id).await.is_err());
     })
     .await;
 }

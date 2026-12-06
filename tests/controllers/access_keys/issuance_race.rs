@@ -44,7 +44,7 @@ async fn tenant_key_issuance_rechecks_authority_after_waiting_for_policy_detachm
             "hunter2-hunter2", None).await.unwrap();
         crate::requests::fixtures::grant_iam_administrator(&txn, tenant.tenant_id, admin.id).await;
         txn.commit().await.unwrap();
-        let issuer = access_keys::Entity::create_tenant_access_key(&ctx.db, tenant.tenant_id, Some(admin.id), "demotion-issuer").await.unwrap();
+        let issuer = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(admin.id)).await.unwrap();
         let txn = ctx.db.begin().await.unwrap();
         let fence = format!("tenant-membership:{}", tenant.tenant_id);
         yorishiro::db::lock_for_update(&txn, &fence).await.unwrap();

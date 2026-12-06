@@ -34,9 +34,6 @@ async fn root_reset_revokes_attributed_keys_and_fences_verified_old_password() {
         )
         .await
         .unwrap();
-        let service = crate::requests::fixtures::create_key(&ctx.db, tenant.workspace_id, None)
-            .await
-            .unwrap();
         user_users::reset_root_password_by_operator(
             &ctx.db,
             tenant.owner_id,
@@ -78,15 +75,6 @@ async fn root_reset_revokes_attributed_keys_and_fences_verified_old_password() {
                     .is_some()
             );
         }
-        assert!(
-            access_keys::Entity::find_by_id(service.id)
-                .one(&ctx.db)
-                .await
-                .unwrap()
-                .unwrap()
-                .revoked_at
-                .is_none()
-        );
         assert!(
             yorishiro::models::tenancy::issue_login_key(
                 &ctx.db,

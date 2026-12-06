@@ -272,14 +272,10 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
         .await
         .unwrap();
         txn.commit().await.unwrap();
-        let key = access_keys::Entity::create_tenant_access_key(
-            &ctx.db,
-            tenant.tenant_id,
-            Some(admin.id),
-            "stale-admin",
-        )
-        .await
-        .unwrap();
+        let key =
+            crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(admin.id))
+                .await
+                .unwrap();
         let actor = access_keys::AuthContext {
             access_key_id: key.id,
             workspace_id: None,

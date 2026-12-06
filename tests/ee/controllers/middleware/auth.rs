@@ -6,7 +6,6 @@ use sea_orm::EntityTrait;
 use yorishiro::App;
 use yorishiro::db::DbHandle;
 use yorishiro::edition::ee::controllers::middleware::auth::WORKSPACE_HEADER;
-use yorishiro::edition::ee::models::access_keys::create_tenant_access_key;
 
 /// Enterprise edition composition must not break authentication on a route base itself defines.
 #[tokio::test]
@@ -52,7 +51,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
 
         let db = ctx.shared_store.get::<DbHandle>().unwrap();
         let identity = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.identity.clone());
-        let tenant_key = create_tenant_access_key(&identity, tenant_id, Some(user_id))
+        let tenant_key = crate::requests::fixtures::try_issue_login(&identity, tenant_id, Some(user_id))
             .await
             .expect("issuing a tenant-scoped key");
 
@@ -245,7 +244,7 @@ async fn tenant_key_rechecks_iam_policy_after_detachment() {
         let member = tenancy::register_member(&txn, tenant.tenant_id,
             &crate::requests::fixtures::unique_email("tenant-target"), "hunter2-hunter2", None).await.unwrap();
         txn.commit().await.unwrap();
-        let key = create_tenant_access_key(&ctx.db, tenant.tenant_id, Some(member.id)).await.unwrap();
+        let key = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(member.id)).await.unwrap();
         let root_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let created = request.post("/api/policies")
             .add_header("Authorization", format!("Bearer {root_key}"))
@@ -309,10 +308,13 @@ async fn a_tenant_scoped_key_cannot_retarget_another_tenants_workspace() {
 
         let db = ctx.shared_store.get::<DbHandle>().unwrap();
         let identity = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.identity.clone());
-        let tenant_key =
-            create_tenant_access_key(&identity, caller.tenant_id, Some(caller.owner_id))
-                .await
-                .expect("issuing a tenant-scoped key");
+        let tenant_key = crate::requests::fixtures::try_issue_login(
+            &identity,
+            caller.tenant_id,
+            Some(caller.owner_id),
+        )
+        .await
+        .expect("issuing a tenant-scoped key");
 
         let own = request
             .get("/api/caller-identity")
@@ -338,10 +340,13 @@ async fn a_tenant_scoped_key_cannot_retarget_another_tenants_workspace() {
             missing_target.json::<serde_json::Value>()
         );
 
-        let foreign_key =
-            create_tenant_access_key(&identity, foreign.tenant_id, Some(foreign.owner_id))
-                .await
-                .expect("issuing a second tenant-scoped key");
+        let foreign_key = crate::requests::fixtures::try_issue_login(
+            &identity,
+            foreign.tenant_id,
+            Some(foreign.owner_id),
+        )
+        .await
+        .expect("issuing a second tenant-scoped key");
         let valid = request
             .get("/api/caller-identity")
             .add_header("Authorization", format!("Bearer {}", foreign_key.plaintext))

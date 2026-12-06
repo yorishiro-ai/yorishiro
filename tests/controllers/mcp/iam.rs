@@ -206,14 +206,11 @@ async fn removed_tools_are_not_listed_and_new_ones_are() {
 }
 
 #[tokio::test]
-async fn service_keys_cannot_read_users() {
+async fn a_member_without_policies_cannot_read_users() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
-        let service = fixtures::create_key(&ctx.db, tenant.workspace_id, None)
-            .await
-            .unwrap()
-            .plaintext;
+        let service = fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
         let denied = call(
             &request,
             &session,

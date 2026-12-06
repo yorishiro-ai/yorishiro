@@ -31,7 +31,9 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         token.assert_status_ok();
         assert_eq!(token.headers()["cache-control"], "no-store");
         let token = token.json::<Value>();
-        assert_eq!(token["expires_in"], 43_200);
+        // The key inherits its issuer's login session, so the token never outlives it: just under twelve hours.
+        let expires_in = token["expires_in"].as_u64().unwrap();
+        assert!((43_000..=43_200).contains(&expires_in), "{expires_in}");
         assert_eq!(token["token_type"], "Bearer");
         let access_token = token["access_token"].as_str().unwrap();
         assert!(access_token.starts_with("YSIA"));

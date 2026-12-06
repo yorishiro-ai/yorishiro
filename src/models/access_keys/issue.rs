@@ -5,52 +5,11 @@ use crate::models::_entities::access_keys::Column;
 use super::{
     AccessKeyLifetime, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
     CreatedAccessKey, CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity,
-    EntityTrait, Model, PaginatorTrait, QueryFilter, ResultExt, Uuid, YorishiroError, generate_key,
-    hash_key, validate_key_name,
+    EntityTrait, Model, PaginatorTrait, QueryFilter, ResultExt, Uuid, YorishiroError, hash_key,
+    validate_key_name,
 };
 
 impl Entity {
-    /// Issues a key for a tenant, optionally attributed to one of its users.
-    pub async fn create_tenant_access_key(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        user_id: Option<Uuid>,
-        name: &str,
-    ) -> Result<CreatedTenantAccessKey, YorishiroError> {
-        use crate::models::_entities::tenant_tenants;
-
-        let txn = crate::db::begin_write(db).await.internal()?;
-        let name = validate_key_name(name)?;
-        let exists = tenant_tenants::Entity::find_by_id(tenant_id)
-            .count(&txn)
-            .await
-            .internal()?
-            > 0;
-        if !exists {
-            return Err(YorishiroError::not_found(format!(
-                "tenant '{tenant_id}' does not exist"
-            )));
-        }
-        crate::models::iam::access::require_key_attribution(&txn, tenant_id, user_id).await?;
-        let (prefix, plaintext) = generate_key();
-        let inserted = ActiveModel {
-            tenant_id: ActiveValue::Set(tenant_id),
-            user_id: ActiveValue::Set(user_id),
-            key_hash: ActiveValue::Set(hash_key(&plaintext)),
-            key_prefix: ActiveValue::Set(prefix),
-            name: ActiveValue::Set(name),
-            ..Default::default()
-        }
-        .insert(&txn)
-        .await
-        .internal()?;
-        txn.commit().await.internal()?;
-        Ok(CreatedTenantAccessKey {
-            id: inserted.id,
-            plaintext,
-        })
-    }
-
     pub(crate) async fn create_login_key(
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
