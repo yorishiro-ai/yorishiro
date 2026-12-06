@@ -1,54 +1,28 @@
 # Set TAG to a published image tag and DATABASE_URL to the PostgreSQL URL.
-# PORT controls the published port and is passed to the image for the listener and health check.
-# Use production.yaml for app settings. Keep server.port on PORT and server.binding on BINDING for Docker.
+# Every other setting is a variable named in config/production.yaml, and its default is written there.
+# Put only the ones you change in a .env file next to this one. Every role reads it.
+# A value set under environment below wins over the same name in .env.
 # The server handles REST and MCP. The two workers consume different jobs, and the scheduler runs periodic tasks.
 x-yorishiro: &yorishiro
   image: ghcr.io/yorishiro-ai/yorishiro:${TAG:?Set TAG to a published release tag}-${EDITION:-ee}
   restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
   # To share YAML settings across all four roles, uncomment this mount.
   # Put a complete production.yaml and optional production.local.yaml in ./operator-config.
   # volumes: &yorishiro-config
   #   - ./operator-config:/app/config:ro
-  environment: &yorishiro-env
+  environment:
     DATABASE_URL: ${DATABASE_URL:?Set the production PostgreSQL connection URL}
-    DB_AUTO_MIGRATE:
-    DB_MAX_CONNECTIONS:
-    DB_MIN_CONNECTIONS:
-    DB_CONNECT_TIMEOUT:
-    DB_ACQUIRE_TIMEOUT:
-    DB_IDLE_TIMEOUT:
-    DB_LOGGING:
-    YORISHIRO_AUDIT_RETENTION_DAYS:
-    LOG_LEVEL:
     YORISHIRO_QUEUE_KIND: Redis
     QUEUE_URL: redis://redis:6379
     HOST: ${HOST:-http://localhost}
+    # PORT is the listener, the published port and the health check. Keep server.port on PORT in production.yaml.
     PORT: ${PORT:-5150}
     YORISHIRO_TIMEZONE: ${YORISHIRO_TIMEZONE:-UTC}
+    # Published ports require listening beyond the container loopback interface.
     BINDING: 0.0.0.0
-    YORISHIRO_EMBEDDING_PROVIDER:
-    YORISHIRO_LOCAL_MODEL:
-    YORISHIRO_EMBEDDING_BASE_URL:
-    YORISHIRO_EMBEDDING_MODEL:
-    YORISHIRO_EMBEDDING_API_KEY:
-    YORISHIRO_EMBEDDING_DIMENSIONS:
-    YORISHIRO_EMBEDDING_QUERY_INSTRUCTION:
-    YORISHIRO_EMBEDDING_DOCUMENT_PREFIX:
-    YORISHIRO_EMBEDDING_SEND_DIMENSIONS_PARAM:
-    YORISHIRO_QUEUE_WORKERS:
-    YORISHIRO_QUEUE_REAPER_AGE_MINUTES:
-    YORISHIRO_LICENSE_KEY:
-    YORISHIRO_OAUTH_ISSUER_URL:
-    YORISHIRO_OAUTH_CLIENT_ID:
-    YORISHIRO_OAUTH_CLIENT_SECRET:
-    YORISHIRO_OAUTH_REDIRECT_URI:
-    YORISHIRO_PLAN_POLICY_ENABLED:
-    YORISHIRO_STRIPE_WEBHOOK_SECRET:
-    YORISHIRO_STRIPE_PRICE_PRO:
-    YORISHIRO_STRIPE_PRICE_TEAM:
-    YORISHIRO_MAX_TENANTS:
-    YORISHIRO_HTTP_ALLOWED_NETWORKS:
-    YORISHIRO_DOCS_ENABLED:
 
 services:
   redis:
@@ -65,18 +39,6 @@ services:
 
   app:
     <<: *yorishiro
-    environment:
-      <<: *yorishiro-env
-      YORISHIRO_ALLOWED_ORIGINS:
-      YORISHIRO_AUTH_RATE_LIMIT_MAX:
-      YORISHIRO_AUTH_RATE_LIMIT_WINDOW:
-      YORISHIRO_SEARCH_TOKENS_PER_MINUTE:
-      YORISHIRO_CLIENT_IP_SOURCE:
-      YORISHIRO_REQUEST_TIMEOUT_MS:
-      YORISHIRO_BODY_LIMIT:
-      YORISHIRO_MCP_ALLOWED_HOSTS:
-      YORISHIRO_DB_LOAD_GUARD_THRESHOLD:
-      YORISHIRO_WORKER_TARGETS:
     ports:
       - "${LISTEN_ADDRESS:-127.0.0.1}:${PORT:-5150}:${PORT:-5150}"
     depends_on:

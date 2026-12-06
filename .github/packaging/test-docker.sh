@@ -14,41 +14,29 @@ grep -q '^queue:' "$repo/config/production.yaml"
 grep -q '^workers:' "$repo/config/production.yaml"
 
 if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
+  # Compose sets only what it must decide. Every other setting reaches all four roles through .env.
+  project=$(mktemp -d)
+  printf 'DB_AUTO_MIGRATE=false\nYORISHIRO_ALLOWED_ORIGINS=["https://app.example.invalid"]\n' >"$project/.env"
+  empty=$(mktemp -d)
   (
     export TAG=v0.0.0 EDITION=ce DATABASE_URL=postgres://example.invalid/yorishiro
-    unset DB_AUTO_MIGRATE YORISHIRO_OAUTH_ISSUER_URL YORISHIRO_OAUTH_CLIENT_ID \
-      YORISHIRO_OAUTH_CLIENT_SECRET YORISHIRO_OAUTH_REDIRECT_URI PORT \
-      YORISHIRO_QUEUE_WORKERS YORISHIRO_LOCAL_MODEL YORISHIRO_WORKER_TARGETS YORISHIRO_ALLOWED_ORIGINS
-    docker compose --env-file /dev/null -f "$repo/docker-compose.yaml" config --format json
-    export PORT=5252 YORISHIRO_QUEUE_WORKERS=3 YORISHIRO_LOCAL_MODEL=multilingual-e5-base
-    export YORISHIRO_WORKER_TARGETS='["worker-target:shared","worker-target:official"]'
-    export YORISHIRO_ALLOWED_ORIGINS='["https://app.example.invalid"]'
-    export DB_AUTO_MIGRATE=false YORISHIRO_OAUTH_ISSUER_URL=https://issuer.example.invalid
-    export YORISHIRO_OAUTH_CLIENT_ID=test-client YORISHIRO_OAUTH_CLIENT_SECRET=test-secret
-    export YORISHIRO_OAUTH_REDIRECT_URI=https://app.example.invalid/auth/oauth/callback
-    docker compose --env-file /dev/null -f "$repo/docker-compose.yaml" config --format json
+    # A variable exported in the shell is not passed through: only .env is.
+    export DB_AUTO_MIGRATE=false YORISHIRO_QUEUE_WORKERS=3
+    unset PORT
+    docker compose --env-file /dev/null --project-directory "$empty" -f "$repo/docker-compose.yaml" config --format json
+    export PORT=5252
+    docker compose --env-file /dev/null --project-directory "$project" -f "$repo/docker-compose.yaml" config --format json
   ) | python3 -c '
 import json
 import sys
 
-expected = {
-    "DB_AUTO_MIGRATE": "false",
-    "YORISHIRO_OAUTH_ISSUER_URL": "https://issuer.example.invalid",
-    "YORISHIRO_OAUTH_CLIENT_ID": "test-client",
-    "YORISHIRO_OAUTH_CLIENT_SECRET": "test-secret",
-    "YORISHIRO_OAUTH_REDIRECT_URI": "https://app.example.invalid/auth/oauth/callback",
-    "YORISHIRO_LOCAL_MODEL": "multilingual-e5-base",
-    "YORISHIRO_QUEUE_WORKERS": "3",
-}
-app_only = {
-    "YORISHIRO_ALLOWED_ORIGINS": "[\"https://app.example.invalid\"]",
-    "YORISHIRO_WORKER_TARGETS": "[\"worker-target:shared\",\"worker-target:official\"]",
-}
+core = {"BINDING", "DATABASE_URL", "HOST", "PORT", "QUEUE_URL", "YORISHIRO_QUEUE_KIND", "YORISHIRO_TIMEZONE"}
+dotenv = {"DB_AUTO_MIGRATE": "false", "YORISHIRO_ALLOWED_ORIGINS": "[\"https://app.example.invalid\"]"}
 decoder = json.JSONDecoder()
 text = sys.stdin.read().lstrip()
 defaults, end = decoder.raw_decode(text)
 configured = json.loads(text[end:])
-for config, configured_env in ((defaults, False), (configured, True)):
+for config, with_dotenv in ((defaults, False), (configured, True)):
     services = config["services"]
     assert set(services) == {"app", "worker", "jobs", "scheduler", "redis"}
     for role in {"app", "worker", "jobs", "scheduler"}:
@@ -56,16 +44,16 @@ for config, configured_env in ((defaults, False), (configured, True)):
         assert "build" not in services[role]
         env = services[role]["environment"]
         assert env["BINDING"] == "0.0.0.0"
-        for key, value in expected.items():
-            assert env.get(key) == (value if configured_env else None), (role, key)
-        for key, value in app_only.items():
-            assert env.get(key) == (value if configured_env and role == "app" else None), (role, key)
-    port = 5252 if configured_env else 5150
+        assert set(env) == core | (set(dotenv) if with_dotenv else set()), (role, sorted(env))
+        for key, value in dotenv.items():
+            assert env.get(key) == (value if with_dotenv else None), (role, key)
+    port = 5252 if with_dotenv else 5150
     mapping, = services["app"]["ports"]
     assert mapping["target"] == port
     assert mapping["published"] == str(port)
     assert services["app"]["environment"]["PORT"] == str(port)
 '
+  rm -rf "$project" "$empty"
   docker compose -f "$repo/tests/docker-compose.yaml" config --format json |
     python3 -c '
 import json
@@ -76,13 +64,7 @@ assert set(config["services"]) == {"testdb", "redis"}
 assert all("build" not in service for service in config["services"].values())
 assert "/var/lib/postgresql" in config["services"]["testdb"]["tmpfs"]
 '
-  (
-    export YORISHIRO_OAUTH_ISSUER_URL=https://issuer.example.invalid
-    export YORISHIRO_OAUTH_CLIENT_ID=dev-client YORISHIRO_OAUTH_CLIENT_SECRET=dev-secret
-    export YORISHIRO_OAUTH_REDIRECT_URI=http://localhost:5150/auth/oauth/callback
-    export YORISHIRO_HTTP_ALLOWED_NETWORKS='["127.0.0.0/8","::1/128"]'
-    docker compose --env-file /dev/null -f "$repo/dev/docker-compose.yaml" config --format json
-  ) |
+  docker compose --env-file /dev/null -f "$repo/dev/docker-compose.yaml" config --format json |
     python3 -c '
 import json
 import sys
@@ -98,17 +80,9 @@ for role in {"worker", "jobs"}:
     assert all(dependency["condition"] == "service_healthy" for dependency in services[role]["depends_on"].values())
 assert set(services["scheduler"]["depends_on"]) == {"app"}
 assert any(mount["source"] == "pgdata" for mount in services["db"]["volumes"])
-http_settings = {
-    "YORISHIRO_OAUTH_ISSUER_URL": "https://issuer.example.invalid",
-    "YORISHIRO_OAUTH_CLIENT_ID": "dev-client",
-    "YORISHIRO_OAUTH_CLIENT_SECRET": "dev-secret",
-    "YORISHIRO_OAUTH_REDIRECT_URI": "http://localhost:5150/auth/oauth/callback",
-    "YORISHIRO_HTTP_ALLOWED_NETWORKS": "[\"127.0.0.0/8\",\"::1/128\"]",
-}
-for key, value in http_settings.items():
-    assert services["app"]["environment"].get(key) == value, key
-    for role in ("worker", "jobs", "scheduler"):
-        assert key not in services[role]["environment"], (role, key)
+core = {"BINDING", "DATABASE_URL", "HOST", "PORT", "QUEUE_URL", "YORISHIRO_QUEUE_KIND", "YORISHIRO_TIMEZONE"}
+for role in ("app", "worker", "jobs", "scheduler"):
+    assert set(services[role]["environment"]) == core, (role, sorted(services[role]["environment"]))
 '
 fi
 
