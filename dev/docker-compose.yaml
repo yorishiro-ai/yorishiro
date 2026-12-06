@@ -13,9 +13,7 @@ x-yorishiro: &yorishiro
     dockerfile: Dockerfile
     args:
       EDITION: ${EDITION:-ee}
-  # Every setting not set here is a variable named in config/production.yaml, and its default is written there.
-  # Put only the ones you change in a .env file next to this one. Every role reads it.
-  # A value set under environment below wins over the same name in .env.
+  # Any other setting is a variable named in config/production.yaml, where its default is written. Put the ones you change in .env.
   env_file:
     - path: .env
       required: false

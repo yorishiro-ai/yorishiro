@@ -1,7 +1,5 @@
 # Set TAG to a published image tag and DATABASE_URL to the PostgreSQL URL.
-# Every other setting is a variable named in config/production.yaml, and its default is written there.
-# Put only the ones you change in a .env file next to this one. Every role reads it.
-# A value set under environment below wins over the same name in .env.
+# Any other setting is a variable named in config/production.yaml, where its default is written. Put the ones you change in .env.
 # The server handles REST and MCP. The two workers consume different jobs, and the scheduler runs periodic tasks.
 x-yorishiro: &yorishiro
   image: ghcr.io/yorishiro-ai/yorishiro:${TAG:?Set TAG to a published release tag}-${EDITION:-ee}
@@ -18,10 +16,8 @@ x-yorishiro: &yorishiro
     YORISHIRO_QUEUE_KIND: Redis
     QUEUE_URL: redis://redis:6379
     HOST: ${HOST:-http://localhost}
-    # PORT is the listener, the published port and the health check. Keep server.port on PORT in production.yaml.
     PORT: ${PORT:-5150}
     YORISHIRO_TIMEZONE: ${YORISHIRO_TIMEZONE:-UTC}
-    # Published ports require listening beyond the container loopback interface.
     BINDING: 0.0.0.0
 
 services:
