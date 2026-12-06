@@ -240,6 +240,32 @@ pub(crate) async fn issue_tenant_key(ctx: &AppContext, tenant_id: Uuid, user_id:
         .plaintext
 }
 
+/// Revokes a key through the operation `DELETE /api/access-keys/{id}` runs, acting as its tenant's root.
+pub(crate) async fn revoke_key(ctx: &AppContext, key_id: Uuid) {
+    use sea_orm::EntityTrait;
+    let tenant_id = yorishiro::models::access_keys::Entity::find_by_id(key_id)
+        .one(&ctx.db)
+        .await
+        .expect("read the key")
+        .expect("the key exists")
+        .tenant_id;
+    let root = yorishiro::models::iam_tenant_roots::Entity::find_by_id(tenant_id)
+        .one(&ctx.db)
+        .await
+        .expect("read the tenant root")
+        .expect("the tenant has a root user");
+    let issued = issue_login(&ctx.db, tenant_id, Some(root.user_id)).await;
+    let actor = yorishiro::models::access_keys::AuthContext {
+        access_key_id: issued.id,
+        workspace_id: None,
+        tenant_id,
+        user_id: Some(root.user_id),
+    };
+    yorishiro::models::access_keys::Entity::delete_as(&ctx.db, &actor, key_id)
+        .await
+        .expect("revoke the key");
+}
+
 /// Issues a key the way a login does. Every production key belongs to a user, so `None` means the tenant's root user.
 pub(crate) async fn issue_login(
     db: &sea_orm::DatabaseConnection,

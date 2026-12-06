@@ -10,12 +10,14 @@ async fn root_removal_conflicts_and_preserves_the_root() {
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let removed =
-            tenant_memberships::remove_member(&ctx.db, tenant.tenant_id, tenant.owner_id).await;
-        assert!(
-            matches!(removed, Err(yorishiro::YorishiroError::Conflict { .. })),
-            "root removal must conflict: {removed:?}"
-        );
+        let root_key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        request
+            .delete(&format!("/api/users/{}", tenant.owner_id))
+            .add_header("Authorization", format!("Bearer {root_key}"))
+            .await
+            .assert_status(StatusCode::CONFLICT);
         let _membership = tenant_memberships::Entity::find()
             .filter(Column::TenantId.eq(tenant.tenant_id))
             .filter(Column::UserId.eq(tenant.owner_id))

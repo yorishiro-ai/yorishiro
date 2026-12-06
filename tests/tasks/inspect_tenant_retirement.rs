@@ -117,15 +117,6 @@ async fn retirement_inventory_does_not_expose_accounts() {
     crate::requests::boot_multitenant_request(|request, ctx| async move {
         let first = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let second = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        assert!(
-            yorishiro::models::tenant_memberships::add_member(
-                &ctx.db,
-                second.tenant_id,
-                first.owner_id
-            )
-            .await
-            .is_err()
-        );
         for tenant in [&first, &second] {
             let inventory = retirement::inventory(&ctx.db, tenant.tenant_id)
                 .await

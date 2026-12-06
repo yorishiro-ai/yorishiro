@@ -27,19 +27,6 @@ pub(crate) async fn protect_root(
     Ok(())
 }
 
-/// # Errors
-/// Rejects changing the tenant root, accounts of another tenant, or persistence failures.
-pub async fn add_member(
-    db: &sea_orm::DatabaseConnection,
-    tenant_id: Uuid,
-    user_id: Uuid,
-) -> Result<(), YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    add_member_in_transaction(&txn, tenant_id, user_id).await?;
-    txn.commit().await.internal()?;
-    Ok(())
-}
-
 pub(crate) async fn add_member_in_transaction(
     conn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -124,21 +111,6 @@ pub async fn create_tenant_user_member(
     .await?;
     add_member_in_transaction(txn, tenant_id, user.id).await?;
     Ok(user)
-}
-
-/// Removes membership and revokes the user's keys in this tenant in one transaction, so restoring membership cannot resurrect old credentials.
-///
-/// # Errors
-/// Rejects removing the tenant root or persistence failures.
-pub async fn remove_member(
-    db: &sea_orm::DatabaseConnection,
-    tenant_id: Uuid,
-    user_id: Uuid,
-) -> Result<(), YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    remove_member_in_transaction(&txn, tenant_id, user_id).await?;
-    txn.commit().await.internal()?;
-    Ok(())
 }
 
 pub(crate) async fn remove_member_in_transaction(

@@ -74,7 +74,7 @@ async fn queued_import_rechecks_inactive_credentials(expired: bool) {
             .await
             .unwrap();
         } else {
-            access_keys::Entity::revoke(&ctx.db, key.id).await.unwrap();
+            crate::requests::fixtures::revoke_key(&ctx, key.id).await;
         }
         finish_job(
             &ctx,

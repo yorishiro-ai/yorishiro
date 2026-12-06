@@ -276,9 +276,7 @@ async fn proposals_require_explicit_confirmation_and_undo_reverses_it() {
             .unwrap()
             .parse()
             .unwrap();
-        yorishiro::models::access_keys::Entity::revoke(&ctx.db, revoked.id)
-            .await
-            .expect("revoke queued confirmation actor");
+        crate::requests::fixtures::revoke_key(&ctx, revoked.id).await;
         crate::requests::jobs::fail_via_api(
             &request,
             &ctx,
