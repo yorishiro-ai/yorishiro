@@ -15,7 +15,6 @@ pub use lock::{
 };
 pub use reindex::{ReindexFailure, ReindexOutcome, reindex_workspace};
 pub(crate) use write::EmbeddingWriteOutcome;
-pub use write::sync_embedding_for_record;
 pub(crate) use write::sync_embedding_for_snapshot;
 
 pub(crate) const TABLE: &str = "entity_embeddings";

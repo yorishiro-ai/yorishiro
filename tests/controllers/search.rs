@@ -2,6 +2,7 @@ use crate::http_stub::{keyword_provider, unavailable_provider};
 use crate::requests::boot_request;
 use crate::requests::boot_request_with;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::jobs::{embedded_notes, wait_embedded};
 use crate::workers::query_embedding::harness::{
     boot_with_query_worker, boot_with_query_worker_and_drain,
 };
@@ -10,56 +11,9 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use std::sync::Arc;
 use std::time::Duration;
 use yorishiro::App;
+use yorishiro::models::entity_entities;
 use yorishiro::models::query_embedding_requests;
-use yorishiro::models::{entity_embeddings, entity_entities, schema_schemas};
 use yorishiro::services::embedding::EmbeddingProvider;
-
-/// Creates the `note` schema and one embedded entity per title, embedding each with `provider` directly.
-async fn embedded_notes(
-    ctx: &loco_rs::app::AppContext,
-    setup: &TestTenant,
-    provider: &dyn EmbeddingProvider,
-    titles: &[&str],
-) {
-    let definition = serde_json::from_value(serde_json::json!({
-        "name": "note",
-        "entity_types": { "note": { "fields": {
-            "title": { "type": "string", "required": true, "x-embed": true }
-        } } }
-    }))
-    .expect("parse definition");
-    schema_schemas::create_schema(
-        &ctx.db,
-        setup.tenant_id,
-        setup.workspace_id,
-        definition,
-        schema_schemas::SchemaOrigin::Inherit,
-    )
-    .await
-    .expect("create schema");
-    for title in titles {
-        let record = entity_entities::create(
-            &ctx.db,
-            setup.workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": title }),
-            },
-            None,
-        )
-        .await
-        .expect("create entity");
-        entity_embeddings::sync_embedding_for_record(
-            &ctx.db,
-            setup.workspace_id,
-            &record,
-            provider,
-        )
-        .await
-        .expect("embed entity");
-    }
-}
 
 async fn rows_left(ctx: &loco_rs::app::AppContext, workspace_id: uuid::Uuid) -> u64 {
     use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
@@ -97,26 +51,17 @@ async fn postgres_search_and_listing_match_equivalent_numeric_filters() {
             .json(&definition)
             .await
             .assert_status(StatusCode::CREATED);
-        let record = entity_entities::create(
-            &ctx.db,
-            setup.workspace_id,
-            entity_entities::CreateEntityInput {
-                schema_name: "scores".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({"title":"alpha","score":1}),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        entity_embeddings::sync_embedding_for_record(
-            &ctx.db,
-            setup.workspace_id,
-            &record,
-            provider.as_ref(),
-        )
-        .await
-        .unwrap();
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({
+                "schema_name": "scores", "entity_type": "note",
+                "data": {"title":"alpha","score":1}
+            }))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let record = created.json::<entity_entities::EntityRecord>();
+        wait_embedded(&ctx, setup.workspace_id, 1).await;
 
         let filter = "filter=%7B%22score%22%3A1.0%7D";
         let list = request
@@ -294,7 +239,7 @@ async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pend
         ],
         |request, ctx| async move {
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-            embedded_notes(&ctx, &tenant, provider.as_ref(), &["indexed note"]).await;
+            embedded_notes(&request, &ctx, &tenant, &["indexed note"]).await;
             let authorization = format!("Bearer {}", tenant.api_key);
             request
                 .post("/api/entities")
@@ -329,7 +274,7 @@ async fn search_correlates_query_dispatch_and_worker_audit() {
     let (provider, _server, _) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        embedded_notes(&ctx, &tenant, provider.as_ref(), &["indexed note"]).await;
+        embedded_notes(&request, &ctx, &tenant, &["indexed note"]).await;
         let correlation_id = "query-audit-test";
         request
             .get("/api/search?query_text=private-query-text")
@@ -398,8 +343,8 @@ async fn unselected_search_combines_workspaces_and_explicit_selection_narrows_re
                 .parse()
                 .unwrap(),
         };
-        embedded_notes(&ctx, &first, provider.as_ref(), &["alpha first"]).await;
-        embedded_notes(&ctx, &second, provider.as_ref(), &["alpha second"]).await;
+        embedded_notes(&request, &ctx, &first, &["alpha first"]).await;
+        embedded_notes(&request, &ctx, &second, &["alpha second"]).await;
         let response = request
             .get("/api/search?query_text=alpha&limit=2")
             .add_header("Authorization", format!("Bearer {key}"))
@@ -554,7 +499,7 @@ async fn configured_live_provider_embeds_stores_and_searches() {
             "PostgreSQL database backup and recovery.",
             "Fresh bread is baked in the kitchen.",
         ];
-        embedded_notes(&ctx, &setup, provider.as_ref(), &documents).await;
+        embedded_notes(&request, &ctx, &setup, &documents).await;
         #[cfg(feature = "enterprise")]
         let session = crate::ee::controllers::mcp::initialize(&request).await;
         for (query, expected) in [
@@ -597,9 +542,9 @@ async fn search_asks_a_worker_to_embed_the_query_and_ranks_by_the_result() {
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         embedded_notes(
+            &request,
             &ctx,
             &setup,
-            provider.as_ref(),
             &["alpha plan", "beta plan", "gamma plan"],
         )
         .await;
@@ -653,8 +598,6 @@ async fn search_without_a_worker_times_out_as_service_unavailable_without_a_fall
     let overrides = [("settings.embedding.query_timeout_ms", 300.into())];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let (provider, _server, _) = keyword_provider(768).await;
-        embedded_notes(&ctx, &setup, provider.as_ref(), &["alpha plan"]).await;
 
         let started = std::time::Instant::now();
         let response = request
@@ -798,11 +741,12 @@ async fn a_worker_failure_reaches_the_caller_as_service_unavailable() {
 /// A model whose width the workspace's vectors do not have is refused by the worker, against the same registry the writes use.
 #[tokio::test]
 async fn a_width_the_workspace_does_not_hold_is_refused_by_the_worker() {
-    let (provider, _server, _) = keyword_provider(1024).await;
+    let (provider, _server, _) = keyword_provider(768).await;
+    let (wide_provider, _wide_server, _) = keyword_provider(1024).await;
     boot_with_query_worker(provider, |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let (provider, _server, _) = keyword_provider(768).await;
-        embedded_notes(&ctx, &setup, provider.as_ref(), &["alpha plan"]).await;
+        embedded_notes(&request, &ctx, &setup, &["alpha plan"]).await;
+        ctx.shared_store.insert(wide_provider);
 
         let response = request
             .get("/api/search?query_text=alpha")
@@ -849,14 +793,7 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
             .await;
         created.assert_status(StatusCode::CREATED);
         let record = created.json::<entity_entities::EntityRecord>();
-        entity_embeddings::sync_embedding_for_record(
-            &ctx.db,
-            tenant.workspace_id,
-            &record,
-            provider.as_ref(),
-        )
-        .await
-        .unwrap();
+        wait_embedded(&ctx, tenant.workspace_id, 1).await;
         let search_path = "/api/search?query_text=alpha";
         let before = request
             .get(search_path)
@@ -939,13 +876,12 @@ async fn search_rejects_a_different_model_of_the_same_width() {
         query_instruction: String::new(),
         document_prefix: String::new(),
     });
-    boot_with_query_worker(query_provider.clone(), |request, ctx| async move {
+    let document_provider = Arc::new(document_provider) as Arc<dyn EmbeddingProvider>;
+    boot_with_query_worker(document_provider, |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let document_provider = Arc::new(document_provider) as Arc<dyn EmbeddingProvider>;
-        embedded_notes(&ctx, &setup, document_provider.as_ref(), &["alpha plan"]).await;
+        embedded_notes(&request, &ctx, &setup, &["alpha plan"]).await;
         let path = "/api/search?query_text=alpha";
         let auth = format!("Bearer {}", setup.api_key);
-        ctx.shared_store.insert(document_provider);
         let before = request.get(path).add_header("Authorization", &auth).await;
         before.assert_status_ok();
         assert_eq!(titles(&before.json()), ["alpha plan"]);

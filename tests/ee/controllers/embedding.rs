@@ -249,88 +249,51 @@ async fn a_non_http_base_url_is_refused() {
 /// Assigning a provider whose `dimensions` does not match a workspace's own stamped `embedding_dimensions` is stored, and the key change schedules a reindex of the workspace, rather than being discovered only on the next entity write (`sync_embedding`'s own write-time guard is the backstop behind it).
 #[tokio::test]
 async fn a_dimension_mismatch_against_the_workspace_stamp_stores_and_triggers_reindex() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+    let (stamp_provider, _stamp_server, _) = crate::http_stub::keyword_provider(768).await;
+    crate::workers::query_embedding::harness::boot_with_query_worker(
+        stamp_provider,
+        |request, ctx| async move {
+            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            crate::requests::jobs::embedded_notes(&request, &ctx, &setup, &["alpha"]).await;
 
-        let definition = serde_json::from_value(serde_json::json!({
-            "name": "note",
-            "entity_types": { "note": { "fields": {
-                "title": { "type": "string", "x-embed": true }
-            } } }
-        }))
-        .expect("parse schema");
-        yorishiro::models::schema_schemas::create_schema(
-            &ctx.db,
-            setup.tenant_id,
-            setup.workspace_id,
-            definition,
-            yorishiro::models::schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .expect("create schema");
-        let entity = yorishiro::models::entity_entities::create(
-            &ctx.db,
-            setup.workspace_id,
-            yorishiro::models::entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "alpha" }),
-            },
-            None,
-        )
-        .await
-        .expect("create entity");
-        let record =
-            yorishiro::models::entity_entities::get(&ctx.db, setup.workspace_id, entity.id)
-                .await
-                .expect("read entity");
-        let (provider, _server, _) = crate::http_stub::keyword_provider(768).await;
-        yorishiro::models::entity_embeddings::sync_embedding_for_record(
-            &ctx.db,
-            setup.workspace_id,
-            &record,
-            provider.as_ref(),
-        )
-        .await
-        .expect("persist vector and workspace stamp");
+            let (_, provider, _) = crate::http_stub::keyword_provider(1024).await;
+            let put = request
+                .put("/api/workspace/embedding-provider")
+                .add_header("Authorization", format!("Bearer {}", setup.api_key))
+                .json(&serde_json::json!({
+                    "base_url": provider.url,
+                    "model": "embed-3072",
+                    "api_key": "sk-secret-value",
+                    "dimensions": 1024
+                }))
+                .await;
+            assert_eq!(
+                put.status_code(),
+                StatusCode::NO_CONTENT,
+                "response: {:?}",
+                put.text()
+            );
 
-        let (_, provider, _) = crate::http_stub::keyword_provider(1024).await;
-        let put = request
-            .put("/api/workspace/embedding-provider")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .json(&serde_json::json!({
-                "base_url": provider.url,
-                "model": "embed-3072",
-                "api_key": "sk-secret-value",
-                "dimensions": 1024
-            }))
-            .await;
-        assert_eq!(
-            put.status_code(),
-            StatusCode::NO_CONTENT,
-            "response: {:?}",
-            put.text()
-        );
-
-        assert!(
-            Entity::find()
-                .filter(Column::WorkspaceId.eq(setup.workspace_id))
-                .filter(Column::JobName.eq("reindex"))
-                .exists(&ctx.db)
-                .await
-                .expect("read durable reindex registration")
-        );
-        let get = request
-            .get("/api/workspace/embedding-provider")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .await;
-        assert_eq!(
-            get.status_code(),
-            StatusCode::OK,
-            "response: {:?}",
-            get.text()
-        );
-    })
+            assert!(
+                Entity::find()
+                    .filter(Column::WorkspaceId.eq(setup.workspace_id))
+                    .filter(Column::JobName.eq("reindex"))
+                    .exists(&ctx.db)
+                    .await
+                    .expect("read durable reindex registration")
+            );
+            let get = request
+                .get("/api/workspace/embedding-provider")
+                .add_header("Authorization", format!("Bearer {}", setup.api_key))
+                .await;
+            assert_eq!(
+                get.status_code(),
+                StatusCode::OK,
+                "response: {:?}",
+                get.text()
+            );
+        },
+    )
     .await;
 }
 
