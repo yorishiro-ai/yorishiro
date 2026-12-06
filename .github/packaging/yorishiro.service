@@ -18,6 +18,8 @@ Environment=LOCO_CONFIG_FOLDER=/etc/yorishiro
 ExecStart=/usr/bin/yorishiro start
 Restart=on-failure
 RestartSec=5s
+# The server drains in-flight requests on SIGTERM, which is quick.
+TimeoutStopSec=30s
 
 # The process needs no write access outside its own state directory, and no new privileges.
 NoNewPrivileges=true

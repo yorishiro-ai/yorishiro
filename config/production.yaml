@@ -39,6 +39,12 @@ server:
       allow_headers: [Authorization, Content-Type, Accept, X-Workspace-Id, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID]
       allow_methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
       expose_headers: [Mcp-Session-Id, MCP-Protocol-Version, X-Request-Id]
+      # Seconds a browser may cache a preflight answer.
+      max_age: 600
+    # Largest request body in bytes. The import and compute-chunk routes set their own 8 MiB limit.
+    limit_payload:
+      enable: true
+      body_limit: '<%= get_env(name="YORISHIRO_BODY_LIMIT", default="2000000") %>'
     request_id:
       enable: true
     logger:
@@ -170,16 +176,29 @@ settings:
     document_prefix: '<%= get_env(name="YORISHIRO_EMBEDDING_DOCUMENT_PREFIX", default="") | replace(from="'", to="''") %>'
     send_dimensions_param: <%= get_env(name="YORISHIRO_EMBEDDING_SEND_DIMENSIONS_PARAM", default="false") %>
     local_model: '<%= get_env(name="YORISHIRO_LOCAL_MODEL", default="multilingual-e5-base") | replace(from="'", to="''") %>'
+  limits:
+    # Days the API trail keeps a row before the scheduler deletes it.
+    audit_retention_days: <%= get_env(name="YORISHIRO_AUDIT_RETENTION_DAYS", default="365") %>
   rate_limit:
     auth_max_requests: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_MAX", default="10") %>
+    auth_window_seconds: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_WINDOW", default="60") %>
+    # Embedding tokens one caller may spend on searches per minute.
+    search_tokens_per_minute: <%= get_env(name="YORISHIRO_SEARCH_TOKENS_PER_MINUTE", default="100000") %>
+  db_load_guard:
+    # Active connections at or above which the database counts as busy. Zero turns the guard off.
+    threshold: <%= get_env(name="YORISHIRO_DB_LOAD_GUARD_THRESHOLD", default="0") %>
 database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
   uri: '<%= database_uri | replace(from="'", to="''") %>'
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="5000") %>
+  # Longest wait for a free connection before a call fails with a timeout.
+  acquire_timeout: <%= get_env(name="DB_ACQUIRE_TIMEOUT", default="5000") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
   # Maximum number of connections for a pool. SQLite has a single writer, so it defaults to 10 rather than 100.
+  # On PostgreSQL every process opens two pools (the identity pool and the tenant pool), each up to this size,
+  # so size the total against the server limit: (processes x 2 x max_connections) must stay below max_connections on the server.
 <% if database_scheme == "sqlite" %>
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
 <% else %>
