@@ -165,7 +165,8 @@ async fn the_trail_is_listed_by_policy_and_only_for_the_callers_tenant() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator =
-            crate::requests::fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+            crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
+                .await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator)
                 .await;
@@ -218,7 +219,8 @@ async fn the_trail_is_listed_by_policy_and_only_for_the_callers_tenant() {
                     .all(|event| event["request_id"] == "trail-own-tenant")
         );
 
-        let reader = crate::requests::fixtures::create_iam_reader(&ctx, tenant.tenant_id).await;
+        let reader =
+            crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await;
         let reader_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
         request
@@ -226,17 +228,9 @@ async fn the_trail_is_listed_by_policy_and_only_for_the_callers_tenant() {
             .add_header("Authorization", format!("Bearer {reader_key}"))
             .await
             .assert_status_ok();
-        let txn = sea_orm::TransactionTrait::begin(&ctx.db).await.unwrap();
-        let bare = yorishiro::models::tenancy::register_member(
-            &txn,
-            tenant.tenant_id,
-            "no-policy@example.org",
-            "hunter2-hunter2",
-            None,
-        )
-        .await
-        .unwrap();
-        txn.commit().await.unwrap();
+        let bare =
+            crate::requests::fixtures::create_member(&request, &ctx, tenant.tenant_id, "no-policy")
+                .await;
         let bare_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, bare.id).await;
         request

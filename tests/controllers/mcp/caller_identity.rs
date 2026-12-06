@@ -53,8 +53,6 @@ async fn mcp_caller_identity_matches_rest_without_secrets() {
 
 #[tokio::test]
 async fn viewer_discovery_agrees_across_login_rest_and_mcp() {
-    use sea_orm::TransactionTrait;
-
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
@@ -65,16 +63,7 @@ async fn viewer_discovery_agrees_across_login_rest_and_mcp() {
             .await;
         assert_eq!(sibling.status_code(), StatusCode::CREATED);
         let sibling_id = sibling.json::<Value>()["workspace_id"].as_str().unwrap().to_owned();
-        let txn = ctx.db.begin().await.unwrap();
-        let user = yorishiro::models::tenancy::register_member(
-            &txn,
-            tenant.tenant_id,
-            &crate::requests::fixtures::unique_email("viewer-discovery"),
-            "hunter2-hunter2",
-            None)
-        .await
-        .unwrap();
-        txn.commit().await.unwrap();
+        let user = crate::requests::fixtures::create_member(&request, &ctx, tenant.tenant_id, "viewer-discovery").await;
         let policy = request.post("/api/policies")
             .add_header("Authorization", format!("Bearer {administrator_key}"))
             .json(&json!({"name":"viewer-discovery", "document":{"Version":"2012-10-17","Statement":[{
@@ -136,8 +125,12 @@ async fn viewer_discovery_agrees_across_login_rest_and_mcp() {
             .await
             .assert_status(StatusCode::NOT_FOUND);
         let login = request
-            .post("/auth/root/login")
-            .json(&json!({"email":user.email,"password":"hunter2-hunter2"}))
+            .post("/auth/tenant/login")
+            .json(&json!({
+                "tenant_id": tenant.tenant_id,
+                "user_name": user.user_name,
+                "password": "hunter2-hunter2"
+            }))
             .await;
         assert_eq!(login.status_code(), StatusCode::OK, "{}", login.text());
         assert_eq!(

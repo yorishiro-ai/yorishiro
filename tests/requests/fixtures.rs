@@ -100,81 +100,102 @@ impl TestTenant {
     }
 }
 
-/// Attaches the tenant's managed policy `name` to a user.
+/// A tenant member created through the REST user operation.
+pub(crate) struct CreatedMember {
+    pub id: Uuid,
+    pub user_name: String,
+}
+
+/// Creates a tenant member through `POST /api/users`, the only way a member joins an existing tenant.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn create_member(
+    request: &loco_rs::TestServer,
+    ctx: &AppContext,
+    tenant_id: Uuid,
+    label: &str,
+) -> CreatedMember {
+    let root_key = issue_login(&ctx.db, tenant_id, None).await.plaintext;
+    let user_name = format!("{label}-{}", Uuid::new_v4().simple());
+    let response = request
+        .post("/api/users")
+        .add_header("Authorization", format!("Bearer {root_key}"))
+        .json(&serde_json::json!({"user_name": user_name, "password": "hunter2-hunter2"}))
+        .await;
+    response.assert_status(StatusCode::CREATED);
+    CreatedMember {
+        id: response.json::<serde_json::Value>()["user_id"]
+            .as_str()
+            .and_then(|id| id.parse().ok())
+            .expect("the created user's id"),
+        user_name,
+    }
+}
+
+/// Attaches a managed policy to a user through the REST attachment operation, as the tenant root.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
 pub(crate) async fn attach_managed_policy(
-    txn: &sea_orm::DatabaseTransaction,
+    request: &loco_rs::TestServer,
+    ctx: &AppContext,
     tenant_id: Uuid,
     user_id: Uuid,
     name: &str,
 ) {
-    use sea_orm::{ActiveModelTrait, Set};
+    let root_key = issue_login(&ctx.db, tenant_id, None).await.plaintext;
     let policy_id =
         yorishiro::models::iam::builtin::managed_policy_id(name).expect("a managed policy name");
-    yorishiro::models::iam_user_policy_attachments::ActiveModel {
-        tenant_id: Set(tenant_id),
-        user_id: Set(user_id),
-        policy_id: Set(policy_id),
-        ..Default::default()
-    }
-    .insert(txn)
-    .await
-    .expect("attach the managed policy");
+    request
+        .put(&format!("/api/users/{user_id}/policies/{policy_id}"))
+        .add_header("Authorization", format!("Bearer {root_key}"))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
 }
 
-pub(crate) async fn grant_iam_administrator(
-    txn: &sea_orm::DatabaseTransaction,
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn create_iam_administrator(
+    request: &loco_rs::TestServer,
+    ctx: &AppContext,
     tenant_id: Uuid,
-    user_id: Uuid,
-) {
-    attach_managed_policy(txn, tenant_id, user_id, "AdministratorAccess").await;
-}
-
-pub(crate) async fn create_iam_administrator(ctx: &AppContext, tenant_id: Uuid) -> Uuid {
-    let txn = ctx.db.begin().await.expect("begin administrator setup");
-    let user = tenancy::register_member(
-        &txn,
-        tenant_id,
-        &unique_email("administrator"),
-        "hunter2-hunter2",
-        None,
-    )
-    .await
-    .expect("create administrator");
-    grant_iam_administrator(&txn, tenant_id, user.id).await;
-    txn.commit().await.expect("commit administrator setup");
+) -> Uuid {
+    let user = create_member(request, ctx, tenant_id, "administrator").await;
+    attach_managed_policy(request, ctx, tenant_id, user.id, "AdministratorAccess").await;
     user.id
 }
 
 /// A tenant member who holds only the managed `ReadOnlyAccess` policy: it reads, and every write is denied by IAM.
-pub(crate) async fn create_iam_reader(ctx: &AppContext, tenant_id: Uuid) -> Uuid {
-    let txn = ctx.db.begin().await.expect("begin reader setup");
-    let user = tenancy::register_member(
-        &txn,
-        tenant_id,
-        &unique_email("reader"),
-        "hunter2-hunter2",
-        None,
-    )
-    .await
-    .expect("create reader");
-    attach_managed_policy(&txn, tenant_id, user.id, "ReadOnlyAccess").await;
-    txn.commit().await.expect("commit reader setup");
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn create_iam_reader(
+    request: &loco_rs::TestServer,
+    ctx: &AppContext,
+    tenant_id: Uuid,
+) -> Uuid {
+    let user = create_member(request, ctx, tenant_id, "reader").await;
+    attach_managed_policy(request, ctx, tenant_id, user.id, "ReadOnlyAccess").await;
     user.id
 }
 
 /// A key of a tenant member who holds no IAM policy, so every action is denied.
-pub(crate) async fn issue_member_key(ctx: &AppContext, tenant_id: Uuid) -> String {
-    let txn = ctx.db.begin().await.expect("begin member setup");
-    let user = tenancy::register_member(
-        &txn,
-        tenant_id,
-        &unique_email("member"),
-        "hunter2-hunter2",
-        None,
-    )
-    .await
-    .expect("create member");
-    txn.commit().await.expect("commit member setup");
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn issue_member_key(
+    request: &loco_rs::TestServer,
+    ctx: &AppContext,
+    tenant_id: Uuid,
+) -> String {
+    let user = create_member(request, ctx, tenant_id, "member").await;
     issue_tenant_key(ctx, tenant_id, user.id).await
 }
 

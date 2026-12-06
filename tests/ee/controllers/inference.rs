@@ -2,10 +2,7 @@ use crate::requests::boot_request;
 use crate::requests::boot_request_with;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 use axum::http::StatusCode;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter,
-    TransactionTrait,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter};
 use uuid::Uuid;
 use yorishiro::App;
 use yorishiro::edition::ee::models::inference_jobs::{self, InferenceJobStatus};
@@ -225,10 +222,7 @@ async fn proposals_require_explicit_confirmation_and_undo_reverses_it() {
         );
 
         let iam_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
-        let txn = ctx.db.begin().await.unwrap();
-        let member = yorishiro::models::tenancy::register_member(&txn, setup.tenant_id,
-            &crate::requests::fixtures::unique_email("confirm-iam"), "hunter2-hunter2", None).await.unwrap();
-        txn.commit().await.unwrap();
+        let member = crate::requests::fixtures::create_member(&request, &ctx, setup.tenant_id, "confirm-iam").await;
         let key = crate::requests::fixtures::create_key(&ctx.db, setup.workspace_id, Some(member.id)).await.unwrap();
         let document = serde_json::json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["inference:ConfirmInferenceProposals"],
             "Resource":[format!("yrn:workspace:{}:{}", setup.tenant_id, setup.workspace_id)]}]});
@@ -518,11 +512,7 @@ async fn proposals_can_be_listed_and_discarded() {
         let discarded_job = create_completed_proposal(&request, &ctx, &setup, "discard me".into()).await;
 
         let iam_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
-        let txn = ctx.db.begin().await.unwrap();
-        let member = yorishiro::models::tenancy::register_member(
-            &txn, setup.tenant_id, &crate::requests::fixtures::unique_email("proposal-reviewer"),
-            "hunter2-hunter2", None).await.unwrap();
-        txn.commit().await.unwrap();
+        let member = crate::requests::fixtures::create_member(&request, &ctx, setup.tenant_id, "proposal-reviewer").await;
         let key = crate::requests::fixtures::create_key(
             &ctx.db, setup.workspace_id,
             Some(member.id),

@@ -210,7 +210,7 @@ async fn a_member_without_policies_cannot_read_users() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
-        let service = fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
+        let service = fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         let denied = call(
             &request,
             &session,

@@ -8,7 +8,7 @@ mod conflict {
     use futures::FutureExt;
     use loco_rs::app::AppContext;
     use loco_rs::bgworker::{self, BackgroundWorker};
-    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
     use tokio::sync::{Notify, Semaphore};
     use uuid::Uuid;
     use yorishiro::App;
@@ -1547,26 +1547,27 @@ mod conflict {
             let (workspace_id, entity_id) = seed(&request, &ctx).await;
             let (provider, _server, entered, release) = vector_provider(768, true).await;
             ctx.shared_store.insert(provider);
-            let owner = yorishiro::models::user_users::create_user(
-                &ctx.db,
-                &crate::requests::fixtures::unique_email("embedding-update"),
-                "test-password-test",
-                None,
-            )
-            .await
-            .expect("create update owner");
             let tenant_id = workspace_workspaces::Entity::find_by_id(workspace_id)
                 .one(&ctx.db)
                 .await
                 .expect("read update workspace")
                 .expect("update workspace")
                 .tenant_id;
-            yorishiro::models::tenant_memberships::add_member(&ctx.db, tenant_id, owner.id)
-                .await
-                .expect("add update owner");
-            let txn = ctx.db.begin().await.unwrap();
-            crate::requests::fixtures::grant_iam_administrator(&txn, tenant_id, owner.id).await;
-            txn.commit().await.unwrap();
+            let owner = crate::requests::fixtures::create_member(
+                &request,
+                &ctx,
+                tenant_id,
+                "embedding-update",
+            )
+            .await;
+            crate::requests::fixtures::attach_managed_policy(
+                &request,
+                &ctx,
+                tenant_id,
+                owner.id,
+                "AdministratorAccess",
+            )
+            .await;
             let write_key =
                 crate::requests::fixtures::create_key(&ctx.db, workspace_id, Some(owner.id))
                     .await

@@ -1,13 +1,10 @@
 use axum::http::StatusCode;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
-use yorishiro::{
-    App,
-    models::{access_keys, tenancy},
-};
+use yorishiro::{App, models::access_keys};
 
 use crate::requests::{
     boot_request,
-    fixtures::{TenantArgs, TestTenant, unique_email},
+    fixtures::{TenantArgs, TestTenant},
 };
 
 #[tokio::test]
@@ -15,7 +12,8 @@ async fn concurrent_issuance_respects_the_two_key_limit() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let user =
-            crate::requests::fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+            crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
+                .await;
         let key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, user).await;
         let issue = |name| {
             request
@@ -39,11 +37,21 @@ async fn tenant_key_issuance_rechecks_authority_after_waiting_for_policy_detachm
     }
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let txn = ctx.db.begin().await.unwrap();
-        let admin = tenancy::register_member(&txn, tenant.tenant_id, &unique_email("issuing-admin"),
-            "hunter2-hunter2", None).await.unwrap();
-        crate::requests::fixtures::grant_iam_administrator(&txn, tenant.tenant_id, admin.id).await;
-        txn.commit().await.unwrap();
+        let admin = crate::requests::fixtures::create_member(
+            &request,
+            &ctx,
+            tenant.tenant_id,
+            "issuing-admin",
+        )
+        .await;
+        crate::requests::fixtures::attach_managed_policy(
+            &request,
+            &ctx,
+            tenant.tenant_id,
+            admin.id,
+            "AdministratorAccess",
+        )
+        .await;
         let issuer = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(admin.id)).await.unwrap();
         let txn = ctx.db.begin().await.unwrap();
         let fence = format!("tenant-membership:{}", tenant.tenant_id);

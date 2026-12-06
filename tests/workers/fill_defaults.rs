@@ -1,4 +1,4 @@
-use sea_orm::{EntityTrait, TransactionTrait};
+use sea_orm::EntityTrait;
 use uuid::Uuid;
 
 use crate::requests::boot_request;
@@ -252,15 +252,13 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .json(&json!({"schema_name":"note"})).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
         let denied_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
-        yorishiro::models::access_keys::Entity::revoke(&ctx.db, revoked.id).await.unwrap();
+        request.delete(&format!("/api/access-keys/{}", revoked.id))
+            .add_header("Authorization", format!("Bearer {iam_key}"))
+            .await.assert_status(StatusCode::NO_CONTENT);
         finish_job(&ctx, denied_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{denied_id}")))).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
 
-        let txn = ctx.db.begin().await.unwrap();
-        let member = yorishiro::models::tenancy::register_member(
-            &txn, tenant, &crate::requests::fixtures::unique_email("queued-member"),
-            "hunter2-hunter2", None).await.unwrap();
-        txn.commit().await.unwrap();
+        let member = crate::requests::fixtures::create_member(&request, &ctx, tenant, "queued-member").await;
         let document = json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["migration:FillEntityDefaults"],
             "Resource":[format!("yrn:workspace:{}:{}", tenant, workspace)]}]});
         let policy = request.post("/api/policies")
@@ -302,27 +300,29 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         assert_eq!(failed.status_code(), StatusCode::OK);
         assert_eq!(failed.json::<serde_json::Value>()["status"], "failed");
 
+        let departing = crate::requests::fixtures::create_member(&request, &ctx, tenant, "departing-member").await;
+        request.put(&format!("/api/users/{}/policies/{policy_id}", departing.id))
+            .add_header("Authorization", format!("Bearer {iam_key}"))
+            .await.assert_status(StatusCode::NO_CONTENT);
         let removed = crate::requests::fixtures::create_key(
-            &ctx.db, workspace, Some(member.id),
+            &ctx.db, workspace, Some(departing.id),
         ).await.unwrap();
         let response = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {}", removed.plaintext))
             .json(&json!({"schema_name":"note"})).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
         let removed_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
-        yorishiro::models::tenant_memberships::remove_member(&ctx.db, tenant, member.id).await.unwrap();
-        yorishiro::models::tenant_memberships::add_member(&ctx.db, tenant, member.id).await.unwrap();
-        for id in [attributed.id, removed.id] {
-            assert!(yorishiro::models::access_keys::Entity::find_by_id(id).one(&ctx.db).await.unwrap().expect("revoked grant history retained").revoked_at.is_some());
-        }
+        // Removing a member from a tenant means deleting the user: its keys are revoked and the queued job is refused.
+        request.delete(&format!("/api/users/{}", departing.id))
+            .add_header("Authorization", format!("Bearer {iam_key}"))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        assert!(yorishiro::models::access_keys::Entity::find_by_id(removed.id).one(&ctx.db).await.unwrap().expect("revoked grant history retained").revoked_at.is_some());
         let rejected = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {}", removed.plaintext))
             .json(&json!({"schema_name":"note"})).await;
         assert_eq!(rejected.status_code(), StatusCode::UNAUTHORIZED);
         finish_job(&ctx, removed_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{removed_id}")))).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
-        request.put(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))
-            .await.assert_status(StatusCode::NO_CONTENT);
 
         let attributed = crate::requests::fixtures::create_key(
             &ctx.db, workspace, Some(member.id),
@@ -340,7 +340,9 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .add_header("Authorization", format!("Bearer {}", revoked.plaintext)).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
         let denied_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
-        yorishiro::models::access_keys::Entity::revoke(&ctx.db, revoked.id).await.unwrap();
+        request.delete(&format!("/api/access-keys/{}", revoked.id))
+            .add_header("Authorization", format!("Bearer {iam_key}"))
+            .await.assert_status(StatusCode::NO_CONTENT);
         finish_job(&ctx, denied_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{denied_id}")))).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after.data);
         let undo_document = json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["migration:UndoMigrationJob"],

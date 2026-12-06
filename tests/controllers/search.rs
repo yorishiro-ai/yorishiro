@@ -324,7 +324,8 @@ async fn unselected_search_combines_workspaces_and_explicit_selection_narrows_re
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let first = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator =
-            crate::requests::fixtures::create_iam_administrator(&ctx, first.tenant_id).await;
+            crate::requests::fixtures::create_iam_administrator(&request, &ctx, first.tenant_id)
+                .await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, first.tenant_id, administrator).await;
         let response = request

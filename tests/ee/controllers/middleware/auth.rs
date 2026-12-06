@@ -47,7 +47,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             workspace_id,
             ..
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let user_id = crate::requests::fixtures::create_iam_administrator(&ctx, tenant_id).await;
+        let user_id = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant_id).await;
 
         let db = ctx.shared_store.get::<DbHandle>().unwrap();
         let identity = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.identity.clone());
@@ -232,18 +232,14 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
 
 #[tokio::test]
 async fn tenant_key_rechecks_iam_policy_after_detachment() {
-    use sea_orm::TransactionTrait;
-    use yorishiro::models::{access_keys, tenancy};
+    use yorishiro::models::access_keys;
 
     if !crate::require_postgres_backend() {
         return;
     }
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let txn = ctx.db.begin().await.unwrap();
-        let member = tenancy::register_member(&txn, tenant.tenant_id,
-            &crate::requests::fixtures::unique_email("tenant-target"), "hunter2-hunter2", None).await.unwrap();
-        txn.commit().await.unwrap();
+        let member = crate::requests::fixtures::create_member(&request, &ctx, tenant.tenant_id, "tenant-target").await;
         let key = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(member.id)).await.unwrap();
         let root_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let created = request.post("/api/policies")
