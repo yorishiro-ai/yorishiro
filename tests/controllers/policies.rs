@@ -245,7 +245,7 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
             .await
             .assert_status(StatusCode::CONFLICT);
 
-        let reader = fixtures::create_iam_reader(&ctx, tenant.tenant_id).await;
+        let reader = fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await;
         let reader_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
         let reader_auth = format!("Bearer {reader_key}");
         request

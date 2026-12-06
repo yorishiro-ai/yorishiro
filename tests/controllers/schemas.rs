@@ -84,7 +84,7 @@ async fn schema_deletion_refuses_active_versions_and_references() {
         let read_key = crate::requests::fixtures::issue_access_key(
             &ctx,
             workspace_id,
-            crate::requests::fixtures::create_iam_reader(&ctx, tenant_id).await,
+            crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant_id).await,
         )
         .await;
         request
@@ -237,7 +237,8 @@ async fn list_and_get_builtin_templates_agree_across_rest_and_mcp() {
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
 
-        let member = crate::requests::fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
+        let member =
+            crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         request
             .get("/api/templates")
             .add_header("Authorization", format!("Bearer {member}"))

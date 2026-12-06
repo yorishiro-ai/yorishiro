@@ -412,7 +412,7 @@ async fn import_status_is_scoped_to_workspace_permission_and_job_type() {
             owner_id: user_id,
             api_key: key,
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = fixtures::create_iam_reader(&ctx, tenant_id).await;
+        let administrator = fixtures::create_iam_reader(&request, &ctx, tenant_id).await;
         let read_key = fixtures::create_key(&ctx.db, workspace_id, Some(administrator))
             .await
             .unwrap();
@@ -450,17 +450,7 @@ async fn import_status_is_scoped_to_workspace_permission_and_job_type() {
             .add_header("Authorization", format!("Bearer {root}"))
             .await
             .assert_status_ok();
-        let txn = ctx.db.begin().await.unwrap();
-        let ungranted = yorishiro::models::tenancy::register_member(
-            &txn,
-            tenant_id,
-            &fixtures::unique_email("import-status"),
-            "hunter2-hunter2",
-            None,
-        )
-        .await
-        .unwrap();
-        txn.commit().await.unwrap();
+        let ungranted = fixtures::create_member(&request, &ctx, tenant_id, "import-status").await;
         let ungranted = fixtures::issue_tenant_key(&ctx, tenant_id, ungranted.id).await;
         request
             .get(&path)

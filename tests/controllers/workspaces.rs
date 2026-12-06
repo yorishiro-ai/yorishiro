@@ -233,7 +233,6 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
 
 #[tokio::test]
 async fn workspace_mutations_recheck_stale_administrator_contexts() {
-    use sea_orm::TransactionTrait;
     use std::sync::Arc;
     use yorishiro::controllers::middleware::auth::Authenticator;
     use yorishiro::models::{access_keys, tenancy};
@@ -261,17 +260,13 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let txn = ctx.db.begin().await.unwrap();
-        let admin = tenancy::register_member(
-            &txn,
+        let admin = crate::requests::fixtures::create_member(
+            &request,
+            &ctx,
             tenant.tenant_id,
-            &crate::requests::fixtures::unique_email("workspace-stale-admin"),
-            "hunter2-hunter2",
-            None,
+            "workspace-stale-admin",
         )
-        .await
-        .unwrap();
-        txn.commit().await.unwrap();
+        .await;
         let key =
             crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(admin.id))
                 .await

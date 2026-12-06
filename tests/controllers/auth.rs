@@ -12,7 +12,7 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let user = create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
         let result = request
             .post("/api/access-keys")

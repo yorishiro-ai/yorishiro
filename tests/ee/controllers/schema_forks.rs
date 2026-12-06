@@ -67,7 +67,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         let read_key = fixtures::issue_access_key(
             &ctx,
             target.id,
-            fixtures::create_iam_reader(&ctx, tenant_id).await,
+            fixtures::create_iam_reader(&request, &ctx, tenant_id).await,
         )
         .await;
 

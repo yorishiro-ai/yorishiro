@@ -15,7 +15,8 @@ mod issuance_race;
 async fn root_credential_management_requires_a_root_session() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator =
+            fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let delegated = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         let (target, _) = yorishiro::models::tenancy::issue_login_key(
             &ctx.db,
@@ -60,7 +61,8 @@ async fn root_credential_management_requires_a_root_session() {
 async fn delegated_expiry_cannot_outlive_the_issuing_key() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator =
+            fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let tenant_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         let owner = format!("Bearer {tenant_key}");
         let issued = request
@@ -126,7 +128,8 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             "test must boot with a non-default zone"
         );
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator =
+            fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let owner_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
 
         assert_eq!(
@@ -294,7 +297,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
-        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator = fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = fixtures::try_issue_login(
             &ctx.db,
             tenant.tenant_id,
@@ -313,16 +316,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
         assert!(record["workspace_id"].is_null(), "response: {record:?}");
         assert_eq!(record["tenant_id"], tenant.tenant_id.to_string());
 
-        let txn = ctx.db.begin().await.unwrap();
-        let member = tenancy::register_member(
-            &txn,
-            tenant.tenant_id,
-            &fixtures::unique_email("tenant-scoped-member"),
-            "hunter2-hunter2",
-            None)
-        .await
-        .unwrap();
-        txn.commit().await.unwrap();
+        let member = fixtures::create_member(&request, &ctx, tenant.tenant_id, "tenant-scoped-member").await;
         let member_key = fixtures::issue_access_key(
             &ctx,
             tenant.workspace_id,
@@ -440,7 +434,8 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
 async fn update_changes_name_and_enabled_flag_but_keeps_the_issued_lifetime() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator =
+            fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let tenant_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         let auth = format!("Bearer {tenant_key}");
         let created = request
@@ -543,7 +538,8 @@ async fn update_changes_name_and_enabled_flag_but_keeps_the_issued_lifetime() {
 async fn update_rejects_invalid_key_metadata() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator =
+            fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let auth = format!(
             "Bearer {}",
             fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await

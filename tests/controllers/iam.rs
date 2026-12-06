@@ -1,6 +1,5 @@
 use crate::requests::boot_request_with;
 use axum::http::StatusCode;
-use sea_orm::TransactionTrait;
 use yorishiro::App;
 
 #[tokio::test]
@@ -42,11 +41,7 @@ async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
             response.assert_status_ok();
             assert_eq!(response.json::<Vec<serde_json::Value>>().len(), count);
         }
-        let txn = ctx.db.begin().await.unwrap();
-        let member = yorishiro::models::tenancy::register_member(
-            &txn, tenant.tenant_id, &fixtures::unique_email("no-grants"), "hunter2-hunter2", None,
-        ).await.unwrap();
-        txn.commit().await.unwrap();
+        let member = fixtures::create_member(&request, &ctx, tenant.tenant_id, "no-grants").await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, member.id).await;
         for path in ["/api/schemas", "/api/entities", "/api/relations"] {
             let response = request.get(path).add_header("Authorization", format!("Bearer {key}")).await;
@@ -95,7 +90,7 @@ async fn entity_creation_selects_the_only_authorized_workspace() {
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
             .json(&serde_json::json!({"template_id":"general-notes"}))
             .await.assert_status(StatusCode::CREATED);
-        let administrator = crate::requests::fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         let input = serde_json::json!({"schema_name":"general-notes","entity_type":"note","data":{"title":"implicit"}});
         let created = request.post("/api/entities")
@@ -115,7 +110,7 @@ async fn relation_operations_resolve_the_source_and_relation_workspaces() {
     use crate::requests::fixtures;
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
         let tenant = fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
-        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator = fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         request.post("/api/schemas").add_header("Authorization", format!("Bearer {key}"))
             .json(&serde_json::json!({"template_id":"general-notes"})).await.assert_status(StatusCode::CREATED);
@@ -146,7 +141,8 @@ async fn schema_ids_resolve_the_workspace_and_creation_refuses_ambiguity() {
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
         let tenant =
             fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
-        let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+        let administrator =
+            fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         let created = request
             .post("/api/schemas")
@@ -158,17 +154,8 @@ async fn schema_ids_resolve_the_workspace_and_creation_refuses_ambiguity() {
             .as_str()
             .unwrap()
             .to_owned();
-        let txn = ctx.db.begin().await.unwrap();
-        let member = yorishiro::models::tenancy::register_member(
-            &txn,
-            tenant.tenant_id,
-            &fixtures::unique_email("schema-no-grant"),
-            "hunter2-hunter2",
-            None,
-        )
-        .await
-        .unwrap();
-        txn.commit().await.unwrap();
+        let member =
+            fixtures::create_member(&request, &ctx, tenant.tenant_id, "schema-no-grant").await;
         let denied = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, member.id).await;
         request
             .get(&format!("/api/schemas/{id}"))
@@ -224,7 +211,7 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
         assert!(root.starts_with("YSIA"));
-        let member = crate::requests::fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
+        let member = crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {member}"))
@@ -270,7 +257,7 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
         assert_ne!(result["result"]["isError"], true, "{result}");
         assert!(result.get("error").is_none(), "{result}");
         let administrator =
-            crate::requests::fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
+            crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let delegated =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator)
                 .await;

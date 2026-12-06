@@ -87,7 +87,8 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             owner_id,
             api_key: schema_key,
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = crate::requests::fixtures::create_iam_reader(&ctx, tenant_id).await;
+        let administrator =
+            crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant_id).await;
         let read_key = issue_access_key(&ctx, workspace_id, administrator).await;
 
         let library_key =
@@ -244,7 +245,8 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
             owner_id,
             api_key: schema_key,
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = crate::requests::fixtures::create_iam_reader(&ctx, tenant_id).await;
+        let administrator =
+            crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant_id).await;
         let read_key = issue_access_key(&ctx, workspace_id, administrator).await;
         let library_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant_id, owner_id).await;

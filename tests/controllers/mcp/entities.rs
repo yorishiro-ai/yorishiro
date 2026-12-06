@@ -114,7 +114,8 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             api_key: migration_key,
             ..
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator = crate::requests::fixtures::create_iam_reader(&ctx, tenant_id).await;
+        let administrator =
+            crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant_id).await;
         let read_key = issue_access_key(&ctx, workspace_id, administrator).await;
 
         let v1 = serde_json::from_value(serde_json::json!({

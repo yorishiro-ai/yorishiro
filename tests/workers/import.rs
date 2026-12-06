@@ -1,4 +1,3 @@
-use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
 use crate::requests::boot_request;
@@ -97,7 +96,7 @@ async fn queued_import_rechecks_inactive_credentials(expired: bool) {
 async fn queued_import_rechecks_iam_policies_before_writing() {
     use axum::http::StatusCode;
     use serde_json::json;
-    use yorishiro::models::{schema_schemas, tenancy};
+    use yorishiro::models::schema_schemas;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let tenant = crate::requests::fixtures::TestTenant::create(
@@ -106,16 +105,7 @@ async fn queued_import_rechecks_iam_policies_before_writing() {
             crate::requests::fixtures::TenantArgs::default(),
         )
         .await;
-        let txn = ctx.db.begin().await.unwrap();
-        let member = tenancy::register_member(
-            &txn,
-            tenant.tenant_id,
-            &crate::requests::fixtures::unique_email("queued-workspace"),
-            "hunter2-hunter2",
-            None)
-        .await
-        .unwrap();
-        txn.commit().await.unwrap();
+        let member = crate::requests::fixtures::create_member(&request, &ctx, tenant.tenant_id, "queued-workspace").await;
         let key = crate::requests::fixtures::create_key(
             &ctx.db,
             tenant.workspace_id,

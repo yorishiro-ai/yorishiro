@@ -1047,10 +1047,7 @@ async fn revoked_infer_fill_actor_fails_without_retrying_or_calling_the_provider
             .json(&serde_json::json!({"base_url":provider.url, "model":"test-model", "api_key":"sk-test"}))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, fixture.tenant_id, fixture.owner_id).await;
-        let txn = ctx.db.begin().await.unwrap();
-        let member = yorishiro::models::tenancy::register_member(&txn, fixture.tenant_id,
-            &crate::requests::fixtures::unique_email("infer-iam"), "hunter2-hunter2", None).await.unwrap();
-        txn.commit().await.unwrap();
+        let member = crate::requests::fixtures::create_member(&request, &ctx, fixture.tenant_id, "infer-iam").await;
         for mode in ["revoke", "detach", "deny"] {
         let document = serde_json::json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["inference:CreateInferenceJob"],
             "Resource":[format!("yrn:workspace:{}:{}", fixture.tenant_id, fixture.workspace_id)]}]});
@@ -1165,11 +1162,7 @@ async fn permission_change_during_llm_call(change: PermissionChange) {
             .json(&serde_json::json!({"base_url":llm.url,"model":"test-model","api_key":"sk-test"})).await;
         assert_eq!(response.status_code(), 204, "{}", response.text());
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
-        let txn = ctx.db.begin().await.unwrap();
-        let user = yorishiro::models::tenancy::register_member(
-            &txn, setup.tenant_id, &crate::requests::fixtures::unique_email("inflight-member"),
-            "hunter2-hunter2", None).await.unwrap();
-        txn.commit().await.unwrap();
+        let user = crate::requests::fixtures::create_member(&request, &ctx, setup.tenant_id, "inflight-member").await;
         let document = serde_json::json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["inference:CreateInferenceJob"],
             "Resource":[format!("yrn:workspace:{}:{}", setup.tenant_id, setup.workspace_id)]}]});
         let policy = request.post("/api/policies")

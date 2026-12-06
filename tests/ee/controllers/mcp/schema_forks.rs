@@ -22,7 +22,7 @@ async fn schema_fork_tools_match_rest_and_enforce_workspace_scope() {
         let target: Value = target.json();
         let workspace_id = target["workspace_id"].as_str().unwrap().parse().unwrap();
         let key = issue_access_key(&ctx, workspace_id, tenant.owner_id).await;
-        let read_key = issue_access_key(&ctx, workspace_id, crate::requests::fixtures::create_iam_reader(&ctx, tenant.tenant_id).await).await;
+        let read_key = issue_access_key(&ctx, workspace_id, crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await).await;
         let input = json!({"workspace_id":workspace_id,"source_workspace_id":tenant.workspace_id,"source_schema_id":source["schema"]["schema_id"]});
         let denied = mcp_call(&request, &session, &read_key, 2, "tools/call", json!({"name":"create_schema_fork","arguments":input})).await;
         assert_eq!(denied["result"]["isError"], true);

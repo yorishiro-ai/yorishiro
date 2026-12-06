@@ -91,7 +91,7 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
         let detail = mcp_call(&request, &session, &tenant.api_key, 2, "tools/call", json!({"name":"get_workspace","arguments":{"workspace_id":tenant.workspace_id}})).await;
         let rest = request.get(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {}",tenant.api_key)).await;
         assert_eq!(tool_result_json(&detail),rest.json::<Value>());
-        let member = crate::requests::fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
+        let member = crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         let denied_quota = mcp_call(&request, &session, &member, 22, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"replace_max_entities":true,"max_entities":42}})).await;
         assert_eq!(denied_quota["result"]["isError"], true);
         let updated = mcp_call(&request, &session, &tenant_key, 3, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"name":"renamed","replace_max_entities":true,"max_entities":42}})).await;
@@ -141,7 +141,8 @@ async fn mcp_workspace_discovery_respects_credential_tenant_and_a_member_without
                 .iter()
                 .all(|workspace| workspace["tenant_id"] == tenant.tenant_id.to_string())
         );
-        let service = crate::requests::fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
+        let service =
+            crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         let response = mcp_call(
             &request,
             &session,
