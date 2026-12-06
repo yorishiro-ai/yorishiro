@@ -289,18 +289,16 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
 )]
 async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
     use sea_orm::TransactionTrait;
-    use yorishiro::models::{access_keys, tenancy};
+    use yorishiro::models::tenancy;
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
-        let issuer = access_keys::Entity::create_tenant_access_key(
+        let issuer = fixtures::try_issue_login(
             &ctx.db,
             tenant.tenant_id,
-            Some(administrator),
-            "initial-admin",
-        )
+            Some(administrator))
         .await
         .expect("bootstrap tenant-scoped key");
         let created = request
@@ -338,14 +336,12 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
             .await
             .assert_status(StatusCode::FORBIDDEN);
 
-        let member_tenant_key = access_keys::Entity::create_tenant_access_key(
+        let member_tenant_key = fixtures::try_issue_login(
             &ctx.db, tenant.tenant_id,
-            Some(member.id), "member-tenant-issuer",
-        ).await.unwrap();
-        let _elevated = access_keys::Entity::create_tenant_access_key(
+            Some(member.id)).await.unwrap();
+        let _elevated = fixtures::try_issue_login(
             &ctx.db, tenant.tenant_id,
-            Some(member.id), "iam-not-role-ceiling",
-        ).await.unwrap();
+            Some(member.id)).await.unwrap();
         let document = serde_json::json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"iam:CreateAccessKey",
             "Resource":format!("yrn:tenant:{}", tenant.tenant_id)}]});
         let policy = request.post("/api/policies")

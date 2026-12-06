@@ -21,7 +21,7 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
         created.assert_status(StatusCode::CREATED);
         let id = created.json::<serde_json::Value>()["template_id"].as_str().unwrap().parse().unwrap();
         let administrator = fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
-        let key = access_keys::Entity::create_tenant_access_key(&ctx.db, tenant.tenant_id, Some(administrator), "template-admin").await.unwrap();
+        let key = fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await.unwrap();
         let actor = access_keys::AuthContext { access_key_id:key.id, workspace_id:None,
             tenant_id:tenant.tenant_id, user_id:Some(administrator), };
         template_templates::update_as(&ctx.db, &actor, id, UpdateTemplateInput {

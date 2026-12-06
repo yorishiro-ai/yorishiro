@@ -113,7 +113,7 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
 }
 
 #[tokio::test]
-async fn mcp_workspace_discovery_respects_credential_tenant_and_service_identity() {
+async fn mcp_workspace_discovery_respects_credential_tenant_and_a_member_without_policies() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let tenant_key =
@@ -141,29 +141,27 @@ async fn mcp_workspace_discovery_respects_credential_tenant_and_service_identity
                 .iter()
                 .all(|workspace| workspace["tenant_id"] == tenant.tenant_id.to_string())
         );
-        let service = crate::requests::fixtures::create_key(&ctx.db, tenant.workspace_id, None)
-            .await
-            .unwrap();
+        let service = crate::requests::fixtures::issue_member_key(&ctx, tenant.tenant_id).await;
         let response = mcp_call(
             &request,
             &session,
-            &service.plaintext,
+            &service,
             3,
             "tools/call",
             json!({"name":"discover_workspaces","arguments":{}}),
         )
         .await;
         assert_eq!(response["result"]["isError"], true);
-        assert!(!response.to_string().contains(&service.plaintext));
+        assert!(!response.to_string().contains(&service));
         let rest = request
             .get("/api/caller-identity")
-            .add_header("Authorization", format!("Bearer {}", service.plaintext))
+            .add_header("Authorization", format!("Bearer {service}"))
             .await;
         assert_eq!(rest.status_code(), StatusCode::OK);
         let result = mcp_call(
             &request,
             &session,
-            &service.plaintext,
+            &service,
             5,
             "tools/call",
             json!({"name":"get_caller_identity","arguments":{}}),
@@ -172,10 +170,7 @@ async fn mcp_workspace_discovery_respects_credential_tenant_and_service_identity
         let identity = tool_result_json(&result);
         assert_eq!(identity, rest.json::<Value>());
         assert_eq!(identity["tenant_root"], false);
-        assert_eq!(identity["identity_kind"], "service");
-        assert!(identity.get("workspace_access").is_none());
-        assert!(identity["user_id"].is_null());
-        assert!(!result.to_string().contains(&service.plaintext));
+        assert!(!result.to_string().contains(&service));
     })
     .await;
 }

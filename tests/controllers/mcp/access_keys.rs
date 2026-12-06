@@ -15,7 +15,7 @@ async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let administrator = crate::requests::fixtures::create_iam_administrator(&ctx, tenant.tenant_id).await;
-        let issuer = yorishiro::models::access_keys::Entity::create_tenant_access_key(&ctx.db, tenant.tenant_id, Some(administrator), "initial-admin").await.unwrap();
+        let issuer = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await.unwrap();
         let created = mcp_call(&request, &session, &issuer.plaintext, 3, "tools/call", json!({"name":"create_access_key","arguments":{"name":"tenant-scoped"}})).await;
         let record = tool_result_json(&created);
         assert!(record["workspace_id"].is_null(), "record: {record:?}");

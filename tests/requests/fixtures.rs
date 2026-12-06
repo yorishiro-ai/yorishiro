@@ -4,7 +4,6 @@ use axum::http::StatusCode;
 use loco_rs::app::AppContext;
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
-use yorishiro::models::_entities::access_keys;
 use yorishiro::models::tenancy;
 
 pub(crate) fn basic_authorization(record: &serde_json::Value) -> String {
@@ -215,28 +214,42 @@ pub(crate) async fn issue_access_key(
 }
 
 pub(crate) async fn issue_tenant_key(ctx: &AppContext, tenant_id: Uuid, user_id: Uuid) -> String {
-    use sea_orm::EntityTrait;
-    if yorishiro::models::iam_tenant_roots::Entity::find_by_id(tenant_id)
-        .one(&ctx.db)
+    issue_login(&ctx.db, tenant_id, Some(user_id))
         .await
-        .expect("check test principal")
-        .is_some_and(|root| root.user_id == user_id)
-    {
-        return tenancy::issue_login_key(&ctx.db, user_id, None, Some(tenant_id))
-            .await
-            .expect("issue root session")
-            .0
-            .plaintext;
-    }
-    access_keys::Entity::create_tenant_access_key(
-        &ctx.db,
-        tenant_id,
-        Some(user_id),
-        "test-tenant-admin",
-    )
-    .await
-    .expect("issue tenant key")
-    .plaintext
+        .plaintext
+}
+
+/// Issues a key the way a login does. Every production key belongs to a user, so `None` means the tenant's root user.
+pub(crate) async fn issue_login(
+    db: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+    user_id: Option<Uuid>,
+) -> yorishiro::models::access_keys::CreatedTenantAccessKey {
+    try_issue_login(db, tenant_id, user_id)
+        .await
+        .expect("issue a login key")
+}
+
+pub(crate) async fn try_issue_login(
+    db: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+    user_id: Option<Uuid>,
+) -> Result<yorishiro::models::access_keys::CreatedTenantAccessKey, yorishiro::YorishiroError> {
+    use sea_orm::EntityTrait;
+    let user_id = match user_id {
+        Some(user_id) => user_id,
+        None => {
+            yorishiro::models::iam_tenant_roots::Entity::find_by_id(tenant_id)
+                .one(db)
+                .await
+                .expect("read the tenant root")
+                .expect("the tenant has a root user")
+                .user_id
+        }
+    };
+    tenancy::issue_login_key(db, user_id, None, Some(tenant_id))
+        .await
+        .map(|issued| issued.0)
 }
 
 /// Installs a licence for `plan` that stays valid for an hour.
@@ -491,5 +504,5 @@ pub(crate) async fn create_key(
         .map_err(|error| yorishiro::YorishiroError::Internal(error.into()))?
         .ok_or_else(|| yorishiro::YorishiroError::not_found("workspace not found"))?
         .tenant_id;
-    access_keys::Entity::create_tenant_access_key(db, tenant_id, user_id, "unnamed").await
+    try_issue_login(db, tenant_id, user_id).await
 }
