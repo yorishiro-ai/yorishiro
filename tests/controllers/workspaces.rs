@@ -51,7 +51,7 @@ async fn plan_workspace_quota_expires_without_erasing_manual_caps() {
             .json(&serde_json::json!({"name":format!("allowed-{}", Uuid::new_v4())}))
             .await
             .assert_status(StatusCode::CREATED);
-        crate::requests::fixtures::set_workspace_cap(&ctx, tenant.tenant_id, 0).await;
+        crate::requests::fixtures::set_workspace_cap(&request, &tenant_key, 0).await;
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
@@ -78,7 +78,7 @@ async fn disabled_plan_policy_ignores_free_quota_but_keeps_manual_cap() {
             .json(&serde_json::json!({"name":format!("off-{}", Uuid::new_v4())}))
             .await
             .assert_status(StatusCode::CREATED);
-        crate::requests::fixtures::set_workspace_cap(&ctx, tenant.tenant_id, 0).await;
+        crate::requests::fixtures::set_workspace_cap(&request, &tenant_key, 0).await;
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))

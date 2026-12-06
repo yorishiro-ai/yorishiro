@@ -193,13 +193,14 @@ async fn a_cancellation_returns_the_tenant_to_free() {
         &[&stripe_overrides()[..], &overrides[..]].concat(),
         |request, ctx| async move {
             crate::requests::fixtures::install_licence(&ctx, "pro");
-            let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
-                .await
-                .tenant_id;
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant_id = tenant.tenant_id;
             tenant_billing::link_stripe_customer(&ctx.db, tenant_id, "cus_cancel")
                 .await
                 .unwrap();
-            crate::requests::fixtures::set_workspace_cap(&ctx, tenant_id, 17).await;
+            let tenant_key =
+                crate::requests::fixtures::issue_tenant_key(&ctx, tenant_id, tenant.owner_id).await;
+            crate::requests::fixtures::set_workspace_cap(&request, &tenant_key, 17).await;
 
             let up_body = subscription_updated_body("evt_up", 1_000, "cus_cancel");
             let now = Utc::now().timestamp();
@@ -257,11 +258,12 @@ async fn disabled_policy_grandfathers_workspace_cap_on_stripe_changes() {
         &[&stripe_overrides()[..], &overrides[..]].concat(),
         |request, ctx| async move {
             crate::requests::fixtures::install_licence(&ctx, "pro");
-            let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
-                .await
-                .tenant_id;
-            // Fault fixture: a legacy custom cap has no public mutation API and must survive webhook changes.
-            crate::requests::fixtures::set_workspace_cap(&ctx, tenant_id, 17).await;
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant_id = tenant.tenant_id;
+            // A custom cap set through the tenant API must survive webhook changes.
+            let tenant_key =
+                crate::requests::fixtures::issue_tenant_key(&ctx, tenant_id, tenant.owner_id).await;
+            crate::requests::fixtures::set_workspace_cap(&request, &tenant_key, 17).await;
             tenant_billing::link_stripe_customer(&ctx.db, tenant_id, "cus_grandfathered")
                 .await
                 .unwrap();

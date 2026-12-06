@@ -15,19 +15,21 @@ pub(crate) fn basic_authorization(record: &serde_json::Value) -> String {
     format!("Basic {}", STANDARD.encode(format!("{id}:{secret}")))
 }
 
-/// Caps the tenant's workspaces.
+/// Sets the tenant workspace cap through the REST operation.
 #[cfg(feature = "enterprise")]
-pub(crate) async fn set_workspace_cap(ctx: &AppContext, tenant_id: Uuid, cap: i32) {
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-    yorishiro::models::tenant_tenants::ActiveModel {
-        id: Set(tenant_id),
-        max_workspaces: Set(Some(cap)),
-        ..Default::default()
-    }
-    .update(&ctx.db)
-    .await
-    .expect("set the workspace cap");
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn set_workspace_cap(request: &loco_rs::TestServer, tenant_key: &str, cap: i32) {
+    request
+        .put("/api/tenants/current")
+        .add_header("Authorization", format!("Bearer {tenant_key}"))
+        .json(&serde_json::json!({"replace_max_workspaces": true, "max_workspaces": cap}))
+        .await
+        .assert_status_ok();
 }
+
 /// Disables the tenant through the operator operation the `disable_tenant` task runs.
 pub(crate) async fn disable_tenant(ctx: &AppContext, tenant_id: Uuid) {
     yorishiro::models::tenant_tenants::retirement::disable_by_operator(
