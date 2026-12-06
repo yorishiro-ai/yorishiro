@@ -32,7 +32,6 @@ impl fmt::Debug for Model {
             .field("queue_name", &self.queue_name)
             .field("tags", &self.tags)
             .field("last_attempt_at", &self.last_attempt_at)
-            .field("deadline_at", &self.deadline_at)
             .field("published_at", &self.published_at)
             .field("claim_token", &"[REDACTED]")
             .field("claim_until", &self.claim_until)
@@ -79,7 +78,7 @@ impl TryFrom<(Model, Option<lifecycle::Model>)> for PendingDispatch {
             .internal()?;
         Ok(Self {
             id: row.id,
-            lifecycle_id: row.lifecycle_id,
+            lifecycle_id: Some(row.lifecycle_id),
             job_name: lifecycle
                 .as_ref()
                 .map_or_else(|| "query_embedding".to_owned(), |row| row.job_name.clone()),
@@ -140,7 +139,7 @@ pub async fn record_in_transaction(
     }
     outbox::ActiveModel {
         id: Set(id),
-        lifecycle_id: Set(Some(id)),
+        lifecycle_id: Set(id),
         workspace_id: Set(payload_workspace_id(&payload)),
         payload: Set(payload),
         worker_name: Set(worker_name),
@@ -273,21 +272,17 @@ pub async fn claim_dispatch(
     let Some(lifecycle_id) = outbox::Entity::find_by_id(id)
         .select_only()
         .column(outbox::Column::LifecycleId)
-        .into_tuple::<Option<Uuid>>()
+        .into_tuple::<Uuid>()
         .one(&txn)
         .await?
     else {
         return Ok(None);
     };
     // Rearm and acknowledgement also take the lifecycle lock before the outbox lock.
-    let lifecycle = if let Some(lifecycle_id) = lifecycle_id {
-        lifecycle::Entity::find_by_id(lifecycle_id)
-            .lock_exclusive()
-            .one(&txn)
-            .await?
-    } else {
-        None
-    };
+    let lifecycle = lifecycle::Entity::find_by_id(lifecycle_id)
+        .lock_exclusive()
+        .one(&txn)
+        .await?;
     let Some(row) = outbox::Entity::find_by_id(id)
         .lock_exclusive()
         .one(&txn)
@@ -342,14 +337,10 @@ pub async fn acknowledge_dispatch(
         return Ok(false);
     };
     // Retry writers lock the lifecycle before the outbox row, so acknowledgement does too.
-    let lifecycle = if let Some(lifecycle_id) = row.lifecycle_id {
-        lifecycle::Entity::find_by_id(lifecycle_id)
-            .lock_exclusive()
-            .one(&txn)
-            .await?
-    } else {
-        None
-    };
+    let lifecycle = lifecycle::Entity::find_by_id(row.lifecycle_id)
+        .lock_exclusive()
+        .one(&txn)
+        .await?;
     let result = outbox::Entity::update_many()
         .col_expr(
             outbox::Column::PublishedAt,
@@ -403,7 +394,7 @@ async fn record_dispatch(
     });
     crate::models::api_events::Call::job(
         correlation_id.unwrap_or_else(|| row.id.to_string()),
-        row.lifecycle_id.unwrap_or(row.id),
+        row.lifecycle_id,
         event.to_owned(),
         row.workspace_id
             .or_else(|| job.and_then(|job| job.workspace_id)),

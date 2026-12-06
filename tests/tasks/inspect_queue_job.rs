@@ -163,7 +163,7 @@ async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
         let id = submit_import(&request, &tenant.api_key).await;
         let status_path = format!("/api/import-jobs/{id}");
         let dispatch = Outbox::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
-        assert_eq!(dispatch.lifecycle_id, Some(id));
+        assert_eq!(dispatch.lifecycle_id, id);
         assert_eq!(dispatch.payload["lifecycle_id"], id.to_string());
         let staging_id = dispatch.payload["staging_id"].as_str().unwrap();
         let diagnostic = format!("{dispatch:?}");
