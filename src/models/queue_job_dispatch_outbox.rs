@@ -16,12 +16,7 @@ use crate::models::_entities::{
     queue_job_lifecycles as lifecycle,
 };
 use crate::models::queue_job_lifecycles::LifecycleStatus;
-use crate::workers::{
-    embedding_sync::WorkerClass,
-    query_embedding::{QueryEmbeddingArgs, QueryEmbeddingWorker},
-};
-use loco_rs::bgworker::BackgroundWorker;
-use serde::Deserialize;
+use crate::workers::embedding_sync::WorkerClass;
 
 const RETRY_COOLDOWN_SECONDS: i64 = 60;
 const RECOVERY_BATCH_SIZE: u64 = 100;
@@ -69,7 +64,6 @@ pub struct PendingDispatch {
     pub worker_name: String,
     pub queue_name: Option<String>,
     pub tags: Option<Vec<String>>,
-    pub deadline_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub workspace_id: Option<Uuid>,
     pub priority: Option<i32>,
 }
@@ -97,7 +91,6 @@ impl TryFrom<(Model, Option<lifecycle::Model>)> for PendingDispatch {
             worker_name: row.worker_name,
             queue_name: row.queue_name,
             tags,
-            deadline_at: row.deadline_at,
             workspace_id: row.workspace_id,
             priority: row.priority,
         })
@@ -230,36 +223,23 @@ pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroEr
         )
         .filter(outbox::Column::PublishedAt.is_null())
         .filter(
-            Condition::any()
+            Condition::all()
+                .add(lifecycle::Column::Id.is_not_null())
                 .add(
-                    Condition::all()
-                        .add(lifecycle::Column::Id.is_not_null())
+                    Condition::any()
+                        .add(lifecycle::Column::Status.eq(LifecycleStatus::Queued.as_db_str()))
                         .add(
-                            Condition::any()
+                            Condition::all()
                                 .add(
                                     lifecycle::Column::Status
-                                        .eq(LifecycleStatus::Queued.as_db_str()),
+                                        .eq(LifecycleStatus::Retrying.as_db_str()),
                                 )
                                 .add(
-                                    Condition::all()
-                                        .add(
-                                            lifecycle::Column::Status
-                                                .eq(LifecycleStatus::Retrying.as_db_str()),
-                                        )
-                                        .add(
-                                            Condition::any()
-                                                .add(lifecycle::Column::RetryAt.is_null())
-                                                .add(retry_at.lte(instant(Expr::val(now)))),
-                                        ),
+                                    Condition::any()
+                                        .add(lifecycle::Column::RetryAt.is_null())
+                                        .add(retry_at.lte(instant(Expr::val(now)))),
                                 ),
                         ),
-                )
-                .add(
-                    Condition::all()
-                        .add(lifecycle::Column::Id.is_null())
-                        .add(outbox::Column::WorkspaceId.is_not_null())
-                        .add(outbox::Column::WorkerName.eq(QueryEmbeddingWorker::class_name()))
-                        .add(outbox::Column::DeadlineAt.is_not_null()),
                 ),
         )
         .filter(
@@ -316,17 +296,13 @@ pub async fn claim_dispatch(
         return Ok(None);
     };
     let now = crate::data::time::now().fixed_offset();
-    let eligible = if let Some(lifecycle) = &lifecycle {
-        match LifecycleStatus::from_row(&lifecycle.status)? {
+    let eligible = match &lifecycle {
+        Some(lifecycle) => match LifecycleStatus::from_row(&lifecycle.status)? {
             LifecycleStatus::Queued => true,
             LifecycleStatus::Retrying => !lifecycle.retry_waiting(now),
             _ => false,
-        }
-    } else {
-        row.lifecycle_id.is_none()
-            && row.workspace_id.is_some()
-            && row.worker_name == QueryEmbeddingWorker::class_name()
-            && row.deadline_at.is_some()
+        },
+        None => false,
     };
     if !eligible
         || row.published_at.is_some()
@@ -415,42 +391,6 @@ pub async fn acknowledge_dispatch(
     Ok(true)
 }
 
-/// Drops a dispatch whose deadline passed.
-pub(crate) async fn expire(
-    db: &DatabaseConnection,
-    id: Uuid,
-    claim_token: Uuid,
-) -> Result<(), DbErr> {
-    let txn = crate::db::begin_write(db).await?;
-    let Some(row) = outbox::Entity::find_by_id(id).one(&txn).await? else {
-        return Ok(());
-    };
-    let now = crate::data::time::now();
-    let deleted = outbox::Entity::delete_many()
-        .filter(outbox::Column::Id.eq(id))
-        .filter(outbox::Column::ClaimToken.eq(claim_token.to_string()))
-        .filter(outbox::Column::ClaimUntil.gt(now))
-        .filter(outbox::Column::PublishedAt.is_null())
-        .filter(outbox::Column::DeadlineAt.lte(now))
-        .exec(&txn)
-        .await?;
-    if deleted.rows_affected == 1 {
-        record_dispatch(&txn, &row, None, "dispatch.expire", "cancelled").await?;
-    }
-    txn.commit().await
-}
-
-/// Removes old interactive dispatches after their callers have stopped waiting.
-pub(crate) async fn purge_legacy_queries(db: &impl ConnectionTrait) -> Result<(), DbErr> {
-    outbox::Entity::delete_many()
-        .filter(outbox::Column::LifecycleId.is_null())
-        .filter(outbox::Column::WorkerName.eq(QueryEmbeddingWorker::class_name()))
-        .filter(outbox::Column::DeadlineAt.lte(crate::data::time::now()))
-        .exec(db)
-        .await?;
-    Ok(())
-}
-
 async fn record_dispatch(
     db: &impl ConnectionTrait,
     row: &Model,
@@ -458,21 +398,9 @@ async fn record_dispatch(
     event: &str,
     outcome: &'static str,
 ) -> Result<(), DbErr> {
-    let (correlation_id, invoked_by) = if let Some(job) = job {
+    let (correlation_id, invoked_by) = job.map_or((None, None), |job| {
         (job.request_id.clone(), job.invoked_by.clone())
-    } else if row.worker_name == QueryEmbeddingWorker::class_name() {
-        let args = QueryEmbeddingArgs::deserialize(&row.payload)
-            .map_err(|error| DbErr::Custom(error.to_string()))?;
-        (
-            Some(
-                args.correlation_id
-                    .unwrap_or_else(|| args.request_id.to_string()),
-            ),
-            args.invoked_by,
-        )
-    } else {
-        (None, None)
-    };
+    });
     crate::models::api_events::Call::job(
         correlation_id.unwrap_or_else(|| row.id.to_string()),
         row.lifecycle_id.unwrap_or(row.id),
