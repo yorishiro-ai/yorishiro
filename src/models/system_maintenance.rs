@@ -104,7 +104,7 @@ pub async fn get(conn: &impl ConnectionTrait) -> Result<MaintenanceState, Yorish
 
     Ok(MaintenanceState {
         mode,
-        retry_after: row.retry_after.max(1).cast_unsigned(),
+        retry_after: row.retry_after.cast_unsigned(),
         reason: row.reason,
         guard_owned: row.guard_owned,
     })

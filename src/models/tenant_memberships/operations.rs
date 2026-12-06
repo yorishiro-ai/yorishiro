@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::{tenant_memberships::Column, user_users};
 
-use super::{ActiveModel, Entity, MembershipRecord};
+use super::{ActiveModel, Entity};
 
 pub(crate) async fn protect_root(
     txn: &DatabaseTransaction,
@@ -144,24 +144,6 @@ pub(crate) async fn remove_member_in_transaction(
         .await
         .internal()?;
     Ok(())
-}
-
-/// Lists a tenant's members, excluding its root, one page at a time.
-pub async fn list_members(
-    conn: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    page: crate::models::pagination::ListParams,
-) -> Result<Vec<MembershipRecord>, YorishiroError> {
-    Ok(list_member_users(conn, tenant_id, page)
-        .await?
-        .into_iter()
-        .map(|user| MembershipRecord {
-            user_id: user.id,
-            email: user.email,
-            user_name: user.user_name,
-            display_name: user.display_name,
-        })
-        .collect())
 }
 
 /// Lists the users of a tenant, excluding its root, one page at a time.

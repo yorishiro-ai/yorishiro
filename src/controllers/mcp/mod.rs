@@ -43,7 +43,7 @@ use crate::controllers::middleware::auth;
 use crate::error::YorishiroError;
 use crate::models::access_keys::AuthContext;
 
-pub(crate) use authorize::{VerifyOutcome, verify};
+pub(crate) use authorize::VerifyOutcome;
 pub use policy::{McpToolPolicy, McpToolSet};
 pub use server::YorishiroMcpServer;
 

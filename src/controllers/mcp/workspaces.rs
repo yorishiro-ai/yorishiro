@@ -39,15 +39,16 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        match workspace_workspaces::list_for_actor(&self.app_context().db, &auth).await {
-            Ok(records) => ok_json(
-                records
-                    .into_iter()
-                    .map(|record| record.in_display_timezone(self.app_context()))
-                    .collect::<Vec<_>>(),
-            ),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            workspace_workspaces::list_for_actor(&self.app_context().db, &auth)
+                .await
+                .map(|records| {
+                    records
+                        .into_iter()
+                        .map(|record| record.in_display_timezone(self.app_context()))
+                        .collect::<Vec<_>>()
+                }),
+        )
     }
 
     #[tool(
