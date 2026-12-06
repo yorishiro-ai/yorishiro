@@ -2,21 +2,9 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use crate::requests::{boot_request, boot_request_with_timezone};
 use axum::http::StatusCode;
 use chrono::{Offset, TimeZone};
+#[cfg(feature = "enterprise")]
 use uuid::Uuid;
 use yorishiro::App;
-use yorishiro::models::tenant_memberships;
-use yorishiro::models::user_users;
-
-async fn member_key(ctx: &loco_rs::app::AppContext, tenant_id: Uuid, workspace_id: Uuid) -> String {
-    let email = format!("member-{}@example.com", Uuid::new_v4().simple());
-    let member = user_users::create_user(&ctx.db, &email, "hunter2-hunter2", None)
-        .await
-        .expect("create member");
-    tenant_memberships::add_member(&ctx.db, tenant_id, member.id)
-        .await
-        .expect("add member");
-    issue_access_key(ctx, workspace_id, member.id).await
-}
 
 #[tokio::test]
 #[cfg(feature = "enterprise")]
@@ -232,10 +220,15 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one paused authentication covers demotion and key revocation in sequence"
+)]
 async fn workspace_mutations_recheck_stale_administrator_contexts() {
+    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
     use std::sync::Arc;
     use yorishiro::controllers::middleware::auth::Authenticator;
-    use yorishiro::models::{access_keys, tenancy};
+    use yorishiro::models::{access_keys, iam_user_policy_attachments, tenancy};
 
     struct PausedAuthentication {
         inner: Arc<dyn Authenticator>,
@@ -267,6 +260,14 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
             "workspace-stale-admin",
         )
         .await;
+        crate::requests::fixtures::attach_managed_policy(
+            &request,
+            &ctx,
+            tenant.tenant_id,
+            admin.id,
+            "AdministratorAccess",
+        )
+        .await;
         let key =
             crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(admin.id))
                 .await
@@ -292,7 +293,10 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
             tokio::time::timeout(std::time::Duration::from_secs(10), resolved.notified())
                 .await
                 .expect("request must authenticate before demotion");
-            tenant_memberships::add_member(&ctx.db, tenant.tenant_id, admin.id)
+            // Direct write (c): the demotion lands while the request is paused after authentication, which a handler cannot be paused on.
+            iam_user_policy_attachments::Entity::delete_many()
+                .filter(iam_user_policy_attachments::Column::UserId.eq(admin.id))
+                .exec(&ctx.db)
                 .await
                 .unwrap();
             resume.notify_one();
@@ -303,9 +307,18 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
             tenancy::delete_workspace_as(&ctx.db, &actor, tenant.workspace_id).await,
             Err(yorishiro::YorishiroError::AccessDenied { .. })
         ));
-        tenant_memberships::add_member(&ctx.db, tenant.tenant_id, admin.id)
-            .await
-            .unwrap();
+        // Direct write (c): restores the administrator grant that the injected demotion removed.
+        iam_user_policy_attachments::ActiveModel {
+            tenant_id: sea_orm::ActiveValue::Set(tenant.tenant_id),
+            user_id: sea_orm::ActiveValue::Set(admin.id),
+            policy_id: sea_orm::ActiveValue::Set(
+                yorishiro::models::iam::builtin::managed_policy_id("AdministratorAccess").unwrap(),
+            ),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
         let create = request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {}", key.plaintext))
@@ -314,7 +327,7 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
             tokio::time::timeout(std::time::Duration::from_secs(10), resolved.notified())
                 .await
                 .expect("request must authenticate before revocation");
-            access_keys::Entity::revoke(&ctx.db, key.id).await.unwrap();
+            crate::requests::fixtures::revoke_key(&ctx, key.id).await;
             resume.notify_one();
         };
         let (response, ()) = tokio::join!(async { create.await }, revoke_after_authentication);
@@ -353,7 +366,8 @@ async fn member_role_cannot_create_or_delete_workspaces() {
             workspace_id: main_id,
             ..
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let member_key = member_key(&ctx, tenant_id, main_id).await;
+        let member_key =
+            crate::requests::fixtures::issue_member_key(&request, &ctx, tenant_id).await;
 
         let response = request
             .post("/api/workspaces")

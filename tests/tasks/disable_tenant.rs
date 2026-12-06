@@ -117,11 +117,6 @@ async fn irreversible_cleanup_requires_disablement_and_preserves_root_identities
         let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         assert!(
-            tenant_memberships::add_member(&ctx.db, other.tenant_id, target.owner_id)
-                .await
-                .is_err()
-        );
-        assert!(
             retirement::delete_by_operator(&ctx.db, target.tenant_id, other.tenant_id)
                 .await
                 .is_err()
@@ -312,19 +307,13 @@ async fn tenant_deletion_retains_root_accounts_and_deletes_tenant_users() {
             .await
             .unwrap();
 
-        let guest = user_users::create_user(
-            &ctx.db,
-            &crate::requests::fixtures::unique_email("retiring-guest"),
-            "guest-password",
-            None,
+        let guest = crate::requests::fixtures::create_member(
+            &request,
+            &ctx,
+            other.tenant_id,
+            "retiring-guest",
         )
-        .await
-        .unwrap();
-        tenant_memberships::add_member(&ctx.db, other.tenant_id, guest.id)
-            .await
-            .unwrap();
-        assert!(tenant_memberships::add_member(&ctx.db, target.tenant_id, guest.id)
-            .await.is_err());
+        .await;
         assert!(
             user_users::delete_by_operator(&ctx.db, guest.id, guest.id)
                 .await

@@ -2,7 +2,7 @@ use crate::requests::boot_request;
 use axum::http::StatusCode;
 use yorishiro::App;
 
-use crate::requests::fixtures::{self, TenantArgs, TestTenant, issue_access_key};
+use crate::requests::fixtures::{self, TenantArgs, TestTenant};
 
 fn note_definition() -> serde_json::Value {
     fixtures::note_schema("library-note", false)
@@ -28,7 +28,7 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
             name: None, description: Some("before-revocation".into()), definition: None, tags: None, locale: None,
         }).await.unwrap();
         let input = || UpdateTemplateInput { name:None,description:Some("must-not-save".into()),definition:None,tags:None,locale:None };
-        access_keys::Entity::revoke(&ctx.db, key.id).await.unwrap();
+        fixtures::revoke_key(&ctx, key.id).await;
         assert!(matches!(template_templates::update_as(&ctx.db, &actor, id, input()).await,
             Err(yorishiro::YorishiroError::Unauthenticated)));
         let stored = template_templates::get_template(&ctx.db, tenant.tenant_id, id).await.unwrap();
@@ -40,18 +40,7 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
 async fn member_role_cannot_manage_the_template_library() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let member = yorishiro::models::user_users::create_user(
-            &ctx.db,
-            &fixtures::unique_email("member"),
-            "hunter2-hunter2",
-            None,
-        )
-        .await
-        .expect("create member");
-        yorishiro::models::tenant_memberships::add_member(&ctx.db, tenant.tenant_id, member.id)
-            .await
-            .expect("add member");
-        let member_key = issue_access_key(&ctx, tenant.workspace_id, member.id).await;
+        let member_key = fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
 
         let response = request
             .post("/api/template-library")

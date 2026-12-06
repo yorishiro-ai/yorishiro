@@ -1077,7 +1077,7 @@ async fn revoked_infer_fill_actor_fails_without_retrying_or_calling_the_provider
             .unwrap()
             .id;
         match mode {
-            "revoke" => yorishiro::models::access_keys::Entity::revoke(&ctx.db, key.id).await.unwrap(),
+            "revoke" => crate::requests::fixtures::revoke_key(&ctx, key.id).await,
             "detach" => { request.delete(&attachment).add_header("Authorization", format!("Bearer {tenant_key}"))
                 .await.assert_status(axum::http::StatusCode::NO_CONTENT); },
             _ => {
@@ -1187,7 +1187,7 @@ async fn permission_change_during_llm_call(change: PermissionChange) {
             let changed = tokio::time::timeout(Duration::from_secs(5), async {
                 match change {
                     PermissionChange::RevokeKey => {
-                        yorishiro::models::access_keys::Entity::revoke(&ctx.db, key.id).await.unwrap();
+                        crate::requests::fixtures::revoke_key(&ctx, key.id).await;
                     }
                     PermissionChange::DetachPolicy => {
                         request.delete(&attachment).add_header("Authorization", format!("Bearer {tenant_key}"))

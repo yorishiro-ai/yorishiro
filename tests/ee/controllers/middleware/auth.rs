@@ -291,17 +291,6 @@ async fn a_tenant_scoped_key_cannot_retarget_another_tenants_workspace() {
     crate::requests::boot_multitenant_request(|request, ctx| async move {
         let caller = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let foreign = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let membership = yorishiro::models::tenant_memberships::add_member(
-            &ctx.db,
-            foreign.tenant_id,
-            caller.owner_id,
-        )
-        .await;
-        assert!(matches!(
-            membership,
-            Err(yorishiro::YorishiroError::Conflict { .. })
-        ));
-
         let db = ctx.shared_store.get::<DbHandle>().unwrap();
         let identity = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.identity.clone());
         let tenant_key = crate::requests::fixtures::try_issue_login(

@@ -57,27 +57,6 @@ impl Entity {
             .internal()
     }
 
-    /// Revokes an access key immediately while retaining its non-secret grant history.
-    pub async fn revoke(
-        db: &DatabaseConnection,
-        access_key_id: Uuid,
-    ) -> Result<(), YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        let key = Self::find_by_id(access_key_id)
-            .one(&txn)
-            .await
-            .internal()?
-            .ok_or_else(|| {
-                YorishiroError::not_found(format!("access key '{access_key_id}' was not found"))
-            })?;
-        crate::db::lock_for_update(&txn, &format!("tenant-membership:{}", key.tenant_id))
-            .await
-            .internal()?;
-        Self::delete_for_tenant(&txn, key.tenant_id, access_key_id).await?;
-        txn.commit().await.internal()?;
-        Ok(())
-    }
-
     /// Deletes one of a tenant's keys without allowing an id from another tenant to match.
     pub async fn delete_as(
         db: &DatabaseConnection,
