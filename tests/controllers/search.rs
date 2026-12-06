@@ -862,10 +862,7 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
 
 #[tokio::test]
 async fn search_rejects_a_different_model_of_the_same_width() {
-    use loco_rs::bgworker::BackgroundWorker;
     use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
-    use yorishiro::workers::embedding_sync::WorkerClass;
-    use yorishiro::workers::reindex::{ReindexArgs, ReindexWorker};
 
     let (query_provider, server, _) = keyword_provider(768).await;
     let document_provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
@@ -894,16 +891,21 @@ async fn search_rejects_a_different_model_of_the_same_width() {
                 .text()
                 .contains("workspace embeddings are changing; retry semantic search")
         );
-        ReindexWorker::build(&ctx)
-            .perform(ReindexArgs {
-                lifecycle_id: None,
-                workspace_id: setup.workspace_id,
-                worker_class: WorkerClass::Shared,
-                startup: false,
-                actor: None,
-            })
+        // The workspace owner asks for the reindex; the real worker re-embeds with the current model.
+        request
+            .post("/api/migration-jobs/reindex")
+            .add_header("Authorization", &auth)
             .await
-            .unwrap();
+            .assert_status_ok();
+        crate::requests::jobs::wait_until(
+            "the reindex to publish",
+            Duration::from_secs(15),
+            || async {
+                let response = request.get(path).add_header("Authorization", &auth).await;
+                (response.status_code() == StatusCode::OK).then_some(())
+            },
+        )
+        .await;
         let after = request.get(path).add_header("Authorization", &auth).await;
         after.assert_status_ok();
         assert_eq!(titles(&after.json()), ["alpha plan"]);
