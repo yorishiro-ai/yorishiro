@@ -89,6 +89,25 @@ async fn a_registered_task_run_leaves_one_row_in_the_trail() {
 }
 
 #[tokio::test]
+async fn read_audit_events_refuses_a_limit_above_the_list_maximum() {
+    use loco_rs::app::Hooks;
+    use loco_rs::task::Tasks;
+    crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
+        let mut tasks = Tasks::default();
+        yorishiro::App::register_tasks(&mut tasks);
+        let run = |limit: &str| {
+            let args = Vars::from_args(vec!["tenant_id:none".into(), format!("limit:{limit}")]);
+            let (tasks, ctx) = (&tasks, &ctx);
+            async move { tasks.run(ctx, "read_audit_events", &args).await }
+        };
+        run("200").await.unwrap();
+        let error = run("201").await.unwrap_err();
+        assert!(error.to_string().contains("limit is at most 200"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_operator_reads_rows_no_tenant_owns() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         request

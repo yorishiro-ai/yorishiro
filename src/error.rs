@@ -393,6 +393,11 @@ impl YorishiroError {
             Self::BackendUnavailable { message } => {
                 YorishiroErrorCode::BackendUnavailable.message_response(message)
             }
+            Self::Internal(ref err) if is_sqlite_busy(err.as_ref()) => {
+                tracing::warn!(error = %err, "SQLite write contention; the caller may retry");
+                YorishiroErrorCode::BackendUnavailable
+                    .message_response("the database is busy; retry the request")
+            }
             Self::Internal(ref err) => {
                 let message = report_internal(err);
                 (
@@ -408,6 +413,34 @@ impl YorishiroError {
             }
         }
     }
+}
+
+/// Whether `error` or one of its sources is SQLite refusing a write because another connection holds the write lock.
+/// SQLite reports `SQLITE_BUSY` (5) and `SQLITE_LOCKED` (6), plus extended codes whose low byte is one of them.
+fn is_sqlite_busy(error: &(dyn std::error::Error + 'static)) -> bool {
+    use sea_orm::{DbErr, RuntimeErr};
+    let mut current = Some(error);
+    while let Some(error) = current {
+        if let Some(
+            DbErr::Exec(RuntimeErr::SqlxError(sqlx_error))
+            | DbErr::Query(RuntimeErr::SqlxError(sqlx_error))
+            | DbErr::Conn(RuntimeErr::SqlxError(sqlx_error)),
+        ) = error.downcast_ref::<DbErr>()
+            && sqlx_error.as_database_error().is_some_and(|database| {
+                database
+                    .try_downcast_ref::<sea_orm::sqlx::sqlite::SqliteError>()
+                    .is_some()
+                    .then(|| database.code())
+                    .flatten()
+                    .and_then(|code| code.parse::<u32>().ok())
+                    .is_some_and(|code| matches!(code & 0xff, 5 | 6))
+            })
+        {
+            return true;
+        }
+        current = error.source();
+    }
+    false
 }
 
 /// Lets a `YorishiroError` cross into a Loco-owned path (a `Hooks` method, a task, a worker) that returns `loco_rs::Result`.
