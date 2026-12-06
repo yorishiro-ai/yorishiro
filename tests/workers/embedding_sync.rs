@@ -99,7 +99,7 @@ mod conflict {
                         row.payload["entity_id"] == entity_id.to_string()
                             && row.published_at.is_some()
                     })?;
-                    let lifecycle_id = row.lifecycle_id.expect("embedding lifecycle ID");
+                    let lifecycle_id = row.lifecycle_id;
                     let lifecycle = Entity::find_by_id(lifecycle_id)
                         .one(db)
                         .await

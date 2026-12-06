@@ -126,7 +126,7 @@ async fn up_queue_job_dispatch_outbox(manager: &SchemaManager<'_>) -> Result<(),
                         .not_null()
                         .primary_key(),
                 )
-                .col(helpers::uuid_col(manager, Alias::new("lifecycle_id")))
+                .col(helpers::uuid_col(manager, Alias::new("lifecycle_id")).not_null())
                 .col(helpers::json_col(manager, Alias::new("payload")).not_null())
                 .col(
                     ColumnDef::new(Alias::new("worker_name"))
@@ -136,7 +136,6 @@ async fn up_queue_job_dispatch_outbox(manager: &SchemaManager<'_>) -> Result<(),
                 .col(ColumnDef::new(Alias::new("queue_name")).string())
                 .col(helpers::json_col(manager, Alias::new("tags")))
                 .col(helpers::ts_tz_col(manager, Alias::new("last_attempt_at")))
-                .col(helpers::ts_tz_col(manager, Alias::new("deadline_at")))
                 .col(helpers::ts_tz_col(manager, Alias::new("published_at")))
                 .col(ColumnDef::new(Alias::new("claim_token")).string())
                 .col(helpers::ts_tz_col(manager, Alias::new("claim_until")))

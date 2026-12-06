@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub lifecycle_id: Option<Uuid>,
+    pub lifecycle_id: Uuid,
     #[sea_orm(column_type = "JsonBinary")]
     pub payload: Json,
     pub worker_name: String,
@@ -16,7 +16,6 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub tags: Option<Json>,
     pub last_attempt_at: Option<DateTimeWithTimeZone>,
-    pub deadline_at: Option<DateTimeWithTimeZone>,
     pub published_at: Option<DateTimeWithTimeZone>,
     #[serde(skip_serializing)]
     pub claim_token: Option<String>,
