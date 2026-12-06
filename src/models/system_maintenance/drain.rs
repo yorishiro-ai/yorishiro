@@ -7,10 +7,7 @@ use sea_orm::{
 use serde::Serialize;
 
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::{
-    _entities::queue_job_dispatch_outbox as dispatch, query_embedding_requests as queries,
-    queue_job_lifecycles as jobs,
-};
+use crate::models::{query_embedding_requests as queries, queue_job_lifecycles as jobs};
 
 use super::{MaintenanceMode, get};
 
@@ -18,14 +15,11 @@ use super::{MaintenanceMode, get};
 pub(crate) struct OutstandingWork {
     lifecycle_jobs: u64,
     pending_queries: u64,
-    unpublished_legacy_dispatches: u64,
 }
 
 impl OutstandingWork {
     pub(crate) const fn is_empty(&self) -> bool {
-        self.lifecycle_jobs == 0
-            && self.pending_queries == 0
-            && self.unpublished_legacy_dispatches == 0
+        self.lifecycle_jobs == 0 && self.pending_queries == 0
     }
 }
 
@@ -64,17 +58,10 @@ pub(crate) async fn outstanding(
         .count(&txn)
         .await
         .internal()?;
-    let unpublished_legacy_dispatches = dispatch::Entity::find()
-        .filter(dispatch::Column::LifecycleId.is_null())
-        .filter(dispatch::Column::PublishedAt.is_null())
-        .count(&txn)
-        .await
-        .internal()?;
     txn.commit().await.internal()?;
 
     Ok(OutstandingWork {
         lifecycle_jobs,
         pending_queries,
-        unpublished_legacy_dispatches,
     })
 }
