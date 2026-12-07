@@ -10,9 +10,7 @@ pub(crate) mod stamped;
 pub mod stripe_events;
 pub mod tenant_billing;
 
-pub mod marketplace;
 pub mod schema_schemas;
-pub mod template_templates;
 pub mod workspace_schema_forks;
 
 pub mod entity_column_preferences;

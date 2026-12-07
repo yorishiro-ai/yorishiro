@@ -168,8 +168,8 @@ pub mod edition {
             Ok(())
         }
 
-        async fn seed(ctx: &AppContext, _base_path: &Path) -> Result<()> {
-            active::seed(ctx).await
+        async fn seed(_ctx: &AppContext, _base_path: &Path) -> Result<()> {
+            Ok(())
         }
     }
 
@@ -274,11 +274,6 @@ pub mod edition {
             _args: &crate::workers::reindex::ReindexArgs,
         ) -> Result<Option<crate::workers::lifecycle::WorkStatus>> {
             Ok(None)
-        }
-
-        #[expect(clippy::unused_async, reason = "Loco declares this hook async")]
-        pub(super) async fn seed(_ctx: &AppContext) -> Result<()> {
-            Ok(())
         }
     }
 }

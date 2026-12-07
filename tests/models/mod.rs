@@ -8,7 +8,6 @@ mod inference_jobs;
 mod inference_proposals;
 mod search;
 mod system_maintenance;
-mod template_templates;
 mod tenancy;
 
 mod entity_entities;

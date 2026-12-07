@@ -95,7 +95,9 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Fork a visible schema template into the current tenant's library.")]
+    #[tool(
+        description = "Fork one of the tenant's schema templates into the current tenant's library."
+    )]
     pub(crate) async fn fork_template_library_item(
         &self,
         Parameters(args): Parameters<ForkTemplateLibraryArgs>,
@@ -114,8 +116,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "List the tenant's DB-backed schema template library (own templates plus \
-                           any community-visible ones). Distinct from `list_builtin_templates`, which \
+        description = "List the tenant's DB-backed schema template library . Distinct from `list_builtin_templates`, which \
                            lists the built-in templates shipped with the server (requires read \
                            scope)"
     )]
