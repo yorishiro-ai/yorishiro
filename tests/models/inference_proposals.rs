@@ -352,3 +352,57 @@ async fn edited_entities_make_pending_proposals_stale() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn proposals_for_an_archived_schema_are_stale_not_an_error() {
+    use sea_orm::EntityTrait;
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let (workspace_id, entity) = prepare(&request, &ctx).await;
+        let db = ctx.db.clone();
+        let active = schema_schemas::get_active_schema(&db, workspace_id, "notes")
+            .await
+            .unwrap();
+        let job_id = Uuid::now_v7();
+        inference_jobs::create(&db, job_id, workspace_id, "notes")
+            .await
+            .unwrap();
+        inference_jobs::claim(&db, job_id).await.unwrap();
+        crate::ee::inference_fixtures::record_batch(
+            &db,
+            workspace_id,
+            job_id,
+            active.id,
+            active.version,
+            [(entity.id, "body".into(), json!("inferred"))],
+        )
+        .await
+        .unwrap();
+        crate::ee::inference_fixtures::complete(&db, job_id, 0, 0)
+            .await
+            .unwrap();
+
+        let tenant_id =
+            yorishiro::models::_entities::workspace_workspaces::Entity::find_by_id(workspace_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .tenant_id;
+        let root = crate::requests::fixtures::issue_login(&db, tenant_id, None)
+            .await
+            .plaintext;
+        request
+            .post(&format!("/api/schemas/{}:archive", active.id))
+            .add_header("Authorization", format!("Bearer {root}"))
+            .add_header("x-workspace-id", workspace_id.to_string())
+            .await
+            .assert_status_ok();
+
+        let report = inference_proposals::confirm(&db, workspace_id, job_id, None)
+            .await
+            .expect("an archived schema leaves the proposals stale");
+        assert_eq!(report.stale, 1);
+        assert_eq!(report.confirmed, 0);
+    })
+    .await;
+}

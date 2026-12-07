@@ -36,6 +36,10 @@ fn persisted_visibility_maps_to_the_record() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario publishes a template and checks list and get for every tenant"
+)]
 #[cfg(feature = "enterprise")]
 async fn list_and_get_respect_tenant_and_community_visibility() {
     use crate::requests::fixtures::{TenantArgs, TestTenant};
@@ -86,6 +90,22 @@ async fn list_and_get_respect_tenant_and_community_visibility() {
                 .json(&json!({"visibility": "community"}))
                 .await;
             assert_eq!(response.status_code(), 204, "{}", response.text());
+            // Another tenant sees a community template only once a non-draft version exists.
+            assert!(
+                templates::get_template(&ctx.db, tenant_a, community)
+                    .await
+                    .is_err(),
+                "a community template with nothing published must stay hidden"
+            );
+            request
+                .post(&format!("/api/marketplace/{community}/versions"))
+                .add_header("Authorization", format!("Bearer {key_b}"))
+                .json(&json!({
+                    "definition": {"name": "shared", "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}},
+                    "status": "stable"
+                }))
+                .await
+                .assert_status(axum::http::StatusCode::CREATED);
         }
 
         let mut visible = Vec::new();

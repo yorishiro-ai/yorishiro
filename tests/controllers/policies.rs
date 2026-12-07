@@ -262,3 +262,65 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_delegate_cannot_mint_a_policy_that_grants_everything() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let root_auth = format!("Bearer {root}");
+        let create = async |auth: &str, name: &str, document: Value| {
+            request
+                .post("/api/policies")
+                .add_header("Authorization", auth)
+                .json(&json!({"name": name, "document": document}))
+                .await
+        };
+        let delegate = create(
+            &root_auth,
+            "policy-author",
+            fixtures::policy_document(
+                "Allow",
+                &["iam:CreatePolicy", "iam:CreatePolicyVersion"],
+                &["*".to_owned()],
+            ),
+        )
+        .await;
+        delegate.assert_status(StatusCode::CREATED);
+        let delegate_id = delegate.json::<Value>()["policy_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let member = fixtures::create_member(&request, &ctx, tenant.tenant_id, "author").await;
+        request
+            .put(&format!("/api/users/{}/policies/{delegate_id}", member.id))
+            .add_header("Authorization", &root_auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let member_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, member.id).await;
+        let member_auth = format!("Bearer {member_key}");
+
+        let everything = allow("*");
+        create(&member_auth, "mine", allow("iam:ListGroups"))
+            .await
+            .assert_status(StatusCode::CREATED);
+        create(&member_auth, "everything", everything.clone())
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        let narrow = create(&root_auth, "narrow", allow("iam:ListGroups")).await;
+        let narrow_id = narrow.json::<Value>()["policy_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .post(&format!("/api/policies/{narrow_id}/versions"))
+            .add_header("Authorization", &member_auth)
+            .json(&json!({"document": everything, "set_as_default": true}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        create(&root_auth, "everything", everything)
+            .await
+            .assert_status(StatusCode::CREATED);
+    })
+    .await;
+}

@@ -127,6 +127,11 @@ fn request_config(overrides: &[Override]) -> Config {
     ]
     .into_iter()
     .filter_map(|(env, setting)| std::env::var_os(env).is_none().then_some(setting))
+    // Dozens of tests create databases and migrate them at once; waiting longer for a connection than the production default keeps a loaded machine from failing a boot.
+    .chain([
+        ("database.acquire_timeout", 30_000.into()),
+        ("database.connect_timeout", 30_000.into()),
+    ])
     .chain(overrides.iter().cloned())
     .collect();
     apply_config_overrides(config, &overrides)
