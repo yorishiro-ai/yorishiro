@@ -17,14 +17,10 @@ pub(crate) async fn detail_as(
     actor: &crate::models::access_keys::AuthContext,
 ) -> Result<Model, crate::error::YorishiroError> {
     use crate::error::ResultExt;
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::GetTenant,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     let tenant = Model::find_by_id(&txn, actor.tenant_id).await?;
@@ -42,14 +38,10 @@ pub(crate) async fn update_as(
     input: crate::dtos::tenants::UpdateTenantRequest,
 ) -> Result<Model, crate::error::YorishiroError> {
     use crate::error::{ResultExt, YorishiroError};
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::UpdateTenant,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     if input.max_workspaces.is_some() && !input.replace_max_workspaces {

@@ -164,6 +164,35 @@ pub(crate) fn hide_inferred_resource(inferred: bool, error: YorishiroError) -> Y
     }
 }
 
+/// Opens a write transaction on the identity connection and checks `action` on `target`; the caller does the work and commits.
+pub(crate) async fn begin_authorized(
+    db: &sea_orm::DatabaseConnection,
+    actor: &AuthContext,
+    action: crate::models::iam::policy::Action,
+    target: crate::models::iam::policy::Resource,
+) -> Result<DatabaseTransaction, YorishiroError> {
+    let txn = crate::db::begin_write(db).await.internal()?;
+    require_iam_action(&txn, actor, action, target).await?;
+    Ok(txn)
+}
+
+/// [`begin_authorized`] on the caller's own tenant, which is what most tenant-level operations check.
+pub(crate) async fn begin_tenant(
+    db: &sea_orm::DatabaseConnection,
+    actor: &AuthContext,
+    action: crate::models::iam::policy::Action,
+) -> Result<DatabaseTransaction, YorishiroError> {
+    begin_authorized(
+        db,
+        actor,
+        action,
+        crate::models::iam::policy::Resource::Tenant {
+            tenant_id: actor.tenant_id,
+        },
+    )
+    .await
+}
+
 /// Authorizes and completes an ordinary tenant operation on the identity connection.
 pub(crate) async fn run_tenant<T>(
     db: &sea_orm::DatabaseConnection,
@@ -171,16 +200,7 @@ pub(crate) async fn run_tenant<T>(
     action: crate::models::iam::policy::Action,
     op: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, YorishiroError>,
 ) -> Result<T, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    require_iam_action(
-        &txn,
-        actor,
-        action,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
-    )
-    .await?;
+    let txn = begin_tenant(db, actor, action).await?;
     let value = op(&txn).await?;
     txn.commit().await.internal()?;
     Ok(value)

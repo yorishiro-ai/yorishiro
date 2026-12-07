@@ -26,14 +26,10 @@ impl Entity {
         db: &DatabaseConnection,
         actor: &AuthContext,
     ) -> Result<Vec<(Model, KeyGrant)>, YorishiroError> {
-        let txn = crate::db::begin_write(db).await.internal()?;
-        crate::models::iam::access::require_iam_action(
-            &txn,
+        let txn = crate::models::iam::access::begin_tenant(
+            db,
             actor,
             crate::models::iam::policy::Action::ListAccessKeys,
-            crate::models::iam::policy::Resource::Tenant {
-                tenant_id: actor.tenant_id,
-            },
         )
         .await?;
         let mut records = Vec::new();

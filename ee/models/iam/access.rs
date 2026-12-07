@@ -1,6 +1,6 @@
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 
-use crate::error::{ResultExt, YorishiroError};
+use crate::error::YorishiroError;
 use crate::models::access_keys::AuthContext;
 
 pub(crate) async fn workspace_transaction(
@@ -8,19 +8,16 @@ pub(crate) async fn workspace_transaction(
     actor: &AuthContext,
     action: crate::models::iam::policy::Action,
 ) -> Result<DatabaseTransaction, YorishiroError> {
-    let workspace_id = actor.require_workspace()?;
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    crate::models::iam::access::begin_authorized(
+        db,
         actor,
         action,
         crate::models::iam::policy::Resource::Workspace {
             tenant_id: actor.tenant_id,
-            workspace_id,
+            workspace_id: actor.require_workspace()?,
         },
     )
-    .await?;
-    Ok(txn)
+    .await
 }
 
 pub(crate) async fn authorize_job_actor(

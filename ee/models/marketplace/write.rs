@@ -26,7 +26,8 @@ pub(crate) async fn publish_version(
     request: PublishVersionRequest,
 ) -> Result<TemplateVersionRecord, YorishiroError> {
     let txn =
-        super::authorized_transaction(&ctx.db, actor, Action::PublishMarketplaceVersion).await?;
+        crate::models::iam::access::begin_tenant(&ctx.db, actor, Action::PublishMarketplaceVersion)
+            .await?;
     let tenant_id = actor.tenant_id;
     let user_id = actor.user_id;
     require_ownership(&txn, tenant_id, template_id).await?;
@@ -53,7 +54,8 @@ pub(crate) async fn submit_review(
     request: SubmitReviewRequest,
 ) -> Result<TemplateReviewRecord, YorishiroError> {
     let txn =
-        super::authorized_transaction(&ctx.db, actor, Action::CreateMarketplaceReview).await?;
+        crate::models::iam::access::begin_tenant(&ctx.db, actor, Action::CreateMarketplaceReview)
+            .await?;
     let tenant_id = actor.tenant_id;
     let user_id = actor.user_id;
     if !(1..=5).contains(&request.rating) {
@@ -87,7 +89,8 @@ pub(crate) async fn fork_template(
     version: Option<i32>,
 ) -> Result<Uuid, YorishiroError> {
     let txn =
-        super::authorized_transaction(&ctx.db, actor, Action::ForkMarketplaceTemplate).await?;
+        crate::models::iam::access::begin_tenant(&ctx.db, actor, Action::ForkMarketplaceTemplate)
+            .await?;
     let tenant_id = actor.tenant_id;
     let user_id = actor.user_id;
     let Some(source) = marketplace::find_fork_source(&txn, tenant_id, template_id).await? else {
@@ -127,8 +130,12 @@ pub(crate) async fn set_visibility(
     template_id: Uuid,
     visibility: TemplateVisibility,
 ) -> Result<(), YorishiroError> {
-    let txn =
-        super::authorized_transaction(&ctx.db, actor, Action::UpdateMarketplaceVisibility).await?;
+    let txn = crate::models::iam::access::begin_tenant(
+        &ctx.db,
+        actor,
+        Action::UpdateMarketplaceVisibility,
+    )
+    .await?;
     let tenant_id = actor.tenant_id;
     require_ownership(&txn, tenant_id, template_id).await?;
 
