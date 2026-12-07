@@ -1,16 +1,15 @@
-//! CRUD for `template_templates`, the user-contributed schema template library.
+//! CRUD for `template_templates`, the tenant's schema template library.
 //!
 //! These are tenant-scoped, DB-backed templates, unlike the built-ins in `crate::data::templates`.
-//! They run on `ctx.db`, and `template_templates` has no RLS, so every function takes a `tenant_id` and checks visibility explicitly.
+//! They run on `ctx.db`, and `template_templates` has no RLS, so every function takes a `tenant_id` and filters on it explicitly.
 
 use crate::error::OptionExt;
 pub use crate::models::_entities::template_templates::{ActiveModel, Column, Entity, Model};
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue, Condition, DatabaseTransaction, QueryOrder, QuerySelect};
+use sea_orm::{ActiveValue, DatabaseTransaction, QueryOrder, QuerySelect};
 use serde::Serialize;
 
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::db_enum::db_enum;
 use crate::models::schema_schemas;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
 
@@ -28,7 +27,6 @@ pub struct TemplateRecord {
     pub definition: MetaSchemaDefinition,
     pub tags: Vec<String>,
     pub locale: Option<String>,
-    pub visibility: TemplateVisibility,
     pub author: Option<String>,
     pub fork_of: Option<Uuid>,
     pub created_by: Option<Uuid>,
@@ -55,11 +53,6 @@ impl TryFrom<Model> for TemplateRecord {
     type Error = YorishiroError;
 
     fn try_from(model: Model) -> Result<Self, Self::Error> {
-        let visibility = TemplateVisibility::from_db_str(&model.visibility).ok_or_else(|| {
-            YorishiroError::Internal(
-                format!("unknown template visibility: {}", model.visibility).into(),
-            )
-        })?;
         Ok(Self {
             id: model.id,
             tenant_id: model.tenant_id,
@@ -68,7 +61,6 @@ impl TryFrom<Model> for TemplateRecord {
             definition: serde_json::from_value(model.definition).internal()?,
             tags: tags_from_json(model.tags)?,
             locale: model.locale,
-            visibility,
             author: model.author,
             fork_of: model.fork_of,
             created_by: model.created_by,
@@ -78,50 +70,14 @@ impl TryFrom<Model> for TemplateRecord {
     }
 }
 
-db_enum! {
-    #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-    pub enum TemplateVisibility {
-        Tenant = "tenant",
-        Community = "community",
-    }
-}
-
-impl TemplateVisibility {
-    pub fn parse_input(value: &str) -> Result<Self, YorishiroError> {
-        Self::from_db_str(value).ok_or_else(|| YorishiroError::ValidationFailed {
-            message: format!("unknown visibility '{value}'"),
-            details: Vec::new(),
-            hint: "use 'tenant' to keep it private or 'community' to list it".into(),
-        })
-    }
-}
-
-/// Another tenant's template is visible only once it is community-visible and has a version other than a draft.
-/// The row holds the live definition, which with only drafts is unpublished work in progress.
-fn visible_to(tenant_id: Uuid) -> Condition {
-    use crate::models::_entities::template_versions as version;
-    use sea_orm::sea_query::Query;
-
-    let published = Query::select()
-        .column(version::Column::TemplateId)
-        .from(version::Entity)
-        .and_where(version::Column::Status.ne("draft"))
-        .to_owned();
-    Condition::any().add(Column::TenantId.eq(tenant_id)).add(
-        Condition::all()
-            .add(Column::Visibility.eq(TemplateVisibility::Community.as_db_str()))
-            .add(Column::Id.in_subquery(published)),
-    )
-}
-
-/// Lists templates visible to `tenant_id`: its own templates plus any published with community visibility.
+/// Lists the templates `tenant_id` owns.
 pub async fn list_templates(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
     page: crate::models::pagination::ListParams,
 ) -> Result<Vec<TemplateRecord>, YorishiroError> {
     let rows = Entity::find()
-        .filter(visible_to(tenant_id))
+        .filter(Column::TenantId.eq(tenant_id))
         .order_by_asc(Column::CreatedAt)
         .order_by_asc(Column::Id)
         .limit(page.limit())
@@ -133,7 +89,7 @@ pub async fn list_templates(
     rows.into_iter().map(TemplateRecord::try_from).collect()
 }
 
-/// Fetches a single template, allowed when it belongs to `tenant_id` or is community-visible.
+/// Fetches one of `tenant_id`'s templates; another tenant's is reported as not found.
 pub async fn get_template(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -141,7 +97,7 @@ pub async fn get_template(
 ) -> Result<TemplateRecord, YorishiroError> {
     let row = Entity::find()
         .filter(Column::Id.eq(template_id))
-        .filter(visible_to(tenant_id))
+        .filter(Column::TenantId.eq(tenant_id))
         .one(conn)
         .await
         .internal()?;
@@ -170,7 +126,6 @@ pub(crate) async fn resolve_template_definition(
 }
 
 /// Input for creating a new template.
-/// `visibility` is not settable here: every template starts as tenant-private.
 #[derive(Clone, serde::Deserialize)]
 pub(crate) struct CreateTemplateInput {
     pub name: String,
@@ -211,7 +166,6 @@ pub(crate) async fn create_template(
         tags: ActiveValue::Set(tags_to_json(&input.tags)),
         locale: ActiveValue::Set(input.locale),
         author: ActiveValue::Set(input.author),
-        visibility: ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),
         created_by: ActiveValue::Set(created_by),
         ..Default::default()
     };
@@ -373,7 +327,7 @@ pub(crate) async fn fork_as(
 }
 
 /// Updates a template's editable fields.
-/// Only the owning tenant may update its own template (community-visible templates from other tenants are read-only to everyone but their owner).
+/// Only the owning tenant may update its own template.
 pub async fn update_template(
     conn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -492,7 +446,7 @@ pub(crate) async fn delete_template(
     }
 }
 
-/// Copies a template (visible to `tenant_id`, i.e. own or community) into a new template owned by `tenant_id`, recording `fork_of` so the lineage is traceable.
+/// Copies one of `tenant_id`'s templates into a new template, recording `fork_of` so the lineage is traceable.
 pub(crate) async fn fork_template(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -512,7 +466,6 @@ pub(crate) async fn fork_template(
         tags: ActiveValue::Set(tags_to_json(&source.tags)),
         locale: ActiveValue::Set(source.locale),
         author: ActiveValue::Set(source.author),
-        visibility: ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),
         fork_of: ActiveValue::Set(Some(source.id)),
         created_by: ActiveValue::Set(created_by),
         ..Default::default()

@@ -1,4 +1,3 @@
-mod app;
 pub(crate) mod controllers;
 mod data;
 pub(crate) mod inference_fixtures;

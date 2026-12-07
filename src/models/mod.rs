@@ -46,9 +46,7 @@ pub mod iam_user_policy_attachments;
 
 // Schemas, forks and the template library.
 pub mod schema_schemas;
-pub mod template_reviews;
 pub mod template_templates;
-pub mod template_versions;
 pub mod workspace_schema_fork_heads;
 pub mod workspace_schema_forks;
 
