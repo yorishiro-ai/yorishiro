@@ -222,11 +222,7 @@ pub(super) async fn another_reindex_owns_revision(
         .column(jobs::Column::Id)
         .filter(jobs::Column::WorkspaceId.eq(workspace))
         .filter(jobs::Column::Id.ne(parent_id))
-        .filter(jobs::Column::Status.is_in([
-            LifecycleStatus::Queued.as_db_str(),
-            LifecycleStatus::Running.as_db_str(),
-            LifecycleStatus::Retrying.as_db_str(),
-        ]))
+        .filter(jobs::Column::Status.is_in(LifecycleStatus::IN_FLIGHT))
         .into_query();
     let first_chunks = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace))

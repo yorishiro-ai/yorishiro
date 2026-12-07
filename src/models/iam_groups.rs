@@ -9,19 +9,7 @@ use crate::error::{ResultExt, YorishiroError};
 use crate::models::iam::names;
 use crate::models::iam::policy::Action;
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        this.updated_at = crate::db::stamped_updated_at(this.updated_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created, updated);
 
 /// A group with the users that belong to it.
 #[derive(Debug)]
@@ -105,7 +93,7 @@ impl Model {
             Self::find(txn, actor.tenant_id, id)
                 .await?
                 .or_not_found("IAM group was not found")?;
-            crate::db::lock_for_update(txn, &format!("tenant-membership:{}", actor.tenant_id))
+            crate::db::lock_tenant_membership(txn, actor.tenant_id)
                 .await
                 .internal()?;
             let members =
@@ -212,7 +200,7 @@ impl Model {
         tenant_id: Uuid,
         id: Uuid,
     ) -> Result<bool, YorishiroError> {
-        crate::db::lock_for_update(txn, &format!("tenant-membership:{tenant_id}"))
+        crate::db::lock_tenant_membership(txn, tenant_id)
             .await
             .internal()?;
         Ok(Entity::delete_many()

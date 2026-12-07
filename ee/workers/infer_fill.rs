@@ -47,14 +47,7 @@ pub async fn open_workspace_scope(
     ctx: &AppContext,
     workspace_id: Uuid,
 ) -> Result<sea_orm::DatabaseTransaction> {
-    // `ctx.db` is the identity connection, which reads the workspace row without a tenant scope.
-    let workspace =
-        crate::models::_entities::workspace_workspaces::Entity::find_by_id(workspace_id)
-            .one(&ctx.db)
-            .await
-            .internal()?
-            .ok_or_else(|| Error::Message(format!("workspace {workspace_id} not found")))?;
-    db::begin_workspace(ctx, workspace.tenant_id, workspace_id)
+    crate::models::workspace_workspaces::begin_scope(ctx, workspace_id)
         .await
         .map_err(Error::wrap)
 }
@@ -63,11 +56,7 @@ async fn open_workspace_write_scope(
     ctx: &AppContext,
     workspace_id: Uuid,
 ) -> Result<sea_orm::DatabaseTransaction> {
-    let tenant_id =
-        crate::models::workspace_workspaces::get_workspace_tenant(&ctx.db, workspace_id)
-            .await
-            .internal()?;
-    db::begin_workspace_write(ctx, tenant_id, workspace_id)
+    crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
         .await
         .map_err(Error::wrap)
 }
@@ -519,12 +508,7 @@ pub async fn enqueue_infer_fill(
     let authorization = crate::ee::models::iam::access::authorize_job_actor(
         &txn,
         &ctx.db,
-        &crate::models::job_results::JobActor {
-            tenant_id: auth.tenant_id,
-            workspace_id,
-            access_key_id: auth.access_key_id,
-            user_id: auth.user_id,
-        },
+        &crate::models::job_results::JobActor::from_auth(auth)?,
         crate::models::iam::policy::Action::CreateInferenceJob,
     )
     .await?;
@@ -546,12 +530,7 @@ pub async fn enqueue_infer_fill(
     crate::edition::ee::workers::dispatch::dispatch_infer_fill(
         ctx,
         InferFillArgs {
-            actor: crate::models::job_results::JobActor {
-                tenant_id: auth.tenant_id,
-                workspace_id,
-                access_key_id: auth.access_key_id,
-                user_id: auth.user_id,
-            },
+            actor: crate::models::job_results::JobActor::from_auth(auth)?,
             lifecycle_id: None,
             job_id,
             workspace_id,

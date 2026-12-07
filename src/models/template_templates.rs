@@ -14,19 +14,7 @@ use crate::models::db_enum::db_enum;
 use crate::models::schema_schemas;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        this.updated_at = crate::db::stamped_updated_at(this.updated_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created, updated);
 
 /// A row from the tenant's DB-backed template library, with `definition` parsed.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]

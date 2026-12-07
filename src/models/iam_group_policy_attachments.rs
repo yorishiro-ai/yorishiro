@@ -8,18 +8,7 @@ use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, QuerySelect, entity::pr
 
 use crate::error::{ResultExt, YorishiroError};
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created);
 
 impl Model {
     pub(crate) async fn count(
@@ -157,7 +146,7 @@ impl Model {
         group_id: Uuid,
         policy_id: Uuid,
     ) -> Result<Self, YorishiroError> {
-        crate::db::lock_for_update(txn, &format!("tenant-membership:{tenant_id}"))
+        crate::db::lock_tenant_membership(txn, tenant_id)
             .await
             .internal()?;
         let attached = Entity::find()
@@ -190,7 +179,7 @@ impl Model {
         group_id: Uuid,
         policy_id: Uuid,
     ) -> Result<bool, YorishiroError> {
-        crate::db::lock_for_update(txn, &format!("tenant-membership:{tenant_id}"))
+        crate::db::lock_tenant_membership(txn, tenant_id)
             .await
             .internal()?;
         Ok(Entity::delete_many()

@@ -47,19 +47,7 @@ fn retention_expiry(retention_seconds: u64) -> Result<DateTimeWithTimeZone, DbEr
         .ok_or_else(|| DbErr::Custom("query embedding retention is out of range".into()))
 }
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        this.updated_at = crate::db::stamped_updated_at(this.updated_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created, updated);
 
 impl Entity {
     /// Opens a `pending` request for `query_text` and returns its id.

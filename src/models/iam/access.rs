@@ -419,7 +419,7 @@ impl<'a> IamEvaluation<'a> {
         actor: &AuthContext,
     ) -> Result<Self, YorishiroError> {
         use sea_orm::EntityTrait;
-        crate::db::lock_for_update(txn, &format!("tenant-membership:{}", actor.tenant_id))
+        crate::db::lock_tenant_membership(txn, actor.tenant_id)
             .await
             .internal()?;
         let current = crate::models::access_keys::Model::current_context(txn, actor).await?;
@@ -637,7 +637,7 @@ pub(crate) async fn require_key_attribution(
     tenant_id: Uuid,
     user_id: Option<Uuid>,
 ) -> Result<(), YorishiroError> {
-    crate::db::lock_for_update(txn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(txn, tenant_id)
         .await
         .internal()?;
     crate::models::tenant_tenants::Model::require_active(txn, tenant_id).await?;

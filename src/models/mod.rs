@@ -14,6 +14,7 @@
 pub mod _entities;
 pub mod db_enum;
 pub mod pagination;
+pub(crate) mod stamped;
 
 // Tenants, users, workspaces and their memberships and keys.
 pub mod tenancy;

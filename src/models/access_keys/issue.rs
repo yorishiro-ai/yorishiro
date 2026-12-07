@@ -45,7 +45,7 @@ impl Entity {
     ) -> Result<(CreatedTenantAccessKey, u32), YorishiroError> {
         let txn = crate::db::begin_write(db).await.internal()?;
         // Revoking or disabling a key takes this lock first, so reading the key after it sees that outcome rather than a state about to be replaced.
-        crate::db::lock_for_update(&txn, &format!("tenant-membership:{}", caller.tenant_id))
+        crate::db::lock_tenant_membership(&txn, caller.tenant_id)
             .await
             .internal()?;
         let key = Self::find_by_id(caller.access_key_id)

@@ -116,7 +116,7 @@ pub(crate) async fn fence_embedding(
     use crate::models::_entities::workspace_workspaces::Column;
     use sea_orm::sea_query::Expr;
     let tenant_id = get_workspace_tenant(conn, workspace_id).await?;
-    crate::db::lock_for_update(conn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(conn, tenant_id)
         .await
         .internal()?;
     crate::models::tenant_tenants::Model::require_active(conn, tenant_id).await?;
@@ -192,18 +192,7 @@ pub(crate) fn ids_for_tenant(tenant_id: Uuid) -> sea_orm::sea_query::SelectState
         .into_query()
 }
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created);
 
 #[derive(Clone, sea_orm::FromQueryResult)]
 pub(crate) struct EmbeddingChainRow {

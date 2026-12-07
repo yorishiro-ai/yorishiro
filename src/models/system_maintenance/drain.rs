@@ -45,11 +45,7 @@ pub(crate) async fn outstanding(
     }
 
     let lifecycle_jobs = jobs::Entity::find()
-        .filter(jobs::Column::Status.is_in([
-            jobs::LifecycleStatus::Queued.as_db_str(),
-            jobs::LifecycleStatus::Running.as_db_str(),
-            jobs::LifecycleStatus::Retrying.as_db_str(),
-        ]))
+        .filter(jobs::Column::Status.is_in(jobs::LifecycleStatus::IN_FLIGHT))
         .count(&txn)
         .await
         .internal()?;

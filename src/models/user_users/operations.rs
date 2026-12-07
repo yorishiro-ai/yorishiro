@@ -46,7 +46,7 @@ pub async fn reset_root_password_by_operator(
     };
     let tenant_id = membership.tenant_id;
     // Match login key issuance and membership mutation lock ordering, then recheck discovery.
-    crate::db::lock_for_update(&txn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(&txn, tenant_id)
         .await
         .internal()?;
     crate::db::lock_for_update(&txn, &format!("user-membership:{user_id}"))
@@ -127,12 +127,9 @@ pub async fn delete_by_operator(
         .await
         .internal()?;
     if let Some(preliminary) = &preliminary {
-        crate::db::lock_for_update(
-            &txn,
-            &format!("tenant-membership:{}", preliminary.tenant_id),
-        )
-        .await
-        .internal()?;
+        crate::db::lock_tenant_membership(&txn, preliminary.tenant_id)
+            .await
+            .internal()?;
     }
     crate::db::lock_for_update(&txn, &format!("user-membership:{user_id}"))
         .await

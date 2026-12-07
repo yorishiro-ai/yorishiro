@@ -71,7 +71,7 @@ pub(crate) async fn issue_login_session(
     if expected_tenant.is_some_and(|expected| expected != tenant_id) {
         return Err(YorishiroError::Unauthenticated);
     }
-    crate::db::lock_for_update(&txn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(&txn, tenant_id)
         .await
         .internal()?;
     crate::db::lock_for_update(&txn, &format!("user-membership:{user_id}"))
@@ -376,7 +376,7 @@ pub(crate) async fn create_workspace_with_quota(
     use crate::models::_entities::tenant_tenants;
     use crate::models::workspace_workspaces::WorkspaceStatus;
 
-    crate::db::lock_for_update(conn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(conn, tenant_id)
         .await
         .internal()?;
     crate::models::tenant_tenants::Model::require_active(conn, tenant_id).await?;

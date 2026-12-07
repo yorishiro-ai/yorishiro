@@ -16,7 +16,7 @@ pub(crate) async fn protect_root(
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    crate::db::lock_for_update(txn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(txn, tenant_id)
         .await
         .internal()?;
     if crate::models::iam_tenant_roots::Model::contains(txn, tenant_id, user_id).await? {
@@ -34,7 +34,7 @@ pub(crate) async fn add_member_in_transaction(
 ) -> Result<(), YorishiroError> {
     use sea_orm::sea_query::OnConflict;
 
-    crate::db::lock_for_update(conn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(conn, tenant_id)
         .await
         .internal()?;
     crate::db::lock_for_update(conn, &format!("user-membership:{user_id}"))
@@ -119,7 +119,7 @@ pub(crate) async fn remove_member_in_transaction(
     user_id: Uuid,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::access_keys;
-    crate::db::lock_for_update(txn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(txn, tenant_id)
         .await
         .internal()?;
     protect_root(txn, tenant_id, user_id).await?;

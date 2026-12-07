@@ -50,15 +50,12 @@ impl InferenceClient {
         config: InferenceConfig,
         timeouts: crate::data::settings::HttpTimeouts,
     ) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(timeouts.inference_request_seconds))
-            // No redirects: a workspace sets `base_url` freely, and this request carries that workspace's bearer key, so following a redirect would re-send it to a host nobody configured.
-            // This does not make the destination safe: `base_url` itself is still unrestricted, which is a policy question about what a tenant may point the server at.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("reqwest client configuration is static and always valid");
-
-        Self::with_client(config, client)
+        Self::with_client(
+            config,
+            crate::services::embedding::openai::shared_client(std::time::Duration::from_secs(
+                timeouts.inference_request_seconds,
+            )),
+        )
     }
 
     #[must_use]
@@ -136,9 +133,12 @@ impl InferenceClient {
             });
         }
 
-        let body = response.bytes().await.map_err(|err| {
-            YorishiroError::Internal((redact(&err.to_string(), &self.api_key)).into())
-        })?;
+        let body = crate::services::embedding::openai::read_capped(
+            response,
+            crate::services::embedding::openai::MAX_RESPONSE_BYTES,
+            &self.api_key,
+        )
+        .await?;
         let body: ChatResponse = serde_json::from_slice(&body)
             .map_err(|_| YorishiroError::Internal("error decoding response body".into()))?;
         let content = body

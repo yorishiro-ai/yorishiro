@@ -15,18 +15,7 @@ use crate::models::iam_policies;
 
 pub(crate) const MAX_VERSIONS: u64 = 5;
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created);
 
 /// One version of a policy, stored or virtual.
 #[derive(Clone, Debug, Serialize)]
@@ -163,7 +152,7 @@ impl Model {
         tenant_id: Uuid,
         policy_id: Uuid,
     ) -> Result<iam_policies::Model, YorishiroError> {
-        crate::db::lock_for_update(txn, &format!("tenant-membership:{tenant_id}"))
+        crate::db::lock_tenant_membership(txn, tenant_id)
             .await
             .internal()?;
         let policy = iam_policies::Model::find(txn, tenant_id, policy_id)

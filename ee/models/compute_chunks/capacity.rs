@@ -36,11 +36,7 @@ pub(super) fn open_parent_ids() -> sea_orm::Select<jobs::Entity> {
     jobs::Entity::find()
         .select_only()
         .column(jobs::Column::Id)
-        .filter(jobs::Column::Status.is_in([
-            LifecycleStatus::Queued.as_db_str(),
-            LifecycleStatus::Running.as_db_str(),
-            LifecycleStatus::Retrying.as_db_str(),
-        ]))
+        .filter(jobs::Column::Status.is_in(LifecycleStatus::IN_FLIGHT))
 }
 
 pub(crate) struct NodeAvailability {
