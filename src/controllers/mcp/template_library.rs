@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{YorishiroMcpServer, err_to_tool_result, ok_json};
+use super::{YorishiroMcpServer, ok_json};
 use crate::dtos::template_library::{
     CreateTemplateRequest, ForkTemplateRequest, UpdateTemplateRequest,
 };
@@ -88,10 +88,11 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        match template_templates::delete_as(&self.app_context().db, &auth, args.template_id).await {
-            Ok(()) => ok_json(serde_json::json!({"deleted": true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            template_templates::delete_as(&self.app_context().db, &auth, args.template_id)
+                .await
+                .map(|()| serde_json::json!({"deleted": true})),
+        )
     }
 
     #[tool(description = "Fork a visible schema template into the current tenant's library.")]

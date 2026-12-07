@@ -551,3 +551,45 @@ async fn duplicate_workspace_names_conflict_instead_of_failing_internally() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn rest_responses_are_gzipped_only_for_clients_that_accept_it() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let plain = request
+            .get("/api/workspaces")
+            .add_header("Authorization", format!("Bearer {key}"))
+            .await;
+        assert_eq!(plain.status_code(), StatusCode::OK);
+        assert!(plain.headers().get("content-encoding").is_none());
+
+        let compressed = request
+            .get("/api/workspaces")
+            .add_header("Authorization", format!("Bearer {key}"))
+            .add_header("Accept-Encoding", "gzip")
+            .await;
+        assert_eq!(compressed.status_code(), StatusCode::OK);
+        assert_eq!(compressed.headers()["content-encoding"], "gzip");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_negative_entity_limit_is_rejected_when_creating_a_workspace() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        request
+            .post("/api/workspaces")
+            .add_header("Authorization", format!("Bearer {key}"))
+            .json(&serde_json::json!({"name":"negative","max_entities":-1}))
+            .await
+            .assert_status(StatusCode::CONFLICT);
+    })
+    .await;
+}

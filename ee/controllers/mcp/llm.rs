@@ -1,4 +1,4 @@
-use crate::controllers::mcp::{YorishiroMcpServer, err_to_tool_result, ok_json, verified};
+use crate::controllers::mcp::{YorishiroMcpServer, render, verified};
 use axum::http::request::Parts;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::Extension;
@@ -8,7 +8,7 @@ use rmcp::{tool, tool_router};
 
 use crate::edition::ee::dtos::inference::SetLlmKeyRequest;
 use crate::edition::ee::models::workspace_llm_keys;
-use crate::error::YorishiroError;
+use crate::error::OptionExt;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_llm)]
 impl YorishiroMcpServer {
@@ -20,13 +20,11 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match workspace_llm_keys::describe_as(&self.app_context().db, &actor).await {
-            Ok(Some(record)) => ok_json(record),
-            Ok(None) => Ok(err_to_tool_result(YorishiroError::not_found(
-                "no LLM credentials configured",
-            ))),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            workspace_llm_keys::describe_as(&self.app_context().db, &actor)
+                .await
+                .and_then(|record| record.or_not_found("no LLM credentials configured")),
+        )
     }
 
     #[tool(
@@ -38,18 +36,17 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match workspace_llm_keys::set_as(
-            self.app_context(),
-            &actor,
-            &input.base_url,
-            &input.model,
-            &input.api_key,
+        render(
+            workspace_llm_keys::set_as(
+                self.app_context(),
+                &actor,
+                &input.base_url,
+                &input.model,
+                &input.api_key,
+            )
+            .await
+            .map(|()| serde_json::json!({"saved":true})),
         )
-        .await
-        {
-            Ok(()) => ok_json(serde_json::json!({"saved":true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
     }
 
     #[tool(
@@ -60,9 +57,10 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match workspace_llm_keys::clear_as(&self.app_context().db, &actor).await {
-            Ok(()) => ok_json(serde_json::json!({"reset":true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            workspace_llm_keys::clear_as(&self.app_context().db, &actor)
+                .await
+                .map(|()| serde_json::json!({"reset":true})),
+        )
     }
 }

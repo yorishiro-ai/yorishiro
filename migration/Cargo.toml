@@ -12,6 +12,10 @@ workspace = true
 name = "migration"
 path = "src/lib.rs"
 
+# Only enables the sea-orm features the migrations need; nothing is imported from it.
+[package.metadata.cargo-machete]
+ignored = ["sea-orm"]
+
 [dependencies]
 sea-orm-migration = { workspace = true }
 # The migration crate does not forward the PostgreSQL vector feature.

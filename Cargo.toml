@@ -98,7 +98,7 @@ sea-orm-migration = { version = "2.0.4", features = [
 ] }
 
 # Compile every supported queue backend so operators can select SQLite, PostgreSQL, or Redis at runtime.
-loco-rs = { version = "=1.4.0", default-features = false, features = ["cli", "with-db", "auth", "db-sqlite", "db-postgres", "worker_redis"] }
+loco-rs = { version = "=1.4.0", default-features = false, features = ["cli", "with-db", "auth", "db-sqlite", "db-postgres", "worker_redis", "compression"] }
 axum = { version = "0.8.9" }
 chrono = { version = "0.4.45", features = ["serde"] }
 chrono-tz = "0.10.4"
@@ -161,6 +161,10 @@ base64 = "0.23.1"
 aide = { version = "0.16.0-alpha.4", features = ["axum-form", "axum-json", "axum-query", "swagger"] }
 tower = "0.5.3"
 tempfile = "3.27.0"
+
+# cargo-machete matches crate names to `use` paths; this one is used as `stripe_webhook`.
+[package.metadata.cargo-machete]
+ignored = ["async-stripe-webhook"]
 
 [[bin]]
 name = "yorishiro"

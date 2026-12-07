@@ -173,9 +173,15 @@ where
 {
     let ctx = ctx.clone();
     let transport_config = transport_config(&ctx.config).expect("invalid MCP configuration");
+    let settings = ctx
+        .config
+        .settings::<crate::data::settings::Settings>()
+        .expect("invalid MCP configuration");
+    let mut sessions = LocalSessionManager::default();
+    sessions.session_config.keep_alive = seconds(settings.mcp.session_idle_seconds);
     let mcp_service = StreamableHttpService::new(
         move || Ok(server_factory(ctx.clone())),
-        LocalSessionManager::default().into(),
+        sessions.into(),
         transport_config,
     );
 
@@ -191,6 +197,7 @@ pub fn transport_config(
 ) -> loco_rs::Result<StreamableHttpServerConfig> {
     let settings = config.settings::<crate::data::settings::Settings>()?;
     let mut transport = StreamableHttpServerConfig::default().enforce_origin_validation();
+    transport.sse_keep_alive = seconds(settings.mcp.sse_keep_alive_seconds);
     let binding = config.server.binding.as_str();
     if binding
         .parse::<std::net::IpAddr>()
@@ -231,6 +238,11 @@ pub fn transport_config(
         }
     }
     Ok(transport)
+}
+
+/// Zero turns the timer off.
+fn seconds(value: u64) -> Option<std::time::Duration> {
+    (value > 0).then(|| std::time::Duration::from_secs(value))
 }
 
 fn comma_separated(value: &str) -> impl Iterator<Item = String> + '_ {

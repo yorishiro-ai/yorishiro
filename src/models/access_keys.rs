@@ -252,14 +252,6 @@ impl AuthContext {
         mut self,
         conn: &impl ConnectionTrait,
     ) -> Result<Self, YorishiroError> {
-        let _key = Entity::find_by_id(self.access_key_id)
-            .one(conn)
-            .await
-            .internal()?
-            .filter(|key| {
-                key.is_active() && key.tenant_id == self.tenant_id && key.user_id == self.user_id
-            })
-            .ok_or(YorishiroError::Unauthenticated)?;
         crate::models::tenant_tenants::Model::require_active(conn, self.tenant_id).await?;
         if let Some(user_id) = self.user_id
             && !crate::models::tenant_memberships::is_member(conn, self.tenant_id, user_id).await?

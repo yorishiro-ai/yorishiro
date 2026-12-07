@@ -1,4 +1,4 @@
-use crate::controllers::mcp::{YorishiroMcpServer, err_to_tool_result, ok_json, verified};
+use crate::controllers::mcp::{YorishiroMcpServer, render, verified};
 use axum::http::request::Parts;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::Extension;
@@ -8,7 +8,7 @@ use rmcp::{tool, tool_router};
 
 use crate::edition::ee::dtos::embedding::SetEmbeddingKeyRequest;
 use crate::edition::ee::models::workspace_embedding_keys;
-use crate::error::YorishiroError;
+use crate::error::OptionExt;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_embedding)]
 impl YorishiroMcpServer {
@@ -20,13 +20,13 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match workspace_embedding_keys::describe_as(&self.app_context().db, &actor).await {
-            Ok(Some(record)) => ok_json(record),
-            Ok(None) => Ok(err_to_tool_result(YorishiroError::not_found(
-                "no embedding provider configured for this workspace",
-            ))),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            workspace_embedding_keys::describe_as(&self.app_context().db, &actor)
+                .await
+                .and_then(|record| {
+                    record.or_not_found("no embedding provider configured for this workspace")
+                }),
+        )
     }
 
     #[tool(
@@ -38,10 +38,11 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match workspace_embedding_keys::configure(self.app_context(), &actor, input).await {
-            Ok(()) => ok_json(serde_json::json!({"saved":true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            workspace_embedding_keys::configure(self.app_context(), &actor, input)
+                .await
+                .map(|()| serde_json::json!({"saved":true})),
+        )
     }
 
     #[tool(
@@ -52,9 +53,10 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match workspace_embedding_keys::remove(self.app_context(), &actor).await {
-            Ok(()) => ok_json(serde_json::json!({"reset":true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            workspace_embedding_keys::remove(self.app_context(), &actor)
+                .await
+                .map(|()| serde_json::json!({"reset":true})),
+        )
     }
 }

@@ -46,19 +46,18 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match crate::edition::ee::workers::infer_fill::enqueue_infer_fill(
-            self.app_context(),
-            &actor,
-            input.schema_name,
-        )
-        .await
-        {
-            Ok(job_id) => ok_json(InferFillResponse {
+        render(
+            crate::edition::ee::workers::infer_fill::enqueue_infer_fill(
+                self.app_context(),
+                &actor,
+                input.schema_name,
+            )
+            .await
+            .map(|job_id| InferFillResponse {
                 inference_job_id: job_id,
                 status: InferFillStatus::Queued,
             }),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        )
     }
 
     #[tool(description = "Poll an inference job in the selected workspace.")]
@@ -106,20 +105,19 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match crate::edition::ee::workers::confirm_proposals::enqueue(
-            self.app_context(),
-            &actor,
-            input.inference_job_id,
-        )
-        .await
-        {
-            Ok(job_id) => ok_json(
+        render(
+            crate::edition::ee::workers::confirm_proposals::enqueue(
+                self.app_context(),
+                &actor,
+                input.inference_job_id,
+            )
+            .await
+            .map(|job_id| {
                 crate::edition::ee::dtos::inference::ConfirmationJobAccepted {
                     confirmation_job_id: job_id,
-                },
-            ),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+                }
+            }),
+        )
     }
 
     #[tool(description = "Discard inference proposals without applying them.")]

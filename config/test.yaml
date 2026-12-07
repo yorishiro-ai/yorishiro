@@ -27,6 +27,9 @@ server:
     limit_payload:
       enable: true
       body_limit: '<%= get_env(name="YORISHIRO_BODY_LIMIT", default="2000000") %>'
+    # gzip for REST responses of 32 bytes or more, when the client sends Accept-Encoding.
+    compression:
+      enable: <%= get_env(name="YORISHIRO_COMPRESSION", default="true") %>
     request_id:
       enable: true
     logger:
@@ -120,6 +123,8 @@ settings:
   max_tenants: <%= get_env(name="YORISHIRO_MAX_TENANTS", default="1") %>
   mcp:
     allowed_hosts: '<%= get_env(name="YORISHIRO_MCP_ALLOWED_HOSTS", default="") | replace(from="'", to="''") %>'
+    sse_keep_alive_seconds: <%= get_env(name="YORISHIRO_MCP_SSE_KEEP_ALIVE", default="15") %>
+    session_idle_seconds: <%= get_env(name="YORISHIRO_MCP_SESSION_IDLE", default="300") %>
   embedding:
     provider: '<%= get_env(name="YORISHIRO_EMBEDDING_PROVIDER", default="none") | replace(from="'", to="''") %>'
     dimensions: <%= get_env(name="YORISHIRO_EMBEDDING_DIMENSIONS", default="768") %>
