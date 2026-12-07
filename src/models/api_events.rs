@@ -17,6 +17,53 @@ use crate::models::access_keys::AuthContext;
 
 crate::models::stamped::stamped_behavior!(id, created);
 
+use crate::models::db_enum::db_enum;
+
+db_enum! {
+    /// Whether a row marks a call starting or ending. Matches `phase`'s CHECK constraint.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TrailPhase {
+        Started = "started",
+        Completed = "completed",
+    }
+}
+
+db_enum! {
+    /// How a call or job attempt ended. Matches `outcome`'s CHECK constraint.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TrailOutcome {
+        Success = "success",
+        Failed = "failed",
+        Denied = "denied",
+        Cancelled = "cancelled",
+        Unavailable = "unavailable",
+        Timeout = "timeout",
+    }
+}
+
+db_enum! {
+    /// What carried the call. `transport` is a plain column.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TrailTransport {
+        Rest = "rest",
+        Mcp = "mcp",
+        McpHttp = "mcp_http",
+        Job = "job",
+        Task = "task",
+    }
+}
+
+db_enum! {
+    /// Who a row says acted. Matches `identity_type`'s CHECK constraint.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TrailIdentity {
+        Anonymous = "anonymous",
+        AccessKey = "access_key",
+        Service = "service",
+        Operator = "operator",
+    }
+}
+
 /// What narrows a listing of the trail.
 #[derive(Default)]
 pub(crate) struct Filter<'a> {
@@ -29,7 +76,7 @@ pub(crate) struct Filter<'a> {
 #[derive(Clone)]
 pub(crate) struct Call {
     pub request_id: String,
-    pub transport: &'static str,
+    pub transport: TrailTransport,
     pub event_name: String,
     pub read_only: bool,
     pub source_ip: Option<String>,
@@ -42,7 +89,7 @@ pub(crate) struct Call {
 pub(crate) struct Completion {
     pub caller: Option<AuthContext>,
     pub permissions: Vec<String>,
-    pub outcome: &'static str,
+    pub outcome: TrailOutcome,
     pub status_code: Option<i64>,
     pub latency_ms: i64,
     pub resources: Vec<serde_json::Value>,
@@ -54,12 +101,12 @@ impl Call {
     fn active(&self) -> ActiveModel {
         ActiveModel {
             request_id: Set(self.request_id.clone()),
-            transport: Set(self.transport.to_owned()),
+            transport: Set(self.transport.as_db_str().to_owned()),
             event_name: Set(self.event_name.clone()),
             read_only: Set(self.read_only),
             source_ip: Set(self.source_ip.clone()),
             user_agent: Set(self.user_agent.chars().take(256).collect()),
-            identity_type: Set("anonymous".to_owned()),
+            identity_type: Set(TrailIdentity::Anonymous.as_db_str().to_owned()),
             correlation_id: Set(self.request_id.clone()),
             resources: Set(serde_json::json!([])),
             request_parameters: Set(self.parameters.clone()),
@@ -75,13 +122,13 @@ impl Call {
         actor: &AuthContext,
     ) -> Result<(), YorishiroError> {
         ActiveModel {
-            phase: Set("started".to_owned()),
+            phase: Set(TrailPhase::Started.as_db_str().to_owned()),
             tenant_id: Set(Some(actor.tenant_id)),
             access_key_id: Set(Some(actor.access_key_id)),
             user_id: Set(actor.user_id),
             workspace_id: Set(actor.workspace_id),
             caller: Set(Some(actor.yrn())),
-            identity_type: Set("access_key".to_owned()),
+            identity_type: Set(TrailIdentity::AccessKey.as_db_str().to_owned()),
             ..self.active()
         }
         .insert(db)
@@ -98,23 +145,24 @@ impl Call {
     ) -> Result<(), YorishiroError> {
         let caller = completion.caller.as_ref();
         ActiveModel {
-            phase: Set("completed".to_owned()),
+            phase: Set(TrailPhase::Completed.as_db_str().to_owned()),
             tenant_id: Set(caller.map(|actor| actor.tenant_id)),
             access_key_id: Set(caller.map(|actor| actor.access_key_id)),
             user_id: Set(caller.and_then(|actor| actor.user_id)),
             workspace_id: Set(caller.and_then(|actor| actor.workspace_id)),
             caller: Set(caller.map(AuthContext::yrn)),
             identity_type: Set(if caller.is_some() {
-                "access_key"
+                TrailIdentity::AccessKey
             } else {
-                "anonymous"
+                TrailIdentity::Anonymous
             }
+            .as_db_str()
             .to_owned()),
             resources: Set(serde_json::json!(completion.resources)),
             error_code: Set(completion.error_code.clone()),
             error_message: Set(completion.error_message.clone()),
             permissions: Set(serde_json::json!(completion.permissions)),
-            outcome: Set(Some(completion.outcome.to_owned())),
+            outcome: Set(Some(completion.outcome.as_db_str().to_owned())),
             status_code: Set(completion
                 .status_code
                 .and_then(|code| i32::try_from(code).ok())),
@@ -135,7 +183,7 @@ impl Call {
         job_id: Uuid,
         job_name: String,
         workspace_id: Option<Uuid>,
-        outcome: Option<&'static str>,
+        outcome: Option<TrailOutcome>,
         attempt: Option<i32>,
     ) -> JobEnd {
         JobEnd {
@@ -160,7 +208,7 @@ pub(crate) struct JobEnd {
     job_name: String,
     workspace_id: Option<Uuid>,
     /// `None` for the row that marks an attempt starting.
-    outcome: Option<&'static str>,
+    outcome: Option<TrailOutcome>,
     attempt: Option<i32>,
     latency_ms: Option<i64>,
     invoked_by: Option<String>,
@@ -207,12 +255,13 @@ impl JobEnd {
             correlation_id: Set(self.request_id.clone()),
             request_id: Set(self.request_id),
             phase: Set(if self.outcome.is_some() {
-                "completed"
+                TrailPhase::Completed
             } else {
-                "started"
+                TrailPhase::Started
             }
+            .as_db_str()
             .to_owned()),
-            identity_type: Set("service".to_owned()),
+            identity_type: Set(TrailIdentity::Service.as_db_str().to_owned()),
             caller: Set(Some(format!("yrn:yorishiro:service/{}", self.job_name))),
             resources: Set(self.resources),
             request_parameters: Set(serde_json::json!({})),
@@ -224,19 +273,19 @@ impl JobEnd {
                 .map(|error| error.0.clone())
                 .or_else(|| {
                     self.outcome
-                        .filter(|outcome| *outcome != "success")
-                        .map(str::to_owned)
+                        .filter(|outcome| *outcome != TrailOutcome::Success)
+                        .map(|outcome| outcome.as_db_str().to_owned())
                 })),
             error_message: Set(self.error.map(|error| error.1)),
             tenant_id: Set(tenant_id),
             workspace_id: Set(self.workspace_id),
             job_id: Set(Some(self.job_id)),
-            transport: Set("job".to_owned()),
+            transport: Set(TrailTransport::Job.as_db_str().to_owned()),
             event_name: Set(self.job_name),
             read_only: Set(false),
             user_agent: Set(String::new()),
             permissions: Set(serde_json::json!([])),
-            outcome: Set(self.outcome.map(str::to_owned)),
+            outcome: Set(self.outcome.map(|outcome| outcome.as_db_str().to_owned())),
             ..Default::default()
         }
         .insert(db)
@@ -349,7 +398,7 @@ pub(crate) async fn purge_before(
 pub(crate) async fn record_task(
     db: &DatabaseConnection,
     name: &str,
-    identity_type: &'static str,
+    identity: TrailIdentity,
     read_only: bool,
     failure: Option<&loco_rs::Error>,
     arguments: &std::collections::BTreeMap<String, String>,
@@ -365,7 +414,7 @@ pub(crate) async fn record_task(
         .collect::<Vec<_>>();
     let request_parameters = identifiers(values.iter().map(|(key, value)| (*key, value)));
     let request_id = Uuid::now_v7().to_string();
-    let caller = if identity_type == "operator" {
+    let caller = if identity == TrailIdentity::Operator {
         format!("yrn:yorishiro:operator/{}", crate::data::env::operator())
     } else {
         format!("yrn:yorishiro:service/{name}")
@@ -373,12 +422,12 @@ pub(crate) async fn record_task(
     let row = ActiveModel {
         correlation_id: Set(request_id.clone()),
         request_id: Set(request_id),
-        phase: Set("completed".to_owned()),
-        transport: Set("task".to_owned()),
+        phase: Set(TrailPhase::Completed.as_db_str().to_owned()),
+        transport: Set(TrailTransport::Task.as_db_str().to_owned()),
         event_name: Set(name.to_owned()),
         read_only: Set(read_only),
         user_agent: Set(String::new()),
-        identity_type: Set(identity_type.to_owned()),
+        identity_type: Set(identity.as_db_str().to_owned()),
         caller: Set(Some(caller)),
         resources: Set(serde_json::json!([])),
         request_parameters: Set(request_parameters),
@@ -386,10 +435,11 @@ pub(crate) async fn record_task(
         permissions: Set(serde_json::json!([])),
         outcome: Set(Some(
             if failure.is_none() {
-                "success"
+                TrailOutcome::Success
             } else {
-                "failed"
+                TrailOutcome::Failed
             }
+            .as_db_str()
             .to_owned(),
         )),
         // The task's own message can carry what it was given, so the trail keeps only that it failed.

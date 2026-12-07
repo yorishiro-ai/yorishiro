@@ -317,7 +317,7 @@ async fn record_failed_entities(
         lifecycle_id,
         format!("{}.entities", args.job_name()),
         Some(args.workspace_id),
-        Some("failed"),
+        Some(crate::models::api_events::TrailOutcome::Failed),
         None,
     )
     .with_invoker(crate::controllers::middleware::access_log::current_invoker())
