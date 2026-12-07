@@ -48,10 +48,9 @@ async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
             response.assert_status_ok();
             assert_eq!(response.json::<serde_json::Value>(), serde_json::json!([]));
         }
-        let response = request.get("/api/search?query_text=private")
-            .add_header("Authorization", format!("Bearer {key}")).await;
-        response.assert_status_ok();
-        assert_eq!(response.json::<serde_json::Value>(), serde_json::json!({"hits": [], "indexes": []}));
+        request.get("/api/search?query_text=private")
+            .add_header("Authorization", format!("Bearer {key}")).await
+            .assert_status(StatusCode::FORBIDDEN);
         let entity_path = format!("/api/entities/{}", entities[0].as_str().unwrap());
         request.get(&entity_path).add_header("Authorization", format!("Bearer {key}"))
             .await.assert_status(StatusCode::NOT_FOUND);

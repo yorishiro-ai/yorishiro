@@ -73,14 +73,14 @@ impl RateLimiter {
         Self::new(config.rate_limit.search_tokens_per_minute, ONE_MINUTE)
     }
 
-    /// Charges `cost` to every key, or charges none and returns the seconds until the blocked keys have room again.
+    /// Charges `cost` to `key`, or charges nothing and returns the seconds until it has room again.
     ///
     /// A quota counted in requests treats a one-word query and a paragraph alike, though the second costs the embedding model proportionally more.
     /// Charging the token count instead bounds the work rather than the call count.
     ///
     /// A single request larger than the whole window is still admitted, once: rejecting it would make that query permanently impossible rather than merely expensive, and the bucket is left exhausted so the next one waits.
     /// The window resets lazily on the first call after it elapses, rather than on a background timer.
-    fn admit(&self, keys: &[String], cost: u32) -> Result<(), u32> {
+    fn admit(&self, key: &str, cost: u32) -> Result<(), u32> {
         let mut state = self.buckets.lock().expect("rate limiter mutex poisoned");
         let now = Instant::now();
 
@@ -97,25 +97,19 @@ impl RateLimiter {
         }
         let buckets = &mut state.entries;
 
-        let wait = keys
-            .iter()
-            .filter_map(|key| {
-                let (start, used) = buckets.get(key)?;
-                let remaining = self.window.checked_sub(now.duration_since(*start))?;
-                (*used > 0 && used.saturating_add(cost) > self.max_requests).then_some(remaining)
-            })
-            .max();
+        let wait = buckets.get(key).and_then(|(start, used)| {
+            let remaining = self.window.checked_sub(now.duration_since(*start))?;
+            (*used > 0 && used.saturating_add(cost) > self.max_requests).then_some(remaining)
+        });
         if let Some(wait) = wait {
             let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
             return Err(u32::try_from(seconds).unwrap_or(u32::MAX).max(1));
         }
-        for key in keys {
-            let entry = buckets.entry(key.clone()).or_insert((now, 0));
-            if now.duration_since(entry.0) >= self.window {
-                *entry = (now, 0);
-            }
-            entry.1 = entry.1.saturating_add(cost);
+        let entry = buckets.entry(key.to_owned()).or_insert((now, 0));
+        if now.duration_since(entry.0) >= self.window {
+            *entry = (now, 0);
         }
+        entry.1 = entry.1.saturating_add(cost);
         drop(state);
         Ok(())
     }
@@ -125,19 +119,20 @@ impl RateLimiter {
 /// The server holds no tokenizer, so a query costs one token per four bytes, rounded up.
 pub fn charge_search_tokens(
     limiter: &RateLimiter,
-    workspaces: &[uuid::Uuid],
+    workspace_id: uuid::Uuid,
     query_text: &str,
 ) -> Result<(), crate::error::YorishiroError> {
     let tokens = u32::try_from(query_text.len().div_ceil(4)).unwrap_or(u32::MAX);
-    let keys: Vec<_> = workspaces.iter().map(ToString::to_string).collect();
-    limiter.admit(&keys, tokens).map_err(|retry_after| {
-        tracing::warn!(tokens, "search token budget exhausted");
-        crate::error::YorishiroError::RateLimited {
-            message: "a requested workspace has spent its search token budget for the minute"
-                .to_string(),
-            retry_after,
-        }
-    })
+    limiter
+        .admit(&workspace_id.to_string(), tokens)
+        .map_err(|retry_after| {
+            tracing::warn!(tokens, "search token budget exhausted");
+            crate::error::YorishiroError::RateLimited {
+                message: "the workspace has spent its search token budget for the minute"
+                    .to_string(),
+                retry_after,
+            }
+        })
 }
 
 pub async fn enforce(
@@ -152,7 +147,7 @@ pub async fn enforce(
     let key = super::client_network::client_ip(req.extensions())
         .map_or_else(|| "unknown".to_string(), address_key);
 
-    if let Err(retry_after) = limiter.admit(std::slice::from_ref(&key), 1) {
+    if let Err(retry_after) = limiter.admit(&key, 1) {
         // Logged so an operator can see abuse (credential brute-forcing) that the access log would otherwise show only as anonymous 429s.
         tracing::warn!(client = %key, path = %req.uri().path(), "auth rate limit exceeded");
         return crate::controllers::ApiError(crate::error::YorishiroError::RateLimited {

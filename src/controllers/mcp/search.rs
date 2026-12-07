@@ -30,7 +30,7 @@ pub(crate) struct SearchEntitiesArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_search)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Search entities by embedding similarity. Within a workspace results are ranked by cosine distance; a search across workspaces merges them by each hit's rank in its own workspace."
+        description = "Search entities by embedding similarity. Results are ranked by cosine distance within one workspace."
     )]
     pub(crate) async fn search_entities(
         &self,
