@@ -485,6 +485,26 @@ pub async fn lock_tenant_membership(
     lock_for_update(conn, &format!("tenant-membership:{tenant_id}")).await
 }
 
+/// Held by every request that evaluates IAM.
+///
+/// Evaluations run side by side, while a change to membership, keys or policies waits for them and then excludes them.
+/// A no-op on SQLite, whose single writer already excludes them.
+pub async fn lock_tenant_membership_shared(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+) -> Result<(), DbErr> {
+    if conn.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
+        return Ok(());
+    }
+    conn.execute_raw(Statement::from_sql_and_values(
+        sea_orm::DatabaseBackend::Postgres,
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
+        [format!("tenant-membership:{tenant_id}").into()],
+    ))
+    .await?;
+    Ok(())
+}
+
 /// The lock lasts until `conn`'s transaction ends.
 /// Always `true` on SQLite, which has no named-lock primitive and one writer process, so there is no other holder to exclude.
 pub async fn try_lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<bool, DbErr> {
