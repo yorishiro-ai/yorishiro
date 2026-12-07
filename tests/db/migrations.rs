@@ -64,7 +64,7 @@ async fn concurrent_first_sqlite_migrations_serialize_before_reading_versions() 
 }
 
 #[tokio::test]
-async fn hot_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_ledger() {
+async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_ledger() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
     crate::requests::boot_request::<App, _, _>(|_request, ctx| async move {
         let backend = ctx.db.get_database_backend();
@@ -84,9 +84,6 @@ async fn hot_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_ledge
         for index in [
             "entity_embeddings_entity_idx",
             "api_events_created_at_idx",
-            "entity_entities_workspace_created_idx",
-            "queue_job_lifecycles_running_concurrency_idx",
-            "queue_job_lifecycles_workspace_job_idx",
         ] {
             assert!(names.iter().any(|name| name == index), "{index}");
         }

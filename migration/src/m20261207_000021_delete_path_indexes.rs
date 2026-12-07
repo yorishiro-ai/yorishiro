@@ -1,11 +1,11 @@
-//! Indexes for queries that scanned a whole table, and the removal of a grant nothing uses.
+//! Indexes for two deletes that scanned a whole table, and the removal of a grant nothing uses.
 
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
 
-const INDEXES: [(&str, &str); 5] = [
+const INDEXES: [(&str, &str); 2] = [
     // The cascade from `entity_entities` deletes by `entity_id` alone, which the `(workspace_id, entity_id)` key cannot serve.
     (
         "entity_embeddings_entity_idx",
@@ -13,19 +13,6 @@ const INDEXES: [(&str, &str); 5] = [
     ),
     // The retention purge deletes by age across tenants.
     ("api_events_created_at_idx", "api_events (created_at)"),
-    // The REST list orders by newest first within a workspace, whatever the entity type.
-    (
-        "entity_entities_workspace_created_idx",
-        "entity_entities (workspace_id, created_at DESC, id DESC)",
-    ),
-    (
-        "queue_job_lifecycles_running_concurrency_idx",
-        "queue_job_lifecycles (concurrency_key) WHERE status = 'running'",
-    ),
-    (
-        "queue_job_lifecycles_workspace_job_idx",
-        "queue_job_lifecycles (workspace_id, job_name, status)",
-    ),
 ];
 
 #[async_trait::async_trait]
