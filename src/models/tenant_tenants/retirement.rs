@@ -322,8 +322,8 @@ async fn delete_disabled_in(
     crate::db::lock_for_update(txn, "schema-fork-cycle")
         .await
         .internal()?;
-    let snapshot = inventory(txn, tenant_id).await?;
-    if snapshot.external_workspace_forks != 0 {
+    let (workspace_ids, external_workspace_forks) = workspace_scope(txn, tenant_id).await?;
+    if external_workspace_forks != 0 {
         return Err(YorishiroError::Conflict {
             message: "external workspace forks must be resolved before tenant deletion".into(),
         });
@@ -365,12 +365,12 @@ async fn delete_disabled_in(
         .await
         .internal()?;
     entity_entities::Entity::delete_many()
-        .filter(entity_entities::Column::WorkspaceId.is_in(snapshot.workspace_ids.clone()))
+        .filter(entity_entities::Column::WorkspaceId.is_in(workspace_ids.clone()))
         .exec(txn)
         .await
         .internal()?;
     queue_job_lifecycles::Entity::delete_many()
-        .filter(queue_job_lifecycles::Column::WorkspaceId.is_in(snapshot.workspace_ids))
+        .filter(queue_job_lifecycles::Column::WorkspaceId.is_in(workspace_ids))
         .exec(txn)
         .await
         .internal()?;
@@ -415,32 +415,14 @@ async fn delete_disabled_in(
     Ok(())
 }
 
-/// Cancels retained background work for an already-disabled tenant.
-/// The caller must commit this transaction together with disablement and credential revocation.
-///
-/// # Errors
-/// Rejects active or infrastructure tenants and propagates database failures.
-pub async fn cancel_work(
+/// Cancels retained background work for a tenant that is already disabled and not the infrastructure tenant.
+/// Both callers hold the `tenant-membership` lock and commit this transaction together with disablement and credential revocation.
+async fn cancel_work(
     txn: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::query_embedding_requests;
     use sea_orm::sea_query::Expr;
-    if tenant_id == super::INFRASTRUCTURE_TENANT_ID {
-        return Err(YorishiroError::Unauthenticated);
-    }
-    crate::db::lock_for_update(txn, &format!("tenant-membership:{tenant_id}"))
-        .await
-        .internal()?;
-    if super::Model::find_by_id(txn, tenant_id)
-        .await?
-        .disabled_at
-        .is_none()
-    {
-        return Err(YorishiroError::Conflict {
-            message: "disable the tenant before cancelling its work".into(),
-        });
-    }
     let workspaces = workspace_workspaces::Entity::find()
         .filter(workspace_workspaces::Column::TenantId.eq(tenant_id))
         .all(txn)
@@ -512,6 +494,29 @@ pub async fn cancel_work(
 }
 
 /// Inventories one tenant without changing credentials, memberships, jobs or data.
+/// The tenant's workspace ids, and how many schema forks of those workspaces belong to other tenants.
+async fn workspace_scope(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+) -> Result<(Vec<Uuid>, u64), YorishiroError> {
+    let workspace_ids = workspace_workspaces::Entity::find()
+        .filter(workspace_workspaces::Column::TenantId.eq(tenant_id))
+        .order_by_asc(workspace_workspaces::Column::Id)
+        .all(conn)
+        .await
+        .internal()?
+        .into_iter()
+        .map(|workspace| workspace.id)
+        .collect::<Vec<_>>();
+    let external_workspace_forks = workspace_schema_forks::Entity::find()
+        .filter(workspace_schema_forks::Column::SourceWorkspaceId.is_in(workspace_ids.clone()))
+        .filter(workspace_schema_forks::Column::TenantId.ne(tenant_id))
+        .count(conn)
+        .await
+        .internal()?;
+    Ok((workspace_ids, external_workspace_forks))
+}
+
 /// This operator entry point requires a trusted identity connection, not a tenant-scoped pool.
 ///
 /// # Errors
@@ -528,23 +533,9 @@ pub async fn inventory(
         });
     }
     let tenant = super::Model::find_by_id(conn, tenant_id).await?;
-    let workspace_ids = workspace_workspaces::Entity::find()
-        .filter(workspace_workspaces::Column::TenantId.eq(tenant_id))
-        .order_by_asc(workspace_workspaces::Column::Id)
-        .all(conn)
-        .await
-        .internal()?
-        .into_iter()
-        .map(|workspace| workspace.id)
-        .collect::<Vec<_>>();
+    let (workspace_ids, external_workspace_forks) = workspace_scope(conn, tenant_id).await?;
     let memberships = tenant_memberships::Entity::find()
         .filter(tenant_memberships::Column::TenantId.eq(tenant_id))
-        .count(conn)
-        .await
-        .internal()?;
-    let external_workspace_forks = workspace_schema_forks::Entity::find()
-        .filter(workspace_schema_forks::Column::SourceWorkspaceId.is_in(workspace_ids.clone()))
-        .filter(workspace_schema_forks::Column::TenantId.ne(tenant_id))
         .count(conn)
         .await
         .internal()?;

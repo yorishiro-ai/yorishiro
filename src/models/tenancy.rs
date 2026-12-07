@@ -433,6 +433,11 @@ pub(crate) async fn create_workspace_in_context(
             message: "workspace name must contain 1-100 characters".into(),
         });
     }
+    if max_entities.is_some_and(|limit| limit < 0) {
+        return Err(YorishiroError::Conflict {
+            message: "max_entities must not be negative".into(),
+        });
+    }
     let txn = crate::db::begin_write(&ctx.db).await.internal()?;
     crate::models::iam::access::require_iam_action(
         &txn,

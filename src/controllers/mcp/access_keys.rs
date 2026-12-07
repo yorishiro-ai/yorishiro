@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{YorishiroMcpServer, err_to_tool_result, ok_json};
+use super::YorishiroMcpServer;
 use crate::controllers::access_keys::record;
 use crate::controllers::access_keys::render_created;
 use crate::dtos::access_keys::{
@@ -112,10 +112,10 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        match IdentityAccessKeys::delete_as(&self.app_context().db, &auth, args.access_key_id).await
-        {
-            Ok(()) => ok_json(serde_json::json!({"deleted":true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            IdentityAccessKeys::delete_as(&self.app_context().db, &auth, args.access_key_id)
+                .await
+                .map(|()| serde_json::json!({"deleted":true})),
+        )
     }
 }

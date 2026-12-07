@@ -202,11 +202,25 @@ const fn default_max_tenants() -> i32 {
     super::tenant_policy::DEFAULT_TENANT_CAP
 }
 
-#[derive(Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Mcp {
     /// Comma-separated Host authorities accepted in addition to loopback and the bind address.
     pub(crate) allowed_hosts: Option<String>,
+    /// Seconds between keep-alive pings on an event stream, so a proxy does not close an idle one. Zero sends none.
+    pub(crate) sse_keep_alive_seconds: u64,
+    /// Seconds a session may sit idle before the server closes it. Zero keeps sessions until the client ends them.
+    pub(crate) session_idle_seconds: u64,
+}
+
+impl Default for Mcp {
+    fn default() -> Self {
+        Self {
+            allowed_hosts: None,
+            sse_keep_alive_seconds: 15,
+            session_idle_seconds: 300,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize)]

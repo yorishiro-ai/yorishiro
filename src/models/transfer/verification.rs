@@ -6,8 +6,8 @@ use aws_lc_rs::digest::{Context, SHA256};
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait};
 use sea_orm::{
-    AccessMode, ColumnTrait, DatabaseConnection, EntityTrait, FromQueryResult, IsolationLevel,
-    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    AccessMode, DatabaseConnection, EntityTrait, FromQueryResult, IsolationLevel, QuerySelect,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -70,35 +70,27 @@ impl EntityManifest {
             });
         }
         let mut sha256_by_entity_id = BTreeMap::new();
-        let mut cursor = None;
+        let mut pages = Entity::find()
+            .select_only()
+            .columns([
+                Column::Id,
+                Column::WorkspaceId,
+                Column::SchemaId,
+                Column::SchemaVersion,
+                Column::EntityType,
+                Column::CreatedAt,
+                Column::UpdatedAt,
+                Column::CreatedBy,
+                Column::UpdatedBy,
+            ])
+            .column_as(Expr::col(Column::Data).cast_as(Alias::new("text")), "data")
+            .cursor_by(Column::Id)
+            .into_model::<EntityAttributes>();
+        pages.first(PAGE_SIZE);
         loop {
-            let mut query = Entity::find()
-                .select_only()
-                .columns([
-                    Column::Id,
-                    Column::WorkspaceId,
-                    Column::SchemaId,
-                    Column::SchemaVersion,
-                    Column::EntityType,
-                    Column::CreatedAt,
-                    Column::UpdatedAt,
-                    Column::CreatedBy,
-                    Column::UpdatedBy,
-                ])
-                .column_as(Expr::col(Column::Data).cast_as(Alias::new("text")), "data")
-                .order_by_asc(Column::Id)
-                .limit(PAGE_SIZE);
-            if let Some(id) = cursor {
-                query = query.filter(Column::Id.gt(id));
-            }
-            let page = query
-                .into_model::<EntityAttributes>()
-                .all(&txn)
-                .await
-                .internal()?;
-            if page.is_empty() {
-                break;
-            }
+            let page = pages.all(&txn).await.internal()?;
+            let Some(last) = page.last() else { break };
+            let next = last.id;
             for record in page {
                 let mut hash = Context::new(&SHA256);
                 hash.update(&serde_json::to_vec(&record).internal()?);
@@ -107,8 +99,8 @@ impl EntityManifest {
                 canonical_json(attributes, &mut payload)?;
                 hash.update(payload.as_bytes());
                 sha256_by_entity_id.insert(record.id, hex::encode(hash.finish().as_ref()));
-                cursor = Some(record.id);
             }
+            pages.after(next);
         }
         txn.commit().await.internal()?;
         Ok(Self {

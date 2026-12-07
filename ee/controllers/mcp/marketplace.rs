@@ -1,9 +1,7 @@
 //! MCP tools for the template marketplace: browsing, publishing, reviewing, forking and setting visibility.
 //! These tools are licence-gated like their REST routes.
 
-use crate::controllers::mcp::{
-    YorishiroMcpServer, err_to_tool_result, ok_json, render, try_tool, verified,
-};
+use crate::controllers::mcp::{YorishiroMcpServer, render, try_tool, verified};
 use axum::http::request::Parts;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::Extension;
@@ -227,17 +225,16 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        match marketplace::fork_template(
-            self.app_context(),
-            &actor,
-            input.template_id,
-            input.version,
+        render(
+            marketplace::fork_template(
+                self.app_context(),
+                &actor,
+                input.template_id,
+                input.version,
+            )
+            .await
+            .map(|template_id| serde_json::json!({"template_id": template_id})),
         )
-        .await
-        {
-            Ok(template_id) => ok_json(serde_json::json!({"template_id": template_id})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
     }
 
     #[tool(
@@ -252,12 +249,11 @@ impl YorishiroMcpServer {
         let visibility = try_tool!(
             crate::models::template_templates::TemplateVisibility::parse_input(&input.visibility,)
         );
-        match marketplace::set_visibility(self.app_context(), &actor, input.template_id, visibility)
-            .await
-        {
-            Ok(()) => ok_json(serde_json::json!({"updated": true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            marketplace::set_visibility(self.app_context(), &actor, input.template_id, visibility)
+                .await
+                .map(|()| serde_json::json!({"updated": true})),
+        )
     }
 }
 

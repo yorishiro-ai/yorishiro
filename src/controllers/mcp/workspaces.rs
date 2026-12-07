@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{YorishiroMcpServer, err_to_tool_result, ok_json};
+use super::{YorishiroMcpServer, err_to_tool_result};
 use crate::dtos::workspaces::CreateWorkspaceRequest;
 use crate::models::{tenancy, workspace_workspaces};
 
@@ -125,9 +125,10 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        match tenancy::delete_workspace_as(&self.app_context().db, &auth, args.workspace_id).await {
-            Ok(()) => ok_json(serde_json::json!({"deleted":true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            tenancy::delete_workspace_as(&self.app_context().db, &auth, args.workspace_id)
+                .await
+                .map(|()| serde_json::json!({"deleted":true})),
+        )
     }
 }

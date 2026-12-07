@@ -22,7 +22,12 @@ async fn auth_endpoints_are_rate_limited() {
             .json(&serde_json::json!({"tenant_id":uuid::Uuid::new_v4(),"user_name":"nobody", "password":"wrong"}))
             .await;
         limited.assert_status(StatusCode::TOO_MANY_REQUESTS);
-        assert!(limited.headers().contains_key(axum::http::header::RETRY_AFTER));
+        let retry_after: u32 = limited.headers()[axum::http::header::RETRY_AFTER]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((1..=60).contains(&retry_after), "{retry_after}");
         assert_eq!(limited.json::<serde_json::Value>()["error"]["code"], "rate_limited");
     })
     .await;

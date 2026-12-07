@@ -8,7 +8,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
 
-use super::{YorishiroMcpServer, err_to_tool_result, ok_json};
+use super::YorishiroMcpServer;
 use crate::dtos::tenants::DisableTenantRequest;
 use crate::models::tenant_tenants::retirement;
 
@@ -69,10 +69,10 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        match retirement::disable_as(&self.app_context().db, &auth, args.confirmed_tenant_id).await
-        {
-            Ok(()) => ok_json(serde_json::json!({"disabled": true})),
-            Err(error) => Ok(err_to_tool_result(error)),
-        }
+        render(
+            retirement::disable_as(&self.app_context().db, &auth, args.confirmed_tenant_id)
+                .await
+                .map(|()| serde_json::json!({"disabled": true})),
+        )
     }
 }
