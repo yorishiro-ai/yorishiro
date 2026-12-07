@@ -29,18 +29,39 @@ pub(crate) async fn authorize_workspace_action(
     Ok(authorization)
 }
 
+/// The workspace must exist in `tenant_id`.
+/// One that is missing and one that belongs to another tenant fail the same way, so a caller cannot probe other tenants' ids.
+pub(crate) async fn require_tenant_workspace(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+) -> Result<(), YorishiroError> {
+    match crate::models::workspace_workspaces::get_workspace_tenant(db, workspace_id).await {
+        Ok(owner) if owner == tenant_id => Ok(()),
+        Ok(owner) => {
+            tracing::warn!(
+                tenant = %crate::models::iam::policy::Resource::Tenant { tenant_id }.yrn(),
+                requested = %crate::models::iam::policy::Resource::Workspace { tenant_id: owner, workspace_id }.yrn(),
+                "request names a workspace of another tenant",
+            );
+            Err(YorishiroError::not_found("resource was not found"))
+        }
+        Err(YorishiroError::NotFound { .. }) => {
+            Err(YorishiroError::not_found("resource was not found"))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) async fn check_workspace_target(
     db: &impl ConnectionTrait,
     actor: &AuthContext,
     workspace_id: Uuid,
 ) -> Result<Uuid, YorishiroError> {
-    let tenant = crate::models::workspace_workspaces::get_workspace_tenant(db, workspace_id)
-        .await
-        .map_err(|error| hide_inferred_resource(true, error))?;
-    if tenant != actor.tenant_id
-        || actor
-            .workspace_id
-            .is_some_and(|selected| selected != workspace_id)
+    require_tenant_workspace(db, actor.tenant_id, workspace_id).await?;
+    if actor
+        .workspace_id
+        .is_some_and(|selected| selected != workspace_id)
     {
         return Err(YorishiroError::not_found("resource was not found"));
     }

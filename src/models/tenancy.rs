@@ -10,8 +10,6 @@ use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::{tenant_memberships, workspace_workspaces};
 use crate::models::iam::policy::Resource;
 
-use crate::models::workspace_workspaces::workspace_count_lock_key;
-
 pub(crate) struct SetupAccount {
     pub(crate) user_id: Uuid,
     pub(crate) email: String,
@@ -354,8 +352,8 @@ pub async fn login_options(
 
 /// Creates a workspace under `tenant_id`, enforcing the tenant's `max_workspaces` cap (`None` means unlimited).
 ///
-/// `conn` is a transaction because the advisory lock taken before counting is transaction-scoped, and a pool would release it before the insert.
-/// The lock key is shared with `delete_workspace`, so a racing create and delete serialize.
+/// `conn` is a transaction because the tenant lock taken before counting is transaction-scoped, and a pool would release it before the insert.
+/// Racing creates serialize on that lock; a racing delete only lowers the count.
 ///
 /// # Errors
 /// Returns an error if the tenant is missing, its workspace limit is reached, or a database operation fails.
@@ -390,9 +388,6 @@ pub(crate) async fn create_workspace_with_quota(
 
     if let Some(max) = crate::data::quotas::effective_limit(tenant.max_workspaces, workspace_quota)
     {
-        crate::db::lock_for_update(conn, &workspace_count_lock_key(tenant_id))
-            .await
-            .internal()?;
         let count = workspace_workspaces::Entity::find()
             .filter(workspace_workspaces::Column::TenantId.eq(tenant_id))
             .count(conn)
@@ -472,11 +467,12 @@ pub async fn delete_workspace_as(
     workspace_id: Uuid,
 ) -> Result<(), YorishiroError> {
     let txn = crate::db::begin_write(db).await.internal()?;
-    if crate::models::workspace_workspaces::get_workspace_tenant(&txn, workspace_id).await?
-        != actor.tenant_id
-    {
-        return Err(YorishiroError::not_found("workspace not found"));
-    }
+    crate::models::workspace_workspaces::get_workspace_in_tenant(
+        &txn,
+        actor.tenant_id,
+        workspace_id,
+    )
+    .await?;
     crate::models::iam::access::require_iam_action(
         &txn,
         actor,
@@ -487,7 +483,8 @@ pub async fn delete_workspace_as(
         },
     )
     .await?;
-    crate::models::workspace_workspaces::delete_workspace(&txn, workspace_id).await?;
+    crate::models::workspace_workspaces::delete_workspace(&txn, actor.tenant_id, workspace_id)
+        .await?;
     crate::models::api_events::record(
         actor,
         crate::models::iam::policy::Action::DeleteWorkspace,

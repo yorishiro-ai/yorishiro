@@ -162,12 +162,8 @@ impl Model {
             })
             .ok_or(YorishiroError::Unauthenticated)?;
         if let Some(workspace_id) = presented.workspace_id {
-            let tenant =
-                crate::models::workspace_workspaces::get_workspace_tenant(conn, workspace_id)
-                    .await?;
-            if tenant != key.tenant_id {
-                return Err(YorishiroError::Unauthenticated);
-            }
+            crate::models::iam::access::require_tenant_workspace(conn, key.tenant_id, workspace_id)
+                .await?;
         }
         AuthContext {
             access_key_id: key.id,

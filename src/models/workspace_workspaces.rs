@@ -177,8 +177,8 @@ pub(crate) async fn effective_embedding_metadata(
 }
 
 pub(crate) use operations::{
-    begin_scope, begin_write_scope, delete_workspace, get_workspace, get_workspace_tenant,
-    workspace_count_lock_key,
+    begin_scope, begin_write_scope, delete_workspace, get_workspace, get_workspace_in_tenant,
+    get_workspace_tenant,
 };
 
 pub(crate) fn ids_for_tenant(tenant_id: Uuid) -> sea_orm::sea_query::SelectStatement {
@@ -453,9 +453,7 @@ pub(crate) async fn update_as(
 ) -> Result<WorkspaceRecord, YorishiroError> {
     use sea_orm::ActiveValue::Set;
     let txn = crate::db::begin_write(db).await.internal()?;
-    if get_workspace_tenant(&txn, id).await? != actor.tenant_id {
-        return Err(YorishiroError::not_found("workspace not found"));
-    }
+    let workspace = get_workspace_in_tenant(&txn, actor.tenant_id, id).await?;
     crate::models::iam::access::require_iam_action(
         &txn,
         actor,
@@ -466,7 +464,6 @@ pub(crate) async fn update_as(
         },
     )
     .await?;
-    let workspace = get_workspace(&txn, id).await?;
     if input.max_entities.is_some() && !input.replace_max_entities {
         return Err(YorishiroError::Conflict {
             message: "max_entities requires replace_max_entities=true".into(),

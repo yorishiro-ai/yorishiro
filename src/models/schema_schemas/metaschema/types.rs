@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::models::db_enum::db_enum;
+
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MetaSchemaDefinition {
     pub name: String,
@@ -30,30 +32,23 @@ pub struct RelationTypeDef {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FieldTypeName {
-    String,
-    Number,
-    Integer,
-    Boolean,
-    Array,
-    Object,
+db_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum FieldTypeName {
+        String = "string",
+        Number = "number",
+        Integer = "integer",
+        Boolean = "boolean",
+        Array = "array",
+        Object = "object",
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ArrayItemType {
-    String,
-    Object,
-}
-
-impl std::fmt::Display for ArrayItemType {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::String => "string",
-            Self::Object => "object",
-        })
+db_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ArrayItemType {
+        String = "string",
+        Object = "object",
     }
 }
 

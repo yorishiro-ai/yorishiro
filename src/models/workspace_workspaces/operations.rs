@@ -42,10 +42,24 @@ pub(crate) async fn begin_write_scope(
     crate::db::begin_workspace_write(ctx, tenant, workspace_id).await
 }
 
-/// The advisory-lock key serializing every operation that counts a tenant's workspaces before writing.
-/// `create_workspace` and `delete_workspace` share it because each decides from a count the other changes.
-pub(crate) fn workspace_count_lock_key(tenant_id: Uuid) -> String {
+/// The advisory-lock key serializing deletes in one tenant before they count its workspaces.
+/// Creates do not take it: a create only raises the count, so a delete that misses it is merely too cautious.
+fn workspace_count_lock_key(tenant_id: Uuid) -> String {
     format!("workspace-count:{tenant_id}")
+}
+
+/// A workspace of `tenant_id`; one missing and one belonging to another tenant are the same "not found".
+pub(crate) async fn get_workspace_in_tenant(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+) -> Result<Model, YorishiroError> {
+    Entity::find_by_id(workspace_id)
+        .filter(Column::TenantId.eq(tenant_id))
+        .one(conn)
+        .await
+        .internal()?
+        .or_not_found("workspace not found")
 }
 
 /// Fetches a workspace by id.
@@ -68,16 +82,15 @@ pub(crate) async fn get_workspace(
 /// `conn` is a transaction because that lock is transaction-scoped.
 pub(crate) async fn delete_workspace(
     conn: &DatabaseTransaction,
+    tenant_id: Uuid,
     workspace_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    let workspace = get_workspace(conn, workspace_id).await?;
-
-    crate::db::lock_for_update(conn, &workspace_count_lock_key(workspace.tenant_id))
+    crate::db::lock_for_update(conn, &workspace_count_lock_key(tenant_id))
         .await
         .internal()?;
 
     let remaining = Entity::find()
-        .filter(Column::TenantId.eq(workspace.tenant_id))
+        .filter(Column::TenantId.eq(tenant_id))
         .count(conn)
         .await
         .internal()?;

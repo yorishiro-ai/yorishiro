@@ -2,7 +2,6 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use crate::requests::{boot_request, boot_request_with_timezone};
 use axum::http::StatusCode;
 use chrono::{Offset, TimeZone};
-#[cfg(feature = "enterprise")]
 use uuid::Uuid;
 use yorishiro::App;
 
@@ -590,6 +589,37 @@ async fn a_negative_entity_limit_is_rejected_when_creating_a_workspace() {
             .json(&serde_json::json!({"name":"negative","max_entities":-1}))
             .await
             .assert_status(StatusCode::CONFLICT);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_missing_workspace_is_not_found_for_selection_and_for_delete() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let missing = Uuid::new_v4();
+        let selected = request
+            .get("/api/schemas")
+            .add_header("Authorization", format!("Bearer {key}"))
+            .add_header("x-workspace-id", missing.to_string())
+            .await;
+        selected.assert_status(StatusCode::NOT_FOUND);
+        assert_eq!(
+            selected.json::<serde_json::Value>()["error"]["message"],
+            "resource was not found"
+        );
+        let deleted = request
+            .delete(&format!("/api/workspaces/{missing}"))
+            .add_header("Authorization", format!("Bearer {key}"))
+            .await;
+        deleted.assert_status(StatusCode::NOT_FOUND);
+        assert_eq!(
+            deleted.json::<serde_json::Value>()["error"]["message"],
+            "workspace not found"
+        );
     })
     .await;
 }
