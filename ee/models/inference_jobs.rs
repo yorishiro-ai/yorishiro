@@ -42,11 +42,9 @@ pub(crate) async fn workspace_job(
     let job = get(conn, job_id)
         .await?
         .or_not_found("infer-fill job not found")?;
+    // The same answer as a missing job, so the response does not say whether another workspace holds that id.
     if job.workspace_id != workspace_id {
-        return Err(YorishiroError::AccessDenied {
-            message: "cannot access infer-fill jobs for another workspace".into(),
-            hint: "verify the job belongs to your workspace".into(),
-        });
+        return Err(YorishiroError::not_found("infer-fill job not found"));
     }
     Ok(job)
 }

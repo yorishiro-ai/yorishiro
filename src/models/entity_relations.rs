@@ -119,11 +119,11 @@ async fn validate_relation_type(
         .definition
         .relation_types
         .get(relation_type)
-        .ok_or_else(|| {
-            YorishiroError::not_found(format!(
+        .ok_or_else(|| YorishiroError::RelationTypeMismatch {
+            message: format!(
                 "relation_type '{relation_type}' is not defined in schema '{}'",
                 schema.definition.name
-            ))
+            ),
         })?;
 
     if relation_def.source != source.entity_type || relation_def.target != target.entity_type {

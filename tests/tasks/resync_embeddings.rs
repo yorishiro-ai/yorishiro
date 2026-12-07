@@ -110,7 +110,7 @@ async fn http_provider(
                     .expect("embedding inputs")
                     .iter()
                     .enumerate()
-                    .map(|(index, _)| serde_json::json!({"index": index, "embedding": vec![0.0_f32; 768]}))
+                    .map(|(index, _)| serde_json::json!({"index": index, "embedding": vec![0.5_f32; 768]}))
                     .collect::<Vec<_>>();
                 Ok(axum::Json(serde_json::json!({"data": data})))
             }
@@ -171,7 +171,7 @@ async fn gated_provider(model: &str) -> GatedProvider {
                     .unwrap()
                     .iter()
                     .enumerate()
-                    .map(|(index, _)| serde_json::json!({"index": index, "embedding": vec![0.0_f32; 768]}))
+                    .map(|(index, _)| serde_json::json!({"index": index, "embedding": vec![0.5_f32; 768]}))
                     .collect::<Vec<_>>();
                 axum::Json(serde_json::json!({"data": data}))
             }
