@@ -54,6 +54,14 @@ pub(crate) fn validate_vector(
             hint: "configure the provider to return its declared embedding dimensions".into(),
         });
     }
+    // Cosine distance to a vector with no direction is undefined, so a search would silently drop every row it touches.
+    if vector.iter().all(|value| *value == 0.0) {
+        return Err(crate::YorishiroError::ValidationFailed {
+            message: "embedding vector must not be all zeros".into(),
+            details: vec![],
+            hint: "the provider returned an empty embedding; check its model and input".into(),
+        });
+    }
     Ok(())
 }
 

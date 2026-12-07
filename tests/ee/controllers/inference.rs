@@ -642,7 +642,7 @@ async fn proposals_cannot_be_listed_by_another_tenant() {
             .await;
         assert_eq!(
             denied.status_code(),
-            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
             "response: {:?}",
             denied.text()
         );
