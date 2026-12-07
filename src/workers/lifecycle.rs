@@ -101,21 +101,27 @@ where
         }) => {
             // Join the heartbeat before returning the attempt to the queue.
             let _ = heartbeat.await;
-            let target = WorkerTarget::for_job(&ctx.db, class, workspace_id)
+            let deferred =
+                release_for_retry(ctx, id, attempt, class, workspace_id, &worker_name, delay).await;
+            if let Err(error) = &deferred {
+                // The relay republishes only queued or retrying jobs, so a row left running would wait for a lease nobody collects.
+                if let Err(note) = Entity::finish_with_trail(
+                    &ctx.db,
+                    id,
+                    Some(attempt),
+                    LifecycleStatus::Failed,
+                    Some(&error.to_string()),
+                    TrailNote {
+                        resources,
+                        error: Some(crate::error::describe_loco(error)),
+                    },
+                )
                 .await
-                .map_err(loco_rs::Error::wrap)?;
-            let tag = super::registry::routing_tag(ctx, &worker_name, target)?;
-            let txn = crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
-                .await
-                .map_err(loco_rs::Error::wrap)?;
-            Entity::release_admission_after(&txn, id, attempt, "waiting for reindex chunks", delay)
-                .await
-                .map_err(|error| message(&error))?;
-            crate::models::queue_job_dispatch_outbox::rearm(&txn, id, tag)
-                .await
-                .map_err(|error| message(&error))?;
-            txn.commit().await.map_err(loco_rs::Error::wrap)?;
-            Ok(())
+                {
+                    tracing::warn!(lifecycle_id = %id, error = %note, "could not close a job whose deferral failed");
+                }
+            }
+            deferred
         }
         Ok(WorkStatus { retry_after: None }) => {
             Entity::finish_with_trail(
@@ -151,6 +157,33 @@ where
             Err(error)
         }
     }
+}
+
+/// Returns a running attempt to the queue to be retried after `delay`.
+async fn release_for_retry(
+    ctx: &AppContext,
+    id: Uuid,
+    attempt: i32,
+    class: WorkerClass,
+    workspace_id: Uuid,
+    worker_name: &str,
+    delay: std::time::Duration,
+) -> loco_rs::Result<()> {
+    let target = WorkerTarget::for_job(&ctx.db, class, workspace_id)
+        .await
+        .map_err(loco_rs::Error::wrap)?;
+    let tag = super::registry::routing_tag(ctx, worker_name, target)?;
+    let txn = crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
+        .await
+        .map_err(loco_rs::Error::wrap)?;
+    Entity::release_admission_after(&txn, id, attempt, "waiting for reindex chunks", delay)
+        .await
+        .map_err(|error| message(&error))?;
+    crate::models::queue_job_dispatch_outbox::rearm(&txn, id, tag)
+        .await
+        .map_err(|error| message(&error))?;
+    txn.commit().await.map_err(loco_rs::Error::wrap)?;
+    Ok(())
 }
 
 async fn defer_and_requeue(

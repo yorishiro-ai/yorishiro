@@ -34,6 +34,10 @@ async fn check_entity_quota(
         return Ok(());
     };
 
+    // Only a capped workspace needs inserts serialized: two inserts must not both pass the same count.
+    crate::db::lock_for_update(conn, &workspace_id.to_string())
+        .await
+        .internal()?;
     let count = count(conn, workspace_id).await?;
 
     if count >= i64::from(max) {
@@ -128,10 +132,6 @@ async fn insert_entity(
     created_by: Option<Uuid>,
     quota: Option<i32>,
 ) -> Result<EntityRecord, YorishiroError> {
-    crate::db::lock_for_update(conn, &workspace_id.to_string())
-        .await
-        .internal()?;
-
     check_entity_quota(conn, workspace_id, quota).await?;
 
     // Before resolving the schema, so an empty workspace is told it is empty rather than reporting the schema name as not found.

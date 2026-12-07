@@ -277,6 +277,15 @@ pub async fn discard(
     })
 }
 
+/// A missing row is `None`; any other failure is still a failure.
+fn found<T>(result: Result<T, YorishiroError>) -> Result<Option<T>, YorishiroError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(YorishiroError::NotFound { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Applies a completed job's pending proposals to their entities, marking each entity's proposals confirmed, stale or invalid.
 pub async fn confirm(
     conn: &impl ConnectionTrait,
@@ -294,24 +303,29 @@ pub async fn confirm(
     for (entity_id, proposals) in by_entity {
         let proposal_count = i64::try_from(proposals.len()).internal()?;
         lock_entity_for_confirmation(conn, workspace_id, entity_id).await?;
-        let target = schema_schemas::get_by_id(conn, workspace_id, proposals[0].schema_id).await?;
-        let active = schema_schemas::get_active_schema(conn, workspace_id, &target.name).await?;
-        let existing = match entity_entities::get(conn, workspace_id, entity_id).await {
-            Ok(value) => Some(value),
-            Err(YorishiroError::NotFound { .. }) => None,
-            Err(err) => return Err(err),
+        // A schema archived or deleted since the job ran leaves nothing to apply the proposals to, which is the stale case rather than a failure of the whole confirmation.
+        let target =
+            found(schema_schemas::get_by_id(conn, workspace_id, proposals[0].schema_id).await)?;
+        let active = match &target {
+            Some(target) => {
+                found(schema_schemas::get_active_schema(conn, workspace_id, &target.name).await)?
+            }
+            None => None,
         };
-        let existing = existing.filter(|existing| {
+        let current = target.filter(|target| {
             target.status == SchemaStatus::Active
-                && active.id == target.id
-                && !proposals.iter().any(|proposal| {
-                    existing
-                        .data
-                        .as_object()
-                        .is_none_or(|object| object.contains_key(&proposal.source_field))
-                })
+                && active.as_ref().is_some_and(|active| active.id == target.id)
         });
-        let Some(existing) = existing else {
+        let existing = found(entity_entities::get(conn, workspace_id, entity_id).await)?;
+        let existing = existing.filter(|existing| {
+            !proposals.iter().any(|proposal| {
+                existing
+                    .data
+                    .as_object()
+                    .is_none_or(|object| object.contains_key(&proposal.source_field))
+            })
+        });
+        let (Some(target), Some(existing)) = (current, existing) else {
             ensure_entity_marked(
                 conn,
                 workspace_id,

@@ -532,6 +532,25 @@ fn raw_document(document: &str) -> Result<RawDocument, YorishiroError> {
 }
 
 impl Policy {
+    /// Whether the document allows every action on every resource, which makes it as powerful as the managed `AdministratorAccess`.
+    /// A document that does not parse grants nothing here: it is rejected where it is stored.
+    pub(crate) fn grants_everything(document: &serde_json::Value) -> bool {
+        let Ok(raw) = raw_document(&document.to_string()) else {
+            return false;
+        };
+        raw.statement.into_vec().into_iter().any(|statement| {
+            matches!(statement.effect, Effect::Allow)
+                && statement
+                    .action
+                    .is_some_and(|actions| actions.into_vec().iter().any(|action| action == "*"))
+                && statement
+                    .resource
+                    .into_vec()
+                    .iter()
+                    .any(|resource| resource == "*")
+        })
+    }
+
     /// The workspaces a document names by YRN, without validating the rest of it.
     pub(crate) fn workspace_ids(document: &str) -> Result<Vec<Uuid>, YorishiroError> {
         Ok(raw_document(document)?
