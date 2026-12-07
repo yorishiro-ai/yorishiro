@@ -8,6 +8,12 @@ use super::types::{ArrayItemType, FieldDef, FieldTypeName, MetaSchemaDefinition}
 #[doc(hidden)]
 pub const MAX_OBJECT_DEPTH: usize = 5;
 
+/// Bounds on what one definition may ask the validator to hold, so a single schema cannot make every write compile and run an unbounded one.
+const MAX_ENTITY_TYPES: usize = 64;
+const MAX_FIELDS_PER_TYPE: usize = 256;
+const MAX_PATTERN_LENGTH: usize = 1024;
+const MAX_ENUM_VALUES: usize = 256;
+
 /// Validates the metaschema definition itself:
 /// - `entity_types` / `relation_types` must have minimal internal consistency
 /// - `relation_types`' source/target must reference keys existing in this definition's `entity_types`
@@ -37,7 +43,24 @@ pub fn validate_definition(def: &MetaSchemaDefinition) -> Result<(), YorishiroEr
         });
     }
 
+    if def.entity_types.len() > MAX_ENTITY_TYPES {
+        details.push(limit_detail(
+            "/entity_types",
+            format!("at most {MAX_ENTITY_TYPES} entity types are allowed"),
+            def.entity_types.len(),
+        ));
+    }
     for (type_name, entity_type) in &def.entity_types {
+        if entity_type.fields.len() > MAX_FIELDS_PER_TYPE {
+            details.push(limit_detail(
+                &format!(
+                    "/entity_types{}/fields",
+                    jsonschema::paths::Location::new().join(type_name.as_str())
+                ),
+                format!("at most {MAX_FIELDS_PER_TYPE} fields are allowed per entity type"),
+                entity_type.fields.len(),
+            ));
+        }
         for (field_name, field) in &entity_type.fields {
             let field_path = format!(
                 "/entity_types{}/fields{}",
@@ -186,6 +209,16 @@ fn validate_nested_fields(
     }
 }
 
+fn limit_detail(field: &str, problem: String, actual: usize) -> ValidationDetail {
+    ValidationDetail {
+        field: field.to_string(),
+        problem,
+        code: ValidationErrorCode::Other,
+        expected: None,
+        actual: Some(actual.to_string()),
+    }
+}
+
 fn validate_scalar_constraints(
     field: &FieldDef,
     field_path: &str,
@@ -216,6 +249,28 @@ fn validate_scalar_constraints(
                 expected: Some("date / date-time / uri / email / uuid".into()),
                 actual: Some(format.clone()),
             });
+        }
+    }
+
+    if let Some(values) = &field.enum_values {
+        // The projection emits the strings as they are, so on any other type no value could ever match.
+        if field.r#type != FieldTypeName::String {
+            details.push(ValidationDetail {
+                field: format!("{field_path}/enum"),
+                problem: format!(
+                    "enum is only valid for string fields, but field type is {:?}",
+                    field.r#type
+                ),
+                code: ValidationErrorCode::TypeMismatch,
+                expected: Some("string".into()),
+                actual: Some(format!("{:?}", field.r#type)),
+            });
+        } else if values.is_empty() || values.len() > MAX_ENUM_VALUES {
+            details.push(limit_detail(
+                &format!("{field_path}/enum"),
+                format!("enum needs between 1 and {MAX_ENUM_VALUES} values"),
+                values.len(),
+            ));
         }
     }
 
@@ -277,6 +332,14 @@ fn validate_string_and_array_constraints(
         });
     }
     if let Some(pattern) = &field.pattern
+        && pattern.len() > MAX_PATTERN_LENGTH
+    {
+        details.push(limit_detail(
+            &format!("{field_path}/pattern"),
+            format!("a pattern may be at most {MAX_PATTERN_LENGTH} bytes"),
+            pattern.len(),
+        ));
+    } else if let Some(pattern) = &field.pattern
         && jsonschema::validator_for(&serde_json::json!({ "pattern": pattern })).is_err()
     {
         details.push(ValidationDetail {

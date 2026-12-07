@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
 use serde_json::Value;
 
 use crate::error::{ResultExt, ValidationDetail, ValidationErrorCode, YorishiroError};
@@ -16,6 +19,41 @@ fn error_field_pointer(err: &jsonschema::ValidationError<'_>) -> String {
     }
 }
 
+const VALIDATOR_CACHE_LIMIT: usize = 256;
+
+/// Compiled validators by the definition they came from, so a write does not recompile every pattern and enum.
+/// shortcut: the cache is cleared whole at the limit; switch to an LRU if a workload cycles through more definitions.
+static VALIDATORS: LazyLock<Mutex<HashMap<String, Arc<jsonschema::Validator>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn validator_for(
+    entity_type_def: &metaschema::EntityTypeDef,
+) -> Result<Arc<jsonschema::Validator>, YorishiroError> {
+    let key = serde_json::to_string(entity_type_def).internal()?;
+    let cached = VALIDATORS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+        .cloned();
+    if let Some(validator) = cached {
+        return Ok(validator);
+    }
+    let schema = metaschema::entity_type_to_json_schema(entity_type_def);
+    let validator = Arc::new(
+        jsonschema::options()
+            .should_validate_formats(true)
+            .build(&schema)
+            .internal()?,
+    );
+    let mut cache = VALIDATORS.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache.len() >= VALIDATOR_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(key, Arc::clone(&validator));
+    drop(cache);
+    Ok(validator)
+}
+
 /// Validates `data` against the JSON Schema generated from the `entity_type` definition.
 ///
 /// Reuses `entity_type_to_json_schema`'s schema as-is so validation logic isn't duplicated between entities and the MCP inputSchema.
@@ -23,11 +61,7 @@ pub fn validate_data(
     entity_type_def: &metaschema::EntityTypeDef,
     data: &Value,
 ) -> Result<(), YorishiroError> {
-    let schema = metaschema::entity_type_to_json_schema(entity_type_def);
-    let validator = jsonschema::options()
-        .should_validate_formats(true)
-        .build(&schema)
-        .internal()?;
+    let validator = validator_for(entity_type_def)?;
 
     let details: Vec<ValidationDetail> = validator
         .iter_errors(data)
