@@ -62,3 +62,48 @@ async fn concurrent_first_sqlite_migrations_serialize_before_reading_versions() 
     );
     race_migrations(&uri).await;
 }
+
+#[tokio::test]
+async fn hot_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_ledger() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    crate::requests::boot_request::<App, _, _>(|_request, ctx| async move {
+        let backend = ctx.db.get_database_backend();
+        let sql = if backend == DbBackend::Postgres {
+            "SELECT indexname AS name FROM pg_indexes WHERE schemaname = current_schema()"
+        } else {
+            "SELECT name FROM sqlite_master WHERE type = 'index'"
+        };
+        let names: Vec<String> = ctx
+            .db
+            .query_all_raw(Statement::from_string(backend, sql))
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.try_get("", "name").unwrap())
+            .collect();
+        for index in [
+            "entity_embeddings_entity_idx",
+            "api_events_created_at_idx",
+            "entity_entities_workspace_created_idx",
+            "queue_job_lifecycles_running_concurrency_idx",
+            "queue_job_lifecycles_workspace_job_idx",
+        ] {
+            assert!(names.iter().any(|name| name == index), "{index}");
+        }
+        if backend == DbBackend::Postgres {
+            let granted = ctx
+                .db
+                .query_one_raw(Statement::from_string(
+                    backend,
+                    "SELECT has_table_privilege('yorishiro_app', 'compute_credit_ledger', 'SELECT') AS granted",
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<bool>("", "granted")
+                .unwrap();
+            assert!(!granted);
+        }
+    })
+    .await;
+}

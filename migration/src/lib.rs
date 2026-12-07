@@ -21,6 +21,7 @@ mod m20261127_000017_api_events;
 mod m20261203_000018_queue_operations;
 mod m20261204_000019_credential_kind;
 mod m20261204_000020_compute;
+mod m20261207_000021_hot_path_indexes;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -84,6 +85,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261203_000018_queue_operations::Migration),
             Box::new(m20261204_000019_credential_kind::Migration),
             Box::new(m20261204_000020_compute::Migration),
+            Box::new(m20261207_000021_hot_path_indexes::Migration),
             // inject-above (do not remove this comment)
         ]
     }
