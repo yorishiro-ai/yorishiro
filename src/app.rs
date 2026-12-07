@@ -190,9 +190,17 @@ pub(crate) fn after_routes(
         ))
     };
     let router = controllers::middleware::access_log::layer(router, ctx);
-    Ok(router.layer(axum::middleware::from_fn(
+    let router = router.layer(axum::middleware::from_fn(
         controllers::middleware::client_network::resolve_client_ip,
-    )))
+    ));
+    // Loco applies `remote_ip` inside the routes, so its source is not yet set when `resolve_client_ip` runs.
+    // The same extension, added outside it, makes `YORISHIRO_CLIENT_IP_SOURCE` take effect.
+    Ok(match ctx.config.server.middlewares.remote_ip.as_ref() {
+        Some(remote_ip) if remote_ip.enable => {
+            router.layer(remote_ip.source.clone().into_extension())
+        }
+        _ => router,
+    })
 }
 
 pub(crate) fn middlewares(

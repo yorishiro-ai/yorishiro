@@ -35,3 +35,25 @@ async fn allowed_peer_reaches_docs_but_still_needs_an_api_key() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn forwarded_source_decides_the_allow_list_when_configured() {
+    let hosts = ("settings.http_allowed_networks", json!(["192.0.2.0/24"]));
+    let source = (
+        "server.middlewares.remote_ip.source",
+        json!("RightmostXForwardedFor"),
+    );
+    boot_request_with::<App, _, _>(&[hosts, source], |request, _| async move {
+        request
+            .get("/docs/openapi.json")
+            .add_header("X-Forwarded-For", "192.0.2.1")
+            .await
+            .assert_status_ok();
+        request
+            .get("/docs/openapi.json")
+            .add_header("X-Forwarded-For", "203.0.113.9")
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+    })
+    .await;
+}

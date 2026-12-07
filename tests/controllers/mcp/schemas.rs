@@ -85,7 +85,7 @@ async fn create_schema_advertises_the_inline_definition_contract() {
 }
 
 #[tokio::test]
-async fn workspace_reads_record_access_key_usage_once_per_request() {
+async fn workspace_reads_record_access_key_usage_once_per_minute() {
     use sea_orm::{ConnectionTrait, EntityTrait};
     use yorishiro::models::access_keys::Entity;
 
@@ -115,7 +115,7 @@ async fn workspace_reads_record_access_key_usage_once_per_request() {
         assert_eq!(count().await, 1);
         let read = call_tool(&request, &session, &key.plaintext, "get_active_schema", json!({"schema_name":"usage"})).await;
         assert_eq!(tool_result_json(&read)["version"], 1);
-        assert_eq!(count().await, 2);
+        assert_eq!(count().await, 1, "a second request within the minute must not rewrite the row");
         assert!(Entity::find_by_id(key.id).one(&ctx.db).await.unwrap().unwrap().last_used_at.is_some());
     }).await;
 }
