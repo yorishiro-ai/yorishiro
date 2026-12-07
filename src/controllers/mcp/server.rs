@@ -172,7 +172,7 @@ impl ServerHandler for YorishiroMcpServer {
             },
         );
         let call = access_log::Call {
-            transport: "mcp",
+            transport: crate::models::api_events::TrailTransport::Mcp,
             operation: &tool,
             request_id: request_id.as_ref(),
             read_only: self.tool_policy.read_only(&tool),
@@ -185,11 +185,14 @@ impl ServerHandler for YorishiroMcpServer {
             &self.ctx.db,
             self.dispatch_tool(request, context),
             |result| match result {
-                Err(error) => ("failed", Some(i64::from(error.code.0))),
+                Err(error) => (
+                    crate::models::api_events::TrailOutcome::Failed,
+                    Some(i64::from(error.code.0)),
+                ),
                 Ok(CallToolResponse::Complete(response)) if response.is_error == Some(true) => {
-                    ("failed", None)
+                    (crate::models::api_events::TrailOutcome::Failed, None)
                 }
-                Ok(_) => ("success", None),
+                Ok(_) => (crate::models::api_events::TrailOutcome::Success, None),
             },
             || {
                 Err(crate::error::mcp_internal(
@@ -208,7 +211,7 @@ impl ServerHandler for YorishiroMcpServer {
         let (request_id, source_ip, user_agent) = request_source(&context);
         let listing = self.tool_listing(&context);
         let call = access_log::Call {
-            transport: "mcp",
+            transport: crate::models::api_events::TrailTransport::Mcp,
             operation: "tools/list",
             request_id: request_id.as_ref(),
             read_only: true,
@@ -220,7 +223,7 @@ impl ServerHandler for YorishiroMcpServer {
             call,
             &self.ctx.db,
             std::future::ready(Ok(listing)),
-            |_| ("success", None),
+            |_| (crate::models::api_events::TrailOutcome::Success, None),
             || {
                 Err(crate::error::mcp_internal(
                     "the call could not be recorded in the audit trail",

@@ -358,7 +358,7 @@ pub async fn acknowledge_dispatch(
         &row,
         lifecycle.as_ref(),
         "dispatch.publish",
-        "success",
+        crate::models::api_events::TrailOutcome::Success,
     )
     .await?;
     txn.commit().await?;
@@ -370,7 +370,7 @@ async fn record_dispatch(
     row: &Model,
     job: Option<&lifecycle::Model>,
     event: &str,
-    outcome: &'static str,
+    outcome: crate::models::api_events::TrailOutcome,
 ) -> Result<(), DbErr> {
     let (correlation_id, invoked_by) = job.map_or((None, None), |job| {
         (job.request_id.clone(), job.invoked_by.clone())

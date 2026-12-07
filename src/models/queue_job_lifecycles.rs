@@ -568,10 +568,14 @@ impl Entity {
                 job.job_name,
                 job.workspace_id,
                 Some(match status {
-                    LifecycleStatus::Completed => "success",
-                    LifecycleStatus::Cancelled => "cancelled",
-                    LifecycleStatus::Unavailable => "unavailable",
-                    _ => "failed",
+                    LifecycleStatus::Completed => crate::models::api_events::TrailOutcome::Success,
+                    LifecycleStatus::Cancelled => {
+                        crate::models::api_events::TrailOutcome::Cancelled
+                    }
+                    LifecycleStatus::Unavailable => {
+                        crate::models::api_events::TrailOutcome::Unavailable
+                    }
+                    _ => crate::models::api_events::TrailOutcome::Failed,
                 }),
                 Some(job.attempt),
             )

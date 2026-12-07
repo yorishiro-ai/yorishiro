@@ -45,7 +45,7 @@ fn tenant_confirmation(vars: &loco_rs::task::Vars) -> loco_rs::Result<(uuid::Uui
 
 pub(crate) struct Audited<T> {
     task: T,
-    identity_type: &'static str,
+    identity: crate::models::api_events::TrailIdentity,
     read_only: bool,
 }
 
@@ -53,7 +53,7 @@ impl<T> Audited<T> {
     pub(crate) const fn service(task: T) -> Self {
         Self {
             task,
-            identity_type: "service",
+            identity: crate::models::api_events::TrailIdentity::Service,
             read_only: false,
         }
     }
@@ -61,7 +61,7 @@ impl<T> Audited<T> {
     pub(crate) const fn operator(task: T) -> Self {
         Self {
             task,
-            identity_type: "operator",
+            identity: crate::models::api_events::TrailIdentity::Operator,
             read_only: false,
         }
     }
@@ -84,7 +84,7 @@ impl<T: loco_rs::task::Task> loco_rs::task::Task for Audited<T> {
         vars: &loco_rs::task::Vars,
     ) -> loco_rs::Result<()> {
         // Scheduled runs hold a named lock, so a second scheduler or an overlapping tick skips instead of doubling the work.
-        let lock = if self.identity_type == "service" {
+        let lock = if self.identity == crate::models::api_events::TrailIdentity::Service {
             let txn = sea_orm::TransactionTrait::begin(&ctx.db)
                 .await
                 .map_err(loco_rs::Error::wrap)?;
@@ -108,7 +108,7 @@ impl<T: loco_rs::task::Task> loco_rs::task::Task for Audited<T> {
         let recorded = crate::models::api_events::record_task(
             &ctx.db,
             &self.task.task().name,
-            self.identity_type,
+            self.identity,
             self.read_only,
             result.as_ref().err(),
             &vars.cli,

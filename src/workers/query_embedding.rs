@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::error::ResultExt;
 use crate::error::YorishiroError;
+use crate::models::api_events::TrailOutcome;
 use crate::models::query_embedding_requests::{Entity as Requests, QueryOutcome};
 use crate::models::search;
 use crate::services::embedding::EmbedKind;
@@ -87,10 +88,10 @@ async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), Yoris
     record_event(ctx, event(None)).await;
     let result = store_answer(ctx, &request).instrument(span).await;
     let (outcome, error) = match &result {
-        Ok(true) => ("success", None),
-        Ok(false) => ("cancelled", None),
+        Ok(true) => (TrailOutcome::Success, None),
+        Ok(false) => (TrailOutcome::Cancelled, None),
         Err(error) => (
-            "failed",
+            TrailOutcome::Failed,
             Some((error.trail_code().to_owned(), error.trail_message())),
         ),
     };
@@ -233,17 +234,17 @@ pub async fn embed_query(
     )
     .await;
     let (outcome, failure) = match delivery {
-        Ok(Ok(Some(_))) => ("success", None),
+        Ok(Ok(Some(_))) => (TrailOutcome::Success, None),
         Ok(Ok(None)) => (
-            "failed",
+            TrailOutcome::Failed,
             Some("the queue provider did not accept the query embedding".to_owned()),
         ),
         Ok(Err(error)) => (
-            "failed",
+            TrailOutcome::Failed,
             Some(format!("could not enqueue the query embedding: {error}")),
         ),
         Err(_) => (
-            "timeout",
+            TrailOutcome::Timeout,
             Some("query embedding submission timed out; queue delivery is uncertain".to_owned()),
         ),
     };
@@ -272,7 +273,7 @@ pub async fn embed_query(
     .await;
     if let Some(message) = failure {
         // A submission that outlasts the caller's own deadline is a slow queue, which the caller can retry.
-        if outcome == "timeout" && Instant::now() >= deadline {
+        if outcome == TrailOutcome::Timeout && Instant::now() >= deadline {
             return Err(YorishiroError::ProviderBusy {
                 message: format!("the query embedding could not be queued within {timeout_ms} ms"),
                 retry_after: RETRY_AFTER,

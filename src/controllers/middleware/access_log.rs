@@ -132,7 +132,7 @@ pub(crate) fn denied() {
 }
 
 pub(crate) struct Call<'a> {
-    pub transport: &'static str,
+    pub transport: api_events::TrailTransport,
     pub operation: &'a str,
     pub request_id: Option<&'a LocoRequestId>,
     pub read_only: bool,
@@ -164,7 +164,7 @@ pub(crate) async fn track<T>(
     call: Call<'_>,
     db: &DatabaseConnection,
     run: impl Future<Output = T>,
-    classify: impl FnOnce(&T) -> (&'static str, Option<i64>),
+    classify: impl FnOnce(&T) -> (api_events::TrailOutcome, Option<i64>),
     unavailable: impl FnOnce() -> T,
 ) -> T {
     let request_id = call.request_id.map_or("req-id-none", LocoRequestId::get);
@@ -179,7 +179,7 @@ pub(crate) async fn track<T>(
     };
     let span = tracing::error_span!(
         "request",
-        transport = call.transport,
+        transport = call.transport.as_db_str(),
         operation = call.operation,
         request_id
     );
@@ -203,8 +203,8 @@ pub(crate) async fn track<T>(
                     .collect();
                 let completion = api_events::Completion {
                     permissions,
-                    outcome: if record.denied && outcome != "success" {
-                        "denied"
+                    outcome: if record.denied && outcome != api_events::TrailOutcome::Success {
+                        api_events::TrailOutcome::Denied
                     } else {
                         outcome
                     },
@@ -218,7 +218,7 @@ pub(crate) async fn track<T>(
                 };
                 let caller = completion.caller.as_ref();
                 tracing::info!(
-                    transport = event.transport,
+                    transport = event.transport.as_db_str(),
                     operation = event.event_name,
                     request_id,
                     read_only = event.read_only,
@@ -233,7 +233,7 @@ pub(crate) async fn track<T>(
                         .and_then(|actor| actor.user_id)
                         .map(tracing::field::display),
                     workspace = caller.and_then(AuthContext::workspace_yrn).as_deref(),
-                    outcome = completion.outcome,
+                    outcome = completion.outcome.as_db_str(),
                     code,
                     permissions = ?completion.permissions,
                     latency_ms = completion.latency_ms,
@@ -291,7 +291,11 @@ async fn log_request(
     let user_agent = user_agent(request.headers()).to_owned();
     let parameters = rest_parameters(request.uri());
     let call = Call {
-        transport: if is_mcp { "mcp_http" } else { "rest" },
+        transport: if is_mcp {
+            api_events::TrailTransport::McpHttp
+        } else {
+            api_events::TrailTransport::Rest
+        },
         operation: &operation,
         request_id: request_id.as_ref(),
         read_only: is_mcp
@@ -308,11 +312,11 @@ async fn log_request(
         |response: &Response| {
             let status = response.status();
             let outcome = if is_denial(status) {
-                "denied"
+                api_events::TrailOutcome::Denied
             } else if status.is_client_error() || status.is_server_error() {
-                "failed"
+                api_events::TrailOutcome::Failed
             } else {
-                "success"
+                api_events::TrailOutcome::Success
             };
             (outcome, Some(i64::from(status.as_u16())))
         },
