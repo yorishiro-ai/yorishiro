@@ -65,21 +65,8 @@ impl Entity {
         requested: Option<Uuid>,
     ) -> Result<Option<Uuid>, YorishiroError> {
         if let Some(requested) = requested {
-            let tenant = crate::models::workspace_workspaces::get_workspace_tenant(conn, requested)
-                .await
-                .map_err(|error| crate::models::iam::access::hide_inferred_resource(true, error))?;
-            if tenant != tenant_id {
-                tracing::warn!(
-                    tenant = %crate::models::iam::policy::Resource::Tenant { tenant_id }.yrn(),
-                    requested = %crate::models::iam::policy::Resource::Workspace {
-                        tenant_id: tenant,
-                        workspace_id: requested,
-                    }
-                    .yrn(),
-                    "request names a workspace of another tenant",
-                );
-                return Err(YorishiroError::not_found("resource was not found"));
-            }
+            crate::models::iam::access::require_tenant_workspace(conn, tenant_id, requested)
+                .await?;
             return Ok(Some(requested));
         }
         Ok(None)

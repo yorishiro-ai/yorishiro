@@ -37,15 +37,10 @@ fn properties_to_json_schema(fields: &BTreeMap<String, FieldDef>) -> Value {
 fn field_to_json_schema(field: &FieldDef) -> Value {
     let mut schema = Map::new();
 
-    let type_str = match field.r#type {
-        FieldTypeName::String => "string",
-        FieldTypeName::Number => "number",
-        FieldTypeName::Integer => "integer",
-        FieldTypeName::Boolean => "boolean",
-        FieldTypeName::Array => "array",
-        FieldTypeName::Object => "object",
-    };
-    schema.insert("type".into(), Value::String(type_str.into()));
+    schema.insert(
+        "type".into(),
+        Value::String(field.r#type.as_db_str().into()),
+    );
 
     if let Some(description) = &field.description {
         schema.insert("description".into(), Value::String(description.clone()));
