@@ -10,7 +10,7 @@ use sea_orm::{
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::error::{ResultExt, YorishiroError};
+use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::{
     queue_job_dispatch_outbox as outbox, queue_job_dispatch_outbox::Model,
     queue_job_lifecycles as lifecycle,
@@ -56,7 +56,7 @@ impl ActiveModelBehavior for outbox::ActiveModel {
 #[derive(Clone)]
 pub struct PendingDispatch {
     pub id: Uuid,
-    pub lifecycle_id: Option<Uuid>,
+    pub lifecycle_id: Uuid,
     pub(crate) job_name: String,
     pub(crate) worker_class: WorkerClass,
     pub payload: Value,
@@ -67,10 +67,10 @@ pub struct PendingDispatch {
     pub priority: Option<i32>,
 }
 
-impl TryFrom<(Model, Option<lifecycle::Model>)> for PendingDispatch {
+impl TryFrom<(Model, lifecycle::Model)> for PendingDispatch {
     type Error = YorishiroError;
 
-    fn try_from((row, lifecycle): (Model, Option<lifecycle::Model>)) -> Result<Self, Self::Error> {
+    fn try_from((row, lifecycle): (Model, lifecycle::Model)) -> Result<Self, Self::Error> {
         let tags = row
             .tags
             .map(serde_json::from_value)
@@ -78,14 +78,10 @@ impl TryFrom<(Model, Option<lifecycle::Model>)> for PendingDispatch {
             .internal()?;
         Ok(Self {
             id: row.id,
-            lifecycle_id: Some(row.lifecycle_id),
-            job_name: lifecycle
-                .as_ref()
-                .map_or_else(|| "query_embedding".to_owned(), |row| row.job_name.clone()),
-            worker_class: lifecycle
-                .as_ref()
-                .and_then(|row| WorkerClass::from_db_str(&row.worker_class))
-                .unwrap_or(WorkerClass::Shared),
+            lifecycle_id: row.lifecycle_id,
+            job_name: lifecycle.job_name,
+            worker_class: WorkerClass::from_db_str(&lifecycle.worker_class)
+                .or_internal("queue job lifecycle has an unknown worker class")?,
             payload: row.payload,
             worker_name: row.worker_name,
             queue_name: row.queue_name,
@@ -265,10 +261,14 @@ pub async fn claim_dispatch(
         return Ok(None);
     };
     // Rearm and acknowledgement also take the lifecycle lock before the outbox lock.
-    let lifecycle = lifecycle::Entity::find_by_id(lifecycle_id)
+    let Some(lifecycle) = lifecycle::Entity::find_by_id(lifecycle_id)
         .lock_exclusive()
         .one(&txn)
-        .await?;
+        .await?
+    else {
+        // Tenant retirement removed the job between the two reads.
+        return Ok(None);
+    };
     let Some(row) = outbox::Entity::find_by_id(id)
         .lock_exclusive()
         .one(&txn)
@@ -277,13 +277,10 @@ pub async fn claim_dispatch(
         return Ok(None);
     };
     let now = crate::data::time::now().fixed_offset();
-    let eligible = match &lifecycle {
-        Some(lifecycle) => match LifecycleStatus::from_row(&lifecycle.status)? {
-            LifecycleStatus::Queued => true,
-            LifecycleStatus::Retrying => !lifecycle.retry_waiting(now),
-            _ => false,
-        },
-        None => false,
+    let eligible = match LifecycleStatus::from_row(&lifecycle.status)? {
+        LifecycleStatus::Queued => true,
+        LifecycleStatus::Retrying => !lifecycle.retry_waiting(now),
+        _ => false,
     };
     if !eligible
         || row.published_at.is_some()
