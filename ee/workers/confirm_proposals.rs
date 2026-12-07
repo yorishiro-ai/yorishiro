@@ -83,6 +83,10 @@ impl ConfirmProposalsWorker {
                 args.actor.user_id,
             )
             .await?;
+            if !report.written_tokens.is_empty() {
+                // Undo is requested with the inference job id and looks these up as it does a fill's.
+                job_results::record(&txn, args.actor, JobKind::FillDefaults, serde_json::json!({"job_id": args.inference_job_id, (crate::models::entity_entities::FILL_UNDO_TOKENS): report.written_tokens})).await?;
+            }
             job_results::record(&txn, args.actor, JobKind::BackgroundJobCompleted, serde_json::json!({"job_id": id, "inference_job_id": args.inference_job_id, "confirmed": report.confirmed, "stale": report.stale, "invalid": report.invalid})).await?;
         }
         txn.commit().await.internal()?;
