@@ -308,22 +308,25 @@ pub(crate) async fn verify_tenant_login(
     check_password(user, password).await
 }
 
+/// Hashed once and checked against when there is no stored hash, so an unknown user costs the same time as a wrong password.
+static ABSENT_USER_HASH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    hash::hash_password("a password nobody holds").expect("hashing a constant cannot fail")
+});
+
 async fn check_password(
     user: Option<Model>,
     password: &str,
 ) -> Result<Option<Model>, YorishiroError> {
-    let Some(user) = user else {
-        return Ok(None);
-    };
-    let Some(password_hash) = user.password_hash.clone() else {
-        return Ok(None);
-    };
+    let stored = user.as_ref().and_then(|user| user.password_hash.clone());
+    let known = stored.is_some();
     let password = password.to_owned();
-    let matches =
-        tokio::task::spawn_blocking(move || hash::verify_password(&password, &password_hash))
-            .await
-            .internal()?;
-    Ok(matches.then_some(user))
+    let matches = tokio::task::spawn_blocking(move || {
+        let password_hash = stored.unwrap_or_else(|| ABSENT_USER_HASH.clone());
+        hash::verify_password(&password, &password_hash)
+    })
+    .await
+    .internal()?;
+    Ok(user.filter(|_| known && matches))
 }
 
 const MIN_TENANT_PASSWORD_CHARS: usize = 12;

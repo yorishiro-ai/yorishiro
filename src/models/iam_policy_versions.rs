@@ -190,6 +190,9 @@ impl Model {
             Action::CreatePolicyVersion,
             async |txn| {
                 Self::require_stored_policy(txn, actor.tenant_id, policy_id).await?;
+                if Policy::grants_everything(&document) {
+                    crate::models::iam::access::require_administrator(txn, actor).await?;
+                }
                 let version =
                     Self::add(txn, actor.tenant_id, policy_id, document, set_as_default).await?;
                 crate::models::api_events::record(

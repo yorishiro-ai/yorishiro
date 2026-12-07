@@ -59,16 +59,6 @@ async fn up_daily_token_usage(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
                         .to(Alias::new("tenant_tenants"), Alias::new("id"))
                         .on_delete(ForeignKeyAction::Cascade),
                 )
-                .check((
-                    Alias::new("compute_daily_reserved_nonnegative"),
-                    Expr::col(reserved.clone()).gte(0),
-                ))
-                .check((
-                    Alias::new("compute_daily_actual_within_reservation"),
-                    Expr::col(actual.clone())
-                        .gte(0)
-                        .and(Expr::col(actual).lte(Expr::col(reserved))),
-                ))
                 .to_owned(),
         )
         .await?;
@@ -175,18 +165,6 @@ async fn up_compute_nodes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                         .to(Alias::new("user_users"), Alias::new("id"))
                         .on_delete(ForeignKeyAction::SetNull),
                 )
-                .check((
-                    Alias::new("compute_nodes_status_check"),
-                    Expr::col(Alias::new("status")).is_in(["active", "stopped", "removed"]),
-                ))
-                .check((
-                    Alias::new("compute_nodes_capacity_check"),
-                    Expr::col(Alias::new("capacity")).gt(0),
-                ))
-                .check((
-                    Alias::new("compute_nodes_generation_check"),
-                    Expr::col(Alias::new("generation")).gte(1),
-                ))
                 .to_owned(),
         )
         .await?;
@@ -293,21 +271,6 @@ async fn up_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                         .to_col(Alias::new("tenant_id"))
                         .on_delete(ForeignKeyAction::Restrict),
                 )
-                .check((
-                    Alias::new("compute_chunks_status_check"),
-                    Expr::col(Alias::new("status")).is_in(["pending", "claimed", "failed"]),
-                ))
-                .check((
-                    Alias::new("compute_chunks_split_order_check"),
-                    Expr::col(Alias::new("split_order")).gte(0).and(
-                        Expr::col(Alias::new("split_order"))
-                            .lt(Expr::col(Alias::new("split_count"))),
-                    ),
-                ))
-                .check((
-                    Alias::new("compute_chunks_split_count_check"),
-                    Expr::col(Alias::new("split_count")).gt(0),
-                ))
                 .check((
                     Alias::new("compute_chunks_claim_state_check"),
                     valid_claim_state(),

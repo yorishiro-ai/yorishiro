@@ -435,9 +435,9 @@ impl Entity {
                 {
                     Ok(true) => {}
                     Ok(false) => break,
+                    // A failed renewal is retried on the next tick: stopping would let the lease lapse while the work is still running.
                     Err(error) => {
                         tracing::warn!(lifecycle_id = %id, error = %error, "queue lease renewal failed");
-                        break;
                     }
                 }
                 ticker.tick().await;

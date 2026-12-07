@@ -21,7 +21,7 @@ pub struct OAuthConfig {
     /// Defaults to the configured server binding and port, rewriting an all-interfaces binding to `localhost` for local testing.
     pub redirect_uri: String,
     /// HMAC key used to sign the `state` parameter that round-trips through the provider.
-    /// Derived from `client_secret` so no separate secret needs provisioning.
+    /// An HMAC of a fixed label under `client_secret`, so no separate secret needs provisioning.
     pub state_signing_key: Vec<u8>,
 }
 
@@ -63,7 +63,12 @@ impl OAuthConfig {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| default_redirect_uri(&config.server));
 
-        let state_signing_key = client_secret.as_bytes().to_vec();
+        // Keyed by the secret but for this one purpose, so the value the provider also receives is never the signing key itself.
+        let state_signing_key = super::hmac_sign::sign(
+            client_secret.as_bytes(),
+            b"yorishiro oauth state signing key v1",
+        )
+        .into_bytes();
 
         Ok(Some(Self {
             issuer_url: issuer_url.trim_end_matches('/').to_string(),

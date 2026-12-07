@@ -108,10 +108,22 @@ impl TemplateVisibility {
     }
 }
 
+/// Another tenant's template is visible only once it is community-visible and has a version other than a draft.
+/// The row holds the live definition, which with only drafts is unpublished work in progress.
 fn visible_to(tenant_id: Uuid) -> Condition {
-    Condition::any()
-        .add(Column::TenantId.eq(tenant_id))
-        .add(Column::Visibility.eq(TemplateVisibility::Community.as_db_str()))
+    use crate::models::_entities::template_versions as version;
+    use sea_orm::sea_query::Query;
+
+    let published = Query::select()
+        .column(version::Column::TemplateId)
+        .from(version::Entity)
+        .and_where(version::Column::Status.ne("draft"))
+        .to_owned();
+    Condition::any().add(Column::TenantId.eq(tenant_id)).add(
+        Condition::all()
+            .add(Column::Visibility.eq(TemplateVisibility::Community.as_db_str()))
+            .add(Column::Id.in_subquery(published)),
+    )
 }
 
 /// Lists templates visible to `tenant_id`: its own templates plus any published with community visibility.

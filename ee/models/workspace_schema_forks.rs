@@ -609,6 +609,19 @@ pub(crate) async fn create_for_actor(
     actor: crate::models::access_keys::AuthContext,
     input: CreateInput,
 ) -> Result<ForkRecord, YorishiroError> {
+    // The fork copies the source schema's definition, so the caller needs the permission to read it there too.
+    let source_actor = crate::models::access_keys::AuthContext {
+        workspace_id: None,
+        ..actor.clone()
+    };
+    crate::models::iam::session::WorkspaceSession::run(
+        ctx,
+        source_actor,
+        crate::models::iam::access::WorkspaceTarget::Workspace(input.source_workspace_id),
+        Some(crate::models::iam::policy::Action::GetSchema),
+        async |_| Ok(()),
+    )
+    .await?;
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,

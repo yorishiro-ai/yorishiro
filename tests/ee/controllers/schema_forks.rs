@@ -836,3 +836,70 @@ async fn sqlite_schema_fork_integrity_rejects_cross_tenant_rows() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_fork_needs_permission_to_read_the_source_schema() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let TestTenant {
+            tenant_id,
+            workspace_id: source_workspace_id,
+            owner_id,
+            api_key: source_key,
+        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let schema: serde_json::Value = request
+            .post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {source_key}"))
+            .add_header("x-workspace-id", source_workspace_id.to_string())
+            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .await
+            .json();
+        let source_schema_id = schema["schema"]["schema_id"].as_str().unwrap().to_owned();
+        let target = fixtures::create_workspace(&ctx, tenant_id, "target").await;
+        let root = fixtures::issue_tenant_key(&ctx, tenant_id, owner_id).await;
+        let root_auth = format!("Bearer {root}");
+
+        let member = fixtures::create_member(&request, &ctx, tenant_id, "forker").await;
+        let grant = async |name: &str, action: &str, workspace_id: Uuid| {
+            let policy = request
+                .post("/api/policies")
+                .add_header("Authorization", &root_auth)
+                .json(&serde_json::json!({
+                    "name": name,
+                    "document": fixtures::policy_document(
+                        "Allow",
+                        &[action],
+                        &[format!("yrn:workspace:{tenant_id}:{workspace_id}")],
+                    ),
+                }))
+                .await;
+            policy.assert_status(StatusCode::CREATED);
+            let policy_id = policy.json::<serde_json::Value>()["policy_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            request
+                .put(&format!("/api/users/{}/policies/{policy_id}", member.id))
+                .add_header("Authorization", &root_auth)
+                .await
+                .assert_status(StatusCode::NO_CONTENT);
+        };
+        grant("fork-into-target", "schema:CreateSchemaFork", target.id).await;
+        let member_key = fixtures::issue_access_key(&ctx, target.id, member.id).await;
+        let fork = async || {
+            request
+                .post("/api/schema-forks")
+                .add_header("Authorization", format!("Bearer {member_key}"))
+                .add_header("x-workspace-id", target.id.to_string())
+                .json(&serde_json::json!({
+                    "source_workspace_id": source_workspace_id,
+                    "source_schema_id": source_schema_id,
+                }))
+                .await
+        };
+        // The source workspace is named in the body, not selected, so a denial reads as not found.
+        fork().await.assert_status(StatusCode::NOT_FOUND);
+        grant("read-source", "schema:GetSchema", source_workspace_id).await;
+        fork().await.assert_status(StatusCode::CREATED);
+    })
+    .await;
+}
