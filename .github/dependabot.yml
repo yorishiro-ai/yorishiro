@@ -17,3 +17,15 @@ updates:
     schedule:
       interval: weekly
     labels: ["dependencies"]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    labels: ["dependencies"]
+    ignore:
+      # Pinned with `=` and patched under patches/loco-rs; change it by hand and re-review the patches.
+      - dependency-name: loco-rs
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
