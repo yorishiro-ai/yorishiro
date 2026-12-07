@@ -11,7 +11,7 @@ use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::entity_entities::Column;
 use crate::models::entity_entities::{Entity, EntityRecord};
 
-/// Updates an entity only when it still has the timestamp read by the caller.
+/// Updates an entity only when it still has the timestamp read by the caller, and returns the sync token it wrote.
 /// PostgreSQL callers lock the row before reading it, and the timestamp filter guards the write.
 /// SQLite's single writer protects the confirmation transaction instead.
 ///
@@ -24,17 +24,15 @@ pub(crate) async fn update_if_unchanged(
     schema_id: Uuid,
     schema_version: i32,
     updated_by: Option<Uuid>,
-) -> Result<bool, YorishiroError> {
+) -> Result<Option<String>, YorishiroError> {
+    let token = crate::models::entity_entities::new_sync_token();
     let mut update = Entity::update_many()
         .col_expr(Column::Data, Expr::value(data))
         .col_expr(Column::SchemaId, Expr::value(schema_id))
         .col_expr(Column::SchemaVersion, Expr::value(schema_version))
         .col_expr(Column::UpdatedBy, Expr::value(updated_by))
         .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
-        .col_expr(
-            Column::EmbeddingSyncToken,
-            Expr::value(crate::models::entity_entities::new_sync_token()),
-        )
+        .col_expr(Column::EmbeddingSyncToken, Expr::value(token.clone()))
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::Id.eq(existing.id));
     if crate::db::is_postgres(conn) {
@@ -46,5 +44,5 @@ pub(crate) async fn update_if_unchanged(
             .await
             .internal()?;
     }
-    Ok(result.rows_affected == 1)
+    Ok((result.rows_affected == 1).then_some(token))
 }

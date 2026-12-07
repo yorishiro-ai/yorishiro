@@ -351,6 +351,82 @@ async fn proposals_require_explicit_confirmation_and_undo_reverses_it() {
     .await;
 }
 
+/// An undo must not overwrite what a person wrote after the confirmation.
+#[tokio::test]
+async fn undo_keeps_an_edit_made_after_the_confirmation() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let entity = create_inference_candidate(&request, &setup).await;
+        let job_id =
+            create_completed_proposal(&request, &ctx, &setup, "a stub summary".into()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+
+        let queued = request
+            .post(&format!("/api/inference-jobs/{job_id}/confirm"))
+            .add_header("Authorization", &auth)
+            .await;
+        queued.assert_status(StatusCode::ACCEPTED);
+        let confirmation_id = queued.json::<serde_json::Value>()["confirmation_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        crate::requests::jobs::finish_via_api(
+            &request,
+            &ctx,
+            confirmation_id,
+            &setup.api_key,
+            &format!("/api/inference-jobs/confirmations/{confirmation_id}"),
+        )
+        .await;
+
+        request
+            .put(&format!("/api/entities/{entity}"))
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"data":{"title":"original","summary":"written by a person"}}))
+            .await
+            .assert_status_ok();
+
+        let undo = request
+            .post(&format!("/api/migration-jobs/{job_id}:undo"))
+            .add_header("Authorization", &auth)
+            .await;
+        undo.assert_status(StatusCode::ACCEPTED);
+        let undo_id = undo.json::<serde_json::Value>()["migration_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        crate::requests::jobs::finish_via_api(
+            &request,
+            &ctx,
+            undo_id,
+            &setup.api_key,
+            &format!("/api/migration-jobs/{undo_id}"),
+        )
+        .await;
+
+        let status = request
+            .get(&format!("/api/migration-jobs/{undo_id}"))
+            .add_header("Authorization", &auth)
+            .await;
+        assert_eq!(
+            status.json::<serde_json::Value>()["result"]["changed_since_job"],
+            1
+        );
+        let after = request
+            .get(&format!("/api/entities/{entity}"))
+            .add_header("Authorization", &auth)
+            .await;
+        assert_eq!(
+            after.json::<serde_json::Value>()["data"]["summary"],
+            "written by a person"
+        );
+    })
+    .await;
+}
+
 /// Invalid proposals are marked invalid and do not leave a snapshot behind.
 #[tokio::test]
 async fn invalid_proposals_do_not_leave_a_snapshot() {

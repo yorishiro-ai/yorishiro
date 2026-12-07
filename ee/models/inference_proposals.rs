@@ -104,6 +104,10 @@ pub struct ConfirmReport {
     pub confirmed: i64,
     pub stale: i64,
     pub invalid: i64,
+    /// The sync token each confirmed entity holds, so an undo can tell a later edit from the confirmation.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub written_tokens: BTreeMap<Uuid, String>,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -299,23 +303,12 @@ pub async fn confirm(
     let mut confirmed = 0;
     let mut stale = 0;
     let mut invalid = 0;
+    let mut written_tokens = BTreeMap::new();
 
     for (entity_id, proposals) in by_entity {
         let proposal_count = i64::try_from(proposals.len()).internal()?;
         lock_entity_for_confirmation(conn, workspace_id, entity_id).await?;
-        // A schema archived or deleted since the job ran leaves nothing to apply the proposals to, which is the stale case rather than a failure of the whole confirmation.
-        let target =
-            found(schema_schemas::get_by_id(conn, workspace_id, proposals[0].schema_id).await)?;
-        let active = match &target {
-            Some(target) => {
-                found(schema_schemas::get_active_schema(conn, workspace_id, &target.name).await)?
-            }
-            None => None,
-        };
-        let current = target.filter(|target| {
-            target.status == SchemaStatus::Active
-                && active.as_ref().is_some_and(|active| active.id == target.id)
-        });
+        let current = active_schema(conn, workspace_id, proposals[0].schema_id).await?;
         let existing = found(entity_entities::get(conn, workspace_id, entity_id).await)?;
         let existing = existing.filter(|existing| {
             !proposals.iter().any(|proposal| {
@@ -354,7 +347,7 @@ pub async fn confirm(
         };
 
         entity_entities::snapshot(conn, workspace_id, entity_id, job_id).await?;
-        if !crate::edition::ee::models::entity_entities::update_if_unchanged(
+        let Some(token) = crate::edition::ee::models::entity_entities::update_if_unchanged(
             conn,
             workspace_id,
             &existing,
@@ -364,7 +357,7 @@ pub async fn confirm(
             updated_by,
         )
         .await?
-        {
+        else {
             entity_entities::delete_snapshot(conn, workspace_id, entity_id, job_id).await?;
             ensure_entity_marked(
                 conn,
@@ -377,7 +370,8 @@ pub async fn confirm(
             .await?;
             stale += proposal_count;
             continue;
-        }
+        };
+        written_tokens.insert(entity_id, token);
         ensure_entity_marked(
             conn,
             workspace_id,
@@ -395,7 +389,25 @@ pub async fn confirm(
         confirmed,
         stale,
         invalid,
+        written_tokens,
     })
+}
+
+/// The schema a proposal was made against, when it is still the active one.
+/// A schema archived or deleted since the job ran leaves nothing to apply the proposals to, which is the stale case rather than a failure of the whole confirmation.
+async fn active_schema(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    schema_id: Uuid,
+) -> Result<Option<schema_schemas::SchemaRecord>, YorishiroError> {
+    let Some(target) = found(schema_schemas::get_by_id(conn, workspace_id, schema_id).await)?
+    else {
+        return Ok(None);
+    };
+    let active = found(schema_schemas::get_active_schema(conn, workspace_id, &target.name).await)?;
+    Ok((target.status == SchemaStatus::Active
+        && active.is_some_and(|active| active.id == target.id))
+    .then_some(target))
 }
 
 async fn pending_by_entity(
