@@ -96,6 +96,7 @@ impl Entity {
     }
 
     /// Records authenticated usage outside the request transaction, preserving read-only requests' timestamps.
+    /// A key is stamped at most once a minute, so a busy key does not rewrite one row on every request.
     /// Connection failures are best-effort on both backends and never reject a valid credential.
     pub(crate) async fn touch_authenticated(
         app: &loco_rs::app::AppContext,
@@ -139,14 +140,18 @@ impl Entity {
     ) -> Result<(), YorishiroError> {
         use crate::models::_entities::access_keys::Column;
         use sea_orm::sea_query::{Expr, ExprTrait, Func, PostgresQueryBuilder, Query};
-        let (sql, _) = Query::update()
-            .table(Self)
-            .value(
-                Column::LastUsedAt,
-                Func::cust(sea_orm::sea_query::Alias::new("now")),
-            )
-            .and_where(Expr::col(Column::Id).eq(access_key_id))
-            .build(PostgresQueryBuilder);
+        let (sql, _) =
+            Query::update()
+                .table(Self)
+                .value(
+                    Column::LastUsedAt,
+                    Func::cust(sea_orm::sea_query::Alias::new("now")),
+                )
+                .and_where(Expr::col(Column::Id).eq(access_key_id))
+                .and_where(Expr::col(Column::LastUsedAt).is_null().or(
+                    Expr::col(Column::LastUsedAt).lt(Expr::cust("now() - interval '1 minute'")),
+                ))
+                .build(PostgresQueryBuilder);
         sea_orm::sqlx::query(sea_orm::sqlx::AssertSqlSafe(sql))
             .bind(access_key_id)
             .execute(conn)
@@ -180,9 +185,15 @@ impl Entity {
     pub(crate) async fn touch_last_used(conn: &impl ConnectionTrait, access_key_id: Uuid) {
         use crate::models::_entities::access_keys::Column;
 
+        let now = crate::data::time::now();
         if let Err(err) = Self::update_many()
-            .col_expr(Column::LastUsedAt, Expr::value(crate::data::time::now()))
+            .col_expr(Column::LastUsedAt, Expr::value(now))
             .filter(Column::Id.eq(access_key_id))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(Column::LastUsedAt.is_null())
+                    .add(Column::LastUsedAt.lt(now - chrono::Duration::minutes(1))),
+            )
             .exec(conn)
             .await
         {
