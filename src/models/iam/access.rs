@@ -237,6 +237,20 @@ pub(crate) async fn select_workspace(
     }
 }
 
+/// The one workspace a read applies to: the selected one when the caller may read it, else the only one the caller may read.
+pub(crate) async fn read_workspace(
+    db: &sea_orm::DatabaseConnection,
+    actor: &AuthContext,
+    action: crate::models::iam::policy::Action,
+) -> Result<Uuid, YorishiroError> {
+    let workspaces = read_workspaces(db, actor, action).await?;
+    match workspaces.as_slice() {
+        [workspace] => Ok(*workspace),
+        [] => Err(YorishiroError::WorkspaceAccessDenied),
+        _ => Err(YorishiroError::WorkspaceSelectionRequired { workspaces }),
+    }
+}
+
 pub(crate) async fn read_workspaces(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,

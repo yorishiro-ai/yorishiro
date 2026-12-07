@@ -259,7 +259,7 @@ async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pend
             response.assert_status_ok();
             let response: serde_json::Value = response.json();
             assert_eq!(titles(&response), ["indexed note"]);
-            assert_eq!(response["indexes"][0]["indexing"], true);
+            assert_eq!(response["index"]["indexing"], true);
         },
         |_| async {},
     )
@@ -319,7 +319,7 @@ async fn search_correlates_query_dispatch_and_worker_audit() {
 }
 
 #[tokio::test]
-async fn unselected_search_combines_workspaces_and_explicit_selection_narrows_results() {
+async fn search_needs_one_workspace_and_returns_only_its_results() {
     let (provider, _server, _) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let first = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -346,14 +346,11 @@ async fn unselected_search_combines_workspaces_and_explicit_selection_narrows_re
         };
         embedded_notes(&request, &ctx, &first, &["alpha first"]).await;
         embedded_notes(&request, &ctx, &second, &["alpha second"]).await;
-        let response = request
+        request
             .get("/api/search?query_text=alpha&limit=2")
             .add_header("Authorization", format!("Bearer {key}"))
-            .await;
-        response.assert_status_ok();
-        let mut actual = titles(&response.json());
-        actual.sort();
-        assert_eq!(actual, ["alpha first", "alpha second"]);
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         let response = request
             .get("/api/search?query_text=alpha&limit=2")
             .add_header("Authorization", format!("Bearer {key}"))
@@ -375,7 +372,7 @@ async fn unselected_search_combines_workspaces_and_explicit_selection_narrows_re
             .flat_map(|row| row.resources.as_array().cloned().unwrap_or_default())
             .filter(|resource| resource["detail"]["embedding_revision"].is_i64())
             .count();
-        assert_eq!(revisions, 3, "one per workspace searched: {rows:?}");
+        assert_eq!(revisions, 1, "one workspace searched: {rows:?}");
         assert!(
             !rows
                 .iter()
@@ -386,7 +383,7 @@ async fn unselected_search_combines_workspaces_and_explicit_selection_narrows_re
 }
 
 #[tokio::test]
-async fn unavailable_workspace_does_not_spend_the_search_budget_of_another() {
+async fn an_unavailable_workspace_does_not_spend_the_search_budget() {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
     let overrides = [("settings.rate_limit.search_tokens_per_minute", 1.into())];
@@ -416,6 +413,7 @@ async fn unavailable_workspace_does_not_spend_the_search_budget_of_another() {
         let response = request
             .get("/api/search?query_text=abc")
             .add_header("Authorization", format!("Bearer {root}"))
+            .add_header("x-workspace-id", unavailable.to_string())
             .await;
         response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
         assert!(
@@ -428,7 +426,7 @@ async fn unavailable_workspace_does_not_spend_the_search_budget_of_another() {
             .add_header("Authorization", format!("Bearer {root}"))
             .add_header("x-workspace-id", first.workspace_id.to_string())
             .await;
-        assert_ne!(response.status_code(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_ne!(response.status_code(), StatusCode::TOO_MANY_REQUESTS);
     })
     .await;
 }
@@ -825,7 +823,7 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
                 }
                 res.assert_status_ok();
                 let body = res.json::<Value>();
-                (body["indexes"][0]["indexing"] == false).then_some(body)
+                (body["index"]["indexing"] == false).then_some(body)
             },
         )
         .await;
@@ -1005,7 +1003,7 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
                     }
                     res.assert_status_ok();
                     let body = res.json::<Value>();
-                    (body["indexes"][0]["indexing"] == false && titles(&body) == ["restored alpha"])
+                    (body["index"]["indexing"] == false && titles(&body) == ["restored alpha"])
                         .then_some(())
                 },
             )

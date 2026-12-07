@@ -32,7 +32,6 @@ use crate::models::entity_entities::EntityRecord;
 const DEFAULT_SEARCH_LIMIT: i64 = 10;
 pub(crate) const MIN_SEARCH_LIMIT: i64 = 1;
 pub(crate) const MAX_SEARCH_LIMIT: i64 = 200;
-const MAX_SEARCH_WORKSPACES: usize = 8;
 /// Nearest candidates fetched before the content filter and the limit apply.
 const ANN_CANDIDATE_LIMIT: i64 = 1000;
 
@@ -104,22 +103,13 @@ async fn search_text(
     actor: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
-    deployment_vector: &mut Option<crate::workers::query_embedding::QueryEmbeddingResult>,
 ) -> Result<(Vec<SearchHit>, SearchIndex), YorishiroError> {
     let tenant_id = actor.tenant_id;
     let workspace_id = actor.require_workspace()?;
     let revision = super::workspace_workspaces::embedding_revision(&ctx.db, workspace_id).await?;
-    let uses_deployment_provider = crate::workspace_embedding_metadata(&ctx.db, workspace_id)
-        .await?
-        .is_none();
-    // Matching model names are not enough to share a vector across independently configured providers.
+    // Wait for the worker without holding a workspace connection.
     let embedded =
-        if let (true, Some(vector)) = (uses_deployment_provider, deployment_vector.as_ref()) {
-            Ok(vector.clone())
-        } else {
-            // Wait for the worker without holding a workspace connection.
-            crate::workers::query_embedding::embed_query(ctx, tenant_id, workspace_id, text).await
-        };
+        crate::workers::query_embedding::embed_query(ctx, tenant_id, workspace_id, text).await;
     super::iam::session::WorkspaceSession::read(
         ctx,
         actor.clone(),
@@ -138,9 +128,6 @@ async fn search_text(
                 .is_some_and(|expected| expected != &embedded.model)
             {
                 return Err(search_generation_changed());
-            }
-            if uses_deployment_provider && deployment_vector.is_none() {
-                *deployment_vector = Some(embedded.clone());
             }
             let indexing =
                 super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
@@ -178,56 +165,28 @@ pub(crate) async fn search_for_actor(
     query: SearchQuery,
     limiter: &crate::controllers::middleware::rate_limit::RateLimiter,
 ) -> Result<SearchResponse, YorishiroError> {
-    let workspaces = super::iam::access::read_workspaces(
+    let workspace_id = super::iam::access::read_workspace(
         &ctx.db,
         actor,
         super::iam::policy::Action::SearchEntities,
     )
     .await?;
-    if workspaces.len() > MAX_SEARCH_WORKSPACES {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!(
-                "cross-workspace search is limited to {MAX_SEARCH_WORKSPACES} workspaces"
-            ),
-            details: vec![],
-            hint: "select a workspace with workspace_id or x-workspace-id".into(),
-        });
-    }
-    for &workspace_id in &workspaces {
-        ensure_available(&ctx.db, workspace_id).await?;
-    }
-    crate::controllers::middleware::rate_limit::charge_search_tokens(limiter, &workspaces, text)?;
-    let mut ranked = Vec::new();
-    let mut indexes = Vec::with_capacity(workspaces.len());
-    let mut deployment_vector = None;
-    for workspace_id in workspaces {
-        let mut selected = actor.clone();
-        selected.workspace_id = Some(workspace_id);
-        let (hits, index) =
-            search_text(ctx, &selected, text, query.clone(), &mut deployment_vector).await?;
-        indexes.push(index);
-        ranked.extend(hits.into_iter().enumerate());
-    }
-    // Local ranks are comparable across providers; cosine distances from different models are not.
-    ranked.sort_by_key(|(rank, hit)| (*rank, hit.entity.id));
-    for index in &indexes {
-        crate::controllers::middleware::access_log::noted(
-            crate::models::iam::policy::Action::SearchEntities,
-            &serde_json::json!({"workspace_id": index.workspace_id, "embedding_revision": index.embedding_revision, "indexing": index.indexing}),
-        );
-    }
-    let hits = ranked
-        .into_iter()
-        .take(usize::try_from(query.limit.clamp(MIN_SEARCH_LIMIT, MAX_SEARCH_LIMIT)).internal()?)
-        .map(|(_, hit)| hit)
-        .collect();
-    Ok(SearchResponse { hits, indexes })
+    ensure_available(&ctx.db, workspace_id).await?;
+    crate::controllers::middleware::rate_limit::charge_search_tokens(limiter, workspace_id, text)?;
+    let mut selected = actor.clone();
+    selected.workspace_id = Some(workspace_id);
+    let (hits, index) = search_text(ctx, &selected, text, query).await?;
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::SearchEntities,
+        &serde_json::json!({"workspace_id": index.workspace_id, "embedding_revision": index.embedding_revision, "indexing": index.indexing}),
+    );
+    Ok(SearchResponse { hits, index })
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct SearchResponse {
     hits: Vec<SearchHit>,
-    indexes: Vec<SearchIndex>,
+    index: SearchIndex,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]

@@ -15,7 +15,7 @@ fn charge_search_tokens_is_keyed_per_workspace() {
     let workspace = Uuid::new_v4();
     let other = Uuid::new_v4();
 
-    charge_search_tokens(&limiter, &[workspace], TEN_TOKENS).unwrap();
-    assert!(charge_search_tokens(&limiter, &[workspace], "x").is_err());
-    charge_search_tokens(&limiter, &[other], TEN_TOKENS).unwrap();
+    charge_search_tokens(&limiter, workspace, TEN_TOKENS).unwrap();
+    assert!(charge_search_tokens(&limiter, workspace, "x").is_err());
+    charge_search_tokens(&limiter, other, TEN_TOKENS).unwrap();
 }
