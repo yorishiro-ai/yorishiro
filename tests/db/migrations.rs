@@ -87,6 +87,16 @@ async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_le
         ] {
             assert!(names.iter().any(|name| name == index), "{index}");
         }
+        for index in [
+            "entity_embeddings_workspace_idx",
+            "schema_schemas_workspace_id_idx",
+            "template_templates_tenant_id_idx",
+            "template_reviews_template_idx",
+            "template_versions_template_idx",
+            "workspace_schema_forks_workspace_idx",
+        ] {
+            assert!(!names.iter().any(|name| name == index), "{index}");
+        }
         if backend == DbBackend::Postgres {
             let granted = ctx
                 .db

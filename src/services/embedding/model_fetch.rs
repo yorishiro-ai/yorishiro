@@ -293,6 +293,14 @@ async fn download_verified(
     {
         hasher.update(&chunk);
         written += chunk.len() as u64;
+        // The size is pinned in the definition, so a stream that passes it is wrong: stop before it fills the disk.
+        if written > artifact.size {
+            return Err(format!(
+                "{url} sent more than the expected {} bytes: the download was abandoned",
+                artifact.size
+            )
+            .into());
+        }
         file.write_all(&chunk).await.map_err(|err| {
             crate::error::BoxError::from(format!("failed writing {}: {err}", temp.display()))
         })?;

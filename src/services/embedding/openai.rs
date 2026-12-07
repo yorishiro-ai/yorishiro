@@ -48,12 +48,7 @@ impl OpenAiCompatibleProvider {
         config: OpenAiCompatibleConfig,
         timeouts: crate::data::settings::HttpTimeouts,
     ) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout((timeouts).embedding_request())
-            .build()
-            .expect("reqwest client configuration is static and always valid");
-
-        Self::with_client(config, client)
+        Self::with_client(config, shared_client(timeouts.embedding_request()))
     }
 
     #[must_use]
@@ -69,6 +64,51 @@ impl OpenAiCompatibleProvider {
             document_prefix: config.document_prefix,
         }
     }
+}
+
+/// The largest embeddings response read into memory: a batch of full-size vectors is a few megabytes, so this only stops a runaway body.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reads a body in chunks and fails once it passes `limit`, since `bytes()` would buffer whatever the provider sends.
+async fn read_capped(
+    mut response: reqwest::Response,
+    limit: usize,
+    api_key: &str,
+) -> Result<Vec<u8>, YorishiroError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| YorishiroError::Internal(redact(&err.to_string(), api_key).into()))?
+    {
+        if body.len() + chunk.len() > limit {
+            return Err(YorishiroError::Internal(
+                "embedding provider response is too large".into(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// One client per timeout for the process, so a workspace's own provider reuses connections and the TLS configuration instead of building both for every job.
+/// Redirects are not followed: the configured URL is the one that was checked.
+fn shared_client(timeout: Duration) -> reqwest::Client {
+    static CLIENTS: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<Duration, reqwest::Client>>,
+    > = std::sync::LazyLock::new(Default::default);
+    CLIENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(timeout)
+        .or_insert_with(|| {
+            reqwest::Client::builder()
+                .timeout(timeout)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("reqwest client configuration is static and always valid")
+        })
+        .clone()
 }
 
 #[derive(Serialize)]
@@ -153,9 +193,7 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
         }
 
         // Keep body consumption after status handling so provider error responses remain unread.
-        let body = response.bytes().await.map_err(|err| {
-            YorishiroError::Internal((redact(&err.to_string(), &self.api_key)).into())
-        })?;
+        let body = read_capped(response, MAX_RESPONSE_BYTES, &self.api_key).await?;
         let mut parsed: EmbeddingsResponse = serde_json::from_slice(&body).internal()?;
 
         parsed.data.sort_unstable_by_key(|datum| datum.index);

@@ -19,7 +19,24 @@ pub struct RateLimiter {
     max_requests: u32,
     window: Duration,
     guarded_paths: Vec<&'static str>,
-    buckets: Mutex<HashMap<String, (Instant, u32)>>,
+    buckets: Mutex<Buckets>,
+}
+
+struct Buckets {
+    entries: HashMap<String, (Instant, u32)>,
+    swept_at: Instant,
+}
+
+/// The key one client address is counted under.
+/// An IPv6 network hands a single subscriber a whole /64, so counting each address separately would give an attacker billions of buckets.
+fn address_key(address: std::net::IpAddr) -> String {
+    match address.to_canonical() {
+        std::net::IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            format!("{}/64", std::net::Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+        v4 @ std::net::IpAddr::V4(_) => v4.to_string(),
+    }
 }
 
 impl RateLimiter {
@@ -29,7 +46,10 @@ impl RateLimiter {
             max_requests,
             window,
             guarded_paths: Vec::new(),
-            buckets: Mutex::new(HashMap::new()),
+            buckets: Mutex::new(Buckets {
+                entries: HashMap::new(),
+                swept_at: Instant::now(),
+            }),
         }
     }
 
@@ -61,15 +81,21 @@ impl RateLimiter {
     /// A single request larger than the whole window is still admitted, once: rejecting it would make that query permanently impossible rather than merely expensive, and the bucket is left exhausted so the next one waits.
     /// The window resets lazily on the first call after it elapses, rather than on a background timer.
     fn admit(&self, keys: &[String], cost: u32) -> Result<(), u32> {
-        let mut buckets = self.buckets.lock().expect("rate limiter mutex poisoned");
+        let mut state = self.buckets.lock().expect("rate limiter mutex poisoned");
         let now = Instant::now();
 
-        // Lazy GC: evict expired entries every 128 calls to bound memory growth.
-        // Without this, an attacker rotating source IPs would grow the map without limit (the rate limiter itself becoming a DoS vector).
-        if buckets.len() > GC_BUCKET_THRESHOLD {
+        // Lazy GC, at most once a window: a bucket older than the window is dead, and sweeping more often only repeats the same scan while an attacker keeps the map large.
+        // Without it, rotating source addresses would grow the map without limit (the rate limiter itself becoming a DoS vector).
+        if state.entries.len() > GC_BUCKET_THRESHOLD
+            && now.duration_since(state.swept_at) >= self.window
+        {
             let window = self.window;
-            buckets.retain(|_, (start, _)| now.duration_since(*start) < window);
+            state
+                .entries
+                .retain(|_, (start, _)| now.duration_since(*start) < window);
+            state.swept_at = now;
         }
+        let buckets = &mut state.entries;
 
         let wait = keys
             .iter()
@@ -90,7 +116,7 @@ impl RateLimiter {
             }
             entry.1 = entry.1.saturating_add(cost);
         }
-        drop(buckets);
+        drop(state);
         Ok(())
     }
 }
@@ -124,7 +150,7 @@ pub async fn enforce(
     }
 
     let key = super::client_network::client_ip(req.extensions())
-        .map_or_else(|| "unknown".to_string(), |address| address.to_string());
+        .map_or_else(|| "unknown".to_string(), address_key);
 
     if let Err(retry_after) = limiter.admit(std::slice::from_ref(&key), 1) {
         // Logged so an operator can see abuse (credential brute-forcing) that the access log would otherwise show only as anonymous 429s.

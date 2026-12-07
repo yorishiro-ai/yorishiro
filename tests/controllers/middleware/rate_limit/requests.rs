@@ -32,3 +32,45 @@ async fn auth_endpoints_are_rate_limited() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn addresses_of_one_ipv6_network_share_a_bucket() {
+    let source = (
+        "server.middlewares.remote_ip.source",
+        serde_json::json!("RightmostXForwardedFor"),
+    );
+    crate::requests::boot_request_with::<App, _, _>(&[source], |request, _ctx| async move {
+        let attempt = |address: String| {
+            request
+                .post("/auth/root/login")
+                .add_header("X-Forwarded-For", address)
+                .json(&serde_json::json!({ "email": "nobody@example.com", "password": "wrong" }))
+        };
+        let mut last = StatusCode::OK;
+        for n in 0..15 {
+            last = attempt(format!("2001:db8:0:0:{n:x}::1"))
+                .await
+                .status_code();
+        }
+        assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+        let other_network = attempt("2001:db8:0:1::1".into()).await;
+        assert_ne!(other_network.status_code(), StatusCode::TOO_MANY_REQUESTS);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn first_run_setup_is_rate_limited() {
+    boot_request::<App, _, _>(|request, _ctx| async move {
+        let mut last = StatusCode::OK;
+        for _ in 0..15 {
+            last = request
+                .post("/setup")
+                .json(&serde_json::json!({ "email": "owner@example.com", "password": "short" }))
+                .await
+                .status_code();
+        }
+        assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    })
+    .await;
+}

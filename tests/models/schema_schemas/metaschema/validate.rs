@@ -362,3 +362,46 @@ proptest! {
     }
 
 }
+
+#[test]
+fn bounds_what_one_definition_can_ask_the_validator_to_hold() {
+    let one_field = |field: serde_json::Value| {
+        parse(json!({
+            "name": "limits",
+            "entity_types": { "item": { "fields": { "code": field } } },
+            "relation_types": {}
+        }))
+    };
+    assert!(validate_definition(&one_field(json!({"type": "string", "enum": ["a", "b"]}))).is_ok());
+    for rejected in [
+        json!({"type": "string", "enum": []}),
+        json!({"type": "integer", "enum": ["1", "2"]}),
+        json!({"type": "string", "enum": (0..257).map(|n| n.to_string()).collect::<Vec<_>>()}),
+        json!({"type": "string", "pattern": "a".repeat(1025)}),
+    ] {
+        assert!(
+            validate_definition(&one_field(rejected.clone())).is_err(),
+            "{rejected}"
+        );
+    }
+
+    let many_types: serde_json::Map<_, _> = (0..65)
+        .map(|n| {
+            (
+                format!("t{n}"),
+                json!({"fields": {"x": {"type": "string"}}}),
+            )
+        })
+        .collect();
+    let too_many_types =
+        parse(json!({"name": "wide", "entity_types": many_types, "relation_types": {}}));
+    assert!(validate_definition(&too_many_types).is_err());
+
+    let many_fields: serde_json::Map<_, _> = (0..257)
+        .map(|n| (format!("f{n}"), json!({"type": "string"})))
+        .collect();
+    let too_many_fields = parse(json!({
+        "name": "deep", "entity_types": {"item": {"fields": many_fields}}, "relation_types": {}
+    }));
+    assert!(validate_definition(&too_many_fields).is_err());
+}
