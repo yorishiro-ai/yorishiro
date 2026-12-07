@@ -5,7 +5,6 @@
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::tenant_billing::{ActiveModel, Column, Entity};
-use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
@@ -68,18 +67,13 @@ pub async fn link_stripe_customer(
         ..Default::default()
     };
     // `Entity::insert(..).on_conflict(..)` skips `before_save`, so the hook runs by hand to stamp timestamps.
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    Entity::insert(active)
-        .on_conflict(
-            OnConflict::column(Column::TenantId)
-                .update_columns([Column::StripeCustomerId, Column::UpdatedAt])
-                .to_owned(),
-        )
-        .exec(conn)
-        .await
-        .internal()?;
+    super::stamped::upsert(
+        conn,
+        active,
+        Column::TenantId,
+        [Column::StripeCustomerId, Column::UpdatedAt],
+    )
+    .await?;
     Ok(())
 }
 
@@ -96,17 +90,12 @@ pub async fn set_plan(
         updated_at: ActiveValue::Set(crate::data::time::now().into()),
         ..Default::default()
     };
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    Entity::insert(active)
-        .on_conflict(
-            OnConflict::column(Column::TenantId)
-                .update_columns([Column::Plan, Column::UpdatedAt])
-                .to_owned(),
-        )
-        .exec(conn)
-        .await
-        .internal()?;
+    super::stamped::upsert(
+        conn,
+        active,
+        Column::TenantId,
+        [Column::Plan, Column::UpdatedAt],
+    )
+    .await?;
     Ok(())
 }

@@ -11,7 +11,6 @@ use crate::models::iam::policy::Action;
 use crate::workers::embedding_sync::WorkerClass;
 use crate::workers::target::WorkerTarget;
 use loco_rs::app::AppContext;
-use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::Serialize;
 use uuid::Uuid;
@@ -73,18 +72,13 @@ async fn set_on(
         updated_at: ActiveValue::Set(crate::data::time::now().into()),
         ..Default::default()
     };
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    Entity::insert(active)
-        .on_conflict(
-            OnConflict::column(Column::WorkspaceId)
-                .update_columns([Column::WorkerClass, Column::UpdatedAt])
-                .to_owned(),
-        )
-        .exec(conn)
-        .await
-        .internal()?;
+    super::stamped::upsert(
+        conn,
+        active,
+        Column::WorkspaceId,
+        [Column::WorkerClass, Column::UpdatedAt],
+    )
+    .await?;
     Ok(())
 }
 
