@@ -212,6 +212,12 @@ pub(crate) async fn require_iam_action(
     action: crate::models::iam::policy::Action,
     target: crate::models::iam::policy::Resource,
 ) -> Result<(), YorishiroError> {
+    // Taken before the evaluation's shared hold: a shared hold cannot be upgraded, so two such requests would wait on each other.
+    if action.changes_tenant() {
+        crate::db::lock_tenant_membership(txn, actor.tenant_id)
+            .await
+            .internal()?;
+    }
     IamEvaluation::load(txn, actor)
         .await?
         .require(action, target)
@@ -453,7 +459,7 @@ impl<'a> IamEvaluation<'a> {
         actor: &AuthContext,
     ) -> Result<Self, YorishiroError> {
         use sea_orm::EntityTrait;
-        crate::db::lock_tenant_membership(txn, actor.tenant_id)
+        crate::db::lock_tenant_membership_shared(txn, actor.tenant_id)
             .await
             .internal()?;
         let current = crate::models::access_keys::Model::current_context(txn, actor).await?;
