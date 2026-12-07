@@ -110,6 +110,19 @@ async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_le
                 .try_get::<bool>("", "granted")
                 .unwrap();
             assert!(!granted);
+            // Only the two-argument authentication function is called, so the one-argument form is gone.
+            let legacy = ctx
+                .db
+                .query_one_raw(Statement::from_string(
+                    backend,
+                    "SELECT to_regprocedure('authenticate_access_key(bytea)') IS NOT NULL AS present",
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<bool>("", "present")
+                .unwrap();
+            assert!(!legacy);
         }
     })
     .await;

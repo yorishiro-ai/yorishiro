@@ -36,10 +36,8 @@ impl MigrationTrait for Migration {
             $$;
             REVOKE ALL ON FUNCTION authenticate_access_key(bytea, text) FROM PUBLIC;
             GRANT EXECUTE ON FUNCTION authenticate_access_key(bytea, text) TO yorishiro_app;
-            CREATE OR REPLACE FUNCTION authenticate_access_key(p_key_hash bytea)
-            RETURNS TABLE (id uuid, tenant_id uuid, user_id uuid)
-            LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
-            AS $$ SELECT * FROM public.authenticate_access_key(p_key_hash, 'legacy') $$;
+            -- Only the two-argument form is called; the original one-argument function would be a second privileged way in.
+            DROP FUNCTION authenticate_access_key(bytea);
         ",
         )
         .await
@@ -49,7 +47,7 @@ impl MigrationTrait for Migration {
         crate::helpers::pg_only(
             manager,
             "
-            CREATE OR REPLACE FUNCTION authenticate_access_key(p_key_hash bytea)
+            CREATE FUNCTION authenticate_access_key(p_key_hash bytea)
             RETURNS TABLE (id uuid, tenant_id uuid, user_id uuid)
             LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
             AS $$
@@ -57,6 +55,8 @@ impl MigrationTrait for Migration {
               WHERE k.key_hash = p_key_hash AND k.revoked_at IS NULL AND k.enabled
                 AND (k.expires_at IS NULL OR k.expires_at > CURRENT_TIMESTAMP)
             $$;
+            REVOKE ALL ON FUNCTION authenticate_access_key(bytea) FROM PUBLIC;
+            GRANT EXECUTE ON FUNCTION authenticate_access_key(bytea) TO yorishiro_app;
             DROP FUNCTION authenticate_access_key(bytea, text);
         ",
         )
