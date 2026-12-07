@@ -23,30 +23,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-async fn authorized_transaction(
-    db: &sea_orm::DatabaseConnection,
-    actor: &crate::models::access_keys::AuthContext,
-    action: crate::models::iam::policy::Action,
-) -> Result<sea_orm::DatabaseTransaction, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
-        actor,
-        action,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
-    )
-    .await?;
-    Ok(txn)
-}
-
 pub(crate) async fn list_as(
     db: &sea_orm::DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
     page: ListParams,
 ) -> Result<Vec<MarketplaceListing>, YorishiroError> {
-    let txn = authorized_transaction(
+    let txn = crate::models::iam::access::begin_tenant(
         db,
         actor,
         crate::models::iam::policy::Action::ListMarketplaceTemplates,
@@ -61,7 +43,7 @@ pub(crate) async fn versions_as(
     template_id: Uuid,
     page: ListParams,
 ) -> Result<Vec<TemplateVersionRecord>, YorishiroError> {
-    let txn = authorized_transaction(
+    let txn = crate::models::iam::access::begin_tenant(
         db,
         actor,
         crate::models::iam::policy::Action::ListMarketplaceVersions,
@@ -75,7 +57,7 @@ pub(crate) async fn get_template_as(
     actor: &crate::models::access_keys::AuthContext,
     template_id: Uuid,
 ) -> Result<MarketplaceListing, YorishiroError> {
-    let txn = authorized_transaction(
+    let txn = crate::models::iam::access::begin_tenant(
         db,
         actor,
         crate::models::iam::policy::Action::GetMarketplaceTemplate,
@@ -93,7 +75,7 @@ pub(crate) async fn get_version_as(
     template_id: Uuid,
     version_id: Uuid,
 ) -> Result<TemplateVersionRecord, YorishiroError> {
-    let txn = authorized_transaction(
+    let txn = crate::models::iam::access::begin_tenant(
         db,
         actor,
         crate::models::iam::policy::Action::GetMarketplaceVersion,
@@ -118,7 +100,7 @@ pub(crate) async fn reviews_as(
     template_id: Uuid,
     page: ListParams,
 ) -> Result<Vec<TemplateReviewRecord>, YorishiroError> {
-    let txn = authorized_transaction(
+    let txn = crate::models::iam::access::begin_tenant(
         db,
         actor,
         crate::models::iam::policy::Action::ListMarketplaceReviews,

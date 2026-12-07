@@ -43,14 +43,10 @@ pub async fn inventory_as(
     db: &sea_orm::DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
 ) -> Result<RetirementInventory, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::GetTenantRetirementInventory,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     let snapshot = inventory(&txn, actor.tenant_id).await?;
@@ -77,14 +73,10 @@ pub async fn disable_as(
             hint: "confirm the non-infrastructure tenant UUID explicitly".into(),
         });
     }
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::DisableTenant,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     disable_in_transaction(&txn, actor.tenant_id, actor.user_id).await?;

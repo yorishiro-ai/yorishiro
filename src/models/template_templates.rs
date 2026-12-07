@@ -275,14 +275,10 @@ pub(crate) async fn list_as(
     actor: &crate::models::access_keys::AuthContext,
     page: crate::models::pagination::ListParams,
 ) -> Result<Vec<TemplateRecord>, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::ListTemplateLibraryItems,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     list_templates(&txn, actor.tenant_id, page).await
@@ -293,14 +289,10 @@ pub(crate) async fn get_as(
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<TemplateRecord, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::GetTemplateLibraryItem,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     get_template(&txn, actor.tenant_id, id).await
@@ -311,14 +303,10 @@ pub(crate) async fn create_as(
     actor: &crate::models::access_keys::AuthContext,
     input: CreateTemplateInput,
 ) -> Result<TemplateRecord, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::CreateTemplateLibraryItem,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     let template = create_template(&txn, actor.tenant_id, actor.user_id, input).await?;
@@ -334,14 +322,10 @@ pub async fn update_as(
     template_id: Uuid,
     input: UpdateTemplateInput,
 ) -> Result<TemplateRecord, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::UpdateTemplateLibraryItem,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     let template = update_template(&txn, actor.tenant_id, template_id, input).await?;
@@ -354,14 +338,10 @@ pub(crate) async fn delete_as(
     actor: &crate::models::access_keys::AuthContext,
     template_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::DeleteTemplateLibraryItem,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     delete_template(&txn, actor.tenant_id, template_id).await?;
@@ -374,14 +354,10 @@ pub(crate) async fn fork_as(
     source_template_id: Uuid,
     name: String,
 ) -> Result<TemplateRecord, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
+    let txn = crate::models::iam::access::begin_tenant(
+        db,
         actor,
         crate::models::iam::policy::Action::ForkTemplateLibraryItem,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
     )
     .await?;
     let template = fork_template(
