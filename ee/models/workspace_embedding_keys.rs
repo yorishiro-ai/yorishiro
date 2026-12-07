@@ -15,7 +15,6 @@ use crate::models::iam::policy::Action;
 use crate::services::embedding::{
     EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
-use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::Serialize;
 use uuid::Uuid;
@@ -145,27 +144,22 @@ async fn save(
         updated_at: ActiveValue::Set(crate::data::time::now().into()),
         ..Default::default()
     };
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    Entity::insert(active)
-        .on_conflict(
-            OnConflict::column(Column::WorkspaceId)
-                .update_columns([
-                    Column::BaseUrl,
-                    Column::Model,
-                    Column::ApiKey,
-                    Column::Dimensions,
-                    Column::SendDimensionsParam,
-                    Column::QueryInstruction,
-                    Column::DocumentPrefix,
-                    Column::UpdatedAt,
-                ])
-                .to_owned(),
-        )
-        .exec(conn)
-        .await
-        .internal()?;
+    super::stamped::upsert(
+        conn,
+        active,
+        Column::WorkspaceId,
+        [
+            Column::BaseUrl,
+            Column::Model,
+            Column::ApiKey,
+            Column::Dimensions,
+            Column::SendDimensionsParam,
+            Column::QueryInstruction,
+            Column::DocumentPrefix,
+            Column::UpdatedAt,
+        ],
+    )
+    .await?;
     touch_provider_revision(conn, workspace_id).await?;
     Ok(())
 }

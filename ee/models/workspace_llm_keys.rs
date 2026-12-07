@@ -9,7 +9,6 @@ use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::workspace_llm_keys::{ActiveModel, Column, Entity};
 use crate::models::access_keys::AuthContext;
 use crate::models::iam::policy::Action;
-use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::Serialize;
 use uuid::Uuid;
@@ -92,23 +91,18 @@ async fn set(
         updated_at: ActiveValue::Set(crate::data::time::now().into()),
         ..Default::default()
     };
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    Entity::insert(active)
-        .on_conflict(
-            OnConflict::column(Column::WorkspaceId)
-                .update_columns([
-                    Column::BaseUrl,
-                    Column::Model,
-                    Column::ApiKey,
-                    Column::UpdatedAt,
-                ])
-                .to_owned(),
-        )
-        .exec(conn)
-        .await
-        .internal()?;
+    super::stamped::upsert(
+        conn,
+        active,
+        Column::WorkspaceId,
+        [
+            Column::BaseUrl,
+            Column::Model,
+            Column::ApiKey,
+            Column::UpdatedAt,
+        ],
+    )
+    .await?;
     Ok(())
 }
 
