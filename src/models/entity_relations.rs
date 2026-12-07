@@ -54,18 +54,7 @@ impl TryFrom<Model> for RelationRecord {
     }
 }
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created);
 
 pub(crate) async fn workspace_for_actor(
     db: &impl ConnectionTrait,

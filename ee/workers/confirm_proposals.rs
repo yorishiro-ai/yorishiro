@@ -103,12 +103,7 @@ pub(crate) async fn enqueue(
     let authorization = crate::ee::models::iam::access::authorize_job_actor(
         &txn,
         &ctx.db,
-        &JobActor {
-            tenant_id: auth.tenant_id,
-            workspace_id: auth.require_workspace()?,
-            access_key_id: auth.access_key_id,
-            user_id: auth.user_id,
-        },
+        &JobActor::from_auth(auth)?,
         crate::models::iam::policy::Action::ConfirmInferenceProposals,
     )
     .await?;

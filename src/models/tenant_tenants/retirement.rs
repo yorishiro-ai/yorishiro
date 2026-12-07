@@ -109,7 +109,7 @@ pub async fn disable_by_operator(
         });
     }
     let txn = crate::db::begin_write(db).await.internal()?;
-    crate::db::lock_for_update(&txn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(&txn, tenant_id)
         .await
         .internal()?;
     disable_in_transaction(&txn, tenant_id, None).await?;
@@ -179,7 +179,7 @@ pub async fn delete_by_operator(
     crate::db::lock_for_update(&txn, "create_tenant")
         .await
         .internal()?;
-    crate::db::lock_for_update(&txn, &format!("tenant-membership:{tenant_id}"))
+    crate::db::lock_tenant_membership(&txn, tenant_id)
         .await
         .internal()?;
     let tenant = super::Entity::find_by_id(tenant_id)
@@ -275,7 +275,7 @@ pub async fn reap_due(
         crate::db::lock_for_update(&txn, "create_tenant")
             .await
             .internal()?;
-        crate::db::lock_for_update(&txn, &format!("tenant-membership:{tenant_id}"))
+        crate::db::lock_tenant_membership(&txn, tenant_id)
             .await
             .internal()?;
         let outcome = async {
@@ -549,11 +549,10 @@ pub async fn inventory(
         .filter(queue_job_lifecycles::Column::WorkspaceId.is_in(workspace_ids.clone()));
     let jobs = jobs_query.clone().count(conn).await.internal()?;
     let active_jobs = jobs_query
-        .filter(queue_job_lifecycles::Column::Status.is_in([
-            crate::models::queue_job_lifecycles::LifecycleStatus::Queued.as_db_str(),
-            crate::models::queue_job_lifecycles::LifecycleStatus::Running.as_db_str(),
-            crate::models::queue_job_lifecycles::LifecycleStatus::Retrying.as_db_str(),
-        ]))
+        .filter(
+            queue_job_lifecycles::Column::Status
+                .is_in(crate::models::queue_job_lifecycles::LifecycleStatus::IN_FLIGHT),
+        )
         .count(conn)
         .await
         .internal()?;

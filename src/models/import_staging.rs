@@ -11,18 +11,7 @@ use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created);
 
 /// Stores an import body on the transaction that enqueues its job.
 pub(crate) async fn stage(
@@ -79,11 +68,7 @@ pub(crate) async fn purge_before(
         .column(jobs::Column::Id)
         .filter(
             Condition::any()
-                .add(jobs::Column::Status.is_in([
-                    LifecycleStatus::Queued.as_db_str(),
-                    LifecycleStatus::Running.as_db_str(),
-                    LifecycleStatus::Retrying.as_db_str(),
-                ]))
+                .add(jobs::Column::Status.is_in(LifecycleStatus::IN_FLIGHT))
                 .add(
                     Condition::all()
                         .add(jobs::Column::Status.eq(LifecycleStatus::Failed.as_db_str()))

@@ -66,11 +66,11 @@ impl OpenAiCompatibleProvider {
     }
 }
 
-/// The largest embeddings response read into memory: a batch of full-size vectors is a few megabytes, so this only stops a runaway body.
-const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+/// The largest provider response read into memory: a batch of full-size vectors or a chat answer is a few megabytes, so this only stops a runaway body.
+pub(crate) const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Reads a body in chunks and fails once it passes `limit`, since `bytes()` would buffer whatever the provider sends.
-async fn read_capped(
+pub(crate) async fn read_capped(
     mut response: reqwest::Response,
     limit: usize,
     api_key: &str,
@@ -83,7 +83,7 @@ async fn read_capped(
     {
         if body.len() + chunk.len() > limit {
             return Err(YorishiroError::Internal(
-                "embedding provider response is too large".into(),
+                "provider response is too large".into(),
             ));
         }
         body.extend_from_slice(&chunk);
@@ -92,8 +92,9 @@ async fn read_capped(
 }
 
 /// One client per timeout for the process, so a workspace's own provider reuses connections and the TLS configuration instead of building both for every job.
-/// Redirects are not followed: the configured URL is the one that was checked.
-fn shared_client(timeout: Duration) -> reqwest::Client {
+/// Redirects are not followed: a workspace sets its provider's `base_url` freely and each request carries that workspace's bearer key, so following one would re-send the key to a host nobody configured.
+/// This does not make the destination safe: `base_url` itself is still unrestricted, which is a policy question about what a tenant may point the server at.
+pub(crate) fn shared_client(timeout: Duration) -> reqwest::Client {
     static CLIENTS: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<Duration, reqwest::Client>>,
     > = std::sync::LazyLock::new(Default::default);

@@ -475,6 +475,16 @@ pub async fn lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<(
     Ok(())
 }
 
+/// Serializes everything that changes who belongs to a tenant, what its keys and policies grant, and how a key becomes a session.
+///
+/// Every writer takes this one lock first, so keep the key in this function: a copy with a typo would silently stop excluding the others.
+pub async fn lock_tenant_membership(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+) -> Result<(), DbErr> {
+    lock_for_update(conn, &format!("tenant-membership:{tenant_id}")).await
+}
+
 /// The lock lasts until `conn`'s transaction ends.
 /// Always `true` on SQLite, which has no named-lock primitive and one writer process, so there is no other holder to exclude.
 pub async fn try_lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<bool, DbErr> {

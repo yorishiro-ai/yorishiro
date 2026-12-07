@@ -128,6 +128,15 @@ db_enum! {
 }
 
 impl LifecycleStatus {
+    /// The statuses of a job that has not finished: it is waiting, running, or waiting to run again.
+    pub(crate) const IN_FLIGHT: [&'static str; 3] = [
+        Self::Queued.as_db_str(),
+        Self::Running.as_db_str(),
+        Self::Retrying.as_db_str(),
+    ];
+}
+
+impl LifecycleStatus {
     /// A stored status this crate does not define is a corrupt row, not a missing one.
     pub fn from_row(value: &str) -> Result<Self, DbErr> {
         Self::from_db_str(value)
@@ -141,19 +150,7 @@ impl Model {
     }
 }
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        this.created_at = crate::db::stamped_created_at(insert, this.created_at);
-        this.updated_at = crate::db::stamped_updated_at(this.updated_at);
-        Ok(this)
-    }
-}
+crate::models::stamped::stamped_behavior!(id, created, updated);
 
 impl Entity {
     pub(crate) async fn has_pending_embedding(
@@ -163,11 +160,7 @@ impl Entity {
         Self::find()
             .filter(Column::WorkspaceId.eq(workspace_id))
             .filter(Column::JobName.eq(crate::workers::embedding_sync::EmbeddingSyncArgs::JOB_NAME))
-            .filter(Column::Status.is_in([
-                LifecycleStatus::Queued.as_db_str(),
-                LifecycleStatus::Running.as_db_str(),
-                LifecycleStatus::Retrying.as_db_str(),
-            ]))
+            .filter(Column::Status.is_in(LifecycleStatus::IN_FLIGHT))
             .exists(db)
             .await
     }
@@ -238,11 +231,7 @@ impl Entity {
         Self::find()
             .filter(Column::JobName.is_in([ReindexArgs::JOB_NAME, ReindexArgs::STARTUP_JOB_NAME]))
             .filter(Column::WorkspaceId.eq(workspace_id))
-            .filter(Column::Status.is_in([
-                LifecycleStatus::Queued.as_db_str(),
-                LifecycleStatus::Running.as_db_str(),
-                LifecycleStatus::Retrying.as_db_str(),
-            ]))
+            .filter(Column::Status.is_in(LifecycleStatus::IN_FLIGHT))
             .exists(db)
             .await
     }
