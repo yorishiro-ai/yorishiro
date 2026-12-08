@@ -78,7 +78,7 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
             SecurityScheme::Http {
                 scheme: "bearer".into(),
                 bearer_format: Some("yorishiro-access-key".into()),
-                description: Some("Use an `ysr_...` key directly as the Bearer token.".into()),
+                description: Some("Use a legacy `ysr_...` key directly as the Bearer token. A long-term `YKIA...` key is not accepted here; send it with HTTP Basic.".into()),
                 extensions: [].into(),
             },
         )

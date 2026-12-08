@@ -246,8 +246,9 @@ impl ServerHandler for YorishiroMcpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
             "Yorishiro is a multi-tenant knowledge store with user-defined schemas. \
-             Every tool call requires authentication via an `Authorization: Bearer <access-key>` \
-             header, and IAM policies decide which operations a key's user may perform. \
+             Every tool call requires authentication via the `Authorization` header: `Bearer <key>` for a temporary (`YSIA...`) or legacy (`ysr_...`) key, \
+             and HTTP Basic with the key ID as username and the secret as password for a long-term (`YKIA...`) key. \
+             IAM policies decide which operations a key's user may perform. \
              Select a workspace with the `workspace_id` tool argument or `x-workspace-id` header. \
              Without selection, a tenant with one workspace acts on it, lists and search span permitted workspaces, resource IDs resolve their workspace, \
              and destination operations select a workspace only when exactly one is permitted. \
