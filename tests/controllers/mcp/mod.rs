@@ -13,6 +13,8 @@ mod recall;
 mod schemas;
 mod search;
 mod template_library;
+#[cfg(feature = "enterprise")]
+mod workspaces;
 
 #[cfg(feature = "enterprise")]
 use crate::requests::{

@@ -1,3 +1,5 @@
+mod trail;
+
 use yorishiro::controllers::middleware::access_log::path_only;
 
 #[test]
