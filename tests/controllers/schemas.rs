@@ -322,3 +322,45 @@ async fn a_second_version_with_no_origin_inherits_the_first_versions_link() {
     })
     .await;
 }
+
+/// A workspace has one schema: a definition with another name is a new version of it, so the workspace always has one active version.
+#[tokio::test]
+async fn a_workspace_keeps_one_schema_whatever_a_new_definition_is_called() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let TestTenant { api_key: key, .. } =
+            TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {key}");
+        let first = request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&crate::requests::fixtures::note_schema("first", false))
+            .await;
+        first.assert_status(StatusCode::CREATED);
+        let second = request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&crate::requests::fixtures::note_schema("second", false))
+            .await;
+        second.assert_status(StatusCode::CREATED);
+        let second = second.json::<serde_json::Value>();
+        assert_eq!(second["schema"]["name"], "first");
+        assert_eq!(second["schema"]["version"], 2);
+
+        let listed = request
+            .get("/api/schemas")
+            .add_header("Authorization", &auth)
+            .await;
+        let active = listed
+            .json::<Vec<serde_json::Value>>()
+            .into_iter()
+            .filter(|schema| schema["status"] == "active")
+            .count();
+        assert_eq!(active, 1);
+        request
+            .get("/api/schemas/active/second")
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    })
+    .await;
+}

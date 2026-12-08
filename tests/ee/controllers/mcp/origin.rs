@@ -245,12 +245,26 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
             owner_id,
             api_key: schema_key,
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let administrator =
-            crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant_id).await;
-        let read_key = issue_access_key(&ctx, workspace_id, administrator).await;
         let library_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant_id, owner_id).await;
-        for index in 0..3 {
+        // A workspace has one schema, so each changed schema sits in its own workspace.
+        let mut workspaces = vec![workspace_id];
+        for index in 1..3 {
+            let created = request
+                .post("/api/workspaces")
+                .add_header("Authorization", format!("Bearer {schema_key}"))
+                .json(&json!({"name": format!("origin-page-workspace-{index}")}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            workspaces.push(
+                created.json::<Value>()["workspace_id"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap(),
+            );
+        }
+        for (index, workspace) in workspaces.into_iter().enumerate() {
             let name = format!("origin-page-{index}");
             let template = request
                 .post("/api/template-library")
@@ -268,6 +282,7 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
             request
                 .post("/api/schemas")
                 .add_header("Authorization", format!("Bearer {schema_key}"))
+                .add_header("x-workspace-id", workspace.to_string())
                 .json(&json!({ "template_id": template_id }))
                 .await
                 .assert_status(StatusCode::CREATED);
@@ -284,7 +299,7 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
         let all = mcp_call(
             &request,
             &session,
-            &read_key,
+            &schema_key,
             2,
             "tools/call",
             json!({"name":"list_schema_upstream_changes","arguments":{}}),
@@ -301,7 +316,7 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
             let page = mcp_call(
                 &request,
                 &session,
-                &read_key,
+                &schema_key,
                 3,
                 "tools/call",
                 json!({"name":"list_schema_upstream_changes","arguments":arguments}),
