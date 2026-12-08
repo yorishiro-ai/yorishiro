@@ -82,6 +82,11 @@ runs:
       shell: bash
       env:
         TAG: ${{ inputs.image-tag || inputs.file-version || inputs.version }}
+        FILE_VERSION: ${{ inputs.file-version || inputs.version }}
       run: |
-        IMAGE=yorishiro-package-test EDITION=ce docker buildx bake -f .github/docker/docker-bake.hcl --load app
+        # The image packages the CE binary under test instead of compiling it again.
+        mkdir -p dist-binary/ce
+        tar -xzf "dist/yorishiro-ce-${FILE_VERSION}-amd64.tar.gz" -C dist-binary/ce yorishiro
+        IMAGE=yorishiro-package-test EDITION=ce docker buildx bake -f .github/docker/docker-bake.hcl \
+          --set "app.target=release-image" --set "app.contexts.prebuilt=dist-binary/ce" --load app
         make package-docker-check IMAGE="yorishiro-package-test:$TAG"

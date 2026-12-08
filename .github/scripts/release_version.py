@@ -23,8 +23,8 @@ def prerelease_package_version(current, tag):
 
 
 def set_stable_version(manifest, current, version):
-    if stable_parts(version) < stable_parts(current):
-        raise ValueError(f"release version {version} precedes {current}")
+    if stable_parts(version) <= stable_parts(current):
+        raise ValueError(f"release version {version} must be greater than {current}")
     lock = Path("Cargo.lock")
     old = f'name = "yorishiro"\nversion = "{current}"'
     new = f'name = "yorishiro"\nversion = "{version}"'

@@ -40,21 +40,30 @@ impl MigratorTrait for Migrator {
         };
 
         let db = db.into_database_executor();
-        // The fence and migrations use one transaction, including through transaction-pooling proxies.
-        let txn = db
-            .begin_with_options(TransactionOptions {
-                sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-                ..Default::default()
-            })
-            .await?;
-        if txn.get_database_backend() == DbBackend::Postgres {
-            txn.execute_unprepared(
-                "SELECT pg_advisory_xact_lock(hashtextextended('yorishiro:boot-migrations', 0))",
-            )
-            .await?;
+        let applied = async {
+            // The fence and migrations use one transaction, including through transaction-pooling proxies.
+            let txn = db
+                .begin_with_options(TransactionOptions {
+                    sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                    ..Default::default()
+                })
+                .await?;
+            if txn.get_database_backend() == DbBackend::Postgres {
+                txn.execute_unprepared(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('yorishiro:boot-migrations', 0))",
+                )
+                .await?;
+            }
+            Migrations::up(&txn, steps).await?;
+            txn.commit().await
         }
-        Migrations::up(&txn, steps).await?;
-        txn.commit().await
+        .await;
+        if let Err(error) = &applied {
+            // Startup then stops; without this line the only trace is the process's last error, which names no cause.
+            // The logger passes only the application's own targets and a few framework ones, so the target is spelled out.
+            tracing::error!(target: "yorishiro::migration", %error, "database migration failed and was rolled back, so the schema is unchanged; fix the cause and restart");
+        }
+        applied
     }
 }
 

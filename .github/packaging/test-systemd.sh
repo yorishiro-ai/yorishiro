@@ -354,7 +354,7 @@ else
   bad "the service has no main PID to inspect"
 fi
 
-note "reinstalling the package leaves its units running and enabled"
+note "reinstalling the package restarts its running units and keeps them enabled"
 units=(yorishiro.service yorishiro-worker.service yorishiro-jobs.service yorishiro-scheduler.service)
 docker exec "$APP" sh -ec '
   cp /etc/yorishiro/production.yaml.example /etc/yorishiro/production.yaml
@@ -375,13 +375,32 @@ for unit in "${units[@]}"; do
     systemctl is-active --quiet "$1"
     systemctl is-enabled --quiet "$1"
     test "$2" != 0
-    test "$(systemctl show "$1" -p MainPID --value)" = "$2"
+    now=$(systemctl show "$1" -p MainPID --value)
+    test "$now" != 0
+    test "$now" != "$2"
   ' sh "$unit" "${original_pids[$unit]}"; then
-    ok "$unit keeps running and stays enabled"
+    ok "$unit restarts on upgrade and stays enabled"
   else
-    bad "$unit stops, restarts or is disabled during reinstall"
+    bad "$unit does not restart on upgrade, stops or is disabled"
   fi
 done
+# An administrator can keep the running processes through an upgrade.
+echo 'SKIP_RESTART_ON_UPGRADE=true' | docker exec -i "$APP" tee /etc/yorishiro/upgrade.conf >/dev/null
+for unit in "${units[@]}"; do
+  original_pids["$unit"]=$(docker exec "$APP" systemctl show "$unit" -p MainPID --value)
+done
+docker exec "$APP" "${reinstall_package[@]}" || exit 1
+for unit in "${units[@]}"; do
+  if docker exec "$APP" sh -ec '
+    systemctl is-active --quiet "$1"
+    test "$(systemctl show "$1" -p MainPID --value)" = "$2"
+  ' sh "$unit" "${original_pids[$unit]}"; then
+    ok "$unit keeps running when SKIP_RESTART_ON_UPGRADE=true"
+  else
+    bad "$unit restarts although SKIP_RESTART_ON_UPGRADE=true"
+  fi
+done
+docker exec "$APP" rm -f /etc/yorishiro/upgrade.conf
 check_local_files && ok "administrator configuration and state survive reinstall" \
   || bad "reinstall changes administrator configuration or removes state"
 

@@ -55,8 +55,8 @@ RUN --mount=type=cache,id=cargo-registry-${EDITION}-${TARGETPLATFORM},target=/us
     esac) \
     && cp target/release/yorishiro /usr/local/bin/yorishiro
 
-# Keep the builder and runtime on the same glibc.
-FROM ${DEBIAN_IMAGE}
+# Everything the image holds except the binary.
+FROM ${DEBIAN_IMAGE} AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -66,7 +66,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --home-dir /home/yorishiro yorishiro
 
-COPY --from=builder /usr/local/bin/yorishiro /usr/local/bin/yorishiro
 # Root ownership and the sticky bit protect root-owned state files from the service account.
 RUN mkdir -p /var/lib/yorishiro \
     && chown root:yorishiro /var/lib/yorishiro \
@@ -85,3 +84,15 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=5s \
     CMD curl -sf "http://localhost:${PORT:-5150}/_ping" || exit 1
 ENTRYPOINT ["yorishiro"]
 CMD ["start"]
+
+# Release images package the binary the release already built and tested, instead of compiling it a second time.
+# `--build-context prebuilt=<directory holding yorishiro>` replaces this empty stage.
+# That binary is linked on the oldest supported glibc, which every newer one runs.
+FROM scratch AS prebuilt
+
+FROM runtime AS release-image
+COPY --from=prebuilt yorishiro /usr/local/bin/yorishiro
+
+# The default target compiles from source, for local builds.
+FROM runtime
+COPY --from=builder /usr/local/bin/yorishiro /usr/local/bin/yorishiro

@@ -26,3 +26,4 @@ __pycache__/
 debug/
 
 /frontend
+/dist-binary/

@@ -15,9 +15,9 @@ on:
       source:
         type: string
         required: true
-      version:
+      file-version:
         type: string
-        default: ''
+        required: true
       push:
         type: boolean
         required: true
@@ -38,10 +38,24 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      - uses: ./.github/actions/prepare-stable-source
-        if: inputs.version != ''
+      # The image packages the binaries the release already built instead of compiling them again.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          version: ${{ inputs.version }}
+          path: ${{ runner.temp }}/release-archives
+          pattern: yorishiro-*-${{ matrix.arch }}.tar.gz
+          merge-multiple: true
+
+      - name: Unpack the release binaries
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          FILE_VERSION: ${{ inputs.file-version }}
+        run: |
+          for edition in ce ee; do
+            mkdir -p "dist-binary/$edition"
+            tar -xzf "$RUNNER_TEMP/release-archives/yorishiro-${edition}-${FILE_VERSION}-${ARCH}.tar.gz" \
+              -C "dist-binary/$edition" yorishiro
+          done
 
       - uses: ./.github/actions/build-docker
         with:

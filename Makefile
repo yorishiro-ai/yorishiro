@@ -142,6 +142,6 @@ BAKE = docker buildx bake -f .github/docker/docker-bake.hcl
 docker-image:
 	IMAGE=$(or $(IMAGE),yorishiro) TAG=$(or $(TAG),local) EDITION=$(EDITION) $(BAKE) --load app
 
-# Builds both editions concurrently for one architecture, e.g. `make docker-release ARCH=arm64`.
+# Packages the release binaries in dist-binary/ce and dist-binary/ee (each holding `yorishiro`) for one architecture, e.g. `make docker-release ARCH=arm64`.
 docker-release:
 	$(BAKE) release
