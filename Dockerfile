@@ -4,8 +4,9 @@ ARG DEBIAN_IMAGE=debian:13.8-slim
 
 # Package binaries use the oldest supported glibc, independently of the container runtime.
 FROM almalinux:10.3-minimal AS package-builder
-RUN microdnf install -y gcc gcc-c++ openssl-devel pkgconf-pkg-config git binutils \
-    && microdnf clean all
+RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 gcc gcc-c++ openssl-devel pkgconf-pkg-config git binutils \
+    && microdnf clean all \
+    && rm -rf /var/cache/dnf /var/cache/libdnf5
 ENV PATH=/usr/local/cargo/bin:$PATH
 ENV RUSTUP_HOME=/usr/local/rustup
 # CI mounts its toolchain; bfd is available here without the host's mold.
@@ -13,7 +14,7 @@ ENV RUSTFLAGS="-C link-arg=-fuse-ld=bfd"
 
 FROM ${DEBIAN_IMAGE} AS builder
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     g++ \
     curl \
     mold \
@@ -57,7 +58,7 @@ RUN --mount=type=cache,id=cargo-registry-${EDITION}-${TARGETPLATFORM},target=/us
 # Keep the builder and runtime on the same glibc.
 FROM ${DEBIAN_IMAGE}
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     libgcc-s1 \
