@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.29.0
 
-ARG DEBIAN_IMAGE=debian:trixie-slim
+ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # Package binaries use the oldest supported glibc, independently of the container runtime.
-FROM almalinux:10 AS package-builder
+FROM almalinux:10@sha256:ccf217024b3d5e268cc208d1edb384a1edee6359370cf6ea1ecbc42254e57375 AS package-builder
 RUN dnf install -y gcc gcc-c++ openssl-devel pkgconf-pkg-config git binutils \
     && dnf clean all
 ENV PATH=/usr/local/cargo/bin:$PATH
