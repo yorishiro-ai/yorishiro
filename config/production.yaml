@@ -156,6 +156,8 @@ workers:
 settings:
   docs_enabled: <%= get_env(name="YORISHIRO_DOCS_ENABLED", default="false") %>
   http_allowed_networks: <%= get_env(name="YORISHIRO_HTTP_ALLOWED_NETWORKS", default="[]") %>
+  # A workspace provider URL reaches public addresses only; list extra networks here.
+  provider_allowed_networks: <%= get_env(name="YORISHIRO_PROVIDER_ALLOWED_NETWORKS", default="[]") %>
   # Deployment routing declaration, not live worker discovery.
   worker_targets: <%= get_env(name="YORISHIRO_WORKER_TARGETS", default='["worker-target:shared"]') %>
   timezone: '<%= get_env(name="YORISHIRO_TIMEZONE", default="UTC") | replace(from="'", to="''") %>'

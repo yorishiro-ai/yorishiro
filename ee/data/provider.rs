@@ -5,14 +5,11 @@ use loco_rs::app::AppContext;
 use crate::error::{ResultExt, YorishiroError};
 
 pub(crate) fn check_client(ctx: &AppContext) -> Result<reqwest::Client, YorishiroError> {
-    let timeouts = crate::data::settings::configured(ctx)
-        .internal()?
-        .http_timeouts;
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(timeouts.provider_check_seconds))
-        .build()
-        .internal()
+    let settings = crate::data::settings::configured(ctx).internal()?;
+    Ok(crate::edition::ee::services::outbound::tenant_client(
+        Duration::from_secs(settings.http_timeouts.provider_check_seconds),
+        &settings.provider_allowed_networks,
+    ))
 }
 
 pub(crate) fn check_error(base_url: &str, error: YorishiroError) -> YorishiroError {
@@ -26,6 +23,7 @@ pub(crate) fn check_error(base_url: &str, error: YorishiroError) -> YorishiroErr
 }
 
 pub(crate) fn validate_credentials<'a>(
+    ctx: &AppContext,
     base_url: &'a str,
     api_key: &str,
 ) -> Result<&'a str, YorishiroError> {
@@ -52,5 +50,10 @@ pub(crate) fn validate_credentials<'a>(
             hint: "for example https://api.openai.com/v1".into(),
         });
     }
+    let settings = crate::data::settings::configured(ctx).internal()?;
+    crate::edition::ee::services::outbound::require_public_host(
+        base_url,
+        &settings.provider_allowed_networks,
+    )?;
     Ok(base_url)
 }
