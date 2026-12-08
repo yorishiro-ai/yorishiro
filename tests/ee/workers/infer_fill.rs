@@ -141,7 +141,6 @@ async fn stalled_provider_enqueue_does_not_block_new_dispatch_records() {
             .json(&serde_json::json!({"base_url":provider.url, "model":"test-model", "api_key":"sk-test"}))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         define_schema(&request, &fixture.api_key, "note").await;
-        define_schema(&request, &fixture.api_key, "next-note").await;
         let mut blocker = SqliteConnection::connect(&config.uri).await.unwrap();
         sea_orm::sqlx::query("BEGIN IMMEDIATE")
             .execute(&mut blocker)
@@ -190,7 +189,7 @@ async fn stalled_provider_enqueue_does_not_block_new_dispatch_records() {
                     enqueue_infer_fill(
                         &ctx,
                         &actor(&ctx, &fixture.api_key).await,
-                        "next-note".into(),
+                        "note".into(),
                     ),
                 )
                 .await

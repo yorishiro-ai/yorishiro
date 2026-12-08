@@ -536,6 +536,30 @@ pub async fn create_schema(
     .await
 }
 
+/// A workspace has one schema: its first definition names it, and every later definition, whatever it is called, is a new version of that schema.
+/// The lock is taken before the name is read, so two first definitions cannot both pick their own name.
+async fn name_after_workspace_schema(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    mut definition: MetaSchemaDefinition,
+) -> Result<MetaSchemaDefinition, YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+
+    crate::db::lock_for_update(conn, &format!("{workspace_id}:schema"))
+        .await
+        .internal()?;
+    if let Some(existing) = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .order_by_asc(Column::CreatedAt)
+        .one(conn)
+        .await
+        .internal()?
+    {
+        definition.name = existing.name;
+    }
+    Ok(definition)
+}
+
 pub(crate) async fn create_schema_with_status(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -547,6 +571,7 @@ pub(crate) async fn create_schema_with_status(
     use crate::models::_entities::schema_schemas::Column;
 
     validate_definition(&definition)?;
+    let definition = name_after_workspace_schema(conn, workspace_id, definition).await?;
     let name = definition.name.clone();
 
     lock_version(conn, workspace_id, &name).await?;
