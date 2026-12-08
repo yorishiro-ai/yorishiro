@@ -255,7 +255,6 @@ actions! {
     ForkTemplateLibraryItem: Template, Write, Tenant;
     ListBuiltinTemplates: Template, List, Tenant;
     GetBuiltinTemplate: Template, Read, Tenant;
-    // The marketplace was removed. These names stay so a stored policy document that names one still parses.
     ListMarketplaceTemplates: Marketplace, List, Tenant;
     GetMarketplaceTemplate: Marketplace, Read, Tenant;
     ForkMarketplaceTemplate: Marketplace, Write, Tenant;

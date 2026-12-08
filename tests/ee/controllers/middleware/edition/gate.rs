@@ -8,7 +8,7 @@ use yorishiro::edition::ee::controllers::middleware::edition::LicenceState;
 
 /// One representative gated route, with a method that reaches the layer.
 /// what pins the gate's ordering (see `ee::controllers::middleware::edition::licence_gate` for why that ordering matters).
-const GATED: &[&str] = &["/api/inference-jobs/00000000-0000-0000-0000-000000000000"];
+const GATED: &[&str] = &["/api/marketplace", "/auth/oauth/status"];
 
 /// Routes inside a gated controller that are deliberately NOT gated.
 const UNGATED_INSIDE_A_GATED_CONTROLLER: &[&str] = &["/api/workspace/llm-provider"];
@@ -100,6 +100,15 @@ async fn missing_licence_state_closes_the_gate_again() {
             "get_inference_job",
             "get_inference_confirmation",
             "list_inference_proposals",
+            "fork_marketplace_template",
+            "list_marketplace_templates",
+            "get_marketplace_template",
+            "get_marketplace_version",
+            "list_marketplace_reviews",
+            "list_marketplace_versions",
+            "publish_marketplace_version",
+            "update_marketplace_visibility",
+            "create_marketplace_review",
         ];
         for name in licensed_tools {
             assert!(
