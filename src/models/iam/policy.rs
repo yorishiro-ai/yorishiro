@@ -35,6 +35,7 @@ pub enum Service {
     Inference,
     Compute,
     Template,
+    Marketplace,
 }
 
 impl Service {
@@ -49,6 +50,7 @@ impl Service {
         Self::Inference,
         Self::Compute,
         Self::Template,
+        Self::Marketplace,
     ];
 
     #[must_use]
@@ -64,6 +66,7 @@ impl Service {
             Self::Inference => "inference",
             Self::Compute => "compute",
             Self::Template => "template",
+            Self::Marketplace => "marketplace",
         }
     }
 
@@ -252,6 +255,16 @@ actions! {
     ForkTemplateLibraryItem: Template, Write, Tenant;
     ListBuiltinTemplates: Template, List, Tenant;
     GetBuiltinTemplate: Template, Read, Tenant;
+    // The marketplace was removed. These names stay so a stored policy document that names one still parses.
+    ListMarketplaceTemplates: Marketplace, List, Tenant;
+    GetMarketplaceTemplate: Marketplace, Read, Tenant;
+    ForkMarketplaceTemplate: Marketplace, Write, Tenant;
+    ListMarketplaceVersions: Marketplace, List, Tenant;
+    GetMarketplaceVersion: Marketplace, Read, Tenant;
+    PublishMarketplaceVersion: Marketplace, Write, Tenant;
+    UpdateMarketplaceVisibility: Marketplace, Write, Tenant;
+    ListMarketplaceReviews: Marketplace, List, Tenant;
+    CreateMarketplaceReview: Marketplace, Write, Tenant;
 }
 
 impl Action {

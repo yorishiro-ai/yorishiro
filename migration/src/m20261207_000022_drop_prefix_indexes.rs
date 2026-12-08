@@ -7,7 +7,7 @@ use sea_orm_migration::prelude::*;
 pub(crate) struct Migration;
 
 /// Index name, the columns it covered, and the unique index that serves the same lookups.
-const INDEXES: [(&str, &str, &str); 4] = [
+const INDEXES: [(&str, &str, &str); 6] = [
     (
         "entity_embeddings_workspace_idx",
         "entity_embeddings (workspace_id)",
@@ -22,6 +22,16 @@ const INDEXES: [(&str, &str, &str); 4] = [
         "template_templates_tenant_id_idx",
         "template_templates (tenant_id)",
         "(tenant_id, name)",
+    ),
+    (
+        "template_reviews_template_idx",
+        "template_reviews (template_id)",
+        "(template_id, tenant_id)",
+    ),
+    (
+        "template_versions_template_idx",
+        "template_versions (template_id, version DESC)",
+        "(template_id, version), scanned backwards",
     ),
     (
         "workspace_schema_forks_workspace_idx",
