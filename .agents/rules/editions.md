@@ -72,7 +72,7 @@ Booting without `YORISHIRO_LICENSE_KEY` serves the shared baseline and the ungat
 | Plan-based quotas and queue policy | Use base limits and queue policy | Use base limits and queue policy | Apply plan rules when enabled |
 | Automatic embedding reindex | Check at startup and every minute by default | Same | Same |
 | Workspace embedding override, entity columns, origin and schema forks, worker class, LLM provider settings | Absent | Available | Available |
-| Inference jobs and proposals, Stripe, OAuth | Absent | Gated | Available |
+| Marketplace, inference jobs and proposals, Stripe, OAuth | Absent | Gated | Available |
 
 SQLite limits both builds to one tenant.
 Gated REST routes return 404 without a licence, and gated MCP tools are omitted from listings and cannot be called.

@@ -5,6 +5,7 @@ mod embedding;
 mod entity_columns;
 mod inference;
 mod llm;
+mod marketplace;
 mod origin;
 mod schema_forks;
 mod worker_class;
@@ -56,8 +57,9 @@ impl McpToolPolicy for ManagementToolPolicy {
     }
 
     fn allows(&self, ctx: &loco_rs::app::AppContext, name: &str) -> bool {
-        let gated =
-            action_for_tool(name).is_some_and(|action| action.service() == Service::Inference);
+        let gated = action_for_tool(name).is_some_and(|action| {
+            matches!(action.service(), Service::Marketplace | Service::Inference)
+        });
         !gated || crate::edition::ee::controllers::middleware::edition::is_active(ctx)
     }
 }
@@ -72,6 +74,7 @@ pub fn tool_router() -> ToolRouter<YorishiroMcpServer> {
         YorishiroMcpServer::tool_router_embedding(),
         YorishiroMcpServer::tool_router_llm(),
         YorishiroMcpServer::tool_router_schema_forks(),
+        YorishiroMcpServer::tool_router_marketplace(),
         YorishiroMcpServer::tool_router_inference(),
     ])
 }

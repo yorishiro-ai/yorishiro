@@ -23,6 +23,8 @@ pub struct Model {
     pub definition: Json,
     #[sea_orm(column_type = "Text", nullable)]
     pub locale: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub visibility: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub author: Option<String>,
     pub fork_of: Option<Uuid>,
@@ -35,6 +37,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::schema_schemas::Entity")]
     SchemaSchemas,
+    #[sea_orm(has_many = "super::template_reviews::Entity")]
+    TemplateReviews,
     #[sea_orm(
         belongs_to = "Entity",
         from = "Column::ForkOf",
@@ -43,6 +47,8 @@ pub enum Relation {
         on_delete = "SetNull"
     )]
     SelfRef,
+    #[sea_orm(has_many = "super::template_versions::Entity")]
+    TemplateVersions,
     #[sea_orm(
         belongs_to = "super::tenant_tenants::Entity",
         from = "Column::TenantId",
@@ -64,6 +70,18 @@ pub enum Relation {
 impl Related<super::schema_schemas::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SchemaSchemas.def()
+    }
+}
+
+impl Related<super::template_reviews::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::TemplateReviews.def()
+    }
+}
+
+impl Related<super::template_versions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::TemplateVersions.def()
     }
 }
 

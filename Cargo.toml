@@ -104,7 +104,7 @@ chrono = { version = "0.4.45", features = ["serde"] }
 chrono-tz = "0.10.4"
 reqwest = { version = "0.13.5", features = ["json", "rustls", "form"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154" }
+serde_json = { version = "1.0.157" }
 serial_test = { version = "4.0.1" }
 tracing = { version = "0.1.44" }
 tracing-subscriber = { version = "0.3.23", features = ["json"] }
@@ -138,7 +138,7 @@ uuid.workspace = true
 aws-lc-rs = "1.19.0"
 ipnet = { version = "2.12.2", features = ["serde"] }
 # The application builds schemas locally and does not resolve external references.
-jsonschema = { version = "0.64.1", default-features = false, features = ["idna"] }
+jsonschema = { version = "0.65.0", default-features = false, features = ["idna"] }
 rmcp = { version = "3.12.1", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3", features = ["uuid1", "chrono04"] }
 # OpenAI-compatible embedding and inference clients use HTTP.

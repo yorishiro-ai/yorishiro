@@ -105,6 +105,7 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
         controllers::inference::routes(),
         controllers::inference::gated_routes(),
         controllers::inference::inference_job_status_routes(),
+        controllers::marketplace::routes(),
         controllers::oauth::routes(),
         controllers::origin::routes(),
         controllers::schema_forks::routes(),
@@ -132,6 +133,7 @@ pub(crate) fn mcp_tools(tools: McpToolSet) -> McpToolSet {
 
 /// Registers enterprise tasks after the base tasks, preserving task-list order.
 pub(crate) fn register_tasks(tasks: &mut Tasks) {
+    tasks.register(crate::edition::ee::tasks::seed_official_templates::SeedOfficialTemplates);
     tasks.register(
         crate::tasks::Audited::operator(
             crate::edition::ee::tasks::inspect_credit_reservations::InspectCreditReservations,
@@ -145,4 +147,10 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
         .reading(),
     );
     // tasks-inject (do not remove)
+}
+
+/// Performs the enterprise portion of application seeding.
+pub(crate) async fn seed(ctx: &AppContext) -> Result<()> {
+    crate::edition::ee::models::template_templates::ensure_official_tenant(&ctx.db).await?;
+    Ok(())
 }

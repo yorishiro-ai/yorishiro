@@ -34,8 +34,12 @@ pub enum Relation {
     ComputeNodes,
     #[sea_orm(has_many = "super::job_results::Entity")]
     JobResults,
+    #[sea_orm(has_many = "super::template_reviews::Entity")]
+    TemplateReviews,
     #[sea_orm(has_many = "super::template_templates::Entity")]
     TemplateTemplates,
+    #[sea_orm(has_many = "super::template_versions::Entity")]
+    TemplateVersions,
     #[sea_orm(has_one = "super::tenant_memberships::Entity")]
     TenantMemberships,
     #[sea_orm(
@@ -66,9 +70,21 @@ impl Related<super::job_results::Entity> for Entity {
     }
 }
 
+impl Related<super::template_reviews::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::TemplateReviews.def()
+    }
+}
+
 impl Related<super::template_templates::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::TemplateTemplates.def()
+    }
+}
+
+impl Related<super::template_versions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::TemplateVersions.def()
     }
 }
 

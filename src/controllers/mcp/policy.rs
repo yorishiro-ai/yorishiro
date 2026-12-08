@@ -133,6 +133,7 @@ pub(super) fn tool_annotations(name: &str, read_only: bool) -> ToolAnnotations {
                 | Action::CreateSchemaFork
                 | Action::CreateTemplateLibraryItem
                 | Action::ForkTemplateLibraryItem
+                | Action::ForkMarketplaceTemplate
         )
     );
     let title = name
