@@ -39,6 +39,40 @@ runs:
         shared-key: package-${{ steps.image.outputs.tag }}-${{ inputs.edition }}-${{ inputs.arch }}
         save-if: ${{ github.ref == 'refs/heads/develop' }}
 
+    # Installing the compiler packages took from one to twenty minutes depending on the mirror, so the image is kept between runs.
+    # Its key is the stage itself, so a change to the base image or the package list builds it again.
+    - name: Read the package builder stage
+      id: builder
+      shell: bash
+      run: echo "hash=$(sed -n '/ AS package-builder$/,/^$/p' Dockerfile | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the package builder image
+      id: builder-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ runner.temp }}/package-builder.tar.zst
+        key: package-builder-${{ inputs.arch }}-${{ steps.builder.outputs.hash }}
+
+    - name: Load or build the package builder image
+      shell: bash
+      env:
+        CACHE_HIT: ${{ steps.builder-cache.outputs.cache-hit }}
+        ARCHIVE: ${{ runner.temp }}/package-builder.tar.zst
+      run: |
+        if [ "$CACHE_HIT" = true ]; then
+          zstd -dc "$ARCHIVE" | docker load
+        else
+          docker buildx bake -f .github/docker/docker-bake.hcl --load package-builder
+          docker save yorishiro-package-builder | zstd -T0 -3 -o "$ARCHIVE"
+        fi
+
+    - name: Save the package builder image
+      if: ${{ steps.builder-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/develop' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ runner.temp }}/package-builder.tar.zst
+        key: package-builder-${{ inputs.arch }}-${{ steps.builder.outputs.hash }}
+
     - name: Build
       shell: bash
       env:
@@ -47,7 +81,6 @@ runs:
       run: |
         RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
         mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git"
-        docker buildx bake -f .github/docker/docker-bake.hcl --load package-builder
         docker run --rm --user "$(id -u):$(id -g)" \
           -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
           -v "$RUSTUP_HOME:/usr/local/rustup:ro" \
