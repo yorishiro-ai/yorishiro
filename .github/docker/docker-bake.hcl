@@ -10,6 +10,11 @@ variable "BUILD_SHA" {
   default = "dev"
 }
 
+# Holds one directory per edition (ce, ee) with the yorishiro binary the release already built; it stays inside the checkout, which bake may read.
+variable "BINARY_DIR" {
+  default = "dist-binary"
+}
+
 variable "RELEASE_PUSH" {
   default = false
 }
@@ -60,6 +65,10 @@ target "release" {
     edition = ["ce", "ee"]
   }
   inherits = ["app"]
+  target = "release-image"
+  contexts = {
+    prebuilt = "${BINARY_DIR}/${edition}"
+  }
   args = {
     EDITION = edition
     BUILD_SHA = BUILD_SHA

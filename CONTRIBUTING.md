@@ -38,7 +38,7 @@ Install it, and `uv` for the Python checks, before running Cargo locally.
 Run `make -j2 build-ce build-ee` to build both editions concurrently.
 Make writes the CE binary under `target/debug` and the EE binary under `target/ee/debug` by default.
 Set `CARGO_TARGET_DIR` or `CARGO_EE_TARGET_DIR` to override either output location.
-Run `make docker-image EDITION=ce` for one local image, or `make docker-release` to build both release images concurrently with Bake.
+Run `make docker-image EDITION=ce` for one local image, or `make docker-release` to package the release binaries in `dist-binary/ce` and `dist-binary/ee` into both release images with Bake.
 
 ```console
 $ make check-all

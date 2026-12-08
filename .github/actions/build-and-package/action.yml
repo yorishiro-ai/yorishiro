@@ -28,9 +28,15 @@ runs:
       with:
         targets: ${{ inputs.target }}
 
+    # Only the build image decides whether a compiled dependency can be reused, not the rest of the Dockerfile.
+    - name: Read the build image
+      id: image
+      shell: bash
+      run: echo "tag=$(sed -n 's/^FROM \(almalinux[^ ]*\) AS package-builder$/\1/p' Dockerfile | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        shared-key: package-almalinux10-${{ inputs.edition }}-${{ inputs.arch }}-${{ hashFiles('Dockerfile') }}
+        shared-key: package-${{ steps.image.outputs.tag }}-${{ inputs.edition }}-${{ inputs.arch }}
         save-if: ${{ github.ref == 'refs/heads/develop' }}
 
     - name: Build

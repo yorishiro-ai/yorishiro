@@ -1,10 +1,10 @@
-name: Release (SemVer)
+name: Release (production)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'SemVer version without v prefix (e.g. 0.100.0)'
+        description: 'New X.Y.Z, greater than the version in Cargo.toml (e.g. 0.101.0); the release is tagged YYYYMMDD-N'
         required: true
         type: string
       dry_run:

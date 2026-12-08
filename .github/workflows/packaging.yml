@@ -63,6 +63,7 @@ jobs:
 
   docker-validation:
     name: Docker configuration validation
+    needs: package-build
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -70,9 +71,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The image packages the CE binary the package build just made instead of compiling it again.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: yorishiro-ce-*-amd64.tar.gz
+          merge-multiple: true
       - name: Test Docker configuration ownership and fallback
         run: |
-          make docker-image IMAGE=yorishiro-package-test TAG=${{ github.sha }} EDITION=ce
+          mkdir -p dist-binary/ce
+          tar -xzf dist/yorishiro-ce-*-amd64.tar.gz -C dist-binary/ce yorishiro
+          IMAGE=yorishiro-package-test TAG=${{ github.sha }} EDITION=ce docker buildx bake -f .github/docker/docker-bake.hcl \
+            --set "app.target=release-image" --set "app.contexts.prebuilt=dist-binary/ce" --load app
           make package-docker-check IMAGE=yorishiro-package-test:${{ github.sha }}
 
   package-build:

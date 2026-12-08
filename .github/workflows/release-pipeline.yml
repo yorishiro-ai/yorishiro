@@ -60,22 +60,15 @@ jobs:
           VERSION: ${{ inputs.version }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
+          # Every release, prerelease or production, is tagged YYYYMMDD-N; only a production release raises X.Y.Z.
+          DATE="$(date -u +%Y%m%d)"
+          tags=$(git ls-remote --refs --tags origin "refs/tags/${DATE}-*")
+          existing=$(sed -nE "s|^[^[:space:]]+[[:space:]]+refs/tags/${DATE}-([1-9][0-9]*)$|\1|p" <<< "$tags" | sort -n | tail -1)
+          TAG="${DATE}-$(( ${existing:-0} + 1 ))"
           if [ "$PRERELEASE" = "true" ]; then
-            DATE="$(date -u +%Y%m%d)"
-            tags=$(git ls-remote --refs --tags origin "refs/tags/${DATE}-*")
-            existing=$(sed -nE "s|^[^[:space:]]+[[:space:]]+refs/tags/${DATE}-([1-9][0-9]*)$|\1|p" <<< "$tags" | sort -n | tail -1)
-            TAG="${DATE}-$(( ${existing:-0} + 1 ))"
             package_version=$(python3 .github/scripts/release_version.py "$TAG")
             file_version=$TAG
           else
-            TAG="v${VERSION}"
-            if [ "$DRY_RUN" != "true" ]; then
-              existing=$(git ls-remote --refs origin "refs/tags/${TAG}")
-              if [ -n "$existing" ]; then
-                echo "Tag ${TAG} already exists on remote." >&2
-                exit 1
-              fi
-            fi
             package_version=$VERSION
             file_version=$VERSION
           fi
@@ -147,9 +140,9 @@ jobs:
           version: ${{ needs.prepare.outputs.package-version }}
           file-version: ${{ needs.prepare.outputs.file-version }}
 
-  # Only dry runs can build images before package validation because they do not push.
+  # Only dry runs can build images before package validation because they do not push; both wait for the binaries they package.
   docker-dry-run:
-    needs: prepare
+    needs: [prepare, binary]
     if: inputs.dry_run
     uses: ./.github/workflows/release-docker.yml
     permissions:
@@ -159,7 +152,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.ref }}
       tag: ${{ needs.prepare.outputs.tag }}
       source: ${{ needs.prepare.outputs.commit }}
-      version: ${{ inputs.version }}
+      file-version: ${{ needs.prepare.outputs.file-version }}
       push: false
 
   docker:
@@ -174,7 +167,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.ref }}
       tag: ${{ needs.prepare.outputs.tag }}
       source: ${{ needs.prepare.outputs.commit }}
-      version: ${{ inputs.version }}
+      file-version: ${{ needs.prepare.outputs.file-version }}
       push: true
 
   docker-manifest:

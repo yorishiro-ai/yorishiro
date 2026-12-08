@@ -1,6 +1,7 @@
 # Production defaults and package example.
 # Settings live in this file. Each get_env is an optional environment override with its default, for Docker and Kubernetes.
 # With no configuration files, Yorishiro uses these defaults and starts with single-tenant SQLite.
+# A package upgrade restarts the running services so they apply database migrations; SKIP_RESTART_ON_UPGRADE=true in /etc/yorishiro/upgrade.conf turns that off.
 # On a package install, copy /etc/yorishiro/production.yaml.example to production.yaml only if you need a file override.
 # Keep local changes in production.local.yaml beside production.yaml; local values win over this file.
 # In Docker Compose, set TAG and DATABASE_URL, and put any other variable named in this file in .env. Use PORT for the listener, published port, and health check.
