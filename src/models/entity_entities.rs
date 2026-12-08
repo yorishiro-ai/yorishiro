@@ -247,7 +247,6 @@ impl From<Model> for EntityRecord {
 }
 
 pub struct CreateEntityInput {
-    pub schema_name: String,
     pub entity_type: String,
     pub data: Value,
 }

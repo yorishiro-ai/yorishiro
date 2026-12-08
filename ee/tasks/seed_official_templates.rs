@@ -5,7 +5,7 @@ use crate::edition::ee::models::template_templates as official_templates;
 
 /// `cargo loco task seed_official_templates`
 ///
-/// Publishes the community edition's built-in templates as official, community-visible marketplace listings.
+/// Publishes the official templates as, community-visible marketplace listings.
 /// Idempotent: safe to run on every deployment, including every restart.
 pub struct SeedOfficialTemplates;
 

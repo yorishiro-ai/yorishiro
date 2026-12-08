@@ -6,9 +6,7 @@ use uuid::Uuid;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateEntityRequest {
-    /// Name of the schema this entity conforms to.
-    /// The workspace's current active version is used.
-    pub schema_name: String,
+    /// The entity conforms to the workspace's schema, at its current active version.
     #[expect(clippy::doc_markdown, reason = "MCP exposes this description verbatim")]
     /// entity_type name declared in the schema.
     pub entity_type: String,
@@ -16,15 +14,8 @@ pub struct CreateEntityRequest {
     pub data: Value,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-pub(crate) struct FillDefaultsRequest {
-    /// Name of the schema whose active version supplies the missing fields.
-    pub(crate) schema_name: String,
-}
-
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct FillDefaultsResponse {
-    pub(crate) schema_name: String,
     pub(crate) migration_job_id: Uuid,
 }
 
@@ -56,7 +47,6 @@ pub struct ListEntitiesParams {
 impl From<CreateEntityRequest> for entity_entities::CreateEntityInput {
     fn from(request: CreateEntityRequest) -> Self {
         Self {
-            schema_name: request.schema_name,
             entity_type: request.entity_type,
             data: request.data,
         }

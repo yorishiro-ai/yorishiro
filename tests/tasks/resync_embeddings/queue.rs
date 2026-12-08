@@ -82,7 +82,6 @@ async fn workspace_with_notes(
             &ctx.db,
             workspace,
             entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
                 entity_type: "note".into(),
                 data: serde_json::json!({ "title": format!("alpha {index}") }),
             },

@@ -24,7 +24,7 @@ pub(crate) struct WorkspaceDetail {
     pub(crate) created_at: DateTime<Timezone>,
     pub(crate) entity_count: i64,
     pub(crate) relation_count: i64,
-    /// Currently *active* schemas only (one per distinct schema name), not a raw row count, which would also include archived versions.
+    /// Currently *active* schemas only, which is one or none, not a raw row count, which would also include archived versions.
     pub(crate) schema_count: i64,
 }
 

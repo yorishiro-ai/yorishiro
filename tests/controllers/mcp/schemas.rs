@@ -43,13 +43,11 @@ async fn rest_and_mcp_reject_a_definition_with_a_template() {
         .await;
         assert_eq!(mcp["result"]["isError"], true);
         assert_eq!(mcp["result"]["structuredContent"]["error"], rest_error);
-        for name in ["ambiguous"] {
-            request
-                .get(&format!("/api/schemas/active/{name}"))
-                .add_header("Authorization", &auth)
-                .await
-                .assert_status(StatusCode::NOT_FOUND);
-        }
+        request
+            .get("/api/schemas/active")
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
     })
     .await;
 }
@@ -111,9 +109,9 @@ async fn workspace_reads_record_access_key_usage_once_per_minute() {
                 .await.unwrap().unwrap().try_get::<i64>("", "total").unwrap()
         };
         let session = initialize(&request).await;
-        request.get("/api/schemas/active/usage").add_header("Authorization", format!("Bearer {}", key.plaintext)).await.assert_status_ok();
+        request.get("/api/schemas/active").add_header("Authorization", format!("Bearer {}", key.plaintext)).await.assert_status_ok();
         assert_eq!(count().await, 1);
-        let read = call_tool(&request, &session, &key.plaintext, "get_active_schema", json!({"schema_name":"usage"})).await;
+        let read = call_tool(&request, &session, &key.plaintext, "get_active_schema", json!({})).await;
         assert_eq!(tool_result_json(&read)["version"], 1);
         assert_eq!(count().await, 1, "a second request within the minute must not rewrite the row");
         assert!(Entity::find_by_id(key.id).one(&ctx.db).await.unwrap().unwrap().last_used_at.is_some());
@@ -144,7 +142,7 @@ async fn schema_archive_preserves_history_and_version_sequence() {
         let again = request.post(&format!("/api/schemas/{id}:archive")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
         again.assert_status_ok();
         assert_eq!(again.json::<Value>(), tool_result_json(&archived));
-        request.get("/api/schemas/active/archive-history").add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::NOT_FOUND);
+        request.get("/api/schemas/active").add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::NOT_FOUND);
         request.get(&format!("/api/schemas/{id}")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status_ok();
         let next = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await;
         next.assert_status(StatusCode::CREATED);

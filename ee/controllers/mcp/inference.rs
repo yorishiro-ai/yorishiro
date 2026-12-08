@@ -19,12 +19,6 @@ use crate::edition::ee::models::{inference_jobs, inference_proposals};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct InferArgs {
-    schema_name: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct InferenceJobArgs {
     inference_job_id: Uuid,
 }
@@ -42,21 +36,16 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn create_inference_job(
         &self,
-        Parameters(input): Parameters<InferArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
         render(
-            crate::edition::ee::workers::infer_fill::enqueue_infer_fill(
-                self.app_context(),
-                &actor,
-                input.schema_name,
-            )
-            .await
-            .map(|job_id| InferFillResponse {
-                inference_job_id: job_id,
-                status: InferFillStatus::Queued,
-            }),
+            crate::edition::ee::workers::infer_fill::enqueue_infer_fill(self.app_context(), &actor)
+                .await
+                .map(|job_id| InferFillResponse {
+                    inference_job_id: job_id,
+                    status: InferFillStatus::Queued,
+                }),
         )
     }
 

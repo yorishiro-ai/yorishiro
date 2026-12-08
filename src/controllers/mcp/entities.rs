@@ -14,7 +14,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{YorishiroMcpServer, ok_json};
-use crate::dtos::entities::{CreateEntityRequest, FillDefaultsRequest, UpdateEntityRequest};
+use crate::dtos::entities::{CreateEntityRequest, UpdateEntityRequest};
 use crate::models::entity_entities;
 
 #[derive(Deserialize, JsonSchema)]
@@ -32,11 +32,6 @@ pub(crate) struct UpdateEntityArgs {
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct DeleteEntityArgs {
     pub entity_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct MigrationDryRunArgs {
-    pub schema_name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -171,18 +166,10 @@ impl YorishiroMcpServer {
     )]
     pub async fn preview_migration(
         &self,
-        Parameters(args): Parameters<MigrationDryRunArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        render(
-            entity_entities::migration_dry_run_for_actor(
-                self.app_context(),
-                actor,
-                &args.schema_name,
-            )
-            .await,
-        )
+        render(entity_entities::migration_dry_run_for_actor(self.app_context(), actor).await)
     }
 
     #[tool(
@@ -190,20 +177,13 @@ impl YorishiroMcpServer {
     )]
     pub async fn fill_entity_defaults(
         &self,
-        Parameters(args): Parameters<FillDefaultsRequest>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
         let job_id = try_tool!(
-            crate::workers::fill_defaults::enqueue_for_actor(
-                self.app_context(),
-                actor,
-                args.schema_name.clone(),
-            )
-            .await
+            crate::workers::fill_defaults::enqueue_for_actor(self.app_context(), actor).await
         );
         ok_json(crate::dtos::entities::FillDefaultsResponse {
-            schema_name: args.schema_name,
             migration_job_id: job_id,
         })
     }

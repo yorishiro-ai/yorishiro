@@ -10,8 +10,8 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::entities::{
-    CreateEntityRequest, FillDefaultsRequest, FillDefaultsResponse, ListEntitiesParams,
-    ReindexResponse, UndoResponse, UpdateEntityRequest,
+    CreateEntityRequest, FillDefaultsResponse, ListEntitiesParams, ReindexResponse, UndoResponse,
+    UpdateEntityRequest,
 };
 use crate::models::entity_entities::{self, EntityRecord};
 use crate::workers::reindex;
@@ -130,13 +130,9 @@ pub(crate) async fn reindex_workspace(
 pub(crate) async fn fill_defaults(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Json(body): Json<FillDefaultsRequest>,
 ) -> Result<Accepted<FillDefaultsResponse>, ApiError> {
-    let job_id =
-        crate::workers::fill_defaults::enqueue_for_actor(&ctx, actor, body.schema_name.clone())
-            .await?;
+    let job_id = crate::workers::fill_defaults::enqueue_for_actor(&ctx, actor).await?;
     Ok(Accepted(FillDefaultsResponse {
-        schema_name: body.schema_name,
         migration_job_id: job_id,
     }))
 }

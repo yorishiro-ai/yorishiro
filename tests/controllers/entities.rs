@@ -93,7 +93,6 @@ async fn undo_restores_snapshotted_entities_and_counts_a_deleted_one() {
             &ctx.db,
             setup.workspace_id,
             entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
                 entity_type: "note".into(),
                 data: serde_json::json!({ "title": "before" }),
             },
@@ -105,7 +104,6 @@ async fn undo_restores_snapshotted_entities_and_counts_a_deleted_one() {
             &ctx.db,
             setup.workspace_id,
             entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
                 entity_type: "note".into(),
                 data: serde_json::json!({ "title": "also before" }),
             },
