@@ -13,7 +13,7 @@ async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
             request.post("/api/schemas")
                 .add_header("Authorization", format!("Bearer {root}"))
                 .add_header("x-workspace-id", workspace.to_string())
-                .json(&serde_json::json!({"template_id":"general-notes"}))
+                .json(&fixtures::general_notes())
                 .await.assert_status(StatusCode::CREATED);
         }
         let response = request.get("/api/schemas")
@@ -87,7 +87,7 @@ async fn entity_creation_selects_the_only_authorized_workspace() {
         ).await;
         request.post("/api/schemas")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .json(&serde_json::json!({"template_id":"general-notes"}))
+            .json(&crate::requests::fixtures::general_notes())
             .await.assert_status(StatusCode::CREATED);
         let administrator = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
@@ -112,7 +112,7 @@ async fn relation_operations_resolve_the_source_and_relation_workspaces() {
         let administrator = fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         request.post("/api/schemas").add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({"template_id":"general-notes"})).await.assert_status(StatusCode::CREATED);
+            .json(&fixtures::general_notes()).await.assert_status(StatusCode::CREATED);
         let mut ids = Vec::new();
         for title in ["source", "target"] {
             let response = request.post("/api/entities").add_header("Authorization", format!("Bearer {key}"))
@@ -146,7 +146,7 @@ async fn schema_ids_resolve_the_workspace_and_creation_refuses_ambiguity() {
         let created = request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({"template_id":"general-notes"}))
+            .json(&fixtures::general_notes())
             .await;
         created.assert_status(StatusCode::CREATED);
         let id = created.json::<serde_json::Value>()["schema"]["schema_id"]
@@ -176,7 +176,7 @@ async fn schema_ids_resolve_the_workspace_and_creation_refuses_ambiguity() {
         request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({"template_id":"general-notes"}))
+            .json(&fixtures::general_notes())
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         request
@@ -231,7 +231,7 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {root}"))
             .add_header("x-workspace-id", &workspace)
-            .json(&serde_json::json!({"template_id":"general-notes"}))
+            .json(&crate::requests::fixtures::general_notes())
             .await
             .assert_status(StatusCode::CREATED);
         let session = crate::controllers::mcp::initialize(&request).await;

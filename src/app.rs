@@ -97,7 +97,6 @@ impl RouteMounts {
         mounts.mount(controllers::tenants::routes());
         mounts.mount(controllers::relations::routes());
         mounts.mount(controllers::schemas::routes());
-        mounts.mount(controllers::schemas::template_routes());
         mounts.mount(controllers::search::routes());
         mounts.mount(controllers::setup::routes());
         mounts.mount(controllers::template_library::routes());

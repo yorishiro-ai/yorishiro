@@ -14,6 +14,18 @@ pub(crate) fn basic_authorization(record: &serde_json::Value) -> String {
     format!("Basic {}", STANDARD.encode(format!("{id}:{secret}")))
 }
 
+/// A schema definition to create a schema from: one note type with a title.
+pub(crate) fn general_notes() -> serde_json::Value {
+    serde_json::from_str(include_str!("fixtures/general-notes.json"))
+        .expect("general-notes fixture")
+}
+
+/// A schema definition with projects, tasks and the relations between them.
+pub(crate) fn task_management() -> serde_json::Value {
+    serde_json::from_str(include_str!("fixtures/task-management.json"))
+        .expect("task-management fixture")
+}
+
 /// Sets the tenant workspace cap through the REST operation.
 #[cfg(feature = "enterprise")]
 #[expect(

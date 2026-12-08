@@ -1,9 +1,8 @@
-//! Typed settings and static data: configuration, environment, time zone, timeouts, quotas and built-in templates.
+//! Typed settings and static data: configuration, environment, time zone, timeouts and quotas.
 
 pub mod config;
 pub(crate) mod env;
 pub(crate) mod quotas;
 pub mod settings;
-pub mod templates;
 pub(crate) mod tenant_policy;
 pub mod time;

@@ -18,7 +18,7 @@ async fn rest_and_mcp_reject_a_definition_with_a_template() {
             "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
         });
         let mut body = definition.clone();
-        body["template_id"] = json!("task-management");
+        body["template_id"] = json!(Uuid::new_v4());
         let rest = request
             .post("/api/schemas")
             .add_header("Authorization", &auth)
@@ -38,12 +38,12 @@ async fn rest_and_mcp_reject_a_definition_with_a_template() {
             &session,
             &tenant.api_key,
             "create_schema",
-            json!({"definition": definition, "template_id": "task-management"}),
+            json!({"definition": definition, "template_id": Uuid::new_v4()}),
         )
         .await;
         assert_eq!(mcp["result"]["isError"], true);
         assert_eq!(mcp["result"]["structuredContent"]["error"], rest_error);
-        for name in ["ambiguous", "task-management"] {
+        for name in ["ambiguous"] {
             request
                 .get(&format!("/api/schemas/active/{name}"))
                 .add_header("Authorization", &auth)
@@ -79,7 +79,7 @@ async fn create_schema_advertises_the_inline_definition_contract() {
         assert!(validator.is_valid(&json!({"definition": {
             "name": "notes", "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
         }})));
-        assert!(validator.is_valid(&json!({"template_id": "task-management"})));
+        assert!(validator.is_valid(&json!({"template_id": Uuid::new_v4()})));
     })
     .await;
 }

@@ -1,7 +1,6 @@
 use crate::requests::boot_request;
 use axum::http::StatusCode;
 use yorishiro::App;
-use yorishiro::data::templates::TEMPLATES;
 
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
@@ -177,34 +176,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
 }
 
 #[tokio::test]
-async fn create_schema_from_every_builtin_template() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let TestTenant { api_key: key, .. } =
-            TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        for template in TEMPLATES {
-            let response = request
-                .post("/api/schemas")
-                .add_header("Authorization", format!("Bearer {key}"))
-                .json(&serde_json::json!({ "template_id": template.id }))
-                .await;
-            assert_eq!(
-                response.status_code(),
-                StatusCode::CREATED,
-                "{}: {}",
-                template.id,
-                response.text()
-            );
-            let body: serde_json::Value = response.json();
-            assert_eq!(body["schema"]["name"], template.id);
-            if template.id == "task-management" {
-                assert!(body["schema"]["definition"]["entity_types"]["task"].is_object());
-            }
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn create_schema_rejects_an_unknown_template_id() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let TestTenant { api_key: key, .. } =
@@ -213,7 +184,7 @@ async fn create_schema_rejects_an_unknown_template_id() {
         let response = request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({ "template_id": "no-such-template" }))
+            .json(&serde_json::json!({ "template_id": uuid::Uuid::new_v4() }))
             .await;
         assert_eq!(
             response.status_code(),
@@ -225,107 +196,7 @@ async fn create_schema_rejects_an_unknown_template_id() {
     .await;
 }
 
-#[tokio::test]
-async fn list_and_get_builtin_templates_agree_across_rest_and_mcp() {
-    use serde_json::json;
-
-    use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
-
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let key =
-            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
-                .await;
-
-        let member =
-            crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
-        request
-            .get("/api/templates")
-            .add_header("Authorization", format!("Bearer {member}"))
-            .await
-            .assert_status(StatusCode::FORBIDDEN);
-
-        let response = request
-            .get("/api/templates")
-            .add_header("Authorization", format!("Bearer {key}"))
-            .await;
-        assert_eq!(response.status_code(), StatusCode::OK);
-        let body: serde_json::Value = response.json();
-        let session = initialize(&request).await;
-        let list = call_tool(
-            &request,
-            &session,
-            &key,
-            "list_builtin_templates",
-            json!({}),
-        )
-        .await;
-        assert_eq!(tool_result_json(&list), body);
-        let denied = call_tool(
-            &request,
-            &session,
-            &member,
-            "list_builtin_templates",
-            json!({}),
-        )
-        .await;
-        assert_eq!(
-            denied["result"]["structuredContent"]["error"]["code"],
-            "access_denied"
-        );
-        let ids: Vec<&str> = body
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["template_id"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            ids,
-            vec![
-                "general-notes",
-                "task-management",
-                "creative-writing",
-                "trpg-campaign",
-                "game-dev-lore",
-                "research-knowledge-base",
-                "worldbuilding",
-                "software-adr"
-            ]
-        );
-
-        let response = request
-            .get("/api/templates/task-management")
-            .add_header("Authorization", format!("Bearer {key}"))
-            .await;
-        assert_eq!(response.status_code(), StatusCode::OK);
-        let body: serde_json::Value = response.json();
-        assert_eq!(body["name"], "task-management");
-        let get = call_tool(
-            &request,
-            &session,
-            &key,
-            "get_builtin_template",
-            json!({"template_id":"task-management"}),
-        )
-        .await;
-        assert_eq!(tool_result_json(&get), body);
-
-        let response = request
-            .get("/api/templates/worldbuilding")
-            .add_header("Authorization", format!("Bearer {key}"))
-            .await;
-        assert_eq!(response.status_code(), StatusCode::OK);
-        assert!(
-            response.json::<serde_json::Value>()["description"]
-                .as_str()
-                .unwrap()
-                .contains("Deprecated")
-        );
-    })
-    .await;
-}
-
-/// A UUID `template_id` names a row in the tenant's own library rather than a built-in template, and resolving it stamps `origin_template_id`/`origin_status`/`origin_snapshot` onto the created schema.
+/// A `template_id` names a row in the tenant's own library, and resolving it stamps `origin_template_id`/`origin_status`/`origin_snapshot` onto the created schema.
 #[tokio::test]
 async fn create_schema_from_a_library_template_links_the_origin() {
     boot_request::<App, _, _>(|request, ctx| async move {

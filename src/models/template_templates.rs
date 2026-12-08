@@ -1,6 +1,6 @@
 //! CRUD for `template_templates`, the user-contributed schema template library.
 //!
-//! These are tenant-scoped, DB-backed templates, unlike the built-ins in `crate::data::templates`.
+//! These are tenant-scoped, DB-backed templates.
 //! They run on `ctx.db`, and `template_templates` has no RLS, so every function takes a `tenant_id` and checks visibility explicitly.
 
 use crate::error::OptionExt;
@@ -150,23 +150,14 @@ pub async fn get_template(
         .try_into()
 }
 
-/// Resolves a `template_id` as either a library template or a built-in, and says which.
-///
-/// A UUID names a library template and anything else names a built-in.
-///
-/// The returned id is the origin to record: `Some` for a library template, and `None` for a built-in, which has no row to point at.
+/// Resolves a library template's definition, and the id to record as the schema's origin.
 pub(crate) async fn resolve_template_definition(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
-    template_id: &str,
-) -> Result<(MetaSchemaDefinition, Option<Uuid>), YorishiroError> {
-    match Uuid::parse_str(template_id) {
-        Ok(id) => {
-            let template = get_template(conn, tenant_id, id).await?;
-            Ok((template.definition, Some(template.id)))
-        }
-        Err(_) => Ok((crate::data::templates::get_template(template_id)?, None)),
-    }
+    template_id: Uuid,
+) -> Result<(MetaSchemaDefinition, Uuid), YorishiroError> {
+    let template = get_template(conn, tenant_id, template_id).await?;
+    Ok((template.definition, template.id))
 }
 
 /// Input for creating a new template.
@@ -224,50 +215,6 @@ pub(crate) async fn create_template(
     })?;
 
     row.try_into()
-}
-
-pub(crate) async fn list_builtin_as(
-    db: &DatabaseConnection,
-    actor: &crate::models::access_keys::AuthContext,
-) -> Result<Vec<crate::data::templates::TemplateSummary>, YorishiroError> {
-    authorize_builtin(
-        db,
-        actor,
-        crate::models::iam::policy::Action::ListBuiltinTemplates,
-    )
-    .await?;
-    Ok(crate::data::templates::list_templates())
-}
-
-pub(crate) async fn get_builtin_as(
-    db: &DatabaseConnection,
-    actor: &crate::models::access_keys::AuthContext,
-    template_id: &str,
-) -> Result<MetaSchemaDefinition, YorishiroError> {
-    authorize_builtin(
-        db,
-        actor,
-        crate::models::iam::policy::Action::GetBuiltinTemplate,
-    )
-    .await?;
-    crate::data::templates::get_template(template_id)
-}
-
-async fn authorize_builtin(
-    db: &DatabaseConnection,
-    actor: &crate::models::access_keys::AuthContext,
-    action: crate::models::iam::policy::Action,
-) -> Result<(), YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
-        actor,
-        action,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
-    )
-    .await
 }
 
 pub(crate) async fn list_as(

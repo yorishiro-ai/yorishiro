@@ -80,7 +80,7 @@ async fn importing_an_export_preserves_relation_status_and_remaps_endpoints() {
         request
             .post("/api/schemas")
             .add_header("Authorization", &auth)
-            .json(&json!({"template_id": "general-notes"}))
+            .json(&fixtures::general_notes())
             .await
             .assert_status(StatusCode::CREATED);
 
@@ -498,7 +498,7 @@ async fn import_resolves_a_pre_existing_schema_for_every_entity_line() {
         let schema_response = request
             .post("/api/schemas")
             .add_header("Authorization", auth.clone())
-            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .json(&fixtures::task_management())
             .await;
         assert_eq!(schema_response.status_code(), StatusCode::CREATED);
         let schema_id = schema_response.json::<serde_json::Value>()["schema"]["schema_id"]
@@ -637,7 +637,7 @@ async fn embedding_jobs_of_an_import_keep_the_request_that_started_it() {
         let schema = request
             .post("/api/schemas")
             .add_header("Authorization", auth.clone())
-            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .json(&fixtures::task_management())
             .await;
         let schema_id = schema.json::<serde_json::Value>()["schema"]["schema_id"]
             .as_str()
