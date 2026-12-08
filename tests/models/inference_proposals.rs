@@ -36,7 +36,6 @@ async fn prepare(
         db,
         fixture.workspace_id,
         entity_entities::CreateEntityInput {
-            schema_name: "notes".into(),
             entity_type: "note".into(),
             data: json!({"title": "original"}),
         },

@@ -64,7 +64,7 @@ pub async fn count(conn: &impl ConnectionTrait, workspace_id: Uuid) -> Result<i6
         .and_then(|count| i64::try_from(count).internal())
 }
 
-/// Creates a new entity: resolves the schema name to its currently active schema, checks that the `entity_type` exists in that version, validates `data`, and persists the result.
+/// Creates a new entity: uses the workspace schema at its currently active version, checks that the `entity_type` exists in that version, validates `data`, and persists the result.
 ///
 /// `created_by` is the acting user's ID, or `None` for an unattributed service/automation access key.
 ///
@@ -88,7 +88,7 @@ async fn create_with_quota(
     insert_entity(
         conn,
         workspace_id,
-        SchemaVersion::Active(&input.schema_name),
+        SchemaVersion::Active,
         input.entity_type,
         input.data,
         created_by,
@@ -118,15 +118,15 @@ pub(crate) async fn create_at_schema_version(
     .await
 }
 
-enum SchemaVersion<'a> {
-    Active(&'a str),
+enum SchemaVersion {
+    Active,
     Exact(Uuid),
 }
 
 async fn insert_entity(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    version: SchemaVersion<'_>,
+    version: SchemaVersion,
     entity_type: String,
     data: serde_json::Value,
     created_by: Option<Uuid>,
@@ -134,7 +134,7 @@ async fn insert_entity(
 ) -> Result<EntityRecord, YorishiroError> {
     check_entity_quota(conn, workspace_id, quota).await?;
 
-    // Before resolving the schema, so an empty workspace is told it is empty rather than reporting the schema name as not found.
+    // Before resolving the schema, so an empty workspace is told it is empty rather than reporting the schema as not found.
     if crate::models::workspace_workspaces::is_schema_pending(conn, workspace_id).await? {
         return Err(YorishiroError::ValidationFailed {
             message: format!(
@@ -143,15 +143,14 @@ async fn insert_entity(
             ),
             details: vec![],
             hint: "create a schema first: POST /api/schemas, or the create_schema tool. \
-                   list_templates shows the built-in ones."
+                   GET /api/template-library lists the templates, including the official ones."
                 .to_string(),
         });
     }
 
     let schema = match version {
-        SchemaVersion::Active(name) => {
-            schema_schemas::lock_version(conn, workspace_id, name).await?;
-            schema_schemas::get_active_schema(conn, workspace_id, name).await?
+        SchemaVersion::Active => {
+            schema_schemas::get_workspace_schema_locked(conn, workspace_id).await?
         }
         SchemaVersion::Exact(id) => schema_schemas::get_by_id(conn, workspace_id, id).await?,
     };

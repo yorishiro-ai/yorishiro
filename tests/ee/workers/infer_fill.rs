@@ -18,7 +18,7 @@ async fn rejects_a_missing_queue_before_creating_a_job() {
         .await;
         ctx.queue_provider = None;
 
-        let error = enqueue_infer_fill(&ctx, &actor(&ctx, &fixture.api_key).await, "note".into())
+        let error = enqueue_infer_fill(&ctx, &actor(&ctx, &fixture.api_key).await)
             .await
             .expect_err("missing queue must fail");
 
@@ -49,7 +49,7 @@ async fn relay_dispatches_infer_fill_using_the_registered_worker_class() {
         let target = WorkerTarget::Shared;
         let mut ctx = ctx;
         let queue = crate::requests::jobs::job_target_queue(&mut ctx, target).await;
-        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &fixture.api_key).await, "note".into())
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &fixture.api_key).await)
             .await
             .unwrap();
         let job_id = Uuid::parse_str(&job_id).unwrap();
@@ -148,7 +148,7 @@ async fn stalled_provider_enqueue_does_not_block_new_dispatch_records() {
             .unwrap();
 
         let stalled_job =
-            enqueue_infer_fill(&ctx, &actor(&ctx, &fixture.api_key).await, "note".into())
+            enqueue_infer_fill(&ctx, &actor(&ctx, &fixture.api_key).await)
                 .await
                 .unwrap();
         let stalled_id = Outbox::find()
@@ -189,7 +189,6 @@ async fn stalled_provider_enqueue_does_not_block_new_dispatch_records() {
                     enqueue_infer_fill(
                         &ctx,
                         &actor(&ctx, &fixture.api_key).await,
-                        "note".into(),
                     ),
                 )
                 .await
@@ -381,7 +380,7 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
             .await;
         assert_eq!(llm_key.status_code(), 204, "{}", llm_key.text());
 
-        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await)
             .await
             .unwrap()
             .parse::<Uuid>()
@@ -477,7 +476,7 @@ async fn schema_change_during_llm_call_rejects_the_old_schema_proposal() {
             .parse()
             .expect("UUID entity id");
         let reclaimed_job_id =
-            enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+            enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await)
                 .await
                 .unwrap()
                 .parse::<Uuid>()
@@ -572,7 +571,7 @@ async fn check_inference_completion(replay: bool) {
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .json(&serde_json::json!({"base_url": llm.url, "model": "test-model", "api_key": "sk-test"}))
             .await.assert_status(StatusCode::NO_CONTENT);
-        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await)
             .await.unwrap().parse::<Uuid>().unwrap();
         let dispatch = Outbox::find().all(&ctx.db).await.unwrap().into_iter()
             .find(|row| row.payload["job_id"] == job_id.to_string()).unwrap();
@@ -617,7 +616,7 @@ async fn check_inference_completion(replay: bool) {
             assert!(result.is_err(), "the delivery must not report success without its queue lease");
             assert_eq!(job.status, inference_jobs::InferenceJobStatus::Failed);
             assert_eq!(queue.status, "cancelled");
-            let next_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+            let next_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await)
                 .await.unwrap().parse::<Uuid>().unwrap();
             let next = Outbox::find().all(&ctx.db).await.unwrap().into_iter()
                 .find(|row| row.payload["job_id"] == next_id.to_string()).unwrap();
@@ -700,7 +699,7 @@ async fn infer_fill_honors_retry_after_for_dispatch_and_duplicate_delivery() {
             .await
             .assert_status(StatusCode::NO_CONTENT);
         let accepted = request
-            .post("/api/schemas/active/note/infer-fill")
+            .post("/api/schemas/active/infer-fill")
             .add_header("Authorization", &auth)
             .await;
         accepted.assert_status_ok();
@@ -840,7 +839,7 @@ async fn exhausted_lifecycle_fails_the_abandoned_running_job() {
             .json(&serde_json::json!({"base_url": base_url, "model": "test-model", "api_key": "sk-test"}))
             .await
             .assert_status(axum::http::StatusCode::NO_CONTENT);
-        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await)
             .await
             .unwrap()
             .parse::<Uuid>()
@@ -933,7 +932,7 @@ async fn two_jobs_for_one_workspace_never_run_together() {
             let mut jobs = Vec::new();
             for _ in 0..2 {
                 jobs.push(
-                    enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await, "note".into())
+                    enqueue_infer_fill(&ctx, &actor(&ctx, &setup.api_key).await)
                         .await
                         .expect("enqueue competing inference job")
                         .parse::<Uuid>()
@@ -1062,7 +1061,7 @@ async fn revoked_infer_fill_actor_fails_without_retrying_or_calling_the_provider
             &ctx.db, fixture.workspace_id,
             Some(member.id)).await.unwrap();
         define_schema(&request, &tenant_key, "note").await;
-        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await, "note".into())
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await)
             .await
             .unwrap()
             .parse::<Uuid>()
@@ -1103,7 +1102,7 @@ async fn revoked_infer_fill_actor_fails_without_retrying_or_calling_the_provider
         .unwrap();
          assert!(proposals.is_empty());
          if mode != "revoke" {
-             let error = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await, "note".into())
+             let error = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await)
                  .await.expect_err("denied IAM permission must reject enqueue");
              assert!(matches!(error, yorishiro::YorishiroError::AccessDenied { .. }));
          }
@@ -1175,7 +1174,7 @@ async fn permission_change_during_llm_call(change: PermissionChange) {
         let key = crate::requests::fixtures::create_key(
             &ctx.db, setup.workspace_id, Some(user.id),
         ).await.unwrap();
-        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await, "note".into())
+        let job_id = enqueue_infer_fill(&ctx, &actor(&ctx, &key.plaintext).await)
             .await.unwrap().parse::<Uuid>().unwrap();
         let lifecycle = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find()
             .all(&ctx.db).await.unwrap().into_iter()

@@ -74,7 +74,7 @@ async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused(
                 .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         }
         let active = request
-            .get("/api/schemas/active/library-note")
+            .get("/api/schemas/active")
             .add_header("Authorization", &auth)
             .await;
         active.assert_status_ok();
@@ -402,7 +402,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
             }
         };
         let publish_after_merge_waits = async {
-        wait_for_lock(format!("{}:library-note", setup.workspace_id)).await;
+        wait_for_lock(format!("{}:schema", setup.workspace_id)).await;
         let update_request = request.clone();
         let update_key = library_key.clone();
         let update = async move {

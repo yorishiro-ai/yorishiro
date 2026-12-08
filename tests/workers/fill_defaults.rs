@@ -71,7 +71,6 @@ async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
             &ctx.db,
             tenant.workspace_id,
             entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
                 entity_type: "note".into(),
                 data: json!({"title": "before"}),
             },
@@ -186,7 +185,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
                 schema_schemas::SchemaOrigin::Inherit).await.unwrap();
             if version == 0 {
                 entity_id = Some(entity_entities::create(&ctx.db, workspace, entity_entities::CreateEntityInput {
-                    schema_name: "note".into(), entity_type: "note".into(), data: json!({"title": "before"}),
+                    entity_type: "note".into(), data: json!({"title": "before"}),
                 }, None).await.unwrap().id);
             }
         }
@@ -198,13 +197,13 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let entity_id = entity_id.unwrap();
         let before = entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap();
         assert_eq!(before.data, json!({"title": "before"}));
-        assert_eq!(entity_entities::migration_dry_run(&ctx.db, workspace, "note").await.unwrap().needs_values, 1);
+        assert_eq!(entity_entities::migration_dry_run(&ctx.db, workspace).await.unwrap().needs_values, 1);
         finish_via_api(&request, &ctx, id, &key, &format!("/api/migration-jobs/{id}")).await;
         let after = entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap();
         assert_eq!(after.data, json!({"title": "before", "rank": 7}));
         assert_eq!(after.schema_version, before.schema_version);
         assert!(entity_entities::drift(&ctx.db, workspace, entity_id).await.unwrap().missing_fields.is_empty());
-        let report = entity_entities::migration_dry_run(&ctx.db, workspace, "note").await.unwrap();
+        let report = entity_entities::migration_dry_run(&ctx.db, workspace).await.unwrap();
         assert_eq!(report.needs_values, 0);
         assert_eq!(report.behind_but_valid, 1);
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 1);
@@ -216,7 +215,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         finish_via_api(&request, &ctx, undo_id, &key, &format!("/api/migration-jobs/{undo_id}")).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 2);
-        assert_eq!(entity_entities::migration_dry_run(&ctx.db, workspace, "note").await.unwrap().needs_values, 1);
+        assert_eq!(entity_entities::migration_dry_run(&ctx.db, workspace).await.unwrap().needs_values, 1);
         assert_eq!(entity_entities::drift(&ctx.db, workspace, entity_id).await.unwrap().missing_fields[0].name, "rank");
 
         let refill = request.post("/api/migration-jobs/fill-defaults")

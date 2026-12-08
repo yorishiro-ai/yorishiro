@@ -208,7 +208,7 @@ async fn infer_fill_without_a_configured_key_is_refused() {
         );
 
         let infer = request
-            .post("/api/schemas/active/note/infer-fill")
+            .post("/api/schemas/active/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(
@@ -250,10 +250,10 @@ async fn an_unlicensed_deployment_answers_the_same_without_a_valid_key() {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         let with_key = request
-            .post("/api/schemas/active/note/infer-fill")
+            .post("/api/schemas/active/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
-        let without_key = request.post("/api/schemas/active/note/infer-fill").await;
+        let without_key = request.post("/api/schemas/active/infer-fill").await;
 
         assert_eq!(with_key.status_code(), without_key.status_code());
         assert_eq!(with_key.status_code(), StatusCode::NOT_FOUND);
@@ -622,7 +622,7 @@ async fn enqueue_inference(
         .await
         .assert_status(StatusCode::NO_CONTENT);
     let response = request
-        .post("/api/schemas/active/note/infer-fill")
+        .post("/api/schemas/active/infer-fill")
         .add_header("Authorization", &auth)
         .await;
     response.assert_status_ok();
@@ -946,7 +946,7 @@ async fn infer_job_status_is_on_its_own_path_not_colliding_with_infer_fill() {
         );
 
         let infer = request
-            .post("/api/schemas/active/article/infer-fill")
+            .post("/api/schemas/active/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(
@@ -977,7 +977,7 @@ async fn infer_job_status_is_on_its_own_path_not_colliding_with_infer_fill() {
         // A GET on the infer-fill path must not reach infer_job_status.
         // Axum answers 405 or 404 depending on how it resolves the route.
         let get_on_infer_fill = request
-            .get("/api/schemas/active/test/infer-fill")
+            .get("/api/schemas/active/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert!(
@@ -1027,7 +1027,7 @@ async fn infer_fill_dispatch_failure_rolls_back_job() {
         ctx.db.execute_unprepared(fault).await.unwrap();
 
         let response = request
-            .post("/api/schemas/active/article/infer-fill")
+            .post("/api/schemas/active/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(response.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -1133,7 +1133,7 @@ async fn the_infer_fill_worker_runs_against_a_workspace_that_is_not_its_tenant()
         assert_eq!(key.status_code(), StatusCode::NO_CONTENT);
 
         let response = request
-            .post("/api/schemas/active/note/infer-fill")
+            .post("/api/schemas/active/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         response.assert_status(StatusCode::OK);
@@ -1220,7 +1220,7 @@ async fn infer_fill_for_an_unknown_schema_is_not_found_and_queues_nothing() {
         crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let response = request
-            .post("/api/schemas/active/does-not-exist/infer-fill")
+            .post("/api/schemas/active/infer-fill")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(

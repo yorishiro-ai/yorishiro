@@ -73,7 +73,6 @@ async fn postgres_genuine_recall(dimensions: usize, metadata: &str, bytes: &[u8]
             &ctx.db,
             fixture.workspace_id,
             entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
                 entity_type: "note".into(),
                 data: serde_json::json!({"title":"corpus seed"}),
             },
@@ -248,7 +247,7 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         schema_schemas::create_schema(&ctx.db, fixture.tenant_id, fixture.workspace_id,
             serde_json::from_value(note_definition()).unwrap(), schema_schemas::SchemaOrigin::Inherit).await.unwrap();
         let entity = entity_entities::create(&ctx.db, fixture.workspace_id, entity_entities::CreateEntityInput {
-            schema_name:"note".into(), entity_type:"note".into(), data:serde_json::json!({"title":"index fixture"})
+            entity_type:"note".into(), data:serde_json::json!({"title":"index fixture"})
         }, None).await.unwrap();
         let original = entities::Entity::find_by_id(entity.id).one(&ctx.db).await.unwrap().unwrap();
         let ids: Vec<_> = (0..2000).map(|_| uuid::Uuid::now_v7()).collect();

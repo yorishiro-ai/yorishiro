@@ -60,16 +60,17 @@ db_enum! {
     }
 }
 
-/// Serializes every producer of a schema version for one workspace and name.
+/// Serializes every producer of a schema version for one workspace.
+/// The name is kept for the callers; a workspace has one schema, so the lock does not depend on it.
 ///
 /// Fork heads use this same lock as ordinary schema creation, so both paths
 /// observe one version sequence even when they run concurrently.
 pub async fn lock_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    name: &str,
+    _name: &str,
 ) -> Result<(), YorishiroError> {
-    crate::db::lock_for_update(conn, &format!("{workspace_id}:{name}"))
+    crate::db::lock_for_update(conn, &format!("{workspace_id}:schema"))
         .await
         .internal()
 }
@@ -316,6 +317,36 @@ pub async fn get_active_schema(
         .try_into()
 }
 
+/// The workspace's schema: its active version.
+/// A workspace has one schema, so no name is needed; not-found means it has none yet.
+pub async fn get_workspace_schema(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<SchemaRecord, YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+
+    let row = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
+        .order_by_desc(Column::Version)
+        .one(conn)
+        .await
+        .internal()?;
+
+    row.or_not_found("the workspace has no active schema")?
+        .try_into()
+}
+
+/// Locks the workspace's schema against concurrent versions and returns its active version.
+pub async fn get_workspace_schema_locked(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<SchemaRecord, YorishiroError> {
+    let schema = get_workspace_schema(conn, workspace_id).await?;
+    lock_version(conn, workspace_id, &schema.name).await?;
+    get_workspace_schema(conn, workspace_id).await
+}
+
 /// Counts a workspace's active schemas, which is one per name.
 pub(crate) async fn count_active(
     conn: &impl ConnectionTrait,
@@ -536,30 +567,6 @@ pub async fn create_schema(
     .await
 }
 
-/// A workspace has one schema: its first definition names it, and every later definition, whatever it is called, is a new version of that schema.
-/// The lock is taken before the name is read, so two first definitions cannot both pick their own name.
-async fn name_after_workspace_schema(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    mut definition: MetaSchemaDefinition,
-) -> Result<MetaSchemaDefinition, YorishiroError> {
-    use crate::models::_entities::schema_schemas::Column;
-
-    crate::db::lock_for_update(conn, &format!("{workspace_id}:schema"))
-        .await
-        .internal()?;
-    if let Some(existing) = Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .order_by_asc(Column::CreatedAt)
-        .one(conn)
-        .await
-        .internal()?
-    {
-        definition.name = existing.name;
-    }
-    Ok(definition)
-}
-
 pub(crate) async fn create_schema_with_status(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -571,14 +578,13 @@ pub(crate) async fn create_schema_with_status(
     use crate::models::_entities::schema_schemas::Column;
 
     validate_definition(&definition)?;
-    let definition = name_after_workspace_schema(conn, workspace_id, definition).await?;
+    // A workspace has one schema, identified by its ids: each version carries the name its definition gives, and versions number across the workspace.
     let name = definition.name.clone();
 
     lock_version(conn, workspace_id, &name).await?;
 
     let previous = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Name.eq(&name))
         .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
         .order_by_desc(Column::Version)
         .one(conn)
@@ -604,7 +610,6 @@ pub(crate) async fn create_schema_with_status(
 
     let latest_version = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Name.eq(&name))
         .order_by_desc(Column::Version)
         .one(conn)
         .await
@@ -629,7 +634,6 @@ pub(crate) async fn create_schema_with_status(
             )
             .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
             .filter(Column::WorkspaceId.eq(workspace_id))
-            .filter(Column::Name.eq(&name))
             .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
             .exec(conn)
             .await
@@ -751,16 +755,14 @@ pub(crate) async fn create_for_actor(
     .await
 }
 
-/// Reads the active version of a schema by name.
+/// Reads the workspace's schema.
 pub(crate) async fn get_active_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
-    name: &str,
 ) -> Result<SchemaRecord, YorishiroError> {
     active_for_action(
         ctx,
         actor,
-        name,
         crate::models::iam::policy::Action::GetActiveSchema,
     )
     .await
@@ -769,7 +771,6 @@ pub(crate) async fn get_active_for_actor(
 async fn active_for_action(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
-    name: &str,
     action: crate::models::iam::policy::Action,
 ) -> Result<SchemaRecord, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::read(
@@ -777,7 +778,7 @@ async fn active_for_action(
         actor,
         crate::models::iam::access::WorkspaceTarget::Permission(action),
         action,
-        async |session| get_active_schema(session.txn(), session.workspace_id()?, name).await,
+        async |session| get_workspace_schema(session.txn(), session.workspace_id()?).await,
     )
     .await
 }
@@ -805,13 +806,11 @@ pub(crate) async fn get_by_id_for_actor(
 pub(crate) async fn entity_type_json_schema_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
-    name: &str,
     entity_type: &str,
 ) -> Result<serde_json::Value, YorishiroError> {
     let record = active_for_action(
         ctx,
         actor,
-        name,
         crate::models::iam::policy::Action::GetEntityTypeJsonSchema,
     )
     .await?;
@@ -821,7 +820,8 @@ pub(crate) async fn entity_type_json_schema_for_actor(
         .get(entity_type)
         .ok_or_else(|| {
             YorishiroError::not_found(format!(
-                "entity_type '{entity_type}' not found in schema '{name}'"
+                "entity_type '{entity_type}' not found in schema '{}'",
+                record.name
             ))
         })?;
     Ok(metaschema::entity_type_to_json_schema(definition))

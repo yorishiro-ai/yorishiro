@@ -59,7 +59,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Preview changes and conflicts without writing a schema version. The schema must originate from a template library item, not a built-in template."
+        description = "Preview changes and conflicts without writing a schema version. The workspace schema must originate from a template library item."
     )]
     pub(crate) async fn preview_schema_merge(
         &self,
@@ -78,7 +78,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Merge changes from the originating template library item into a new schema version. Reports breaking changes and refuses conflicts. Built-in templates are not supported."
+        description = "Merge changes from the originating template library item into a new schema version. Reports breaking changes and refuses conflicts. A schema that did not come from a library template cannot be merged."
     )]
     pub(crate) async fn apply_schema_merge(
         &self,

@@ -149,7 +149,7 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
     // tasks-inject (do not remove)
 }
 
-/// Publishes the built-in templates as official marketplace listings when a process starts, after the migrations.
+/// Publishes the official templates as marketplace listings when a process starts, after the migrations.
 /// The marketplace is PostgreSQL-only; a failure is logged and does not stop the process, since the listings are not needed to serve requests.
 pub(crate) async fn publish_official_templates(ctx: &AppContext) {
     if !crate::db::is_postgres(&ctx.db) {

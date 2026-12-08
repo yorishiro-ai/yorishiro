@@ -21,7 +21,7 @@ use crate::edition::ee::models::inference_jobs::InferenceJobStatus;
 use crate::edition::ee::models::inference_proposals;
 use crate::edition::ee::models::workspace_llm_keys;
 
-/// `POST /api/schemas/active/{schema_name}/infer-fill`
+/// `POST /api/schemas/active/infer-fill`
 ///
 /// Enqueues an async infer-fill job whose answers are stored as reviewable proposals.
 /// Requires `inference_create` on the selected workspace.
@@ -31,14 +31,10 @@ use crate::edition::ee::models::workspace_llm_keys;
 async fn infer_fill(
     State(ctx): State<AppContext>,
     WorkspaceAuthenticated(auth_ctx): WorkspaceAuthenticated,
-    Path(crate::dtos::common::SchemaNamePath { schema_name }): Path<
-        crate::dtos::common::SchemaNamePath,
-    >,
 ) -> Result<Json<InferFillResponse>, ApiError> {
     // Gate before authentication so unlicensed requests all receive the same 404.
     let job_id =
-        crate::edition::ee::workers::infer_fill::enqueue_infer_fill(&ctx, &auth_ctx, schema_name)
-            .await?;
+        crate::edition::ee::workers::infer_fill::enqueue_infer_fill(&ctx, &auth_ctx).await?;
 
     Ok(Json(InferFillResponse {
         inference_job_id: job_id,
@@ -112,7 +108,7 @@ pub fn gated_routes() -> Routes {
         .tag("enterprise")
         .prefix("api/schemas")
         .add(
-            "/active/{schema_name}/infer-fill",
+            "/active/infer-fill",
             aide::axum::routing::post_with(infer_fill, |op| op.id("CreateInferenceJob")),
         )
 }

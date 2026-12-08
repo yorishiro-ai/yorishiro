@@ -1,6 +1,6 @@
 //! Background worker for async infer-fill operations.
 //!
-//! `POST /api/schemas/active/{schema_name}/infer-fill` enqueues this worker via Loco's queue.
+//! `POST /api/schemas/active/infer-fill` enqueues this worker via Loco's queue.
 //! The worker processes entities one-by-one, calling the LLM to propose missing field
 //! values and storing them as reviewable proposals.
 //!
@@ -82,14 +82,9 @@ async fn inference_snapshot(
             .await
             .internal()?;
 
-    let rows = infer_fill::entities_on_outdated_schema(
-        &schema_txn,
-        args.workspace_id,
-        &args.schema_name,
-        active.id,
-    )
-    .await
-    .internal()?;
+    let rows = infer_fill::entities_on_outdated_schema(&schema_txn, args.workspace_id, active.id)
+        .await
+        .internal()?;
     schema_txn.commit().await.internal()?;
 
     Ok((active, rows))
@@ -495,7 +490,6 @@ async fn defer_and_enqueue(
 pub async fn enqueue_infer_fill(
     ctx: &AppContext,
     auth: &crate::models::access_keys::AuthContext,
-    schema_name: String,
 ) -> Result<String, crate::YorishiroError> {
     let workspace_id = auth.require_workspace()?;
     if ctx.queue_provider.is_none() {
@@ -516,7 +510,9 @@ pub async fn enqueue_infer_fill(
         crate::models::iam::policy::Action::CreateInferenceJob,
     )
     .await?;
-    schema_schemas::get_active_schema(&txn, workspace_id, &schema_name).await?;
+    let schema_name = schema_schemas::get_workspace_schema(&txn, workspace_id)
+        .await?
+        .name;
     if workspace_llm_keys::get(authorization.as_ref().unwrap_or(&txn), workspace_id)
         .await
         .internal()?

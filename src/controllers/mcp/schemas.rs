@@ -1,4 +1,4 @@
-//! MCP tools for schemas: listing, creating, archiving and deleting versions, reading the active one, and the built-in templates.
+//! MCP tools for schemas: listing, creating, archiving and deleting versions, and reading the workspace schema.
 
 use crate::controllers::mcp::{render, try_tool, verified};
 use axum::http::request::Parts;
@@ -19,21 +19,14 @@ use crate::models::schema_schemas;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct GetActiveSchemaArgs {
-    pub schema_name: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
 pub(crate) struct GetSchemaByIdArgs {
     pub schema_id: Uuid,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct GetEntityTypeJsonSchemaArgs {
-    /// Name of the active schema.
-    pub schema_name: String,
     #[expect(clippy::doc_markdown, reason = "MCP exposes this description verbatim")]
-    /// entity_type name within that schema.
+    /// entity_type name within the workspace's schema.
     pub entity_type: String,
 }
 
@@ -101,17 +94,13 @@ impl YorishiroMcpServer {
         ok_json(summaries)
     }
 
-    #[tool(description = "Get the active schema definition by name.")]
+    #[tool(description = "Get the workspace's schema: its active version, with every entity type.")]
     pub async fn get_active_schema(
         &self,
-        Parameters(args): Parameters<GetActiveSchemaArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        render(
-            schema_schemas::get_active_for_actor(self.app_context(), actor, &args.schema_name)
-                .await,
-        )
+        render(schema_schemas::get_active_for_actor(self.app_context(), actor).await)
     }
 
     #[tool(description = "Get a schema version by ID.")]
@@ -124,7 +113,9 @@ impl YorishiroMcpServer {
         render(schema_schemas::get_by_id_for_actor(self.app_context(), actor, args.schema_id).await)
     }
 
-    #[tool(description = "Register a schema or add a version to an existing schema.")]
+    #[tool(
+        description = "Give the workspace its schema or add a version to it: a workspace has one schema, and a definition (or a library template) becomes its next version. Take a template from the template library; fork a marketplace template into it first."
+    )]
     pub async fn create_schema(
         &self,
         Parameters(args): Parameters<CreateSchemaArgs>,
@@ -151,7 +142,6 @@ impl YorishiroMcpServer {
             schema_schemas::entity_type_json_schema_for_actor(
                 self.app_context(),
                 actor,
-                &args.schema_name,
                 &args.entity_type,
             )
             .await,

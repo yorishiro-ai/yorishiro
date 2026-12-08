@@ -1,4 +1,4 @@
-//! REST routes for schemas and the built-in templates.
+//! REST routes for the workspace schema.
 
 use crate::controllers::Created;
 use axum::Json;
@@ -59,12 +59,9 @@ async fn create_schema(
 async fn get_active_schema(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaNamePath { schema_name }): Path<
-        crate::dtos::common::SchemaNamePath,
-    >,
 ) -> Result<Json<SchemaRecord>, ApiError> {
     Ok(Json(
-        schema_schemas::get_active_for_actor(&ctx, actor, &schema_name).await?,
+        schema_schemas::get_active_for_actor(&ctx, actor).await?,
     ))
 }
 
@@ -83,14 +80,12 @@ pub(crate) async fn get_schema_by_id(
 pub(crate) async fn get_entity_type_json_schema(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaNameEntityTypePath {
-        schema_name,
-        entity_type,
-    }): Path<crate::dtos::common::SchemaNameEntityTypePath>,
+    Path(crate::dtos::common::EntityTypePath { entity_type }): Path<
+        crate::dtos::common::EntityTypePath<String>,
+    >,
 ) -> Result<Json<Value>, ApiError> {
     Ok(Json(
-        schema_schemas::entity_type_json_schema_for_actor(&ctx, actor, &schema_name, &entity_type)
-            .await?,
+        schema_schemas::entity_type_json_schema_for_actor(&ctx, actor, &entity_type).await?,
     ))
 }
 
@@ -107,7 +102,7 @@ pub fn routes() -> Routes {
             aide::axum::routing::post_with(create_schema, |op| op.id("CreateSchema")),
         )
         .add(
-            "/active/{schema_name}",
+            "/active",
             aide::axum::routing::get_with(get_active_schema, |op| op.id("GetActiveSchema")),
         )
         .add(
@@ -124,7 +119,7 @@ pub fn routes() -> Routes {
             aide::axum::routing::post_with(archive_schema, |op| op.id("ArchiveSchema")),
         )
         .add(
-            "/active/{schema_name}/entity-types/{entity_type}/json-schema",
+            "/active/entity-types/{entity_type}/json-schema",
             aide::axum::routing::get_with(get_entity_type_json_schema, |op| {
                 op.id("GetEntityTypeJsonSchema")
             }),

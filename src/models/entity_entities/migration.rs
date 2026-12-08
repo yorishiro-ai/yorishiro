@@ -20,10 +20,7 @@ pub async fn drift(
     entity_id: Uuid,
 ) -> Result<EntityDrift, YorishiroError> {
     let entity = super::operations::get(conn, workspace_id, entity_id).await?;
-    let own =
-        crate::models::schema_schemas::get_by_id(conn, workspace_id, entity.schema_id).await?;
-    let active =
-        crate::models::schema_schemas::get_active_schema(conn, workspace_id, &own.name).await?;
+    let active = crate::models::schema_schemas::get_workspace_schema(conn, workspace_id).await?;
 
     // The entity's own type definition may be absent from the active version: the type was dropped.
     // Nothing is "missing" in that case; the whole type is, which the version numbers already say.
@@ -45,27 +42,20 @@ pub async fn drift(
     })
 }
 
-/// Counts what a batch migration to `schema_name`'s active version would face.
+/// Counts what a batch migration to the workspace schema's active version would face.
 /// Reads only.
 ///
 /// Reads stored data in bounded pages because entities on the same schema version can have different missing values.
 pub async fn migration_dry_run(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    schema_name: &str,
 ) -> Result<MigrationDryRun, YorishiroError> {
     use crate::models::_entities::entity_entities::Column;
 
-    let active =
-        crate::models::schema_schemas::get_active_schema(conn, workspace_id, schema_name).await?;
+    let active = crate::models::schema_schemas::get_workspace_schema(conn, workspace_id).await?;
 
     let mut rows = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
-        .join(
-            sea_orm::JoinType::InnerJoin,
-            crate::models::_entities::entity_entities::Relation::SchemaSchemas.def(),
-        )
-        .filter(crate::models::_entities::schema_schemas::Column::Name.eq(schema_name))
         .order_by_asc(Column::Id)
         .paginate(conn, crate::models::pagination::MAX_LIST_LIMIT as u64);
 
@@ -124,7 +114,7 @@ pub async fn migration_dry_run(
     }
 
     Ok(MigrationDryRun {
-        schema_name: schema_name.to_string(),
+        schema_name: active.name.clone(),
         active_version: active.version,
         total_entities: total,
         current,
@@ -186,14 +176,12 @@ fn missing_fields_in_value(
 pub(crate) async fn fill_defaults(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    schema_name: &str,
     job_id: Uuid,
     updated_by: Option<Uuid>,
 ) -> Result<FillDefaultsReport, YorishiroError> {
     use crate::models::_entities::entity_entities::Column;
 
-    let active =
-        crate::models::schema_schemas::get_active_schema(conn, workspace_id, schema_name).await?;
+    let active = crate::models::schema_schemas::get_workspace_schema(conn, workspace_id).await?;
 
     let rows = Entity::find()
         .select_only()
@@ -204,11 +192,6 @@ pub(crate) async fn fill_defaults(
             Column::EmbeddingSyncToken,
         ])
         .filter(Column::WorkspaceId.eq(workspace_id))
-        .join(
-            sea_orm::JoinType::InnerJoin,
-            crate::models::_entities::entity_entities::Relation::SchemaSchemas.def(),
-        )
-        .filter(crate::models::_entities::schema_schemas::Column::Name.eq(schema_name))
         .filter(Column::SchemaId.ne(active.id))
         .into_model::<FillCandidate>()
         .all(conn)
@@ -263,7 +246,7 @@ pub(crate) async fn fill_defaults(
     }
 
     Ok(FillDefaultsReport {
-        schema_name: schema_name.to_string(),
+        schema_name: active.name.clone(),
         job_id,
         entities_updated: i64::try_from(updated_tokens.len()).internal()?,
         fields_filled,
@@ -351,7 +334,6 @@ pub(crate) async fn drift_for_actor(
 pub(crate) async fn migration_dry_run_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
-    name: &str,
 ) -> Result<MigrationDryRun, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
@@ -360,7 +342,7 @@ pub(crate) async fn migration_dry_run_for_actor(
             crate::models::iam::policy::Action::PreviewMigration,
         ),
         crate::models::iam::policy::Action::PreviewMigration,
-        async |session| migration_dry_run(session.txn(), session.workspace_id()?, name).await,
+        async |session| migration_dry_run(session.txn(), session.workspace_id()?).await,
     )
     .await
 }

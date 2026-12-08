@@ -138,7 +138,6 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             &ctx.db,
             workspace_id,
             entity_entities::CreateEntityInput {
-                schema_name: "note".into(),
                 entity_type: "note".into(),
                 data: json!({ "title": "before" }),
             },
@@ -213,7 +212,6 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
                 .expect("report text"),
         )
         .expect("serialized fill_defaults report");
-        assert_eq!(report["schema_name"], "note");
         assert!(report["migration_job_id"].as_str().is_some());
         assert!(report.get("entities_updated").is_none());
         let job_id: Uuid = report["migration_job_id"]

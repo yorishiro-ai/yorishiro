@@ -16,7 +16,6 @@ use crate::workers::{
 pub struct FillDefaultsArgs {
     pub(crate) lifecycle_id: Option<Uuid>,
     actor: job_results::JobActor,
-    pub(crate) schema_name: String,
     pub(crate) worker_class: WorkerClass,
 }
 
@@ -59,7 +58,6 @@ impl FillDefaultsWorker {
                 let report = entity_entities::fill_defaults(
                     txn,
                     args.actor.workspace_id,
-                    &args.schema_name,
                     job_id,
                     args.actor.user_id,
                 )
@@ -73,7 +71,7 @@ impl FillDefaultsWorker {
                     )
                     .await?;
                 }
-                Ok(serde_json::json!({"schema_name": args.schema_name, "job_id": job_id,
+                Ok(serde_json::json!({"schema_name": report.schema_name, "job_id": job_id,
                     "entities_updated": report.entities_updated, "fields_filled": report.fields_filled,
                     (entity_entities::FILL_UNDO_TOKENS): report.updated_tokens}))
             },
@@ -85,7 +83,6 @@ impl FillDefaultsWorker {
 pub(crate) async fn enqueue_for_actor(
     ctx: &AppContext,
     actor: crate::models::access_keys::AuthContext,
-    schema_name: String,
 ) -> Result<Uuid, crate::YorishiroError> {
     use crate::error::ResultExt;
     use crate::models::iam::{access::WorkspaceTarget, policy::Action};
@@ -100,14 +97,12 @@ pub(crate) async fn enqueue_for_actor(
             let auth = &session.ctx;
             let workspace_id = session.workspace_id()?;
             // Validate against the caller's scoped transaction before accepting a durable request.
-            crate::models::schema_schemas::get_active_schema(txn, workspace_id, &schema_name)
-                .await?;
+            crate::models::schema_schemas::get_workspace_schema(txn, workspace_id).await?;
             let worker_class =
                 crate::workers::target::resolve_worker_class(ctx, workspace_id).await?;
             let args = FillDefaultsArgs {
                 lifecycle_id: None,
                 actor: job_results::JobActor::from_auth(auth)?,
-                schema_name,
                 worker_class,
             };
             let id = dispatch_job(

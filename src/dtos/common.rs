@@ -139,17 +139,6 @@ pub struct MigrationJobIdPath<T = uuid::Uuid> {
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct SchemaNameEntityTypePath {
-    pub schema_name: String,
-    pub entity_type: String,
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct SchemaNamePath {
-    pub schema_name: String,
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
 pub struct SchemaIdPath<T0> {
     pub schema_id: T0,
 }
