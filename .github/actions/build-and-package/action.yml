@@ -39,39 +39,23 @@ runs:
         shared-key: package-${{ steps.image.outputs.tag }}-${{ inputs.edition }}-${{ inputs.arch }}
         save-if: ${{ github.ref == 'refs/heads/develop' }}
 
-    # Installing the compiler packages took from one to twenty minutes depending on the mirror, so the image is kept between runs.
-    # Its key is the stage itself, so a change to the base image or the package list builds it again.
-    - name: Read the package builder stage
-      id: builder
-      shell: bash
-      run: echo "hash=$(sed -n '/ AS package-builder$/,/^$/p' Dockerfile | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+    # Installing the compiler packages took from one to twenty minutes depending on the mirror, so its layers are cached.
+    # The cache is keyed by the layers' content, so a change to the base image or the package list builds them again; only develop writes it.
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-    - name: Restore the package builder image
-      id: builder-cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-      with:
-        path: ${{ runner.temp }}/package-builder.tar.zst
-        key: package-builder-${{ inputs.arch }}-${{ steps.builder.outputs.hash }}
-
-    - name: Load or build the package builder image
-      shell: bash
+    - name: Build the package builder image
+      uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
       env:
-        CACHE_HIT: ${{ steps.builder-cache.outputs.cache-hit }}
-        ARCHIVE: ${{ runner.temp }}/package-builder.tar.zst
-      run: |
-        if [ "$CACHE_HIT" = true ]; then
-          zstd -dc "$ARCHIVE" | docker load
-        else
-          docker buildx bake -f .github/docker/docker-bake.hcl --load package-builder
-          docker save yorishiro-package-builder | zstd -T0 -3 -o "$ARCHIVE"
-        fi
-
-    - name: Save the package builder image
-      if: ${{ steps.builder-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/develop' }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        # The build record would be uploaded as an artifact that the package tests' downloads then pick up.
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
       with:
-        path: ${{ runner.temp }}/package-builder.tar.zst
-        key: package-builder-${{ inputs.arch }}-${{ steps.builder.outputs.hash }}
+        source: .
+        files: .github/docker/docker-bake.hcl
+        targets: package-builder
+        load: true
+        set: |
+          package-builder.cache-from=type=gha,scope=package-builder-${{ inputs.arch }}
+          ${{ github.ref == 'refs/heads/develop' && format('package-builder.cache-to=type=gha,mode=max,scope=package-builder-{0}', inputs.arch) || '' }}
 
     - name: Build
       shell: bash
