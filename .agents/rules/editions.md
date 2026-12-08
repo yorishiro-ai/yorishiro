@@ -9,8 +9,9 @@ One repository, two licences. Everything outside `ee/` is BUSL-1.1; `ee/` is the
 **Only `src/lib.rs` may assemble the enterprise overlay.** Other base modules contain no `cfg(feature = "enterprise")`, no `cfg(not(feature = "enterprise"))`, no `crate::ee`, no path into `ee/`, and no overlay names, queues, branches, or registrations, comments included.
 Domain dependencies run from `ee/` into the base, not back.
 
-`scripts/check_edition_boundary.py` checks all other source modules for overlay names and branches, including comments, aliases and paths split over lines.
-Both check-all targets and CI run it, with deliberate-violation tests.
+`make edition-boundary-check` greps every other source module for overlay names, including comments and `cfg` features.
+A real reference, through an alias or a path split over lines, also fails the community build, which has no `ee/`.
+Both check-all targets and CI run both.
 
 ## Classification
 
