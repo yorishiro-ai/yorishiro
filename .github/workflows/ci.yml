@@ -162,7 +162,7 @@ jobs:
       LOCO_ENV: test
     services:
       db:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -250,7 +250,7 @@ jobs:
       LLVM_PROFILE_FILE: ${{ github.workspace }}/target/ci-tests/coverage-%p-%m.profraw
     services:
       db:
-        image: ${{ matrix.database == 'postgres' && 'pgvector/pgvector:pg18' || '' }}
+        image: ${{ matrix.database == 'postgres' && 'pgvector/pgvector:0.8.7-pg18' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
