@@ -79,7 +79,8 @@ impl Entity {
         Ok((token, seconds))
     }
 
-    /// Issues a long-term key for an IAM user without extending the issuer's lifetime.
+    /// Issues a long-term key for an IAM user.
+    /// A long-term issuer's lifetime bounds the new key; a login session's does not.
     pub(crate) async fn create_delegated_access_key(
         db: &DatabaseConnection,
         issuer: &AuthContext,
@@ -114,7 +115,10 @@ impl Entity {
         let mut expires_at = lifetime
             .duration()
             .map(|duration| (now + duration).fixed_offset());
-        if let Some(limit) = issuer_key.expires_at {
+        // A login session proves the caller is signed in now; it does not bound the keys that person may create.
+        // A long-term key stands in for its owner, so it cannot mint a key that outlasts it.
+        let bounded_by_issuer = issuer_key.kind != CredentialKind::Temporary.as_db_str();
+        if let Some(limit) = issuer_key.expires_at.filter(|_| bounded_by_issuer) {
             if expires_at.is_some_and(|expiry| expiry > limit) {
                 return Err(YorishiroError::AccessDenied {
                     message: "requested expiry exceeds the issuing key's lifetime".into(),

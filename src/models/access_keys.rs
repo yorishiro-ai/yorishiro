@@ -56,44 +56,57 @@ db_enum! {
     }
 }
 
+/// How long a long-term key stays valid: a number of days, or `"unlimited"`.
 #[derive(Clone, Copy, Default, serde::Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(try_from = "LifetimeInput")]
+#[schemars(with = "LifetimeInput")]
 pub(crate) enum AccessKeyLifetime {
-    /// For fixed integrations that rotate keys manually.
+    /// Inherits the expiry of the issuing long-term key, if it has one.
     #[default]
     Unlimited,
-    /// For a brief task.
-    OneHour,
-    /// For a short work session.
-    ThreeHours,
-    /// For a half-day session.
-    SixHours,
-    /// For a long work session.
-    TwelveHours,
-    /// For a daily integration.
-    OneDay,
-    /// For a weekly integration.
-    OneWeek,
-    /// For a two-week integration.
-    TwoWeeks,
-    /// For a monthly integration (30 days).
-    OneMonth,
+    Days(u32),
+}
+
+/// The longest fixed lifetime, in days.
+const MAX_LIFETIME_DAYS: u32 = 36_600;
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+enum LifetimeInput {
+    /// A number of days from 1 to 36600.
+    Days(#[schemars(range(min = 1, max = 36600))] u32),
+    /// No expiry of its own.
+    Word(UnlimitedWord),
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+enum UnlimitedWord {
+    #[serde(rename = "unlimited")]
+    Unlimited,
+}
+
+impl TryFrom<LifetimeInput> for AccessKeyLifetime {
+    type Error = String;
+
+    fn try_from(input: LifetimeInput) -> Result<Self, String> {
+        match input {
+            LifetimeInput::Word(UnlimitedWord::Unlimited) => Ok(Self::Unlimited),
+            LifetimeInput::Days(days) if (1..=MAX_LIFETIME_DAYS).contains(&days) => {
+                Ok(Self::Days(days))
+            }
+            LifetimeInput::Days(_) => Err(format!(
+                "lifetime must be \"unlimited\" or from 1 to {MAX_LIFETIME_DAYS} days"
+            )),
+        }
+    }
 }
 
 impl AccessKeyLifetime {
-    const fn duration(self) -> Option<chrono::Duration> {
-        let hours = match self {
-            Self::Unlimited => return None,
-            Self::OneHour => 1,
-            Self::ThreeHours => 3,
-            Self::SixHours => 6,
-            Self::TwelveHours => 12,
-            Self::OneDay => 24,
-            Self::OneWeek => 168,
-            Self::TwoWeeks => 336,
-            Self::OneMonth => 720,
-        };
-        Some(chrono::Duration::hours(hours))
+    fn duration(self) -> Option<chrono::Duration> {
+        match self {
+            Self::Unlimited => None,
+            Self::Days(days) => Some(chrono::Duration::days(i64::from(days))),
+        }
     }
 }
 

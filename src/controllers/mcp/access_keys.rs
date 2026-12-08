@@ -41,7 +41,7 @@ pub(crate) struct UpdateAccessKeyArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_access_keys)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Issue a long-term key for the calling IAM user and return its secret once. Choose unlimited for manual rotation, hourly options for tasks or sessions, or daily, weekly, two-week, or monthly options for integrations. Requires iam:CreateAccessKey."
+        description = "Issue a long-term key for the calling IAM user and return its secret once. Set `lifetime` to a number of days from 1 to 36600, or leave it out for `unlimited`; a key issued with a long-term key cannot outlast it (`unlimited` inherits its expiry), while one issued from a login session can. Use a short lifetime for tasks and integrations you rotate often. Requires iam:CreateAccessKey."
     )]
     pub(crate) async fn create_access_key(
         &self,
