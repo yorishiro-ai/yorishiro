@@ -1,7 +1,9 @@
 name: Auto Label
 
+# `pull_request`, not `pull_request_target`: GitHub blocks the latter in public repositories since 2026-12-02, which made every run fail at startup.
+# A pull request from a fork gets a read-only token and Dependabot labels its own pull requests, so only the repository's own branches are labelled here.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -12,8 +14,8 @@ jobs:
   label:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     steps:
-      # Read the base repository's label configuration without checking out PR code.
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
