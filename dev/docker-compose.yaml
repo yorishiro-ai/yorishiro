@@ -45,7 +45,7 @@ x-consumer: &consumer
 
 services:
   db:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:0.8.7-pg18
     shm_size: 1gb
     # Reap orphan children outside PostgreSQL so their exit cannot trigger cluster recovery.
     init: true

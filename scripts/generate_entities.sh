@@ -41,7 +41,7 @@ container=$(docker run --detach \
     --publish 127.0.0.1::5432 \
     --health-cmd 'pg_isready -U yorishiro -h 127.0.0.1' \
     --health-interval 1s --health-timeout 3s --health-retries 60 \
-    pgvector/pgvector:pg18)
+    pgvector/pgvector:0.8.7-pg18)
 
 ready=false
 for ((attempt=0; attempt<90; attempt++)); do

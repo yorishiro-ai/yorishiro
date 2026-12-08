@@ -3,7 +3,7 @@ name: yorishiro-test
 
 services:
   testdb:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:0.8.7-pg18
     shm_size: 1gb
     init: true
     container_name: testdb
