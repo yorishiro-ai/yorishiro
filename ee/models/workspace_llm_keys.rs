@@ -43,7 +43,7 @@ pub(crate) async fn set_as(
         .commit()
         .await
         .internal()?;
-    let base_url = validate_credentials(base_url, api_key)?;
+    let base_url = validate_credentials(ctx, base_url, api_key)?;
     let config = InferenceConfig {
         base_url: base_url.into(),
         model: model.into(),

@@ -32,7 +32,7 @@ pub(crate) async fn configure(
         .await
         .internal()?;
     let config = OpenAiCompatibleConfig {
-        base_url: validate_credentials(&request.base_url, &request.api_key)?.into(),
+        base_url: validate_credentials(ctx, &request.base_url, &request.api_key)?.into(),
         model: request.model,
         api_key: request.api_key,
         dimensions: dimension_count(request.dimensions)?,
@@ -94,9 +94,12 @@ pub(crate) async fn resolve(
         return Ok(None);
     };
     let settings = crate::data::settings::configured(ctx).internal()?;
-    Ok(Some(Arc::new(OpenAiCompatibleProvider::with_timeouts(
+    Ok(Some(Arc::new(OpenAiCompatibleProvider::with_client(
         config,
-        settings.http_timeouts,
+        crate::edition::ee::services::outbound::tenant_client(
+            settings.http_timeouts.embedding_request(),
+            &settings.provider_allowed_networks,
+        ),
     ))))
 }
 

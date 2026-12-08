@@ -109,10 +109,14 @@ async fn perform_infer_fill(
 
     let (active, rows) = inference_snapshot(ctx, args).await?;
 
-    let timeouts = crate::data::settings::configured(ctx)
-        .map_err(Error::wrap)?
-        .http_timeouts;
-    let client = InferenceClient::with_timeouts(config, timeouts);
+    let settings = crate::data::settings::configured(ctx).map_err(Error::wrap)?;
+    let client = InferenceClient::with_client(
+        config,
+        crate::edition::ee::services::outbound::tenant_client(
+            std::time::Duration::from_secs(settings.http_timeouts.inference_request_seconds),
+            &settings.provider_allowed_networks,
+        ),
+    );
 
     let mut skipped = 0i64;
     let mut batches = Vec::new();

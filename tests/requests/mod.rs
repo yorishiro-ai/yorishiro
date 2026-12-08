@@ -131,6 +131,11 @@ fn request_config(overrides: &[Override]) -> Config {
     .chain([
         ("database.acquire_timeout", 30_000.into()),
         ("database.connect_timeout", 30_000.into()),
+        // The provider stubs listen on the loopback interface.
+        (
+            "settings.provider_allowed_networks",
+            serde_json::json!(["127.0.0.0/8"]),
+        ),
     ])
     .chain(overrides.iter().cloned())
     .collect();

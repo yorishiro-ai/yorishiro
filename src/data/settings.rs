@@ -40,6 +40,9 @@ pub struct Settings {
     /// Peer networks allowed to reach REST, MCP, and the API documentation.
     #[serde(default)]
     pub(crate) http_allowed_networks: Vec<ipnet::IpNet>,
+    /// Networks, beyond the public internet, that a workspace's provider `base_url` may reach.
+    #[serde(default)]
+    pub provider_allowed_networks: Vec<ipnet::IpNet>,
     /// Serves Swagger UI and the `OpenAPI` document at `/docs`; off unless an operator turns it on.
     #[serde(default)]
     pub(crate) docs_enabled: bool,

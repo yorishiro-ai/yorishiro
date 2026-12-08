@@ -113,6 +113,47 @@ async fn a_non_http_base_url_is_refused() {
     .await;
 }
 
+/// A provider URL that names a private, loopback or link-local address is refused unless an operator allowed its network.
+#[tokio::test]
+async fn a_private_base_url_is_refused_unless_its_network_is_allowed() {
+    let overrides = [("settings.provider_allowed_networks", serde_json::json!([]))];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        for (path, body) in [
+            (
+                "/api/workspace/llm-provider",
+                serde_json::json!({"model": "m", "api_key": "k"}),
+            ),
+            (
+                "/api/workspace/embedding-provider",
+                serde_json::json!({"model": "m", "api_key": "k", "dimensions": 8}),
+            ),
+        ] {
+            for url in [
+                "http://169.254.169.254/latest",
+                "http://127.0.0.1:9/v1",
+                "http://[::1]/v1",
+                "http://10.0.0.5/v1",
+            ] {
+                let mut body = body.clone();
+                body["base_url"] = url.into();
+                let put = request
+                    .put(path)
+                    .add_header("Authorization", format!("Bearer {}", setup.api_key))
+                    .json(&body)
+                    .await;
+                assert_eq!(put.status_code(), 422, "{path} {url}: {}", put.text());
+                assert!(
+                    put.text().contains("public address"),
+                    "{path} {url}: {}",
+                    put.text()
+                );
+            }
+        }
+    })
+    .await;
+}
+
 /// A workspace with no credentials configured is refused with one clear error before any entity is scanned, rather than reporting zero applied in a way that reads as "nothing to infer".
 #[tokio::test]
 async fn infer_fill_without_a_configured_key_is_refused() {
