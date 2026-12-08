@@ -55,6 +55,64 @@ mod advisory_lock_tests {
         .await;
     }
 
+    /// Requests of one tenant overlap while they only evaluate IAM, and a change to the tenant waits for them.
+    #[tokio::test]
+    async fn postgres_tenant_changes_wait_for_running_evaluations_but_reads_do_not() {
+        use axum::http::StatusCode;
+        use std::time::{Duration, Instant};
+
+        use crate::requests::fixtures::{TenantArgs, TestTenant};
+        use yorishiro::db::lock_tenant_membership_shared;
+
+        if !crate::require_postgres_backend() {
+            return;
+        }
+        boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let key = crate::requests::fixtures::issue_tenant_key(
+                &ctx,
+                tenant.tenant_id,
+                tenant.owner_id,
+            )
+            .await;
+            let bearer = format!("Bearer {key}");
+            // Stands for another request of the tenant that is evaluating IAM.
+            let running = ctx.db.begin().await.expect("running evaluation");
+            lock_tenant_membership_shared(&running, tenant.tenant_id)
+                .await
+                .expect("shared hold");
+
+            let read = tokio::time::timeout(
+                Duration::from_secs(10),
+                request
+                    .get("/api/entities")
+                    .add_header("Authorization", &bearer),
+            )
+            .await
+            .expect("a read must not wait for another evaluation");
+            read.assert_status_ok();
+
+            let started = Instant::now();
+            let ((), change) = tokio::join!(
+                async {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    running.rollback().await.expect("end the evaluation");
+                },
+                request
+                    .post("/api/groups")
+                    .add_header("Authorization", &bearer)
+                    .json(&serde_json::json!({"name": "waits-for-evaluations"})),
+            );
+            change.assert_status(StatusCode::CREATED);
+            assert!(
+                started.elapsed() >= Duration::from_millis(1800),
+                "a change to the tenant must wait for the running evaluation, took {:?}",
+                started.elapsed()
+            );
+        })
+        .await;
+    }
+
     #[tokio::test]
     async fn postgres_named_locks_exclude_until_transaction_end() {
         if !crate::require_postgres_backend() {
