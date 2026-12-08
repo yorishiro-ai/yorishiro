@@ -5,8 +5,8 @@
 !rust-toolchain.toml
 !.cargo/config.toml
 !src/**/*.rs
+!src/templates/*.json
 !ee/**/*.rs
-!ee/templates/*.json
 !ee/keys/licence-public.pem
 !migration/Cargo.toml
 !migration/src/**/*.rs

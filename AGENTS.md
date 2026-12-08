@@ -58,7 +58,7 @@ Cross-table IAM operations live under `src/models/iam/`, and the shared JSONL im
 ### Not a model
 
 - `migration/src/` and `src/db.rs` are database concerns, not model concerns. They stay outside `models/`.
-- The official templates are static data: `ee/data/templates.rs` embeds `ee/templates/*.json`, and `seed_official_templates` publishes them to the marketplace.
+- The official templates are static data: `src/data/templates.rs` embeds `src/templates/*.json`. Every start writes them into the template library as rows of the Official tenant; the marketplace publishes them as versions in addition.
 - `src/db.rs` handles connection pooling, two-pool architecture (identity pool for control plane, tenant pool for RLS-scoped requests), and session primitives (`SET ROLE`, `RESET`, `set_config`).
 
 ### Raw SQL

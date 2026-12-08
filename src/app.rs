@@ -41,9 +41,22 @@ pub(crate) async fn boot<H: Hooks>(
     Box::pin(create_app::<H, Migrator>(mode, environment, config)).await
 }
 
-pub(crate) fn before_run(ctx: &AppContext) {
+pub(crate) async fn before_run(ctx: &AppContext) {
     for advisory in crate::data::config::topology_advisories(&ctx.config) {
         tracing::warn!("{advisory}");
+    }
+    // The templates are not needed to serve a request, so a failure is logged and the process starts.
+    match crate::models::template_templates::seed_official_library(&ctx.db).await {
+        Ok(templates) => tracing::info!(
+            target: "yorishiro::templates",
+            count = templates.len(),
+            "official templates are in the library"
+        ),
+        Err(error) => tracing::error!(
+            target: "yorishiro::templates",
+            %error,
+            "writing the official templates into the library failed; tenants see no official templates until a start succeeds"
+        ),
     }
 }
 
