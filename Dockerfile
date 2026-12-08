@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.29.0
 
-ARG DEBIAN_IMAGE=debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG DEBIAN_IMAGE=debian:13.8-slim
 
 # Package binaries use the oldest supported glibc, independently of the container runtime.
-FROM almalinux:10.3-minimal@sha256:61a5d87b6ef31f1db8ac1a6f24fe99bc90e93ecc1234c56a61fc5caf980d8a3b AS package-builder
+FROM almalinux:10.3-minimal AS package-builder
 RUN microdnf install -y gcc gcc-c++ openssl-devel pkgconf-pkg-config git binutils \
     && microdnf clean all
 ENV PATH=/usr/local/cargo/bin:$PATH
