@@ -47,9 +47,6 @@ fn tool_names_match_the_policy_action_catalog() {
         if action.service() == Service::Compute {
             continue; // Compute actions currently authorize model operations only.
         }
-        if action.service() == Service::Marketplace {
-            continue; // The marketplace is gone; its actions stay so stored policy documents still parse.
-        }
         let mut tool = String::new();
         for (index, ch) in action.name().chars().enumerate() {
             if index != 0 && ch.is_ascii_uppercase() {
