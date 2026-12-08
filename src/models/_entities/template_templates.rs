@@ -23,8 +23,6 @@ pub struct Model {
     pub definition: Json,
     #[sea_orm(column_type = "Text", nullable)]
     pub locale: Option<String>,
-    #[sea_orm(column_type = "Text")]
-    pub visibility: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub author: Option<String>,
     pub fork_of: Option<Uuid>,
