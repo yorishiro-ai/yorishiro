@@ -7,7 +7,8 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateAccessKeyRequest {
     pub(crate) name: String,
-    /// Choose a lifetime for the integration. Unlimited (default) inherits any expiry of the issuing credential.
+    /// Days the key stays valid (1 to 36600), or `"unlimited"` (default), which inherits any expiry of the issuing long-term key.
+    /// A key issued with a long-term key cannot outlast it; one issued from a login session can.
     #[serde(default)]
     pub(crate) lifetime: crate::models::access_keys::AccessKeyLifetime,
 }

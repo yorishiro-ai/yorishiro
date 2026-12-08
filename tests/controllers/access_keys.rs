@@ -68,7 +68,7 @@ async fn delegated_expiry_cannot_outlive_the_issuing_key() {
         let issued = request
             .post("/api/access-keys")
             .add_header("Authorization", &owner)
-            .json(&serde_json::json!({"name":"short-admin","lifetime":"one_hour"}))
+            .json(&serde_json::json!({"name":"short-admin","lifetime":1}))
             .await;
         issued.assert_status(StatusCode::CREATED);
         let issued = issued.json::<Value>();
@@ -86,7 +86,7 @@ async fn delegated_expiry_cannot_outlive_the_issuing_key() {
         request
             .post("/api/access-keys")
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":"longer","lifetime":"three_hours"}))
+            .json(&serde_json::json!({"name":"longer","lifetime":2}))
             .await
             .assert_status(StatusCode::FORBIDDEN);
         request
@@ -442,7 +442,7 @@ async fn update_changes_name_and_enabled_flag_but_keeps_the_issued_lifetime() {
             .post("/api/access-keys")
             .add_header("Authorization", &auth)
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({"name":"before","lifetime":"one_hour"}))
+            .json(&serde_json::json!({"name":"before","lifetime":1}))
             .await;
         created.assert_status(StatusCode::CREATED);
         let created: Value = created.json();
@@ -565,6 +565,59 @@ async fn update_rejects_invalid_key_metadata() {
                 .json(&body)
                 .await
                 .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn lifetime_is_a_number_of_days_or_unlimited() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let administrator =
+            fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
+        let tenant_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
+        let auth = format!("Bearer {tenant_key}");
+        let issue = |lifetime: Value| {
+            request
+                .post("/api/access-keys")
+                .add_header("Authorization", &auth)
+                .json(&serde_json::json!({"name":"k","lifetime":lifetime}))
+        };
+
+        let thirty = issue(serde_json::json!(30)).await;
+        thirty.assert_status(StatusCode::CREATED);
+        let expires: chrono::DateTime<chrono::Utc> = thirty.json::<Value>()["expires_at"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let days = (expires - chrono::Utc::now()).num_days();
+        assert!((29..=30).contains(&days), "{days}");
+
+        // 2 keys is the limit, so free a slot before the next success.
+        let first = thirty.json::<Value>();
+        request
+            .delete(&format!(
+                "/api/access-keys/{}",
+                first["access_key_id"].as_str().unwrap()
+            ))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let unlimited = issue(serde_json::json!("unlimited")).await;
+        unlimited.assert_status(StatusCode::CREATED);
+        assert_eq!(unlimited.json::<Value>()["expires_at"], Value::Null);
+
+        for bad in [
+            serde_json::json!(0),
+            serde_json::json!(36601),
+            serde_json::json!("forever"),
+            serde_json::json!("one_hour"),
+        ] {
+            let rejected = issue(bad.clone()).await;
+            assert!(rejected.status_code().is_client_error(), "{bad}");
+            assert_ne!(rejected.status_code(), StatusCode::CREATED, "{bad}");
         }
     })
     .await;
