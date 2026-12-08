@@ -121,6 +121,7 @@ pub mod edition {
 
         async fn before_run(ctx: &AppContext) -> Result<()> {
             base::before_run(ctx);
+            active::publish_official_templates(ctx).await;
             Ok(())
         }
 
@@ -275,6 +276,12 @@ pub mod edition {
         ) -> Result<Option<crate::workers::lifecycle::WorkStatus>> {
             Ok(None)
         }
+
+        #[expect(
+            clippy::unused_async,
+            reason = "matches the application composition seam"
+        )]
+        pub(super) async fn publish_official_templates(_ctx: &AppContext) {}
 
         #[expect(clippy::unused_async, reason = "Loco declares this hook async")]
         pub(super) async fn seed(_ctx: &AppContext) -> Result<()> {

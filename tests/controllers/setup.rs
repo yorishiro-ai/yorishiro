@@ -1,6 +1,6 @@
 use crate::requests::boot_request_with;
 use axum::http::StatusCode;
-use sea_orm::{EntityTrait, PaginatorTrait};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use yorishiro::App;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -25,6 +25,9 @@ async fn concurrent_setup_creates_only_one_account() {
         );
         assert_eq!(
             yorishiro::models::tenant_tenants::Entity::find()
+                .filter(
+                    yorishiro::models::_entities::tenant_tenants::Column::Id.ne(uuid::Uuid::nil())
+                )
                 .count(&ctx.db)
                 .await
                 .unwrap(),
@@ -55,6 +58,9 @@ async fn failed_setup_rolls_back_before_a_valid_retry() {
         assert_eq!(invalid.status_code(), StatusCode::CONFLICT);
         assert_eq!(
             yorishiro::models::tenant_tenants::Entity::find()
+                .filter(
+                    yorishiro::models::_entities::tenant_tenants::Column::Id.ne(uuid::Uuid::nil())
+                )
                 .count(&ctx.db)
                 .await
                 .unwrap(),
