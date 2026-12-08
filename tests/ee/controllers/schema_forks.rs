@@ -52,7 +52,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {source_key}"))
             .add_header("x-workspace-id", source_workspace_id.to_string())
-            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .json(&fixtures::task_management())
             .await;
         assert_eq!(schema_response.status_code(), StatusCode::CREATED);
         let schema: serde_json::Value = schema_response.json();
@@ -241,7 +241,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {source_key}"))
             .add_header("x-workspace-id", source_workspace_id.to_string())
-            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .json(&fixtures::task_management())
             .await;
         assert_eq!(
             source_v2.status_code(),
@@ -428,7 +428,7 @@ async fn schema_fork_http_routes_use_rls_for_cross_tenant_isolation() {
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {source_key}"))
             .add_header("x-workspace-id", source_workspace.to_string())
-            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .json(&fixtures::task_management())
             .await;
         assert_eq!(source_response.status_code(), StatusCode::CREATED);
         let source: serde_json::Value = source_response.json();
@@ -546,7 +546,7 @@ async fn schema_forks_reject_transitive_workspace_cycles() {
                 .post("/api/schemas")
                 .add_header("Authorization", format!("Bearer {key}"))
                 .add_header("x-workspace-id", workspace.to_string())
-                .json(&serde_json::json!({ "template_id": "task-management" }))
+                .json(&fixtures::task_management())
                 .await;
             assert_eq!(
                 response.status_code(),
@@ -644,7 +644,7 @@ async fn schema_fork_rls_and_integrity_reject_cross_tenant_rows() {
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {source_key}"))
             .add_header("x-workspace-id", source_workspace.to_string())
-            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .json(&fixtures::task_management())
             .await;
         let source: serde_json::Value = source_response.json();
         let source_schema_id = source["schema"]["schema_id"].as_str().unwrap();
@@ -762,7 +762,7 @@ async fn sqlite_schema_fork_integrity_rejects_cross_tenant_rows() {
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {source_key}"))
             .add_header("x-workspace-id", source_workspace.to_string())
-            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .json(&fixtures::task_management())
             .await;
         let source: serde_json::Value = source_response.json();
         let target = fixtures::create_workspace(&ctx, tenant_a, "sqlite-target").await;
@@ -850,7 +850,7 @@ async fn a_fork_needs_permission_to_read_the_source_schema() {
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {source_key}"))
             .add_header("x-workspace-id", source_workspace_id.to_string())
-            .json(&serde_json::json!({ "template_id": "task-management" }))
+            .json(&fixtures::task_management())
             .await
             .json();
         let source_schema_id = schema["schema"]["schema_id"].as_str().unwrap().to_owned();

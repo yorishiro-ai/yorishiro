@@ -10,11 +10,8 @@ use uuid::Uuid;
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
-use crate::data::templates::TemplateSummary;
 use crate::dtos::schemas::{CreateSchemaRequest, CreateSchemaResponse};
-use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
 use crate::models::schema_schemas::{self, SchemaRecord, SchemaSummary};
-use crate::models::template_templates;
 
 pub(crate) async fn archive_schema(
     State(ctx): State<AppContext>,
@@ -83,27 +80,6 @@ pub(crate) async fn get_schema_by_id(
     ))
 }
 
-pub(crate) async fn list_templates(
-    State(ctx): State<AppContext>,
-    AuthContext(actor): AuthContext,
-) -> Result<Json<Vec<TemplateSummary>>, ApiError> {
-    Ok(Json(
-        template_templates::list_builtin_as(&ctx.db, &actor).await?,
-    ))
-}
-
-async fn get_template(
-    State(ctx): State<AppContext>,
-    AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::TemplateIdPath { template_id }): Path<
-        crate::dtos::common::TemplateIdPath<String>,
-    >,
-) -> Result<Json<MetaSchemaDefinition>, ApiError> {
-    Ok(Json(
-        template_templates::get_builtin_as(&ctx.db, &actor, &template_id).await?,
-    ))
-}
-
 pub(crate) async fn get_entity_type_json_schema(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -152,19 +128,5 @@ pub fn routes() -> Routes {
             aide::axum::routing::get_with(get_entity_type_json_schema, |op| {
                 op.id("GetEntityTypeJsonSchema")
             }),
-        )
-}
-
-pub(crate) fn template_routes() -> Routes {
-    Routes::new()
-        .tag("community")
-        .prefix("api/templates")
-        .add(
-            "/",
-            aide::axum::routing::get_with(list_templates, |op| op.id("ListBuiltinTemplates")),
-        )
-        .add(
-            "/{template_id}",
-            aide::axum::routing::get_with(get_template, |op| op.id("GetBuiltinTemplate")),
         )
 }

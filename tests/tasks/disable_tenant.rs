@@ -31,14 +31,14 @@ async fn populated_tenant_cleanup_removes_schema_forks_entities_and_templates() 
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, target.tenant_id, target.owner_id).await;
         let created = request.post("/api/template-library")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&json!({"name":"retirement-notes", "definition":yorishiro::data::templates::get_template("general-notes").unwrap()})).await;
+            .json(&json!({"name":"retirement-notes", "definition":crate::requests::fixtures::general_notes()})).await;
         assert_eq!(created.status_code(), StatusCode::CREATED, "{}", created.text());
         let template_id: uuid::Uuid = created.json::<Value>()["template_id"].as_str().unwrap().parse().unwrap();
         let mut schemas = Vec::new();
         for tenant in [&target, &other] {
             let created = request.post("/api/schemas")
                 .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-                .json(&json!({"template_id":"task-management"})).await;
+                .json(&crate::requests::fixtures::task_management()).await;
             assert_eq!(created.status_code(), StatusCode::CREATED, "{}", created.text());
             schemas.push(created.json::<Value>()["schema"]["schema_id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap());
         }

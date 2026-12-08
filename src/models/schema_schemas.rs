@@ -702,14 +702,13 @@ pub(crate) async fn create_for_actor(
                         crate::models::template_templates::resolve_template_definition(
                             &ctx.db,
                             tenant_id,
-                            &template_id,
+                            template_id,
                         )
                         .await?;
-                    let origin =
-                        origin.map_or(SchemaOrigin::Inherit, |id| SchemaOrigin::FromTemplate {
-                            id,
-                            snapshot: definition.clone(),
-                        });
+                    let origin = SchemaOrigin::FromTemplate {
+                        id: origin,
+                        snapshot: definition.clone(),
+                    };
                     (definition, origin)
                 }
             };

@@ -120,7 +120,7 @@ pub mod edition {
         }
 
         async fn before_run(ctx: &AppContext) -> Result<()> {
-            base::before_run(ctx);
+            base::before_run(ctx).await;
             active::publish_official_templates(ctx).await;
             Ok(())
         }
@@ -170,7 +170,10 @@ pub mod edition {
         }
 
         async fn seed(ctx: &AppContext, _base_path: &Path) -> Result<()> {
-            active::seed(ctx).await
+            crate::models::template_templates::seed_official_library(&ctx.db)
+                .await
+                .map(|_| ())
+                .map_err(|error| loco_rs::Error::string(&error.to_string()))
         }
     }
 
@@ -282,11 +285,6 @@ pub mod edition {
             reason = "matches the application composition seam"
         )]
         pub(super) async fn publish_official_templates(_ctx: &AppContext) {}
-
-        #[expect(clippy::unused_async, reason = "Loco declares this hook async")]
-        pub(super) async fn seed(_ctx: &AppContext) -> Result<()> {
-            Ok(())
-        }
     }
 }
 pub mod error;

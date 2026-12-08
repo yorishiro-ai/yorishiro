@@ -17,7 +17,6 @@ use super::{YorishiroMcpServer, ok_json};
 use crate::dtos::schemas::CreateSchemaSource;
 use crate::models::schema_schemas;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
-use crate::models::template_templates;
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct GetActiveSchemaArgs {
@@ -27,11 +26,6 @@ pub(crate) struct GetActiveSchemaArgs {
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct GetSchemaByIdArgs {
     pub schema_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct GetTemplateArgs {
-    pub template_id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -60,10 +54,9 @@ pub(crate) struct CreateSchemaArgs {
     #[schemars(with = "Option<MetaSchemaDefinition>")]
     pub definition: Option<Value>,
     /// ID of a template to use as the definition instead of supplying one inline.
-    /// A UUID names a template library item (see `list_template_library_items`).
-    /// Other identifiers name built-in templates (see `list_builtin_templates`).
+    /// The UUID of a template library item (see `list_template_library_items`); fork a marketplace template into the library first.
     /// Mutually exclusive with `definition`; exactly one of the two must be set.
-    pub template_id: Option<String>,
+    pub template_id: Option<Uuid>,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_schemas)]
@@ -143,31 +136,6 @@ impl YorishiroMcpServer {
             args.template_id
         ));
         render(schema_schemas::create_for_actor(self.app_context(), actor, source).await)
-    }
-
-    #[tool(
-        description = "List built-in schema templates that can be used as a starting point for \
-                           create_schema instead of writing a definition from scratch"
-    )]
-    pub async fn list_builtin_templates(
-        &self,
-        Extension(parts): Extension<Parts>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let auth = verified!(self, parts);
-        render(template_templates::list_builtin_as(&self.app_context().db, &auth).await)
-    }
-
-    #[tool(description = "Get a built-in schema template definition by ID")]
-    pub(crate) async fn get_builtin_template(
-        &self,
-        Parameters(args): Parameters<GetTemplateArgs>,
-        Extension(parts): Extension<Parts>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let auth = verified!(self, parts);
-        render(
-            template_templates::get_builtin_as(&self.app_context().db, &auth, &args.template_id)
-                .await,
-        )
     }
 
     #[tool(

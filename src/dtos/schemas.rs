@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::error::YorishiroError;
 use crate::models::schema_schemas::SchemaRecord;
@@ -13,13 +14,13 @@ pub(crate) struct CreateSchemaResponse {
 
 /// Either an inline schema definition, or a reference to a template.
 ///
-/// `template_id` is either a built-in id (`"task-management"`, see `GET /api/templates`) or a UUID from the tenant's template library (`GET /api/template-library`).
+/// `template_id` is the UUID of a template in the tenant's library (`GET /api/template-library`); fork a marketplace template into the library first.
 ///
 /// The inline form uses a flat `MetaSchemaDefinition` body.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[schemars(with = "CreateSchemaSource")]
 pub(crate) struct CreateSchemaRequest {
-    template_id: Option<String>,
+    template_id: Option<Uuid>,
     #[serde(flatten)]
     definition: Map<String, Value>,
 }
@@ -44,13 +45,13 @@ impl TryFrom<CreateSchemaRequest> for CreateSchemaSource {
 #[serde(untagged)]
 pub(crate) enum CreateSchemaSource {
     Definition(MetaSchemaDefinition),
-    Template { template_id: String },
+    Template { template_id: Uuid },
 }
 
 impl CreateSchemaSource {
     pub(crate) fn from_parts(
         definition: Option<Value>,
-        template_id: Option<String>,
+        template_id: Option<Uuid>,
     ) -> Result<Self, YorishiroError> {
         let message = match (definition, template_id) {
             (Some(_), Some(_)) => "definition and template_id are mutually exclusive",

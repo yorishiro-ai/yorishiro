@@ -1,29 +1,14 @@
-//! Publishes the community edition's built-in templates as official marketplace listings.
+//! Publishes the official templates as marketplace versions.
 //!
+//! The templates themselves are written into every deployment's library at start (`models::template_templates::seed_official_library`); this adds a stable marketplace version for each.
 //! Bypasses the ownership check of `models::marketplace::publish_version`, since the seed has no authenticated tenant.
-//! It runs from a Loco task, not a request path.
 
 use crate::db;
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::_entities::{template_versions, tenant_tenants};
-use crate::models::tenant_tenants::INFRASTRUCTURE_TENANT_ID;
+use crate::models::_entities::template_versions;
+pub use crate::models::template_templates::OFFICIAL_TENANT_ID;
 use loco_rs::app::AppContext;
-use sea_orm::sea_query::OnConflict;
-use sea_orm::{
-    ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
-};
-use uuid::Uuid;
-
-/// The tenant that owns the officially published templates.
-/// A fixed id, so re-running the seed finds the same row.
-pub const OFFICIAL_TENANT_ID: Uuid = INFRASTRUCTURE_TENANT_ID;
-
-/// Shown as the listing's author.
-/// `template_templates.author` is free text, so no user account is needed.
-pub(crate) const OFFICIAL_AUTHOR: &str = "Yorishiro";
-
-const OFFICIAL_TENANT_NAME: &str = "Yorishiro Official";
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
 
 /// What one seeding run did.
 /// Callers report it; nothing branches on it.
@@ -34,27 +19,18 @@ pub struct SeedOutcome {
     pub unchanged: Vec<String>,
 }
 
-/// Publishes every built-in template as an official, community-visible marketplace listing.
+/// Publishes every official template as a stable marketplace version.
 ///
-/// Idempotent: a new version is published only when the built-in definition differs from the latest one already published.
-/// Calls `ensure_official_tenant` itself, so this still works standalone.
+/// Idempotent: a new version is published only when the definition differs from the latest one already published.
+/// Writes the library rows itself, so this still works standalone.
 pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, YorishiroError> {
     super::marketplace::require_postgres(&ctx.db, "publishing a template version")?;
-    ensure_official_tenant(&ctx.db).await?;
 
     let mut outcome = SeedOutcome::default();
 
-    for summary in crate::data::templates::list_templates() {
-        let definition = crate::data::templates::get_template(&summary.id)?;
-        let definition_json = serde_json::to_value(&definition).internal()?;
-
-        let template_id = upsert_template(
-            &ctx.db,
-            &summary.id,
-            summary.description.as_deref(),
-            &definition_json,
-        )
-        .await?;
+    for template in crate::models::template_templates::seed_official_library(&ctx.db).await? {
+        let (template_id, name, definition_json) =
+            (template.id, template.name, template.definition);
 
         // The advisory lock is transaction-scoped, so the comparison and the publish share one transaction:
         // processes that start together do not both publish the same definition.
@@ -82,20 +58,20 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
                     )
                 })?;
                 if latest.definition == definition_json {
-                    outcome.unchanged.push(summary.id.clone());
+                    outcome.unchanged.push(name.clone());
                     continue;
                 }
-                outcome.updated.push(summary.id.clone());
+                outcome.updated.push(name.clone());
             }
             None => {
-                outcome.published.push(summary.id.clone());
+                outcome.published.push(name.clone());
             }
         }
 
         // A draft is visible only to its owning tenant, which has no members, so the seed publishes stable.
         let request = crate::edition::ee::models::marketplace::PublishVersionRequest {
             definition: definition_json,
-            changelog: Some(format!("Built-in template '{}'", summary.id)),
+            changelog: Some(format!("Official template '{name}'")),
             status: crate::edition::ee::models::marketplace::TemplateVersionStatus::Stable,
         };
         crate::edition::ee::models::marketplace::insert_next_version(
@@ -109,75 +85,4 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
     }
 
     Ok(outcome)
-}
-
-/// Idempotent (`ON CONFLICT DO NOTHING` on the fixed id).
-pub(crate) async fn ensure_official_tenant(
-    conn: &impl ConnectionTrait,
-) -> Result<(), YorishiroError> {
-    // Bypasses tenant_tenants::create_tenant: the publisher is infrastructure, not subject to YORISHIRO_MAX_TENANTS.
-    let active = tenant_tenants::ActiveModel {
-        id: ActiveValue::Set(OFFICIAL_TENANT_ID),
-        name: ActiveValue::Set(OFFICIAL_TENANT_NAME.to_string()),
-        ..Default::default()
-    };
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    tenant_tenants::Entity::insert(active)
-        .on_conflict(
-            OnConflict::column(tenant_tenants::Column::Id)
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec_without_returning(conn)
-        .await
-        .internal()?;
-    Ok(())
-}
-
-/// Creates the template row, or refreshes the description/definition of the existing one.
-/// `template_templates` is unique on `(tenant_id, name)`, which is what makes this idempotent.
-async fn upsert_template(
-    conn: &impl ConnectionTrait,
-    name: &str,
-    description: Option<&str>,
-    definition: &serde_json::Value,
-) -> Result<Uuid, YorishiroError> {
-    use crate::models::_entities::template_templates::{ActiveModel, Column, Entity};
-
-    let active = ActiveModel {
-        tenant_id: ActiveValue::Set(OFFICIAL_TENANT_ID),
-        name: ActiveValue::Set(name.to_string()),
-        description: ActiveValue::Set(description.map(str::to_string)),
-        definition: ActiveValue::Set(definition.clone()),
-        visibility: ActiveValue::Set(
-            crate::models::template_templates::TemplateVisibility::Community
-                .as_db_str()
-                .to_string(),
-        ),
-        author: ActiveValue::Set(Some(OFFICIAL_AUTHOR.to_string())),
-        updated_at: ActiveValue::Set(crate::data::time::now().into()),
-        ..Default::default()
-    };
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    let row = Entity::insert(active)
-        .on_conflict(
-            OnConflict::columns([Column::TenantId, Column::Name])
-                .update_columns([
-                    Column::Description,
-                    Column::Definition,
-                    Column::Visibility,
-                    Column::Author,
-                    Column::UpdatedAt,
-                ])
-                .to_owned(),
-        )
-        .exec_with_returning(conn)
-        .await
-        .internal()?;
-
-    Ok(row.id)
 }

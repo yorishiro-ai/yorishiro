@@ -69,7 +69,7 @@ The integration tests form one Loco test binary rooted at `tests/mod.rs`, withou
 A test file sits at the same path as the source file it covers; not every source file has tests.
 
 - `tests/controllers/`: REST handlers, MCP tools, middleware, route inventory, OpenAPI assembly
-- `tests/data/`: configuration loading and validation (`config/`), typed settings, time, built-in templates
+- `tests/data/`: configuration loading and validation (`config/`), typed settings, time, official templates
 - `tests/db.rs`, `tests/db/`: connection primitives and migrations
 - `tests/initializers/`: process-lifetime initializers
 - `tests/models/`: one file per table module, with sub-modules for backend-specific or sub-module coverage (`entity_entities/sqlite.rs`, `schema_schemas/metaschema/`)

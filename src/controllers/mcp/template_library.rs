@@ -115,9 +115,7 @@ impl YorishiroMcpServer {
 
     #[tool(
         description = "List the tenant's DB-backed schema template library (own templates plus \
-                           any community-visible ones). Distinct from `list_builtin_templates`, which \
-                           lists the built-in templates shipped with the server (requires read \
-                           scope)"
+                           any community-visible ones; requires read scope)"
     )]
     pub(crate) async fn list_template_library_items(
         &self,

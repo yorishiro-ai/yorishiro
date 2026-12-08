@@ -1,5 +1,4 @@
 use crate::error::OptionExt;
-use serde::Serialize;
 
 use crate::error::YorishiroError;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
@@ -44,10 +43,9 @@ pub const TEMPLATES: &[BuiltinTemplate] = &[
     },
 ];
 
-/// Summary of a built-in schema template, returned by `list_templates` so a caller can pick a `template_id` without first fetching every template's full definition.
-#[derive(Clone, Serialize, schemars::JsonSchema)]
+/// Summary of an official template, as `seed_official_templates` publishes it.
+#[derive(Clone)]
 pub struct TemplateSummary {
-    #[serde(rename = "template_id")]
     pub id: String,
     pub name: String,
     pub description: Option<String>,

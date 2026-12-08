@@ -151,3 +151,13 @@ async fn hooks_seed_creates_the_official_tenant_without_publishing_templates() {
     })
     .await;
 }
+
+/// Every official template is a valid schema definition, so a tenant that forks one can create a schema from it.
+#[test]
+fn every_official_template_is_a_valid_definition() {
+    use yorishiro::data::templates::{TEMPLATES, parse};
+    for template in TEMPLATES {
+        yorishiro::models::schema_schemas::metaschema::validate_definition(&parse(template))
+            .unwrap_or_else(|error| panic!("{}: {error}", template.id));
+    }
+}

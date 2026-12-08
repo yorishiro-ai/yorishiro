@@ -14,7 +14,7 @@ async fn schema_fork_tools_match_rest_and_enforce_workspace_scope() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let tenant_admin_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let session = initialize(&request).await;
-        let source = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&json!({"template_id":"task-management"})).await;
+        let source = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&crate::requests::fixtures::task_management()).await;
         source.assert_status(StatusCode::CREATED);
         let source: Value = source.json();
         let target = request.post("/api/workspaces").add_header("Authorization", format!("Bearer {tenant_admin_key}")).json(&json!({"name":"fork target"})).await;

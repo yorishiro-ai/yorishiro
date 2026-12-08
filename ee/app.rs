@@ -170,9 +170,3 @@ pub(crate) async fn publish_official_templates(ctx: &AppContext) {
         ),
     }
 }
-
-/// Performs the enterprise portion of application seeding.
-pub(crate) async fn seed(ctx: &AppContext) -> Result<()> {
-    crate::edition::ee::models::template_templates::ensure_official_tenant(&ctx.db).await?;
-    Ok(())
-}

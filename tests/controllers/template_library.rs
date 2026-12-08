@@ -140,3 +140,38 @@ async fn a_non_unique_insert_failure_is_internal_not_a_conflict() {
     })
     .await;
 }
+
+/// The official templates are in every deployment's library from the first start, so a tenant can list one and create a schema from it.
+#[tokio::test]
+async fn official_templates_are_listed_and_usable_from_the_start() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let listed = request
+            .get("/api/template-library")
+            .add_header("Authorization", &auth)
+            .await;
+        listed.assert_status_ok();
+        let listed = listed.json::<Vec<serde_json::Value>>();
+        let official = listed
+            .iter()
+            .find(|template| template["name"] == "general-notes")
+            .expect("the official general-notes template is listed");
+        assert_eq!(official["author"], "Yorishiro");
+        assert_eq!(official["visibility"], "community");
+
+        let created = request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"template_id": official["template_id"]}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let created = created.json::<serde_json::Value>();
+        assert_eq!(created["schema"]["name"], "general-notes");
+        assert_eq!(
+            created["schema"]["origin_template_id"],
+            official["template_id"]
+        );
+    })
+    .await;
+}

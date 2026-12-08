@@ -253,8 +253,6 @@ actions! {
     UpdateTemplateLibraryItem: Template, Write, Tenant;
     DeleteTemplateLibraryItem: Template, Write, Tenant;
     ForkTemplateLibraryItem: Template, Write, Tenant;
-    ListBuiltinTemplates: Template, List, Tenant;
-    GetBuiltinTemplate: Template, Read, Tenant;
     ListMarketplaceTemplates: Marketplace, List, Tenant;
     GetMarketplaceTemplate: Marketplace, Read, Tenant;
     ForkMarketplaceTemplate: Marketplace, Write, Tenant;

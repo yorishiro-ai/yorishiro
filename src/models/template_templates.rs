@@ -1,6 +1,6 @@
 //! CRUD for `template_templates`, the user-contributed schema template library.
 //!
-//! These are tenant-scoped, DB-backed templates, unlike the built-ins in `crate::data::templates`.
+//! These are tenant-scoped, DB-backed templates.
 //! They run on `ctx.db`, and `template_templates` has no RLS, so every function takes a `tenant_id` and checks visibility explicitly.
 
 use crate::error::OptionExt;
@@ -98,6 +98,7 @@ impl TemplateVisibility {
 
 /// Another tenant's template is visible only once it is community-visible and has a version other than a draft.
 /// The row holds the live definition, which with only drafts is unpublished work in progress.
+/// The official templates are the exception: they are written complete, so every tenant sees them without a version.
 fn visible_to(tenant_id: Uuid) -> Condition {
     use crate::models::_entities::template_versions as version;
     use sea_orm::sea_query::Query;
@@ -107,11 +108,14 @@ fn visible_to(tenant_id: Uuid) -> Condition {
         .from(version::Entity)
         .and_where(version::Column::Status.ne("draft"))
         .to_owned();
-    Condition::any().add(Column::TenantId.eq(tenant_id)).add(
-        Condition::all()
-            .add(Column::Visibility.eq(TemplateVisibility::Community.as_db_str()))
-            .add(Column::Id.in_subquery(published)),
-    )
+    Condition::any()
+        .add(Column::TenantId.eq(tenant_id))
+        .add(Column::TenantId.eq(OFFICIAL_TENANT_ID))
+        .add(
+            Condition::all()
+                .add(Column::Visibility.eq(TemplateVisibility::Community.as_db_str()))
+                .add(Column::Id.in_subquery(published)),
+        )
 }
 
 /// Lists templates visible to `tenant_id`: its own templates plus any published with community visibility.
@@ -150,23 +154,126 @@ pub async fn get_template(
         .try_into()
 }
 
-/// Resolves a `template_id` as either a library template or a built-in, and says which.
+/// The tenant that owns the official templates.
+/// A fixed id, so every start finds the same row.
+pub const OFFICIAL_TENANT_ID: Uuid = crate::models::tenant_tenants::INFRASTRUCTURE_TENANT_ID;
+
+/// Shown as the listing's author.
+/// `template_templates.author` is free text, so no user account is needed.
+pub(crate) const OFFICIAL_AUTHOR: &str = "Yorishiro";
+
+const OFFICIAL_TENANT_NAME: &str = "Yorishiro Official";
+
+/// An official template as stored: its library row id, name and definition.
+pub struct OfficialTemplate {
+    pub id: Uuid,
+    pub name: String,
+    pub definition: serde_json::Value,
+}
+
+/// Writes the official templates into the library as community-visible rows of the Official tenant.
 ///
-/// A UUID names a library template and anything else names a built-in.
-///
-/// The returned id is the origin to record: `Some` for a library template, and `None` for a built-in, which has no row to point at.
+/// Idempotent: the Official tenant and each row are created or refreshed in place.
+/// A tenant lists and uses them like any community-visible template.
+pub async fn seed_official_library(
+    conn: &impl ConnectionTrait,
+) -> Result<Vec<OfficialTemplate>, YorishiroError> {
+    ensure_official_tenant(conn).await?;
+    let mut seeded = Vec::new();
+    for summary in crate::data::templates::list_templates() {
+        let definition =
+            serde_json::to_value(crate::data::templates::get_template(&summary.id)?).internal()?;
+        let id = upsert_official(
+            conn,
+            &summary.id,
+            summary.description.as_deref(),
+            &definition,
+        )
+        .await?;
+        seeded.push(OfficialTemplate {
+            id,
+            name: summary.id,
+            definition,
+        });
+    }
+    Ok(seeded)
+}
+
+/// Idempotent (`ON CONFLICT DO NOTHING` on the fixed id).
+async fn ensure_official_tenant(conn: &impl ConnectionTrait) -> Result<(), YorishiroError> {
+    use crate::models::_entities::tenant_tenants;
+    use sea_orm::sea_query::OnConflict;
+
+    // Bypasses tenant_tenants::create_tenant: the owner is infrastructure, not subject to the tenant cap.
+    let active = tenant_tenants::ActiveModel {
+        id: ActiveValue::Set(OFFICIAL_TENANT_ID),
+        name: ActiveValue::Set(OFFICIAL_TENANT_NAME.to_string()),
+        ..Default::default()
+    };
+    let active = ActiveModelBehavior::before_save(active, conn, true)
+        .await
+        .internal()?;
+    tenant_tenants::Entity::insert(active)
+        .on_conflict(
+            OnConflict::column(tenant_tenants::Column::Id)
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(conn)
+        .await
+        .internal()?;
+    Ok(())
+}
+
+/// Creates the template row, or refreshes the description and definition of the existing one.
+/// `template_templates` is unique on `(tenant_id, name)`, which is what makes this idempotent.
+async fn upsert_official(
+    conn: &impl ConnectionTrait,
+    name: &str,
+    description: Option<&str>,
+    definition: &serde_json::Value,
+) -> Result<Uuid, YorishiroError> {
+    use sea_orm::sea_query::OnConflict;
+
+    let active = ActiveModel {
+        tenant_id: ActiveValue::Set(OFFICIAL_TENANT_ID),
+        name: ActiveValue::Set(name.to_string()),
+        description: ActiveValue::Set(description.map(str::to_string)),
+        definition: ActiveValue::Set(definition.clone()),
+        visibility: ActiveValue::Set(TemplateVisibility::Community.as_db_str().to_string()),
+        author: ActiveValue::Set(Some(OFFICIAL_AUTHOR.to_string())),
+        updated_at: ActiveValue::Set(crate::data::time::now().into()),
+        ..Default::default()
+    };
+    let active = ActiveModelBehavior::before_save(active, conn, true)
+        .await
+        .internal()?;
+    let row = Entity::insert(active)
+        .on_conflict(
+            OnConflict::columns([Column::TenantId, Column::Name])
+                .update_columns([
+                    Column::Description,
+                    Column::Definition,
+                    Column::Visibility,
+                    Column::Author,
+                    Column::UpdatedAt,
+                ])
+                .to_owned(),
+        )
+        .exec_with_returning(conn)
+        .await
+        .internal()?;
+    Ok(row.id)
+}
+
+/// Resolves a library template's definition, and the id to record as the schema's origin.
 pub(crate) async fn resolve_template_definition(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
-    template_id: &str,
-) -> Result<(MetaSchemaDefinition, Option<Uuid>), YorishiroError> {
-    match Uuid::parse_str(template_id) {
-        Ok(id) => {
-            let template = get_template(conn, tenant_id, id).await?;
-            Ok((template.definition, Some(template.id)))
-        }
-        Err(_) => Ok((crate::data::templates::get_template(template_id)?, None)),
-    }
+    template_id: Uuid,
+) -> Result<(MetaSchemaDefinition, Uuid), YorishiroError> {
+    let template = get_template(conn, tenant_id, template_id).await?;
+    Ok((template.definition, template.id))
 }
 
 /// Input for creating a new template.
@@ -224,50 +331,6 @@ pub(crate) async fn create_template(
     })?;
 
     row.try_into()
-}
-
-pub(crate) async fn list_builtin_as(
-    db: &DatabaseConnection,
-    actor: &crate::models::access_keys::AuthContext,
-) -> Result<Vec<crate::data::templates::TemplateSummary>, YorishiroError> {
-    authorize_builtin(
-        db,
-        actor,
-        crate::models::iam::policy::Action::ListBuiltinTemplates,
-    )
-    .await?;
-    Ok(crate::data::templates::list_templates())
-}
-
-pub(crate) async fn get_builtin_as(
-    db: &DatabaseConnection,
-    actor: &crate::models::access_keys::AuthContext,
-    template_id: &str,
-) -> Result<MetaSchemaDefinition, YorishiroError> {
-    authorize_builtin(
-        db,
-        actor,
-        crate::models::iam::policy::Action::GetBuiltinTemplate,
-    )
-    .await?;
-    crate::data::templates::get_template(template_id)
-}
-
-async fn authorize_builtin(
-    db: &DatabaseConnection,
-    actor: &crate::models::access_keys::AuthContext,
-    action: crate::models::iam::policy::Action,
-) -> Result<(), YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        &txn,
-        actor,
-        action,
-        crate::models::iam::policy::Resource::Tenant {
-            tenant_id: actor.tenant_id,
-        },
-    )
-    .await
 }
 
 pub(crate) async fn list_as(
