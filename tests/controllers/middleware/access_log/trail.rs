@@ -120,7 +120,7 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = root_key(&ctx, &tenant).await;
-        let session = super::mcp::initialize(&request).await;
+        let session = crate::controllers::mcp::initialize(&request).await;
         let called = request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
@@ -142,7 +142,7 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
         let listed = request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
-            .add_header("MCP-Session-Id", super::mcp::initialize(&request).await)
+            .add_header("MCP-Session-Id", crate::controllers::mcp::initialize(&request).await)
             .add_header("MCP-Protocol-Version", "2025-03-26")
             .add_header("x-request-id", "trail-mcp-list")
             .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}))

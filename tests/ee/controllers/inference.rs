@@ -154,6 +154,35 @@ async fn a_private_base_url_is_refused_unless_its_network_is_allowed() {
     .await;
 }
 
+/// A host name is resolved when the provider is called, and a name that points at a private address is refused.
+#[tokio::test]
+async fn a_host_name_that_resolves_to_a_private_address_is_refused_until_its_network_is_allowed() {
+    for (allowed, expected) in [
+        (serde_json::json!([]), false),
+        (serde_json::json!(["127.0.0.0/8", "::1/128"]), true),
+    ] {
+        let overrides = [("settings.provider_allowed_networks", allowed)];
+        boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let provider = crate::http_stub::llm_provider().await;
+            let by_name = provider.url.replace("127.0.0.1", "localhost");
+            let put = request
+                .put("/api/workspace/llm-provider")
+                .add_header("Authorization", format!("Bearer {}", setup.api_key))
+                .json(&serde_json::json!({"base_url": by_name, "model": "m", "api_key": "k"}))
+                .await;
+            assert_eq!(
+                put.status_code() == StatusCode::NO_CONTENT,
+                expected,
+                "{by_name}: {} {}",
+                put.status_code(),
+                put.text()
+            );
+        })
+        .await;
+    }
+}
+
 /// A workspace with no credentials configured is refused with one clear error before any entity is scanned, rather than reporting zero applied in a way that reads as "nothing to infer".
 #[tokio::test]
 async fn infer_fill_without_a_configured_key_is_refused() {

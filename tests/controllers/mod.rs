@@ -1,5 +1,4 @@
 mod access_keys;
-mod api_events;
 mod auth;
 mod entities;
 mod export;
