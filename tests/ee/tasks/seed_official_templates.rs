@@ -47,7 +47,7 @@ async fn sqlite_seed_rejects_publication_without_writing() {
     .await;
 }
 
-/// A first run publishes every built-in template and creates the official tenant; a second run republishes nothing.
+/// Starting a process publishes every built-in template and creates the official tenant; a seed run afterwards republishes nothing.
 #[tokio::test]
 async fn seeding_is_idempotent_and_creates_the_official_tenant() {
     // Official templates are published as marketplace versions, which are PostgreSQL-only.
@@ -57,12 +57,8 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
     boot_request::<App, _, _>(|_request, ctx| async move {
         let built_in_count = yorishiro::data::templates::list_templates().len();
 
-        let first = official_templates::seed_official_templates(&ctx)
-            .await
-            .expect("first seed run");
-        assert_eq!(first.published.len(), built_in_count);
-        assert_eq!(first.updated.len(), 0);
-        assert_eq!(first.unchanged.len(), 0);
+        // A starting process publishes the official templates itself, so a fresh deployment's marketplace is not empty.
+        App::before_run(&ctx).await.expect("Hooks::before_run");
 
         let tenant = yorishiro::models::tenant_tenants::Model::find_by_id(&ctx.db, OFFICIAL_TENANT_ID)
             .await

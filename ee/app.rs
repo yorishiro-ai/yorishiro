@@ -149,6 +149,28 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
     // tasks-inject (do not remove)
 }
 
+/// Publishes the built-in templates as official marketplace listings when a process starts, after the migrations.
+/// The marketplace is PostgreSQL-only; a failure is logged and does not stop the process, since the listings are not needed to serve requests.
+pub(crate) async fn publish_official_templates(ctx: &AppContext) {
+    if !crate::db::is_postgres(&ctx.db) {
+        return;
+    }
+    match crate::edition::ee::models::template_templates::seed_official_templates(ctx).await {
+        Ok(outcome) => tracing::info!(
+            target: "yorishiro::marketplace",
+            published = outcome.published.len(),
+            updated = outcome.updated.len(),
+            unchanged = outcome.unchanged.len(),
+            "official templates are published"
+        ),
+        Err(error) => tracing::error!(
+            target: "yorishiro::marketplace",
+            %error,
+            "publishing the official templates failed; the marketplace has no official listings until `cargo loco task seed_official_templates` succeeds"
+        ),
+    }
+}
+
 /// Performs the enterprise portion of application seeding.
 pub(crate) async fn seed(ctx: &AppContext) -> Result<()> {
     crate::edition::ee::models::template_templates::ensure_official_tenant(&ctx.db).await?;

@@ -56,12 +56,18 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
         )
         .await?;
 
+        // The advisory lock is transaction-scoped, so the comparison and the publish share one transaction:
+        // processes that start together do not both publish the same definition.
+        let txn = ctx.db.begin().await.internal()?;
+        db::lock_for_update(&txn, &format!("template-version:{template_id}"))
+            .await
+            .internal()?;
         // The newest version of any status is the comparison point, so an unchanged definition publishes nothing.
         let latest = template_versions::Entity::find()
             .filter(template_versions::Column::TemplateId.eq(template_id))
             .order_by_desc(template_versions::Column::Version)
             .limit(1)
-            .one(&ctx.db)
+            .one(&txn)
             .await
             .internal()?;
 
@@ -92,11 +98,6 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
             changelog: Some(format!("Built-in template '{}'", summary.id)),
             status: crate::edition::ee::models::marketplace::TemplateVersionStatus::Stable,
         };
-        // The advisory lock is transaction-scoped, so the publish needs its own transaction.
-        let txn = ctx.db.begin().await.internal()?;
-        db::lock_for_update(&txn, &format!("template-version:{template_id}"))
-            .await
-            .internal()?;
         crate::edition::ee::models::marketplace::insert_next_version(
             &txn,
             template_id,

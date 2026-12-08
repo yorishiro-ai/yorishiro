@@ -58,10 +58,11 @@ async fn list_template_library_pages_by_limit_and_offset() {
         let all = call_tool(&request, &session, &key, "list_template_library_items", json!({})).await;
         let all = tool_result_json(&all);
         let all = all.as_array().unwrap();
-        assert_eq!(all.len(), 3);
+        // The official templates are listed too, on PostgreSQL.
+        assert!(all.len() >= 3);
         for (arguments, expected) in [
             (json!({"limit":1,"offset":1}), &all[1..2]),
-            (json!({"limit":2,"offset":2}), &all[2..3]),
+            (json!({"limit":2,"offset":2}), &all[2..all.len().min(4)]),
             (json!({"limit":2}), &all[0..2]),
         ] {
             let page = call_tool(&request, &session, &key, "list_template_library_items", arguments.clone()).await;
