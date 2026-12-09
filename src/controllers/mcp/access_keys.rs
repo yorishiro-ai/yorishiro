@@ -41,7 +41,7 @@ pub(crate) struct UpdateAccessKeyArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_access_keys)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Issue a long-term key for the calling IAM user and return its secret once. Set `lifetime` to a number of days from 1 to 36600, or leave it out for `unlimited`; a key issued with a long-term key cannot outlast it (`unlimited` inherits its expiry), while one issued from a login session can. Use a short lifetime for tasks and integrations you rotate often. Requires iam:CreateAccessKey."
+        description = "Issue a long-term key for the calling IAM user; the secret is returned once. `lifetime` is a number of days (1 to 36600) or `unlimited`, the default. A key issued with a long-term key cannot outlast it; one issued from a login session can."
     )]
     pub(crate) async fn create_access_key(
         &self,
@@ -59,9 +59,7 @@ impl YorishiroMcpServer {
         render(created.map(|created| render_created(self.app_context(), created)))
     }
 
-    #[tool(
-        description = "List current-tenant access key history including revoked and expired grants without secrets (requires the iam:ListAccessKeys action)"
-    )]
+    #[tool(description = "List access keys, including revoked and expired ones, without secrets.")]
     pub(crate) async fn list_access_keys(
         &self,
         Extension(parts): Extension<Parts>,
@@ -81,7 +79,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Change a current-tenant access key's name, expiry or enabled flag; a disabled key no longer authenticates (requires the iam:UpdateAccessKey action). Set replace_expires_at to apply expires_at, and omit expires_at to clear the expiry"
+        description = "Change a key's name, expiry or enabled flag; a disabled key no longer authenticates. `expires_at` applies only with `replace_expires_at`; leave it out to clear the expiry."
     )]
     pub(crate) async fn update_access_key(
         &self,
@@ -104,7 +102,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Delete a current-tenant access key so it can no longer authenticate, while retaining secret-free history (requires the iam:DeleteAccessKey action)"
+        description = "Delete an access key so it can no longer authenticate; its history is kept without the secret."
     )]
     pub(crate) async fn delete_access_key(
         &self,

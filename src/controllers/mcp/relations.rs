@@ -133,10 +133,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Set a relation's status to active, deprecated or archived \
-                           (requires the entity:UpdateRelation action). Retiring a relation this way keeps the record \
-                           that it existed, which delete_relation does not; graph traversal \
-                           follows active relations only."
+        description = "Set a relation's status to active, deprecated or archived. Retiring a relation keeps the record that it existed, which delete_relation does not; graph traversal follows active relations only."
     )]
     pub async fn update_relation(
         &self,

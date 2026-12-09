@@ -38,7 +38,7 @@ pub(crate) struct MergeApplyArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_origin)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "List schemas in the selected workspace with pending updates from their origin templates."
+        description = "List workspace schemas with pending updates from their origin templates."
     )]
     pub(crate) async fn list_schema_upstream_changes(
         &self,

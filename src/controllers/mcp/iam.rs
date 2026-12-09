@@ -15,7 +15,7 @@ use crate::models::pagination::ListParams;
 #[tool_router(vis = "pub(crate)", router = tool_router_iam)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "List the tenant's recorded REST and MCP calls: who, when, from where, what and the outcome. Requires audit:ListApiEvents."
+        description = "List recorded REST and MCP calls: who, when, from where, what and the outcome."
     )]
     pub(crate) async fn list_api_events(
         &self,
@@ -45,7 +45,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Evaluate whether the policies of a user allow an action on a resource, with the code real requests use; the user defaults to the caller and the resource to the tenant or every workspace. Returns allowed, implicit_deny or explicit_deny and the names of the matching policies (requires iam:SimulatePrincipalPolicy)"
+        description = "Evaluate whether a user's policies allow an action on a resource, as real requests are evaluated; the user defaults to the caller. Returns allowed, implicit_deny or explicit_deny and the matching policies."
     )]
     pub(crate) async fn simulate_principal_policy(
         &self,

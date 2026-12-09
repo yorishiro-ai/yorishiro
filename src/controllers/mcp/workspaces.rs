@@ -33,7 +33,7 @@ pub(crate) struct UpdateWorkspaceArgs {
 
 #[tool_router(vis = "pub(crate)", router = tool_router_workspaces)]
 impl YorishiroMcpServer {
-    #[tool(description = "List workspaces in the current tenant that the caller can read.")]
+    #[tool(description = "List the workspaces the caller can read.")]
     pub(crate) async fn list_workspaces(
         &self,
         Extension(parts): Extension<Parts>,
@@ -51,9 +51,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Get workspace details, counts and effective entity cap (requires the workspace:GetWorkspace action)"
-    )]
+    #[tool(description = "Get workspace details, counts and effective entity cap")]
     pub(crate) async fn get_workspace(
         &self,
         Parameters(args): Parameters<WorkspaceArgs>,
@@ -66,9 +64,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Create a workspace in the current tenant (requires the workspace:CreateWorkspace action)."
-    )]
+    #[tool(description = "Create a workspace.")]
     pub(crate) async fn create_workspace(
         &self,
         Parameters(args): Parameters<CreateWorkspaceRequest>,
@@ -92,7 +88,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update a workspace name (requires the workspace:UpdateWorkspace action); replacing or clearing its manual entity cap also requires permission to update the tenant; schema binding is immutable here"
+        description = "Update a workspace's name; replacing or clearing its manual entity cap also needs permission to update the tenant."
     )]
     pub(crate) async fn update_workspace(
         &self,

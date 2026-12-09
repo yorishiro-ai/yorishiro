@@ -16,9 +16,7 @@ use crate::models::pagination::ListParams;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_policies)]
 impl YorishiroMcpServer {
-    #[tool(
-        description = "List the policies of the tenant, including the managed policies, with bounded pagination (requires iam:ListPolicies)"
-    )]
+    #[tool(description = "List policies, including managed ones, with bounded pagination.")]
     pub(crate) async fn list_policies(
         &self,
         Parameters(input): Parameters<ListIam>,
@@ -34,7 +32,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Create a policy whose first version is the default; names are immutable and the document changes only through versions. A document holds Version 2012-10-17 and a Statement list; a statement has an optional Sid, an Effect of Allow or Deny, exactly one of Action or NotAction such as iam:* or iam:Get*, and a Resource of * or a tenant or workspace YRN; an explicit Deny beats every Allow (requires iam:CreatePolicy)"
+        description = "Create a policy whose first version is the default; its name cannot change, and the document changes through versions. A document holds Version 2012-10-17 and Statements (Effect, Action or NotAction, Resource); an explicit Deny wins."
     )]
     pub(crate) async fn create_policy(
         &self,
@@ -50,9 +48,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Get a policy with the document of its default version (requires iam:GetPolicy)"
-    )]
+    #[tool(description = "Get a policy with the document of its default version")]
     pub(crate) async fn get_policy(
         &self,
         Parameters(input): Parameters<PolicyId>,
@@ -85,7 +81,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Add a version to a policy, which holds at most 5; managed policies cannot be versioned. A document holds Version 2012-10-17 and a Statement list; a statement has an optional Sid, an Effect of Allow or Deny, exactly one of Action or NotAction such as iam:* or iam:Get*, and a Resource of * or a tenant or workspace YRN; an explicit Deny beats every Allow (requires iam:CreatePolicyVersion)"
+        description = "Add a version to a policy (at most 5; managed policies cannot be versioned). A document holds Version 2012-10-17 and Statements (Effect, Action or NotAction, Resource); an explicit Deny wins."
     )]
     pub(crate) async fn create_policy_version(
         &self,
@@ -108,7 +104,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Get one version of a policy; a managed policy has one virtual version whose id is the policy id (requires iam:GetPolicyVersion)"
+        description = "Get one version of a policy; a managed policy has one virtual version whose id is the policy id"
     )]
     pub(crate) async fn get_policy_version(
         &self,
@@ -129,7 +125,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "List the versions of a policy (requires iam:ListPolicyVersions)")]
+    #[tool(description = "List the versions of a policy")]
     pub(crate) async fn list_policy_versions(
         &self,
         Parameters(input): Parameters<PolicyId>,
@@ -149,9 +145,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Make a version the default one, which evaluation uses (requires iam:SetDefaultPolicyVersion)"
-    )]
+    #[tool(description = "Make a version the default one, which evaluation uses")]
     pub(crate) async fn set_default_policy_version(
         &self,
         Parameters(input): Parameters<PolicyVersionId>,
@@ -171,9 +165,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Delete a version of a policy; the default version cannot be deleted (requires iam:DeletePolicyVersion)"
-    )]
+    #[tool(description = "Delete a version of a policy; the default version cannot be deleted")]
     pub(crate) async fn delete_policy_version(
         &self,
         Parameters(input): Parameters<PolicyVersionId>,

@@ -49,7 +49,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Poll an inference job in the selected workspace.")]
+    #[tool(description = "Poll an inference job.")]
     pub(crate) async fn get_inference_job(
         &self,
         Parameters(input): Parameters<InferenceJobArgs>,
