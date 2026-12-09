@@ -34,6 +34,11 @@ runs:
         username: ${{ github.actor }}
         password: ${{ inputs.token }}
 
+    # The description is written once, in Cargo.toml.
+    - name: Read the description
+      shell: bash
+      run: echo "DESCRIPTION=$(sed -n 's/^description = "\(.*\)"$/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+
     - name: Build both editions
       uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
       id: bake
