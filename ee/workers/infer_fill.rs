@@ -32,7 +32,6 @@ pub struct InferFillArgs {
     pub lifecycle_id: Option<Uuid>,
     pub job_id: Uuid,
     pub workspace_id: Uuid,
-    pub schema_name: String,
 }
 
 impl InferFillArgs {
@@ -77,10 +76,9 @@ async fn inference_snapshot(
         .await
         .map_err(Error::wrap)?;
 
-    let active =
-        schema_schemas::get_active_schema(&schema_txn, args.workspace_id, &args.schema_name)
-            .await
-            .internal()?;
+    let active = schema_schemas::get_workspace_schema(&schema_txn, args.workspace_id)
+        .await
+        .internal()?;
 
     let rows = infer_fill::entities_on_outdated_schema(&schema_txn, args.workspace_id, active.id)
         .await
@@ -157,12 +155,11 @@ async fn perform_infer_fill(
         )
         .await
         .map_err(Error::wrap)?;
-        schema_schemas::lock_version(&proposal_txn, args.workspace_id, &args.schema_name)
+        schema_schemas::lock_version(&proposal_txn, args.workspace_id)
             .await
             .internal()?;
         let current =
-            schema_schemas::get_active_schema(&proposal_txn, args.workspace_id, &args.schema_name)
-                .await?;
+            schema_schemas::get_workspace_schema(&proposal_txn, args.workspace_id).await?;
         if current.id != active.id || current.version != active.version {
             return Err(Error::Message(
                 "active schema changed while infer-fill proposals were being generated".into(),
@@ -534,7 +531,6 @@ pub async fn enqueue_infer_fill(
             lifecycle_id: None,
             job_id,
             workspace_id,
-            schema_name,
         },
         Some(&txn),
     )

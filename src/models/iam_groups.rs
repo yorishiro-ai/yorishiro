@@ -61,29 +61,6 @@ impl Model {
         .await
     }
 
-    pub(crate) async fn rename_as(
-        db: &DatabaseConnection,
-        actor: &crate::models::access_keys::AuthContext,
-        id: Uuid,
-        name: String,
-    ) -> Result<Self, YorishiroError> {
-        crate::models::iam::access::run_tenant(db, actor, Action::UpdateGroup, async |txn| {
-            names::validate_name("group", &name, names::MAX_GROUP_NAME_CHARS)?;
-            Self::rename(txn, actor.tenant_id, id, name).await?;
-            crate::models::api_events::record(
-                actor,
-                Action::UpdateGroup,
-                &serde_json::json!({"group_id": id}),
-            )?;
-            let group = Self::find(txn, actor.tenant_id, id)
-                .await?
-                .or_not_found("IAM group was not found")?;
-            Ok(group)
-        })
-        .await
-    }
-
-    /// Deletes a group that has no members and no attached policies.
     pub(crate) async fn delete_as(
         db: &DatabaseConnection,
         actor: &crate::models::access_keys::AuthContext,
@@ -165,34 +142,6 @@ impl Model {
             .one(txn)
             .await
             .internal()
-    }
-
-    pub(crate) async fn rename(
-        txn: &sea_orm::DatabaseTransaction,
-        tenant_id: Uuid,
-        id: Uuid,
-        name: String,
-    ) -> Result<bool, YorishiroError> {
-        use sea_orm::sea_query::Expr;
-        Ok(Entity::update_many()
-            .col_expr(Column::NameKey, Expr::value(names::name_key(&name)))
-            .col_expr(Column::Name, Expr::value(name))
-            .col_expr(
-                Column::UpdatedAt,
-                Expr::value(crate::data::time::now().fixed_offset()),
-            )
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::Id.eq(id))
-            .exec(txn)
-            .await
-            .map_err(|error| {
-                YorishiroError::conflict_on_unique(
-                    error,
-                    "an IAM group with this name already exists",
-                )
-            })?
-            .rows_affected
-            != 0)
     }
 
     pub(crate) async fn delete(

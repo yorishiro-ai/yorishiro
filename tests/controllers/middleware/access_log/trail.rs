@@ -379,16 +379,6 @@ async fn iam_writes_keep_ids_without_names_or_policy_documents() {
             .json(&json!({"name": "private-group-initial"}))
             .await;
         group.assert_status(StatusCode::CREATED);
-        let group_id = group.json::<Value>()["group_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        request
-            .patch(&format!("/api/groups/{group_id}"))
-            .add_header("Authorization", &bearer)
-            .json(&json!({"name": "private-rest-group"}))
-            .await
-            .assert_status_ok();
         request
             .post("/api/policies")
             .add_header("Authorization", &bearer)
@@ -402,16 +392,6 @@ async fn iam_writes_keep_ids_without_names_or_policy_documents() {
                 &request,
                 &session,
                 &key,
-                "update_group",
-                json!({"group_id": group_id, "name": "private-mcp-group"}),
-            )
-            .await,
-        );
-        tool_result_json(
-            &call_tool(
-                &request,
-                &session,
-                &key,
                 "create_policy",
                 json!({"name": "private-mcp-policy", "document": document}),
             )
@@ -420,16 +400,11 @@ async fn iam_writes_keep_ids_without_names_or_policy_documents() {
 
         let rows = Entity::find()
             .filter(Column::Phase.eq("completed"))
-            .filter(Column::EventName.is_in([
-                "POST /api/policies",
-                concat!("PATCH /api/groups/", "{", "group_id", "}"),
-                "update_group",
-                "create_policy",
-            ]))
+            .filter(Column::EventName.is_in(["POST /api/policies", "create_policy"]))
             .all(&ctx.db)
             .await
             .unwrap();
-        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert_eq!(rows.len(), 2, "{rows:?}");
         for row in rows {
             let trail = serde_json::to_string(&row).unwrap();
             for forbidden in ["private-", "iam:ListGroups", "2012-10-17"] {
@@ -438,7 +413,7 @@ async fn iam_writes_keep_ids_without_names_or_policy_documents() {
             let detail = row.resources[0]["detail"].as_object().unwrap();
             assert_eq!(detail.len(), 1);
             let (field, id) = detail.iter().next().unwrap();
-            assert!(matches!(field.as_str(), "policy_id" | "group_id"));
+            assert_eq!(field.as_str(), "policy_id");
             id.as_str().unwrap().parse::<uuid::Uuid>().unwrap();
         }
     })

@@ -199,7 +199,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             "access_denied"
         );
         assert_eq!(
-            schema_schemas::get_active_schema(&ctx.db, workspace_id, "library-note")
+            schema_schemas::get_workspace_schema(&ctx.db, workspace_id)
                 .await
                 .expect("active schema after denial")
                 .version,
@@ -221,7 +221,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
         assert_eq!(merged["result"]["isError"], false, "MCP call: {merged}");
         assert_eq!(tool_result_json(&merged)["schema"]["version"], 2);
 
-        let persisted = schema_schemas::get_active_schema(&ctx.db, workspace_id, "library-note")
+        let persisted = schema_schemas::get_workspace_schema(&ctx.db, workspace_id)
             .await
             .expect("persisted merged schema");
         assert_eq!(persisted.version, 2);

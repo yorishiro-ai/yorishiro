@@ -46,7 +46,7 @@ pub struct EmbeddingSyncArgs {
 }
 
 impl EmbeddingSyncArgs {
-    pub(crate) const JOB_NAME: &'static str = "embedding_sync";
+    pub(crate) const JOB_NAME: &'static str = super::job_name::EMBEDDING_SYNC;
 }
 
 enum EmbeddingSyncOutcome {

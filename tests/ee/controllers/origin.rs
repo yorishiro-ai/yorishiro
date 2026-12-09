@@ -369,7 +369,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
         // Hold only this workspace's schema lock so merge stops after taking the origin lock.
         let blocker = ctx.db.begin().await.expect("begin schema lock blocker");
         yorishiro::models::schema_schemas::lock_version(
-            &blocker, setup.workspace_id, "library-note",
+            &blocker, setup.workspace_id,
         ).await.expect("hold schema version lock");
         let merge_request = request.clone();
         let merge_key = setup.api_key.clone();

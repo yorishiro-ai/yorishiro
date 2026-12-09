@@ -8,8 +8,7 @@ use rmcp::{tool, tool_router};
 
 use super::YorishiroMcpServer;
 use crate::dtos::groups::{
-    CreateGroup, GroupDetail, GroupId, GroupMember, GroupPolicy, GroupRecord,
-    ListGroupAssociations, RenameGroup,
+    CreateGroup, GroupDetail, GroupId, GroupMember, GroupPolicy, GroupRecord, ListGroupAssociations,
 };
 use crate::dtos::iam::ListIam;
 use crate::dtos::policies::AttachedPolicyRecord;
@@ -63,21 +62,6 @@ impl YorishiroMcpServer {
             crate::models::iam_groups::Model::get_as(db, &auth, input.group_id)
                 .await
                 .map(GroupDetail::from),
-        )
-    }
-
-    #[tool(description = "Rename a group (requires iam:UpdateGroup)")]
-    pub(crate) async fn update_group(
-        &self,
-        Parameters(input): Parameters<RenameGroup>,
-        Extension(parts): Extension<Parts>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let auth = verified!(self, parts);
-        let db = &self.app_context().db;
-        render(
-            crate::models::iam_groups::Model::rename_as(db, &auth, input.group_id, input.name)
-                .await
-                .map(GroupRecord::from),
         )
     }
 

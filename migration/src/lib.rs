@@ -23,6 +23,7 @@ mod m20261204_000019_credential_kind;
 mod m20261204_000020_compute;
 mod m20261207_000021_delete_path_indexes;
 mod m20261207_000022_drop_prefix_indexes;
+mod m20261209_000023_fork_source_latest;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -97,6 +98,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261204_000020_compute::Migration),
             Box::new(m20261207_000021_delete_path_indexes::Migration),
             Box::new(m20261207_000022_drop_prefix_indexes::Migration),
+            Box::new(m20261209_000023_fork_source_latest::Migration),
             // inject-above (do not remove this comment)
         ]
     }

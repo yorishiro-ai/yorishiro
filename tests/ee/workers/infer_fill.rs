@@ -580,7 +580,7 @@ async fn check_inference_completion(replay: bool) {
             let admission = lifecycle::Entity::start_at(&ctx.db, dispatch.id, chrono::Utc::now().fixed_offset()).await.unwrap();
             assert!(matches!(admission, lifecycle::Admission::Started { attempt: 1 }));
             assert!(inference_jobs::reconcile_attempt(&ctx.db, job_id, 1).await.unwrap());
-            let schema = schema_schemas::get_active_schema(&ctx.db, setup.workspace_id, "note").await.unwrap();
+            let schema = schema_schemas::get_workspace_schema(&ctx.db, setup.workspace_id).await.unwrap();
             let inserted = inference_proposals::record_batch_attempt(
                 &ctx.db, setup.workspace_id, job_id, 1, schema.id, schema.version,
                 [(entity_id, "summary".into(), serde_json::json!("saved before redelivery"))],

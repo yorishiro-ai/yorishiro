@@ -5,6 +5,7 @@
 pub mod embedding_sync;
 pub mod fill_defaults;
 pub(crate) mod import;
+pub(crate) mod job_name;
 pub mod query_embedding;
 pub mod reindex;
 pub mod startup_reindex;

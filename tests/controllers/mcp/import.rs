@@ -74,7 +74,7 @@ async fn mcp_import_rolls_back_prior_records_when_a_later_line_is_invalid() {
         .await;
         assert_eq!(tool_result_json(&status)["status"], "failed");
         assert!(
-            schema_schemas::get_active_schema(&ctx.db, workspace_id, "rollback-schema")
+            schema_schemas::get_workspace_schema(&ctx.db, workspace_id)
                 .await
                 .is_err()
         );

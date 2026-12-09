@@ -84,7 +84,7 @@ async fn queued_import_rechecks_inactive_credentials(expired: bool) {
         )
         .await;
         assert!(
-            schema_schemas::get_active_schema(&ctx.db, tenant.workspace_id, "revoked-import")
+            schema_schemas::get_workspace_schema(&ctx.db, tenant.workspace_id)
                 .await
                 .is_err()
         );
@@ -159,7 +159,7 @@ async fn queued_import_rechecks_iam_policies_before_writing() {
                     .await.assert_status(StatusCode::NO_CONTENT);
             }
             finish_job(&ctx, id, "failed", Some((&request, &tenant.api_key, &format!("/api/import-jobs/{id}")))).await;
-            assert!(schema_schemas::get_active_schema(&ctx.db, tenant.workspace_id, "grant-revoked-import").await.is_err());
+            assert!(schema_schemas::get_workspace_schema(&ctx.db, tenant.workspace_id).await.is_err());
         }
     }).await;
 }

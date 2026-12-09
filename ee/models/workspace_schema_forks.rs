@@ -144,22 +144,19 @@ async fn source_by_id<C: ConnectionTrait>(
         .internal()
 }
 
+/// The source workspace's schema at its latest active version, whatever name that version carries.
 async fn latest_source_by_name<C: ConnectionTrait>(
     conn: &C,
     tenant_id: Uuid,
     source_workspace_id: Uuid,
-    source_schema_name: &str,
 ) -> Result<Option<schema_schemas::Model>, YorishiroError> {
     // Keep the PostgreSQL RLS crossing in its scoped database function; the SQLite query has no RLS boundary.
     if crate::db::is_postgres(conn) {
         let query = Query::select()
             .column(Asterisk)
             .from_function(
-                Func::cust(Alias::new("workspace_schema_fork_latest_source")).args([
-                    Expr::val(tenant_id),
-                    Expr::val(source_workspace_id),
-                    Expr::val(source_schema_name),
-                ]),
+                Func::cust(Alias::new("workspace_schema_fork_latest_source"))
+                    .args([Expr::val(tenant_id), Expr::val(source_workspace_id)]),
                 Alias::new("source"),
             )
             .to_owned();
@@ -172,7 +169,6 @@ async fn latest_source_by_name<C: ConnectionTrait>(
     schema_schemas::Entity::find()
         .filter(SchemaColumn::TenantId.eq(tenant_id))
         .filter(SchemaColumn::WorkspaceId.eq(source_workspace_id))
-        .filter(SchemaColumn::Name.eq(source_schema_name))
         .filter(SchemaColumn::Status.eq(schema_schemas::SchemaStatus::Active.as_db_str()))
         .order_by_desc(SchemaColumn::Version)
         .one(conn)
@@ -243,9 +239,8 @@ async fn latest_source<C: ConnectionTrait>(
     conn: &C,
     tenant_id: Uuid,
     source_workspace_id: Uuid,
-    source_schema_name: &str,
 ) -> Result<schema_schemas::Model, YorishiroError> {
-    latest_source_by_name(conn, tenant_id, source_workspace_id, source_schema_name)
+    latest_source_by_name(conn, tenant_id, source_workspace_id)
         .await?
         .or_not_found("source schema was not found")
 }
@@ -269,11 +264,9 @@ async fn get_fork<C: ConnectionTrait>(
 async fn next_version<C: ConnectionTrait>(
     conn: &C,
     workspace_id: Uuid,
-    name: &str,
 ) -> Result<i32, YorishiroError> {
     let max = schema_schemas::Entity::find()
         .filter(SchemaColumn::WorkspaceId.eq(workspace_id))
-        .filter(SchemaColumn::Name.eq(name))
         .order_by_desc(SchemaColumn::Version)
         .one(conn)
         .await
@@ -290,8 +283,8 @@ async fn insert_fork_head<C: ConnectionTrait>(
 ) -> Result<schema_schemas::Model, YorishiroError> {
     validate_definition(definition)?;
     let name = definition.name.clone();
-    schema_schemas::lock_version(conn, workspace_id, &name).await?;
-    let version = next_version(conn, workspace_id, &name).await?;
+    schema_schemas::lock_version(conn, workspace_id).await?;
+    let version = next_version(conn, workspace_id).await?;
     schema_schemas::ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
@@ -320,13 +313,7 @@ async fn to_record<C: ConnectionTrait>(conn: &C, row: Model) -> Result<ForkRecor
         .await
         .internal()?
         .or_internal("fork head is missing")?;
-    let source_active = latest_source_by_name(
-        conn,
-        row.tenant_id,
-        row.source_workspace_id,
-        &row.source_schema_name,
-    )
-    .await?;
+    let source_active = latest_source_by_name(conn, row.tenant_id, row.source_workspace_id).await?;
     let upstream_version = source_active
         .filter(|source| source.version > row.source_schema_version)
         .map(|source| source.version);
@@ -490,13 +477,7 @@ pub async fn update<C: ConnectionTrait>(
                 message: "following would discard local fork edits; set force=true".into(),
             });
         }
-        let source = latest_source(
-            conn,
-            tenant_id,
-            fork.source_workspace_id,
-            &fork.source_schema_name,
-        )
-        .await?;
+        let source = latest_source(conn, tenant_id, fork.source_workspace_id).await?;
         if let Some(expected) = input.expected_source_schema_id
             && expected != source.id
         {
@@ -515,6 +496,8 @@ pub async fn update<C: ConnectionTrait>(
     if let Some(source) = source_update {
         active.source_schema_id = ActiveValue::Set(source.id);
         active.source_schema_version = ActiveValue::Set(source.version);
+        // The source's name may have changed since the fork was made; the fork's new head carries the same name.
+        active.source_schema_name = ActiveValue::Set(source.name);
     }
     let updated = Entity::update_many()
         .set(active)

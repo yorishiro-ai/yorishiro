@@ -51,8 +51,6 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
 
         let group = tool_result_json(&call(&request, &session, &key, "create_group", json!({"name":"mcp-group"})).await);
         let group_id = group["group_id"].as_str().unwrap().to_owned();
-        let renamed = tool_result_json(&call(&request, &session, &key, "update_group", json!({"group_id":group_id,"name":"mcp-renamed"})).await);
-        assert_eq!(renamed["name"], "mcp-renamed");
         call(&request, &session, &key, "add_user_to_group", json!({"group_id":group_id,"user_id":user_id})).await;
         let detail = tool_result_json(&call(&request, &session, &key, "get_group", json!({"group_id":group_id})).await);
         assert_eq!(detail["members"][0]["user_id"], user_id);
@@ -178,7 +176,6 @@ async fn removed_tools_are_not_listed_and_new_ones_are() {
             "list_groups",
             "create_group",
             "get_group",
-            "update_group",
             "delete_group",
             "add_user_to_group",
             "remove_user_from_group",

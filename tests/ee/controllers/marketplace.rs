@@ -568,6 +568,7 @@ async fn publish_list_fork_and_review_round_trip() {
             .expect("reviewed template must be listed");
         assert_eq!(reviewed["review_count"].as_i64(), Some(1));
         assert_eq!(reviewed["average_rating"].as_f64(), Some(5.0));
+        assert!(reviewed["copy_count"].as_i64().unwrap() >= 1, "the forks above are counted: {reviewed}");
 
         // Give the two reviews identical timestamps to exercise the tie across page boundaries.
         {

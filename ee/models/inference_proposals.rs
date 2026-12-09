@@ -404,7 +404,7 @@ async fn active_schema(
     else {
         return Ok(None);
     };
-    let active = found(schema_schemas::get_active_schema(conn, workspace_id, &target.name).await)?;
+    let active = found(schema_schemas::get_workspace_schema(conn, workspace_id).await)?;
     Ok((target.status == SchemaStatus::Active
         && active.is_some_and(|active| active.id == target.id))
     .then_some(target))
