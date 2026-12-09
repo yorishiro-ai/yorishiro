@@ -11,6 +11,7 @@ mod iam;
 mod import;
 mod policies;
 pub(crate) mod policy;
+mod prompts;
 mod recall;
 pub mod relations;
 mod schemas;

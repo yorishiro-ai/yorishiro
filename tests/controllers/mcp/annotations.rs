@@ -108,3 +108,53 @@ async fn initialize_names_this_server_not_the_library() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn the_design_schema_prompt_is_listed_and_filled_with_the_purpose() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let listed = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            2,
+            "prompts/list",
+            json!({}),
+        )
+        .await;
+        let prompts = listed["result"]["prompts"].as_array().expect("prompts");
+        assert!(
+            prompts
+                .iter()
+                .any(|prompt| prompt["name"] == "design_schema"),
+            "{listed}"
+        );
+
+        let got = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            3,
+            "prompts/get",
+            json!({"name": "design_schema", "arguments": {"purpose": "a reading list"}}),
+        )
+        .await;
+        let text = got["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .expect("text");
+        assert!(text.contains("a reading list"), "{got}");
+
+        let missing = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            4,
+            "prompts/get",
+            json!({"name": "design_schema", "arguments": {}}),
+        )
+        .await;
+        assert!(missing["error"].is_object(), "{missing}");
+    })
+    .await;
+}

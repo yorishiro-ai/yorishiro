@@ -243,8 +243,37 @@ impl ServerHandler for YorishiroMcpServer {
             .map(|tool| self.advertised_tool(tool))
     }
 
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the handler trait declares this method async"
+    )]
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListPromptsResult, ErrorData> {
+        Ok(super::prompts::list())
+    }
+
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "the handler trait declares this method async"
+    )]
+    async fn get_prompt(
+        &self,
+        request: rmcp::model::GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::GetPromptResponse, ErrorData> {
+        super::prompts::get(&request).map(Into::into)
+    }
+
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_prompts()
+                .build(),
+        )
             .with_server_info(server_info())
             .with_instructions(
             "Yorishiro is a multi-tenant knowledge store with user-defined schemas. \
