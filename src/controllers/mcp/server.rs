@@ -244,7 +244,9 @@ impl ServerHandler for YorishiroMcpServer {
     }
 
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(server_info())
+            .with_instructions(
             "Yorishiro is a multi-tenant knowledge store with user-defined schemas. \
              Every tool call requires authentication via the `Authorization` header: `Bearer <key>` for a temporary (`YSIA...`) or legacy (`ysr_...`) key, \
              and HTTP Basic with the key ID as username and the secret as password for a long-term (`YKIA...`) key. \
@@ -255,6 +257,15 @@ impl ServerHandler for YorishiroMcpServer {
              Keys of the tenant root user have full tenant access; prefer keys of users limited by IAM policies, which keep the grants of their user.",
         )
     }
+}
+
+/// What a client sees as this server, from the package's own metadata.
+/// rmcp's default would report rmcp itself, since it is read when rmcp is built.
+fn server_info() -> rmcp::model::Implementation {
+    let mut info = rmcp::model::Implementation::new("yorishiro", env!("CARGO_PKG_VERSION"));
+    info.title = Some("Yorishiro".into());
+    info.description = Some(env!("CARGO_PKG_DESCRIPTION").into());
+    info
 }
 
 fn request_source(

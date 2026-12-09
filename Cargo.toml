@@ -65,6 +65,7 @@ loco-rs = { path = "patches/loco-rs/source" }
 [package]
 name = "yorishiro"
 version = "0.100.0"
+description = "An MCP-native, multi-tenant knowledge store with user-defined schemas."
 edition = "2024"
 rust-version.workspace = true
 publish = false
