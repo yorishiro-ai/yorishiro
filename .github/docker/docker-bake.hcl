@@ -2,6 +2,11 @@ variable "IMAGE" {
   default = "yorishiro"
 }
 
+# Set from Cargo.toml, where the description is written; empty outside the release builds.
+variable "DESCRIPTION" {
+  default = ""
+}
+
 variable "TAG" {
   default = "local"
 }
@@ -55,7 +60,7 @@ target "app" {
     BUILD_SHA = BUILD_SHA
   }
   tags = ["${IMAGE}:${TAG}"]
-  annotations = ["manifest:org.opencontainers.image.description=An MCP-native, multi-tenant knowledge store with user-defined schemas."]
+  annotations = ["manifest:org.opencontainers.image.description=${DESCRIPTION}"]
   attest = ["type=provenance,disabled=true"]
 }
 

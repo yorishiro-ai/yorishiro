@@ -91,6 +91,11 @@ runs:
 
     - uses: ./.github/actions/install-nfpm
 
+    # The description is written once, in Cargo.toml.
+    - name: Read the description
+      shell: bash
+      run: echo "DESCRIPTION=$(sed -n 's/^description = "\(.*\)"$/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+
     - name: Package (tar.gz, deb and rpm)
       id: package
       shell: bash

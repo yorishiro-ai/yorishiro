@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 
@@ -43,10 +44,15 @@ def record_build(args):
         write(args.directory / f"{record['edition']}-{args.arch}.json", record)
 
 
+def description():
+    """The image description, written once in Cargo.toml."""
+    return tomllib.loads(Path("Cargo.toml").read_text())["package"]["description"]
+
+
 def index_sources(args, architectures):
     if set(architectures) != {"amd64", "arm64"}:
         raise ValueError("incomplete architecture provenance")
-    return ("--annotation", "index:org.opencontainers.image.description=An MCP-native, multi-tenant knowledge store with user-defined schemas.",
+    return ("--annotation", f"index:org.opencontainers.image.description={description()}",
             *(f"{args.image}@{digest(architectures[arch])}" for arch in ("amd64", "arm64")))
 
 
