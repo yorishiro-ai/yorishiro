@@ -903,3 +903,79 @@ async fn a_fork_needs_permission_to_read_the_source_schema() {
     })
     .await;
 }
+
+/// A fork follows its source's schema by workspace, so it keeps following when the source's definition takes a new name.
+#[tokio::test]
+async fn a_fork_follows_a_source_whose_schema_was_renamed() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let TestTenant {
+            tenant_id,
+            workspace_id: source_workspace_id,
+            owner_id,
+            api_key: source_key,
+        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let source_auth = format!("Bearer {source_key}");
+        let first = request
+            .post("/api/schemas")
+            .add_header("Authorization", &source_auth)
+            .add_header("x-workspace-id", source_workspace_id.to_string())
+            .json(&fixtures::note_schema("before", false))
+            .await;
+        first.assert_status(StatusCode::CREATED);
+        let source_schema_id = first.json::<serde_json::Value>()["schema"]["schema_id"].clone();
+
+        let target = fixtures::create_workspace(&ctx, tenant_id, "target").await;
+        let target_key = fixtures::issue_access_key(&ctx, target.id, owner_id).await;
+        let target_auth = format!("Bearer {target_key}");
+        let fork = request
+            .post("/api/schema-forks")
+            .add_header("Authorization", &target_auth)
+            .add_header("x-workspace-id", target.id.to_string())
+            .json(&serde_json::json!({
+                "source_workspace_id": source_workspace_id,
+                "source_schema_id": source_schema_id
+            }))
+            .await;
+        fork.assert_status(StatusCode::CREATED);
+        let fork_id = fork.json::<serde_json::Value>()["fork_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let mut renamed = fixtures::note_schema("after", false);
+        renamed["entity_types"]["note"]["fields"]["extra"] = serde_json::json!({"type": "string"});
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &source_auth)
+            .add_header("x-workspace-id", source_workspace_id.to_string())
+            .json(&renamed)
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        let listed = request
+            .get(&format!("/api/schema-forks/{fork_id}"))
+            .add_header("Authorization", &target_auth)
+            .add_header("x-workspace-id", target.id.to_string())
+            .await;
+        listed.assert_status_ok();
+        assert_eq!(listed.json::<serde_json::Value>()["upstream_version"], 2);
+
+        let followed = request
+            .put(&format!("/api/schema-forks/{fork_id}"))
+            .add_header("Authorization", &target_auth)
+            .add_header("x-workspace-id", target.id.to_string())
+            .json(&serde_json::json!({"action": "follow"}))
+            .await;
+        assert_eq!(
+            followed.status_code(),
+            StatusCode::OK,
+            "{}",
+            followed.text()
+        );
+        let followed = followed.json::<serde_json::Value>();
+        assert_eq!(followed["source_schema_name"], "after");
+        assert_eq!(followed["definition"]["name"], "after");
+        assert_eq!(followed["upstream_version"], serde_json::Value::Null);
+    })
+    .await;
+}

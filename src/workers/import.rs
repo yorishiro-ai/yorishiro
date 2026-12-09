@@ -55,7 +55,7 @@ impl ImportWorker {
             args.actor,
             JobKind::BackgroundJobCompleted,
             id,
-            "import",
+            super::job_name::IMPORT,
             crate::models::iam::policy::Action::CreateImportJob,
             async |txn| {
                 let body = crate::models::import_staging::body(txn, args.staging_id)
@@ -117,7 +117,7 @@ pub(crate) async fn enqueue_for_actor(
             let id = dispatch_job(
                 ctx,
                 JobSpec {
-                    job_name: "import",
+                    job_name: super::job_name::IMPORT,
                     workspace_id,
                     class: worker_class,
                     worker_name: ImportWorker::class_name(),

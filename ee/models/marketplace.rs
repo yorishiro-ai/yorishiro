@@ -139,6 +139,8 @@ pub struct MarketplaceListing {
     pub review_count: i64,
     /// Mean rating, `null` when nobody has reviewed it.
     pub average_rating: Option<f64>,
+    /// How many times it has been copied into a tenant's library.
+    pub copy_count: i64,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -196,6 +198,7 @@ struct MarketplaceListingDbRecord {
     latest_stable_version: Option<i32>,
     review_count: i64,
     average_rating: Option<f64>,
+    copy_count: i64,
 }
 
 #[derive(FromQueryResult)]
@@ -389,12 +392,43 @@ impl TryFrom<ForkSourceDbRecord> for ForkSource {
 ///
 /// A template appears only once it has a non-draft version, because with nothing published there is nothing to install.
 ///
-/// The three aggregates (latest stable version, review count, average rating) are correlated subqueries, and the page limit bounds their cost.
+/// The four aggregates (latest stable version, review count, average rating, copy count) are correlated subqueries, and the page limit bounds their cost.
 pub async fn list_marketplace(
     conn: &impl ConnectionTrait,
     page: ListParams,
 ) -> Result<Vec<MarketplaceListing>, YorishiroError> {
     marketplace_listings(conn, None, page).await
+}
+
+/// A published (`pre` or `stable`) version of the listed template: a template with none is not shown.
+fn published_version_query() -> sea_orm::sea_query::SelectStatement {
+    use crate::models::_entities::{template_templates as template, template_versions as version};
+
+    Query::select()
+        .expr(Expr::val(1))
+        .from(version::Entity)
+        .and_where(
+            Expr::col((version::Entity, version::Column::TemplateId))
+                .equals((template::Entity, template::Column::Id)),
+        )
+        .and_where(Expr::col((version::Entity, version::Column::Status)).is_in(["pre", "stable"]))
+        .to_owned()
+}
+
+/// Counts the templates that name the listed one as `fork_of`: the copies made into tenant libraries.
+fn copy_count_query() -> sea_orm::sea_query::SelectStatement {
+    use crate::models::_entities::template_templates as template;
+    use sea_orm::sea_query::Alias;
+
+    let copies = Alias::new("copies");
+    Query::select()
+        .expr(Expr::col((copies.clone(), template::Column::Id)).count())
+        .from_as(template::Entity, copies.clone())
+        .and_where(
+            Expr::col((copies, template::Column::ForkOf))
+                .equals((template::Entity, template::Column::Id)),
+        )
+        .to_owned()
 }
 
 async fn marketplace_listings(
@@ -437,15 +471,6 @@ async fn marketplace_listings(
                 .equals((template::Entity, template::Column::Id)),
         )
         .to_owned();
-    let published = Query::select()
-        .expr(Expr::val(1))
-        .from(version::Entity)
-        .and_where(
-            Expr::col((version::Entity, version::Column::TemplateId))
-                .equals((template::Entity, template::Column::Id)),
-        )
-        .and_where(Expr::col((version::Entity, version::Column::Status)).is_in(["pre", "stable"]))
-        .to_owned();
     let rows = template::Entity::find()
         .select_only()
         .column_as(template::Column::Id, "template_id")
@@ -468,8 +493,12 @@ async fn marketplace_listings(
             SimpleExpr::SubQuery(None, Box::new(average.into())),
             "average_rating",
         )
+        .expr_as(
+            SimpleExpr::SubQuery(None, Box::new(copy_count_query().into())),
+            "copy_count",
+        )
         .filter(template::Column::Visibility.eq(TemplateVisibility::Community.as_db_str()))
-        .filter(Expr::exists(published))
+        .filter(Expr::exists(published_version_query()))
         .apply_if(template_id, |query, id| {
             query.filter(template::Column::Id.eq(id))
         })
@@ -493,6 +522,7 @@ async fn marketplace_listings(
                 latest_stable_version: row.latest_stable_version,
                 review_count: row.review_count,
                 average_rating: row.average_rating,
+                copy_count: row.copy_count,
             })
         })
         .collect()

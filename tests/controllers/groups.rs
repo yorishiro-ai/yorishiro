@@ -187,19 +187,6 @@ async fn groups_have_case_insensitive_names_members_and_policies() {
             .await
             .assert_status(StatusCode::NO_CONTENT);
 
-        let renamed = request
-            .patch(&format!("/api/groups/{group_id}"))
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"Renamed"}))
-            .await;
-        renamed.assert_status_ok();
-        assert_eq!(renamed.json::<Value>()["name"], "Renamed");
-        request
-            .patch(&format!("/api/groups/{group_id}"))
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"G".repeat(128)}))
-            .await
-            .assert_status(StatusCode::CONFLICT);
         request
             .delete(&format!("/api/groups/{group_id}"))
             .add_header("Authorization", &auth)

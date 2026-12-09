@@ -74,7 +74,7 @@ async fn proposals_are_idempotent_and_confirmation_is_validated_and_undoable() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (workspace_id, entity) = prepare(&request, &ctx).await;
         let db = ctx.db.clone();
-        let active = schema_schemas::get_active_schema(&db, workspace_id, "notes")
+        let active = schema_schemas::get_workspace_schema(&db, workspace_id)
             .await
             .expect("active schema");
         let job_id = Uuid::now_v7();
@@ -186,7 +186,7 @@ async fn invalid_and_discarded_proposals_never_write_entities() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (workspace_id, entity) = prepare(&request, &ctx).await;
         let db = ctx.db.clone();
-        let active = schema_schemas::get_active_schema(&db, workspace_id, "notes")
+        let active = schema_schemas::get_workspace_schema(&db, workspace_id)
             .await
             .expect("active schema");
 
@@ -253,7 +253,7 @@ async fn incomplete_and_failed_jobs_cannot_change_proposals() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (workspace_id, entity) = prepare(&request, &ctx).await;
         let db = ctx.db.clone();
-        let active = schema_schemas::get_active_schema(&db, workspace_id, "notes")
+        let active = schema_schemas::get_workspace_schema(&db, workspace_id)
             .await
             .unwrap();
 
@@ -303,7 +303,7 @@ async fn edited_entities_make_pending_proposals_stale() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (workspace_id, entity) = prepare(&request, &ctx).await;
         let db = ctx.db.clone();
-        let active = schema_schemas::get_active_schema(&db, workspace_id, "notes")
+        let active = schema_schemas::get_workspace_schema(&db, workspace_id)
             .await
             .unwrap();
         let job_id = Uuid::now_v7();
@@ -358,7 +358,7 @@ async fn proposals_for_an_archived_schema_are_stale_not_an_error() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let (workspace_id, entity) = prepare(&request, &ctx).await;
         let db = ctx.db.clone();
-        let active = schema_schemas::get_active_schema(&db, workspace_id, "notes")
+        let active = schema_schemas::get_workspace_schema(&db, workspace_id)
             .await
             .unwrap();
         let job_id = Uuid::now_v7();

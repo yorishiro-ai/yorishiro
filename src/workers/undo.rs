@@ -52,7 +52,7 @@ impl UndoWorker {
             args.actor,
             job_results::JobKind::UndoMigrationJob,
             id,
-            "undo",
+            super::job_name::UNDO,
             crate::models::iam::policy::Action::UndoMigrationJob,
             async |txn| {
                 let report =
@@ -122,7 +122,7 @@ pub(crate) async fn enqueue(
     let id = dispatch_job(
         ctx,
         JobSpec {
-            job_name: "undo",
+            job_name: super::job_name::UNDO,
             workspace_id: auth.require_workspace()?,
             class: worker_class,
             worker_name: UndoWorker::class_name(),

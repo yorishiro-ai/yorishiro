@@ -13,13 +13,6 @@ pub(crate) struct CreateGroup {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RenameGroup {
-    pub group_id: Uuid,
-    pub name: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct GroupId {
     pub group_id: Uuid,
 }

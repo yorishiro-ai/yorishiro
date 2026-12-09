@@ -333,12 +333,6 @@ async fn iam_writes_are_noted_with_their_action_on_the_completed_request_row() {
             )
             .await;
             request
-                .patch(&format!("/api/groups/{group_id}"))
-                .add_header("Authorization", &auth)
-                .json(&serde_json::json!({"name":"renamed"}))
-                .await
-                .assert_status_ok();
-            request
                 .put(&format!("/api/groups/{group_id}/policies/{policy_id}"))
                 .add_header("Authorization", &auth)
                 .await
@@ -367,7 +361,6 @@ async fn iam_writes_are_noted_with_their_action_on_the_completed_request_row() {
             for expected in [
                 "iam:CreateGroup",
                 "iam:CreatePolicy",
-                "iam:UpdateGroup",
                 "iam:AttachGroupPolicy",
                 "iam:DetachGroupPolicy",
                 "iam:DeleteGroup",

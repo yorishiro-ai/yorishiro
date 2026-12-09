@@ -108,7 +108,7 @@ pub(crate) async fn enqueue_for_actor(
             let id = dispatch_job(
                 ctx,
                 JobSpec {
-                    job_name: "fill_defaults",
+                    job_name: super::job_name::FILL_DEFAULTS,
                     workspace_id,
                     class: worker_class,
                     worker_name: FillDefaultsWorker::class_name(),

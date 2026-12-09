@@ -7,6 +7,7 @@ use sea_orm::entity::prelude::*;
 use sea_orm::{DatabaseTransaction, ExprTrait, PaginatorTrait, QuerySelect};
 
 use crate::models::db_enum::db_enum;
+use crate::workers::job_name;
 
 pub(crate) mod diagnostics;
 
@@ -31,7 +32,12 @@ pub(crate) async fn migration_job_status(
         db,
         workspace_id,
         id,
-        &["undo", "fill_defaults", "reindex", "startup_reindex"],
+        &[
+            job_name::UNDO,
+            job_name::FILL_DEFAULTS,
+            job_name::REINDEX,
+            job_name::STARTUP_REINDEX,
+        ],
     )
     .await
 }
@@ -67,12 +73,10 @@ pub(crate) async fn bulk_job_status(
         .await
         .internal()?
         .or_not_found("migration job not found")?;
-    let action = if row.job_name == "undo" {
-        JobKind::UndoMigrationJob
-    } else if row.job_name == "fill_defaults" {
-        JobKind::FillDefaults
-    } else {
-        JobKind::BackgroundJobCompleted
+    let action = match row.job_name.as_str() {
+        job_name::UNDO => JobKind::UndoMigrationJob,
+        job_name::FILL_DEFAULTS => JobKind::FillDefaults,
+        _ => JobKind::BackgroundJobCompleted,
     };
     let status = LifecycleStatus::from_row(&row.status).internal()?;
     let mut result = job_results::job_result(db, workspace_id, id, action).await?;
@@ -834,7 +838,13 @@ pub(crate) async fn import_job_status_for_actor(
         crate::models::iam::access::WorkspaceTarget::Job(id),
         crate::models::iam::policy::Action::GetImportJob,
         async |session| {
-            bulk_job_status(session.txn(), session.workspace_id()?, id, &["import"]).await
+            bulk_job_status(
+                session.txn(),
+                session.workspace_id()?,
+                id,
+                &[job_name::IMPORT],
+            )
+            .await
         },
     )
     .await

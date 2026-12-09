@@ -47,8 +47,8 @@ pub struct ReindexActor {
 }
 
 impl ReindexArgs {
-    pub(crate) const JOB_NAME: &'static str = "reindex";
-    pub(crate) const STARTUP_JOB_NAME: &'static str = "startup_reindex";
+    pub(crate) const JOB_NAME: &'static str = super::job_name::REINDEX;
+    pub(crate) const STARTUP_JOB_NAME: &'static str = super::job_name::STARTUP_REINDEX;
 
     pub(crate) const fn job_name(&self) -> &'static str {
         if self.startup {

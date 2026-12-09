@@ -60,15 +60,13 @@ db_enum! {
     }
 }
 
-/// Serializes every producer of a schema version for one workspace.
-/// The name is kept for the callers; a workspace has one schema, so the lock does not depend on it.
+/// Serializes every producer of a schema version for one workspace: a workspace has one schema, so one lock covers its versions.
 ///
 /// Fork heads use this same lock as ordinary schema creation, so both paths
 /// observe one version sequence even when they run concurrently.
 pub async fn lock_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    _name: &str,
 ) -> Result<(), YorishiroError> {
     crate::db::lock_for_update(conn, &format!("{workspace_id}:schema"))
         .await
@@ -83,8 +81,8 @@ pub(crate) async fn archive(
 ) -> Result<SchemaRecord, YorishiroError> {
     use crate::models::_entities::schema_schemas::Column;
 
-    let schema = get_by_id(conn, workspace_id, schema_id).await?;
-    lock_version(conn, workspace_id, &schema.name).await?;
+    get_by_id(conn, workspace_id, schema_id).await?;
+    lock_version(conn, workspace_id).await?;
     Entity::update_many()
         .col_expr(
             Column::Status,
@@ -111,8 +109,8 @@ pub(crate) async fn delete(
 ) -> Result<(), YorishiroError> {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-    let schema = get_by_id(conn, workspace_id, schema_id).await?;
-    lock_version(conn, workspace_id, &schema.name).await?;
+    get_by_id(conn, workspace_id, schema_id).await?;
+    lock_version(conn, workspace_id).await?;
     // The row lock also fences reference writers that rely on the foreign key rather than the version lock.
     let row = Entity::find_by_id(schema_id)
         .filter(crate::models::_entities::schema_schemas::Column::WorkspaceId.eq(workspace_id))
@@ -296,27 +294,6 @@ impl TryFrom<Model> for SchemaRecord {
     }
 }
 
-/// Fetches the active schema (the latest active version) for the given workspace and name.
-pub async fn get_active_schema(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    name: &str,
-) -> Result<SchemaRecord, YorishiroError> {
-    use crate::models::_entities::schema_schemas::Column;
-
-    let row = Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Name.eq(name))
-        .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
-        .order_by_desc(Column::Version)
-        .one(conn)
-        .await
-        .internal()?;
-
-    row.or_not_found(format!("no active schema named '{name}'"))?
-        .try_into()
-}
-
 /// The workspace's schema: its active version.
 /// A workspace has one schema, so no name is needed; not-found means it has none yet.
 pub async fn get_workspace_schema(
@@ -342,8 +319,8 @@ pub async fn get_workspace_schema_locked(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
 ) -> Result<SchemaRecord, YorishiroError> {
-    let schema = get_workspace_schema(conn, workspace_id).await?;
-    lock_version(conn, workspace_id, &schema.name).await?;
+    get_workspace_schema(conn, workspace_id).await?;
+    lock_version(conn, workspace_id).await?;
     get_workspace_schema(conn, workspace_id).await
 }
 
@@ -581,7 +558,7 @@ pub(crate) async fn create_schema_with_status(
     // A workspace has one schema, identified by its ids: each version carries the name its definition gives, and versions number across the workspace.
     let name = definition.name.clone();
 
-    lock_version(conn, workspace_id, &name).await?;
+    lock_version(conn, workspace_id).await?;
 
     let previous = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))

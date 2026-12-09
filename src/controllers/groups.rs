@@ -44,19 +44,6 @@ async fn get_group(
     ))
 }
 
-async fn update_group(
-    State(ctx): State<AppContext>,
-    AuthContext(actor): AuthContext,
-    Path(GroupIdPath { group_id }): Path<GroupIdPath<uuid::Uuid>>,
-    Json(body): Json<CreateGroup>,
-) -> Result<Json<GroupRecord>, ApiError> {
-    Ok(Json(
-        crate::models::iam_groups::Model::rename_as(&ctx.db, &actor, group_id, body.name)
-            .await?
-            .into(),
-    ))
-}
-
 async fn delete_group(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -146,10 +133,6 @@ pub(crate) fn routes() -> Routes {
         .add(
             "/{group_id}",
             aide::axum::routing::get_with(get_group, |op| op.id("GetGroup")),
-        )
-        .add(
-            "/{group_id}",
-            aide::axum::routing::patch_with(update_group, |op| op.id("UpdateGroup")),
         )
         .add(
             "/{group_id}",

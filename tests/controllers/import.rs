@@ -57,8 +57,7 @@ async fn duplicate_source_ids_fail_the_import_without_persisting_records() {
                 "{error}"
             );
             assert!(matches!(
-                schema_schemas::get_active_schema(&ctx.db, tenant.workspace_id, "duplicate-test")
-                    .await,
+                schema_schemas::get_workspace_schema(&ctx.db, tenant.workspace_id).await,
                 Err(yorishiro::YorishiroError::NotFound { .. })
             ));
         }
