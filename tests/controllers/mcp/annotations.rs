@@ -82,3 +82,29 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn initialize_names_this_server_not_the_library() {
+    boot_request::<App, _, _>(|request, _ctx| async move {
+        let response = request
+            .post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": { "name": "yorishiro-test", "version": "1.0" }
+                }
+            }))
+            .await;
+        let body = super::rpc_body(&response.text());
+        let info = &body["result"]["serverInfo"];
+        assert_eq!(info["name"], "yorishiro", "{body}");
+        assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info["title"], "Yorishiro");
+    })
+    .await;
+}
