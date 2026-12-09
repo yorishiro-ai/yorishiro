@@ -16,9 +16,7 @@ use crate::models::pagination::ListParams;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_groups)]
 impl YorishiroMcpServer {
-    #[tool(
-        description = "List the groups of the tenant with bounded pagination (requires iam:ListGroups)"
-    )]
+    #[tool(description = "List groups, with bounded pagination.")]
     pub(crate) async fn list_groups(
         &self,
         Parameters(input): Parameters<ListIam>,
@@ -33,9 +31,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Create a group; names are unique per tenant ignoring case (requires iam:CreateGroup)"
-    )]
+    #[tool(description = "Create a group; names are unique ignoring case.")]
     pub(crate) async fn create_group(
         &self,
         Parameters(input): Parameters<CreateGroup>,
@@ -50,7 +46,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Get a group with the users that belong to it (requires iam:GetGroup)")]
+    #[tool(description = "Get a group with the users that belong to it")]
     pub(crate) async fn get_group(
         &self,
         Parameters(input): Parameters<GroupId>,
@@ -66,7 +62,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Delete a group; refused with a conflict while it has members or attached policies (requires iam:DeleteGroup)"
+        description = "Delete a group; refused with a conflict while it has members or attached policies"
     )]
     pub(crate) async fn delete_group(
         &self,
@@ -83,7 +79,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Add a user to a group; joining a group that carries AdministratorAccess requires holding it or being the tenant root (requires iam:AddUserToGroup)"
+        description = "Add a user to a group; joining a group that carries AdministratorAccess requires holding it or being the tenant root"
     )]
     pub(crate) async fn add_user_to_group(
         &self,
@@ -104,7 +100,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Remove a user from a group (requires iam:RemoveUserFromGroup)")]
+    #[tool(description = "Remove a user from a group")]
     pub(crate) async fn remove_user_from_group(
         &self,
         Parameters(input): Parameters<GroupMember>,
@@ -125,7 +121,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Attach a policy to a group; attaching AdministratorAccess requires holding it or being the tenant root (requires iam:AttachGroupPolicy)"
+        description = "Attach a policy to a group; attaching AdministratorAccess requires holding it or being the tenant root"
     )]
     pub(crate) async fn attach_group_policy(
         &self,
@@ -146,7 +142,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Detach a policy from a group (requires iam:DetachGroupPolicy)")]
+    #[tool(description = "Detach a policy from a group")]
     pub(crate) async fn detach_group_policy(
         &self,
         Parameters(input): Parameters<GroupPolicy>,
@@ -166,9 +162,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "List the policies attached to a group (requires iam:ListAttachedGroupPolicies)"
-    )]
+    #[tool(description = "List the policies attached to a group")]
     pub(crate) async fn list_attached_group_policies(
         &self,
         Parameters(input): Parameters<ListGroupAssociations>,

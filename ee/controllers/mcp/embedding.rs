@@ -30,7 +30,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Set the workspace's embedding provider after checking the endpoint and vector dimensions with sample text. Changes to document embeddings require a reindex at the deployment's configured time. Query instruction changes alone do not require a reindex. The response omits the secret."
+        description = "Set the workspace's embedding provider after checking the endpoint and dimensions with sample text. Changing document embeddings needs a reindex; changing the query instruction does not. The response omits the secret."
     )]
     pub(crate) async fn update_workspace_embedding_provider(
         &self,
@@ -46,7 +46,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Remove the workspace's embedding provider override. Automatic reindexing uses the deployment default provider and follows the deployment schedule."
+        description = "Remove the workspace's embedding provider override, so it uses the deployment default."
     )]
     pub(crate) async fn delete_workspace_embedding_provider(
         &self,

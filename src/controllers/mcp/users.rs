@@ -18,9 +18,7 @@ use crate::models::pagination::ListParams;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_users)]
 impl YorishiroMcpServer {
-    #[tool(
-        description = "List the users of the tenant, excluding the tenant root, with bounded pagination (requires iam:ListUsers)"
-    )]
+    #[tool(description = "List users, excluding the tenant root, with bounded pagination.")]
     pub(crate) async fn list_users(
         &self,
         Parameters(input): Parameters<ListIam>,
@@ -41,7 +39,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Create a user with a tenant-local user name and password; the user starts with no permissions until policies or groups are attached (requires iam:CreateUser)"
+        description = "Create a user with a tenant-local user name and password; the user starts with no permissions until policies or groups are attached"
     )]
     pub(crate) async fn create_user(
         &self,
@@ -63,7 +61,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Get a user by id, including the caller itself (requires iam:GetUser)")]
+    #[tool(description = "Get a user by id, including the caller itself")]
     pub(crate) async fn get_user(
         &self,
         Parameters(input): Parameters<UserId>,
@@ -79,7 +77,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update or clear the display name of a user; the caller edits itself through its own user id (requires iam:UpdateUser)"
+        description = "Update or clear the display name of a user; the caller edits itself through its own user id"
     )]
     pub(crate) async fn update_user(
         &self,
@@ -96,7 +94,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Delete a user, remove their IAM associations and revoke their access keys. The tenant root cannot be deleted (requires iam:DeleteUser)."
+        description = "Delete a user, remove their IAM associations and revoke their access keys. The tenant root cannot be deleted."
     )]
     pub(crate) async fn delete_user(
         &self,
@@ -113,7 +111,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Set the password of a user and revoke every access key issued to the user; tenant root recovery is CLI-only (requires iam:UpdateLoginProfile)"
+        description = "Set the password of a user and revoke every access key issued to the user; tenant root recovery is CLI-only"
     )]
     pub(crate) async fn update_login_profile(
         &self,
@@ -134,7 +132,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "List the groups a user belongs to (requires iam:ListGroupsForUser)")]
+    #[tool(description = "List the groups a user belongs to")]
     pub(crate) async fn list_groups_for_user(
         &self,
         Parameters(input): Parameters<ListUserAssociations>,
@@ -159,9 +157,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "List the policies attached directly to a user (requires iam:ListAttachedUserPolicies)"
-    )]
+    #[tool(description = "List the policies attached directly to a user")]
     pub(crate) async fn list_attached_user_policies(
         &self,
         Parameters(input): Parameters<ListUserAssociations>,
@@ -187,7 +183,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Attach a policy to a user; attaching AdministratorAccess requires holding it or being the tenant root (requires iam:AttachUserPolicy)"
+        description = "Attach a policy to a user; attaching AdministratorAccess requires holding it or being the tenant root"
     )]
     pub(crate) async fn attach_user_policy(
         &self,
@@ -208,7 +204,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Detach a policy from a user (requires iam:DetachUserPolicy)")]
+    #[tool(description = "Detach a policy from a user")]
     pub(crate) async fn detach_user_policy(
         &self,
         Parameters(input): Parameters<UserPolicy>,

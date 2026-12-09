@@ -14,9 +14,7 @@ use crate::models::tenant_tenants::retirement;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_tenants)]
 impl YorishiroMcpServer {
-    #[tool(
-        description = "Read the current tenant's basic metadata and stored manual workspace cap (requires the tenant:GetTenant action)"
-    )]
+    #[tool(description = "Read the tenant's metadata and manual workspace cap.")]
     pub(crate) async fn get_tenant(
         &self,
         Extension(parts): Extension<Parts>,
@@ -31,9 +29,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Update current tenant name or explicitly replace or clear its manual workspace cap (requires the tenant:UpdateTenant action)"
-    )]
+    #[tool(description = "Update the tenant name, or replace or clear its manual workspace cap.")]
     pub(crate) async fn update_tenant(
         &self,
         Parameters(input): Parameters<crate::dtos::tenants::UpdateTenantRequest>,
@@ -49,9 +45,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Inspect the current tenant's retirement inventory and retention consequences without changing data"
-    )]
+    #[tool(description = "Inspect what retiring the tenant would remove, without changing data.")]
     pub(crate) async fn get_tenant_retirement_inventory(
         &self,
         Extension(parts): Extension<Parts>,

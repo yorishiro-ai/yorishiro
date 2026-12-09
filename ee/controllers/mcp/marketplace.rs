@@ -107,9 +107,7 @@ impl YorishiroMcpServer {
             .await,
         )
     }
-    #[tool(
-        description = "List community-visible marketplace templates (requires an active licence, PostgreSQL, the marketplace:ListMarketplaceTemplates action)"
-    )]
+    #[tool(description = "List community-visible marketplace templates")]
     pub(crate) async fn list_marketplace_templates(
         &self,
         Parameters(input): Parameters<MarketplacePage>,
@@ -126,9 +124,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "List published template versions and the current tenant's own drafts (requires an active licence, PostgreSQL, the marketplace:ListMarketplaceVersions action)"
-    )]
+    #[tool(description = "List a template's published versions and your own drafts.")]
     pub(crate) async fn list_marketplace_versions(
         &self,
         Parameters(input): Parameters<TemplatePage>,
@@ -146,9 +142,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Publish a version of a current-tenant template (requires an active licence, the marketplace:PublishMarketplaceVersion action)"
-    )]
+    #[tool(description = "Publish a version of your template.")]
     pub(crate) async fn publish_marketplace_version(
         &self,
         Parameters(input): Parameters<PublishArgs>,
@@ -173,9 +167,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "List a marketplace template's reviews (requires an active licence, PostgreSQL, the marketplace:ListMarketplaceReviews action)"
-    )]
+    #[tool(description = "List a marketplace template's reviews")]
     pub(crate) async fn list_marketplace_reviews(
         &self,
         Parameters(input): Parameters<TemplatePage>,
@@ -193,9 +185,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Create or replace the current tenant's template review (requires an active licence, the marketplace:CreateMarketplaceReview action)"
-    )]
+    #[tool(description = "Create or replace your review of a template.")]
     pub(crate) async fn create_marketplace_review(
         &self,
         Parameters(input): Parameters<ReviewArgs>,
@@ -216,9 +206,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Fork a published marketplace version into the current tenant's library (requires an active licence, the marketplace:ForkMarketplaceTemplate action)"
-    )]
+    #[tool(description = "Fork a published marketplace version into your template library.")]
     pub(crate) async fn fork_marketplace_template(
         &self,
         Parameters(input): Parameters<ForkArgs>,
@@ -237,9 +225,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Change a current-tenant template's marketplace visibility (requires an active licence, the marketplace:UpdateMarketplaceVisibility action)"
-    )]
+    #[tool(description = "Change your template's marketplace visibility.")]
     pub(crate) async fn update_marketplace_visibility(
         &self,
         Parameters(input): Parameters<VisibilityArgs>,

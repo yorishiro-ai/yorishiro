@@ -48,7 +48,7 @@ pub(crate) struct ForkTemplateLibraryArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_template_library)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Create a schema template in the tenant library without creating a workspace schema."
+        description = "Create a template in the tenant library; no workspace schema is created."
     )]
     pub(crate) async fn create_template_library_item(
         &self,
@@ -59,9 +59,7 @@ impl YorishiroMcpServer {
         render(template_templates::create_as(&self.app_context().db, &auth, args.into()).await)
     }
 
-    #[tool(
-        description = "Update a template the tenant owns without changing existing workspace schema versions."
-    )]
+    #[tool(description = "Update a template you own; existing workspace schemas are unchanged.")]
     pub(crate) async fn update_template_library_item(
         &self,
         Parameters(args): Parameters<UpdateTemplateLibraryArgs>,
@@ -79,9 +77,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Delete a template the tenant owns while preserving existing workspace schemas."
-    )]
+    #[tool(description = "Delete a template you own; existing workspace schemas are kept.")]
     pub(crate) async fn delete_template_library_item(
         &self,
         Parameters(args): Parameters<GetTemplateLibraryItemArgs>,
@@ -95,7 +91,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Fork a visible schema template into the current tenant's library.")]
+    #[tool(description = "Fork a visible template into your library.")]
     pub(crate) async fn fork_template_library_item(
         &self,
         Parameters(args): Parameters<ForkTemplateLibraryArgs>,
@@ -114,8 +110,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "List the tenant's DB-backed schema template library (own templates plus \
-                           any community-visible ones; requires read scope)"
+        description = "List the template library: your templates and the community-visible ones, including the official templates."
     )]
     pub(crate) async fn list_template_library_items(
         &self,
@@ -130,10 +125,7 @@ impl YorishiroMcpServer {
         ok_json(templates)
     }
 
-    #[tool(
-        description = "Get a single template from the tenant's DB-backed template library by \
-                           ID"
-    )]
+    #[tool(description = "Get a template from the library by ID.")]
     pub(crate) async fn get_template_library_item(
         &self,
         Parameters(args): Parameters<GetTemplateLibraryItemArgs>,

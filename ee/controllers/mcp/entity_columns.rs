@@ -35,7 +35,7 @@ pub(crate) struct ResetColumnsArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_entity_columns)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "List the selected workspace's stored entity-table column preferences (requires the workspace:ListWorkspaceEntityColumns action); these display preferences are shared by workspace users"
+        description = "List the workspace's entity-table column preferences, shared by its users."
     )]
     pub(crate) async fn list_workspace_entity_columns(
         &self,
@@ -54,7 +54,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Replace the selected workspace's visible columns for one entity type (requires the workspace:UpdateWorkspaceEntityColumns action); validates duplicate columns and the display limit without changing schema definitions"
+        description = "Replace the visible columns for one entity type; schema definitions are unchanged."
     )]
     pub(crate) async fn update_workspace_entity_columns(
         &self,
@@ -74,7 +74,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Reset the selected workspace's entity-table columns for one entity type to schema-derived defaults (requires the workspace:DeleteWorkspaceEntityColumns action); this removes only the display preference"
+        description = "Reset the columns for one entity type to the schema defaults; only the display preference is removed."
     )]
     pub(crate) async fn delete_workspace_entity_columns(
         &self,

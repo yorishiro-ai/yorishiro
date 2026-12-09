@@ -10,9 +10,7 @@ use crate::dtos::caller_identity::CallerIdentityResponse;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_caller_identity)]
 impl YorishiroMcpServer {
-    #[tool(
-        description = "Discover workspaces the caller can view within the authenticated tenant. Requires workspace:DiscoverWorkspaces."
-    )]
+    #[tool(description = "Discover the workspaces the caller can view.")]
     pub async fn discover_workspaces(
         &self,
         Extension(parts): Extension<Parts>,

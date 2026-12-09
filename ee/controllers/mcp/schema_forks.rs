@@ -33,9 +33,7 @@ pub(crate) struct UpdateForkArgs {
 
 #[tool_router(vis = "pub(crate)", router = tool_router_schema_forks)]
 impl YorishiroMcpServer {
-    #[tool(
-        description = "List schema forks across permitted workspaces, or narrow to a selected workspace (requires the schema:ListSchemaForks action)"
-    )]
+    #[tool(description = "List schema forks, optionally for one workspace.")]
     pub(crate) async fn list_schema_forks(
         &self,
         Parameters(page): Parameters<crate::dtos::iam::ListIam>,
@@ -52,9 +50,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Read a schema fork owned by the selected workspace, including its immutable current head (requires the schema:GetSchemaFork action)"
-    )]
+    #[tool(description = "Read a schema fork, including its current head.")]
     pub(crate) async fn get_schema_fork(
         &self,
         Parameters(args): Parameters<ForkIdArgs>,
@@ -65,7 +61,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Create a workspace-owned fork of a same-tenant source schema (requires the schema:CreateSchemaFork action); validates source identity and workspace cycles without modifying the source"
+        description = "Create a fork of a source schema in the same tenant; the source is not modified."
     )]
     pub(crate) async fn create_schema_fork(
         &self,
@@ -77,7 +73,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update a selected-workspace schema fork with a definition or action=follow using the REST model's history and expected-head guards (requires the schema:UpdateSchemaFork action); force is required to discard local edits"
+        description = "Update a schema fork with a definition, or with action=follow; force discards local edits."
     )]
     pub(crate) async fn update_schema_fork(
         &self,
@@ -100,9 +96,7 @@ impl YorishiroMcpServer {
         render(model::update_for_actor(self.app_context(), actor, args.fork_id, input).await)
     }
 
-    #[tool(
-        description = "Delete a selected-workspace fork association using the REST reference-preserving model (requires the schema:DeleteSchemaFork action); does not delete the source schema"
-    )]
+    #[tool(description = "Delete a fork association; the source schema is kept.")]
     pub(crate) async fn delete_schema_fork(
         &self,
         Parameters(args): Parameters<ForkIdArgs>,

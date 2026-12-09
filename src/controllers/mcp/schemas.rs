@@ -114,7 +114,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Give the workspace its schema or add a version to it: a workspace has one schema, and a definition (or a library template) becomes its next version. Take a template from the template library; fork a marketplace template into it first."
+        description = "Give the workspace its schema or add a version to it: a workspace has one schema, so a definition or library template becomes its next version. Fork a marketplace template into your library first."
     )]
     pub async fn create_schema(
         &self,
