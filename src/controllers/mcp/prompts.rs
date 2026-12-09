@@ -43,10 +43,11 @@ pub(super) fn get(request: &GetPromptRequestParams) -> Result<GetPromptResult, E
         Role::User,
         format!(
             "Design the schema for a Yorishiro workspace that will keep: {purpose}\n\n\
-             1. Call list_template_library_items, and list_marketplace_templates if it is available, to find a template close to this purpose; the official templates are listed too.\n\
-             2. If one fits, call create_schema with its template_id, and say what you would change.\n\
-             3. Otherwise write a definition (entity types, their fields and the relations between them) and call create_schema with it.\n\
-             A workspace has one schema; a definition you create becomes its next version. Say which changes break existing entities before you apply them."
+             1. Call list_template_library_items for a template close to this purpose; the official templates are listed. \
+             A marketplace template (list_marketplace_templates, when available) must be forked into the library first.\n\
+             2. If one fits, call create_schema with its template_id and say what you would change.\n\
+             3. Otherwise write a definition (entity types, fields, relations) and call create_schema with it.\n\n\
+             A workspace has one schema; what you create becomes its next version. Say which changes break existing entities before applying them."
         ),
     )])
     .with_description("Design the workspace's schema."))
