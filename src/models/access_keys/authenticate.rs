@@ -140,6 +140,7 @@ impl Entity {
     ) -> Result<(), YorishiroError> {
         use crate::models::_entities::access_keys::Column;
         use sea_orm::sea_query::{Expr, ExprTrait, Func, PostgresQueryBuilder, Query};
+        // Raw execution: the update must run on this RLS-scoped pooled connection, which SeaORM cannot take; the statement itself is built with SeaQuery.
         let (sql, _) =
             Query::update()
                 .table(Self)

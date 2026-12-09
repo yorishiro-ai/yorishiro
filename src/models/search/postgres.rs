@@ -19,6 +19,8 @@ const EF_SEARCH_BASE: i64 = 400;
 ///
 /// `force_custom_plan` keeps the candidate query out of the plan cache.
 /// `iterative_scan` lets the HNSW scan keep yielding rows until the candidate limit is satisfied.
+///
+/// Raw SQL: pgvector's settings are set with `set_config`, which `SeaORM` has no form for.
 const SEARCH_GUCS_SQL: &str = "SELECT set_config('plan_cache_mode', 'force_custom_plan', true), set_config('hnsw.ef_search', $1, true), set_config('hnsw.iterative_scan', 'relaxed_order', true)";
 
 /// Fetches the nearest candidates under the transaction-local index settings.

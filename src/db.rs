@@ -20,6 +20,7 @@ pub(crate) async fn postgres_session_lock(
     wait: bool,
 ) -> Result<Option<sea_orm::sqlx::PgConnection>, sea_orm::sqlx::Error> {
     let mut conn = pool.acquire().await?.detach();
+    // Raw SQL: an advisory lock is held by the connection, and SeaORM has no form for it.
     if wait {
         sea_orm::sqlx::query("SELECT pg_advisory_lock(hashtextextended($1, 0))")
             .bind(key)
@@ -98,6 +99,7 @@ pub(crate) async fn install_pools(ctx: &loco_rs::app::AppContext) -> loco_rs::Re
 /// `after_connect` assumes `yorishiro_app` once per physical connection; `after_release` clears the tenant and workspace settings before the connection returns to the pool.
 fn tenant_session_options(options: &mut sea_orm::ConnectOptions) {
     options.map_sqlx_postgres_pool_opts(|pool| {
+        // Raw SQL: SET ROLE and RESET are session primitives for RLS; SeaORM has no form for them.
         pool.after_connect(|conn, _meta| {
             Box::pin(async move {
                 sea_orm::sqlx::query("SET ROLE yorishiro_app")
@@ -231,6 +233,7 @@ impl TenantDb {
     {
         let mut conn = self.pool.acquire().await?;
 
+        // Raw SQL: set_config sets the RLS session variables on this pooled connection; SeaORM has no form for it.
         sea_orm::sqlx::query(
             "SELECT set_config('app.current_tenant', $1, false), set_config('app.current_workspace', $2, false)",
         )
@@ -247,6 +250,7 @@ impl TenantDb {
     ) -> Result<sea_orm::sqlx::pool::PoolConnection<sea_orm::sqlx::Postgres>, sea_orm::sqlx::Error>
     {
         let mut conn = self.pool.acquire().await?;
+        // Raw SQL: as above, for a tenant without a selected workspace.
         sea_orm::sqlx::query(
             "SELECT set_config('app.current_tenant', $1, false), set_config('app.current_workspace', '', false)",
         )
