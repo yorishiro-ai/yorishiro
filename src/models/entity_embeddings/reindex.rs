@@ -9,6 +9,11 @@ use crate::services::embedding::{EmbedKind, EmbeddingProvider};
 
 use super::persistence::{VectorWriteInput, embed_and_write};
 
+const CHANGED_DURING_REINDEX: &str =
+    "workspace entities changed during reindex; retry the operation";
+/// How often a reindex embeds again after entities changed before it could publish.
+const PUBLISH_ATTEMPTS: u32 = 5;
+
 pub struct ReindexFailure {
     pub entity_id: Uuid,
     pub error: YorishiroError,
@@ -168,6 +173,41 @@ pub(crate) async fn reindex_workspace_as(
     else {
         return Ok(ReindexOutcome::default());
     };
+    let mut content_revision = content_revision;
+    for attempt in 1..=PUBLISH_ATTEMPTS {
+        match publish_attempt(
+            conn,
+            workspace_id,
+            provider,
+            actor,
+            revision,
+            content_revision,
+        )
+        .await
+        {
+            // Writes are normal while a reindex runs; embed again from the newer entities instead of failing the job.
+            Err(YorishiroError::Conflict { message })
+                if message == CHANGED_DURING_REINDEX && attempt < PUBLISH_ATTEMPTS =>
+            {
+                content_revision =
+                    workspace_workspaces::embedding_content_revision(conn, workspace_id).await?;
+            }
+            outcome => return outcome,
+        }
+    }
+    unreachable!("the last attempt returns its outcome")
+}
+
+async fn publish_attempt(
+    conn: &DatabaseConnection,
+    workspace_id: Uuid,
+    provider: &dyn EmbeddingProvider,
+    actor: Option<&crate::models::access_keys::AuthContext>,
+    revision: i64,
+    content_revision: i64,
+) -> Result<ReindexOutcome, YorishiroError> {
+    use crate::models::workspace_workspaces;
+
     let records = crate::models::entity_entities::workspace_embedding_snapshots(conn, workspace_id)
         .await
         .internal()?;
@@ -199,7 +239,7 @@ pub(crate) async fn reindex_workspace_as(
             != content_revision
         {
             return Err(YorishiroError::Conflict {
-                message: "workspace entities changed during reindex; retry the operation".into(),
+                message: CHANGED_DURING_REINDEX.into(),
             });
         }
         clear_workspace_vectors(&txn, workspace_id).await?;
