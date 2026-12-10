@@ -8,10 +8,10 @@ use super::types::{EntityTypeDef, FieldDef, FieldTypeName};
 
 #[must_use]
 pub fn entity_type_to_json_schema(entity_type: &EntityTypeDef) -> Value {
-    properties_to_json_schema(&entity_type.fields)
+    Value::Object(properties_to_json_schema(&entity_type.fields))
 }
 
-fn properties_to_json_schema(fields: &BTreeMap<String, FieldDef>) -> Value {
+fn properties_to_json_schema(fields: &BTreeMap<String, FieldDef>) -> Map<String, Value> {
     let mut properties = Map::new();
     let mut required = Vec::new();
 
@@ -22,13 +22,14 @@ fn properties_to_json_schema(fields: &BTreeMap<String, FieldDef>) -> Value {
         }
     }
 
-    let mut schema = json!({
-        "type": "object",
-        "properties": properties,
-    });
+    let mut schema = Map::from_iter([
+        ("type".into(), json!("object")),
+        ("properties".into(), Value::Object(properties)),
+        ("additionalProperties".into(), Value::Bool(false)),
+    ]);
 
     if !required.is_empty() {
-        schema["required"] = Value::Array(required);
+        schema.insert("required".into(), Value::Array(required));
     }
 
     schema
@@ -85,10 +86,9 @@ fn field_to_json_schema(field: &FieldDef) -> Value {
         && let Some(items) = &field.items
     {
         let items_schema = if items.r#type == super::types::ArrayItemType::Object {
-            let mut items_schema =
-                properties_to_json_schema(items.properties.as_ref().unwrap_or(&BTreeMap::new()));
-            items_schema["type"] = Value::String("object".into());
-            items_schema
+            Value::Object(properties_to_json_schema(
+                items.properties.as_ref().unwrap_or(&BTreeMap::new()),
+            ))
         } else {
             json!({ "type": items.r#type.to_string() })
         };
@@ -98,11 +98,7 @@ fn field_to_json_schema(field: &FieldDef) -> Value {
     if matches!(field.r#type, FieldTypeName::Object)
         && let Some(properties) = &field.properties
     {
-        let nested = properties_to_json_schema(properties);
-        schema.insert("properties".into(), nested["properties"].clone());
-        if let Some(required) = nested.get("required") {
-            schema.insert("required".into(), required.clone());
-        }
+        schema.extend(properties_to_json_schema(properties));
     }
 
     Value::Object(schema)
