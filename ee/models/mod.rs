@@ -16,12 +16,8 @@ pub mod template_templates;
 pub mod workspace_schema_forks;
 
 pub mod entity_column_preferences;
-pub mod entity_entities;
-pub mod inference_jobs;
-pub mod inference_proposals;
 
 pub mod workspace_embedding_keys;
-pub mod workspace_llm_keys;
 pub mod workspace_worker_classes;
 
 pub(crate) mod iam;

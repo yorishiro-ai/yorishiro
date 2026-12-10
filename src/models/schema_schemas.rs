@@ -101,7 +101,7 @@ pub(crate) async fn archive(
 /// Deletes one archived schema version that nothing references.
 ///
 /// # Errors
-/// Returns an error when the version is still active, when entities, snapshots, proposals, forks or workspaces still point at it, or when persistence fails.
+/// Returns an error when the version is still active, when entities, snapshots, forks or workspaces still point at it, or when persistence fails.
 pub(crate) async fn delete(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -174,14 +174,6 @@ async fn deletion_blockers(
         .internal()?
     {
         blockers.push("entity snapshots");
-    }
-    if crate::models::_entities::inference_proposals::Entity::find()
-        .filter(crate::models::_entities::inference_proposals::Column::SchemaId.eq(schema_id))
-        .exists(conn)
-        .await
-        .internal()?
-    {
-        blockers.push("inference proposals");
     }
     if crate::models::_entities::workspace_workspaces::Entity::find()
         .filter(

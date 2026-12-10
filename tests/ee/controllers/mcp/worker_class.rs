@@ -104,7 +104,7 @@ async fn per_workspace_setting_tools_all_accept_a_workspace_selector() {
         )
         .await;
         let tools = tool_inventory(&listed);
-        for setting in ["embedding_provider", "llm_provider", "worker_class"] {
+        for setting in ["embedding_provider", "worker_class"] {
             for verb in ["get", "update", "delete"] {
                 let name = format!("{verb}_workspace_{setting}");
                 let tool = tools

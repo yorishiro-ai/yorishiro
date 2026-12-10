@@ -1,7 +1,7 @@
 # Local development builds the distribution image.
 #   docker compose -f dev/docker-compose.yaml up --build
 #
-# `app` serves HTTP, `worker` consumes embedding sync/query/reindex, `jobs` consumes import/maintenance/inference, and `scheduler` runs scheduled tasks.
+# `app` serves HTTP, `worker` consumes embedding sync/query/reindex, `jobs` consumes import/maintenance, and `scheduler` runs scheduled tasks.
 # Both consumers are required; the HTTP server consumes no queued jobs.
 
 name: yorishiro-dev

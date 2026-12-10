@@ -1,7 +1,6 @@
 mod compute;
 mod embedding;
 mod entity_columns;
-pub(crate) mod inference;
 mod marketplace;
 pub(crate) mod mcp;
 mod middleware;

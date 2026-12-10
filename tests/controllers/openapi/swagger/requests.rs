@@ -57,8 +57,6 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
             document["paths"]["/api/stripe/webhook"]["post"]["x-yorishiro-licence-required"],
             true
         );
-        assert!(document["paths"]["/api/workspace/llm-provider"]["put"]
-            ["x-yorishiro-licence-required"].is_null());
         assert!(document["paths"]["/api/stripe/webhook"]["post"]["responses"]["500"]["content"]
             .is_null());
         assert!(document["paths"]["/api/audit-log"].is_null());

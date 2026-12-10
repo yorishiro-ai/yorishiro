@@ -119,11 +119,6 @@ pub struct WorkspaceIdPath<T> {
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct InferenceJobIdPath {
-    pub inference_job_id: String,
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
 pub struct ConfirmationJobIdPath {
     pub confirmation_job_id: uuid::Uuid,
 }

@@ -9,6 +9,7 @@ use rmcp::model::{
 };
 
 const DESIGN_SCHEMA: &str = "design_schema";
+const FILL_MISSING_FIELDS: &str = "fill_missing_fields";
 
 pub(super) fn list() -> ListPromptsResult {
     ListPromptsResult {
@@ -23,12 +24,29 @@ pub(super) fn list() -> ListPromptsResult {
                 ]),
             )
             .with_title("Design a schema"),
+            Prompt::new(
+                FILL_MISSING_FIELDS,
+                Some("Fill the fields that entities still on an older schema version lack, using your own judgement."),
+                None,
+            )
+            .with_title("Fill missing fields"),
         ],
         ..Default::default()
     }
 }
 
 pub(super) fn get(request: &GetPromptRequestParams) -> Result<GetPromptResult, ErrorData> {
+    if request.name == FILL_MISSING_FIELDS {
+        return Ok(GetPromptResult::new(vec![PromptMessage::new_text(
+            Role::User,
+            "Fill the fields that entities in this workspace lack after a schema change.\n\n\
+             1. Call get_active_schema, then list_entities to find entities whose schema version is behind it.\n\
+             2. For each, call get_entity_drift; its missing_fields names what is absent and whether it is required.\n\
+             3. Decide each value from the entity's own content. Leave a field out when the content gives no basis for it.\n\
+             4. Show the proposed values and ask for confirmation before writing them with update_entity.",
+        )])
+        .with_description("Fill missing fields."));
+    }
     if request.name != DESIGN_SCHEMA {
         return Err(ErrorData::invalid_params("prompt not found", None));
     }

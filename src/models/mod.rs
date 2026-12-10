@@ -23,7 +23,6 @@ pub mod tenant_retirement_events;
 pub mod tenant_tenants;
 pub mod user_users;
 pub mod workspace_embedding_keys;
-pub mod workspace_llm_keys;
 pub mod workspace_worker_classes;
 pub mod workspace_workspaces;
 
@@ -58,8 +57,6 @@ pub mod entity_embeddings;
 pub mod entity_entities;
 pub mod entity_relations;
 pub mod entity_snapshots;
-pub mod inference_jobs;
-pub(crate) mod inference_proposals;
 mod json_containment;
 pub mod query_embedding_requests;
 pub mod recall;

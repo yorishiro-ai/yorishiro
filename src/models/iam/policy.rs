@@ -32,7 +32,6 @@ pub enum Service {
     Schema,
     Entity,
     Migration,
-    Inference,
     Compute,
     Template,
     Marketplace,
@@ -47,7 +46,6 @@ impl Service {
         Self::Schema,
         Self::Entity,
         Self::Migration,
-        Self::Inference,
         Self::Compute,
         Self::Template,
         Self::Marketplace,
@@ -63,7 +61,6 @@ impl Service {
             Self::Schema => "schema",
             Self::Entity => "entity",
             Self::Migration => "migration",
-            Self::Inference => "inference",
             Self::Compute => "compute",
             Self::Template => "template",
             Self::Marketplace => "marketplace",
@@ -193,9 +190,6 @@ actions! {
     GetWorkspaceEmbeddingProvider: Workspace, Read, Workspace;
     UpdateWorkspaceEmbeddingProvider: Workspace, Write, Workspace;
     DeleteWorkspaceEmbeddingProvider: Workspace, Write, Workspace;
-    GetWorkspaceLlmProvider: Workspace, Read, Workspace;
-    UpdateWorkspaceLlmProvider: Workspace, Write, Workspace;
-    DeleteWorkspaceLlmProvider: Workspace, Write, Workspace;
     GetWorkspaceWorkerClass: Workspace, Read, Workspace;
     UpdateWorkspaceWorkerClass: Workspace, Write, Workspace;
     DeleteWorkspaceWorkerClass: Workspace, Write, Workspace;
@@ -234,12 +228,6 @@ actions! {
     FillEntityDefaults: Migration, Write, Workspace;
     GetMigrationJob: Migration, Read, Workspace;
     UndoMigrationJob: Migration, Write, Workspace;
-    CreateInferenceJob: Inference, Write, Workspace;
-    GetInferenceJob: Inference, Read, Workspace;
-    ListInferenceProposals: Inference, List, Workspace;
-    ConfirmInferenceProposals: Inference, Write, Workspace;
-    DiscardInferenceProposals: Inference, Write, Workspace;
-    GetInferenceConfirmation: Inference, Read, Workspace;
     RegisterComputeNode: Compute, Write, Tenant;
     GetComputeNode: Compute, Read, Tenant;
     UpdateComputeNode: Compute, Write, Tenant;

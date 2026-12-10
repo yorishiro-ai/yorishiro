@@ -62,7 +62,7 @@ async fn entity_plan_quota_expires_but_manual_limit_remains() {
     }).await;
 }
 
-/// The full shape a caller like `ee/`'s fill-proposal confirmation depends on: a job's snapshots restore the entities they cover, and one deleted since the snapshot is counted rather than failing the rest.
+/// The full shape a batch job like fill-defaults depends on: a job's snapshots restore the entities they cover, and one deleted since the snapshot is counted rather than failing the rest.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -120,7 +120,7 @@ async fn undo_restores_snapshotted_entities_and_counts_a_deleted_one() {
             .await
             .expect("snapshot doomed");
 
-        // Overwrite the survivor, matching what a batch job (fill-defaults, fill-proposal confirmation) does between taking the snapshot and the undo that might follow it.
+        // Overwrite the survivor, matching what a batch job (fill-defaults) does between taking the snapshot and the undo that might follow it.
         entity_entities::update(
             &ctx.db,
             setup.workspace_id,

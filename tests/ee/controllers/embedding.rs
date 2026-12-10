@@ -8,16 +8,10 @@ async fn provider_settings_reject_invalid_base_urls_before_saving() {
         |request, ctx| async move {
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
             let auth = format!("Bearer {}", tenant.api_key);
-            for (path, mut body) in [
-                (
-                    "/api/workspace/embedding-provider",
-                    serde_json::json!({"model":"test", "api_key":"test-key", "dimensions":32}),
-                ),
-                (
-                    "/api/workspace/llm-provider",
-                    serde_json::json!({"model":"test", "api_key":"test-key"}),
-                ),
-            ] {
+            for (path, mut body) in [(
+                "/api/workspace/embedding-provider",
+                serde_json::json!({"model":"test", "api_key":"test-key", "dimensions":32}),
+            )] {
                 for base_url in [
                     "https://",
                     "https://u:p@example.invalid/v1",

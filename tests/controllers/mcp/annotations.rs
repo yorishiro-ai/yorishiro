@@ -110,7 +110,7 @@ async fn initialize_names_this_server_not_the_library() {
 }
 
 #[tokio::test]
-async fn the_design_schema_prompt_is_listed_and_filled_with_the_purpose() {
+async fn the_prompts_are_listed_and_filled() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
@@ -155,6 +155,21 @@ async fn the_design_schema_prompt_is_listed_and_filled_with_the_purpose() {
         )
         .await;
         assert!(missing["error"].is_object(), "{missing}");
+
+        let fill = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            5,
+            "prompts/get",
+            json!({"name": "fill_missing_fields"}),
+        )
+        .await;
+        let text = fill["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .expect("text");
+        assert!(text.contains("get_entity_drift"), "{fill}");
+        assert!(text.contains("update_entity"), "{fill}");
     })
     .await;
 }

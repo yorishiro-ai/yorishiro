@@ -4,9 +4,7 @@ use serde_json::json;
 use uuid::Uuid;
 use yorishiro::{
     App,
-    models::_entities::{
-        entity_snapshots, inference_proposals, workspace_schema_fork_heads, workspace_schema_forks,
-    },
+    models::_entities::{entity_snapshots, workspace_schema_fork_heads, workspace_schema_forks},
 };
 
 use super::create_schema_version;
@@ -24,16 +22,10 @@ async fn archived_schema_deletion_names_every_history_reference() {
         for _ in 0..7 {
             versions.push(create_schema_version(&request, &tenant.api_key, &definition).await.parse::<Uuid>().unwrap());
         }
-        // Direct writes below (a): snapshots, proposals and forks need an inference job or the enterprise fork operation, and each must reference a chosen archived version.
+        // Direct writes below (a): snapshots and forks need a job or the enterprise fork operation, and each must reference a chosen archived version.
         entity_snapshots::ActiveModel {
             id: Set(Uuid::now_v7()), job_id: Set(Uuid::now_v7()), workspace_id: Set(tenant.workspace_id),
             entity_id: Set(Uuid::now_v7()), schema_id: Set(versions[1]), schema_version: Set(2), data: Set(json!({"title":"retained"})),
-            ..Default::default()
-        }.insert(&ctx.db).await.unwrap();
-        inference_proposals::ActiveModel {
-            id: Set(Uuid::now_v7()), job_id: Set(Uuid::now_v7()), workspace_id: Set(tenant.workspace_id),
-            entity_id: Set(Uuid::now_v7()), schema_id: Set(versions[2]), schema_version: Set(3),
-            source_field: Set("title".into()), proposed: Set(json!("suggested")), status: Set("pending".into()),
             ..Default::default()
         }.insert(&ctx.db).await.unwrap();
         let fork = workspace_schema_forks::ActiveModel {
@@ -46,7 +38,7 @@ async fn archived_schema_deletion_names_every_history_reference() {
             id: Set(Uuid::now_v7()), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
             fork_id: Set(fork.id), schema_id: Set(versions[5]), ..Default::default()
         }.insert(&ctx.db).await.unwrap();
-        for (version, blocker) in [(0,"workspaces"), (1,"entity snapshots"), (2,"inference proposals"), (3,"schema forks"), (4,"schema forks"), (5,"schema fork heads")] {
+        for (version, blocker) in [(0,"workspaces"), (1,"entity snapshots"), (3,"schema forks"), (4,"schema forks"), (5,"schema fork heads")] {
             let response = request.delete(&format!("/api/schemas/{}", versions[version]))
                 .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
             response.assert_status(StatusCode::CONFLICT);

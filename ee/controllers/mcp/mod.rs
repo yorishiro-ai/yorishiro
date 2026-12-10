@@ -3,8 +3,6 @@
 
 mod embedding;
 mod entity_columns;
-mod inference;
-mod llm;
 mod marketplace;
 mod origin;
 mod schema_forks;
@@ -27,21 +25,12 @@ impl McpToolPolicy for ManagementToolPolicy {
         crate::controllers::mcp::policy::workspace_selection_tool(name)
             || matches!(
                 name,
-                "confirm_inference_proposals"
-                    | "create_schema_fork"
-                    | "delete_workspace_embedding_provider"
-                    | "delete_workspace_llm_provider"
+                |"create_schema_fork"| "delete_workspace_embedding_provider"
                     | "delete_schema_fork"
-                    | "discard_inference_proposals"
                     | "get_workspace_embedding_provider"
-                    | "get_inference_confirmation"
-                    | "get_inference_job"
-                    | "get_workspace_llm_provider"
                     | "get_schema_fork"
                     | "get_workspace_worker_class"
-                    | "create_inference_job"
                     | "list_workspace_entity_columns"
-                    | "list_inference_proposals"
                     | "list_schema_forks"
                     | "list_schema_upstream_changes"
                     | "apply_schema_merge"
@@ -50,16 +39,14 @@ impl McpToolPolicy for ManagementToolPolicy {
                     | "delete_workspace_worker_class"
                     | "update_workspace_embedding_provider"
                     | "update_workspace_entity_columns"
-                    | "update_workspace_llm_provider"
                     | "update_workspace_worker_class"
                     | "update_schema_fork"
             )
     }
 
     fn allows(&self, ctx: &loco_rs::app::AppContext, name: &str) -> bool {
-        let gated = action_for_tool(name).is_some_and(|action| {
-            matches!(action.service(), Service::Marketplace | Service::Inference)
-        });
+        let gated =
+            action_for_tool(name).is_some_and(|action| action.service() == Service::Marketplace);
         !gated || crate::edition::ee::controllers::middleware::edition::is_active(ctx)
     }
 }
@@ -72,10 +59,8 @@ pub fn tool_router() -> ToolRouter<YorishiroMcpServer> {
         YorishiroMcpServer::tool_router_entity_columns(),
         YorishiroMcpServer::tool_router_worker_class(),
         YorishiroMcpServer::tool_router_embedding(),
-        YorishiroMcpServer::tool_router_llm(),
         YorishiroMcpServer::tool_router_schema_forks(),
         YorishiroMcpServer::tool_router_marketplace(),
-        YorishiroMcpServer::tool_router_inference(),
     ])
 }
 
