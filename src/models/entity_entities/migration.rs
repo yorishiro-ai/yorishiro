@@ -57,7 +57,7 @@ pub async fn migration_dry_run(
     let mut rows = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
         .order_by_asc(Column::Id)
-        .paginate(conn, crate::models::pagination::MAX_LIST_LIMIT as u64);
+        .paginate(conn, 200);
 
     let mut total = 0i64;
     let mut current = 0i64;

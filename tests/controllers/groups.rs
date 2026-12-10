@@ -233,3 +233,33 @@ async fn group_listings_page_by_limit_and_offset() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_list_without_a_limit_returns_every_row() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let auth = format!("Bearer {key}");
+        for n in 0..230 {
+            request
+                .post("/api/groups")
+                .add_header("Authorization", &auth)
+                .json(&json!({"name": format!("group-{n:03}")}))
+                .await
+                .assert_status(StatusCode::CREATED);
+        }
+        let all = request
+            .get("/api/groups")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Vec<Value>>();
+        assert_eq!(all.len(), 230);
+        let capped = request
+            .get("/api/groups?limit=10")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Vec<Value>>();
+        assert_eq!(capped.len(), 10);
+    })
+    .await;
+}
