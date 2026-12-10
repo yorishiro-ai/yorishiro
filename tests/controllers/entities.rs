@@ -408,6 +408,13 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
         let id = record["entity_id"].as_str().unwrap().to_owned();
         let first_updated = record["updated_at"].as_str().unwrap().to_owned();
 
+        request
+            .put(&format!("/api/entities/{id}"))
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"data":{"title":"typo"},"expect_updated_at":first_updated}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+
         let ok = request
             .put(&format!("/api/entities/{id}"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))

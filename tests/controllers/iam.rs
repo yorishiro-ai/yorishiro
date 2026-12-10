@@ -139,12 +139,18 @@ async fn relation_operations_resolve_the_source_and_relation_workspaces() {
             ids.push(response.json::<serde_json::Value>()["entity_id"].clone());
         }
         fixtures::rest_create_workspace(&request, &key).await;
+        request.post("/api/relations").add_header("Authorization", format!("Bearer {key}"))
+            .json(&serde_json::json!({"source_id":ids[0],"target_id":ids[1],"relation_type":"references","property":{}}))
+            .await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         let relation = request.post("/api/relations").add_header("Authorization", format!("Bearer {key}"))
             .json(&serde_json::json!({"source_id":ids[0],"target_id":ids[1],"relation_type":"references","properties":{}})).await;
         relation.assert_status(StatusCode::CREATED);
         let id = relation.json::<serde_json::Value>()["relation_id"].as_str().unwrap().to_owned();
         let path = format!("/api/relations/{id}");
         request.get(&path).add_header("Authorization", format!("Bearer {key}")).await.assert_status_ok();
+        request.patch(&path).add_header("Authorization", format!("Bearer {key}"))
+            .json(&serde_json::json!({"status":"archived","properties":{}}))
+            .await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         request.patch(&path).add_header("Authorization", format!("Bearer {key}"))
             .json(&serde_json::json!({"status":"archived"})).await.assert_status_ok();
         request.delete(&path).add_header("Authorization", format!("Bearer {key}"))

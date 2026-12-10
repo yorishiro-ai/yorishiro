@@ -11,6 +11,29 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+async fn update_entity_rejects_misspelled_conflict_guard() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let response = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "update_entity",
+            json!({"entity_id":Uuid::now_v7(), "data":{}, "expect_updated_at":null}),
+        )
+        .await;
+        assert!(
+            response
+                .to_string()
+                .contains("unknown field `expect_updated_at`"),
+            "{response}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn migration_previews_and_fills_required_array_item_fields() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

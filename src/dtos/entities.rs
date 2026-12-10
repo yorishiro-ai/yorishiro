@@ -27,6 +27,7 @@ pub(crate) struct UndoResponse {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UpdateEntityRequest {
     pub(crate) data: Value,
     /// The entity's `updated_at` as the client read it; a mismatch is refused with a conflict so a stale writer cannot clobber a newer write.

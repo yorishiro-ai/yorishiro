@@ -43,6 +43,7 @@ pub struct ListRelationsArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UpdateRelationArgs {
     pub relation_id: Uuid,
     #[schemars(with = "RelationStatus")]
