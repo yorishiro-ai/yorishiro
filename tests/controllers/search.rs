@@ -55,7 +55,7 @@ async fn postgres_search_and_listing_match_equivalent_numeric_filters() {
             .post("/api/entities")
             .add_header("Authorization", &auth)
             .json(&serde_json::json!({
-                "schema_name": "scores", "entity_type": "note",
+                "entity_type": "note",
                 "data": {"title":"alpha","score":1}
             }))
             .await;
@@ -116,13 +116,10 @@ async fn semantic_search_indexes_only_marked_nested_fields() {
                 response
             };
             let create_note = async |data| {
-                post(
-                    "/api/entities",
-                    json!({"schema_name":"profiles","entity_type":"note","data":data}),
-                )
-                .await
-                .json::<entity_entities::EntityRecord>()
-                .id
+                post("/api/entities", json!({"entity_type":"note","data":data}))
+                    .await
+                    .json::<entity_entities::EntityRecord>()
+                    .id
             };
             let definition = serde_json::json!({
                 "name":"profiles",
@@ -245,7 +242,6 @@ async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pend
                 .post("/api/entities")
                 .add_header("Authorization", &authorization)
                 .json(&serde_json::json!({
-                    "schema_name": "note",
                     "entity_type": "note",
                     "data": {"title": "pending note"},
                 }))
@@ -787,7 +783,7 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
             .post("/api/entities")
             .add_header("Authorization", &auth)
             .json(&json!({
-                "schema_name": "optional-embed", "entity_type": "note", "data": {"title": "alpha"}
+                "entity_type": "note", "data": {"title": "alpha"}
             }))
             .await;
         created.assert_status(StatusCode::CREATED);
@@ -942,7 +938,7 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
             let created = request
                 .post("/api/entities")
                 .add_header("Authorization", &auth)
-                .json(&json!({"schema_name": "optional-embed", "entity_type": "note", "data": {}}))
+                .json(&json!({"entity_type": "note", "data": {}}))
                 .await;
             created.assert_status(StatusCode::CREATED);
             let entity_id = created.json::<entity_entities::EntityRecord>().id;
@@ -1048,15 +1044,17 @@ async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
             request
                 .post("/api/schemas")
                 .add_header("Authorization", &auth)
-                .json(&json!({"name": "note", "entity_types": {"note": {"fields": {
-                    "title": {"type": "string", "x-embed": true}
-                }}}}))
+                .json(
+                    &json!({"name": "note", "entity_types": {"note": {"fields": {
+                        "title": {"type": "string", "x-embed": true}
+                    }}}}),
+                )
                 .await
                 .assert_status(StatusCode::CREATED);
             let created = request
                 .post("/api/entities")
                 .add_header("Authorization", &auth)
-                .json(&json!({"schema_name": "note", "entity_type": "note", "data": {"title": "alpha"}}))
+                .json(&json!({"entity_type": "note", "data": {"title": "alpha"}}))
                 .await;
             created.assert_status(StatusCode::CREATED);
             let entity_id = created.json::<entity_entities::EntityRecord>().id;
@@ -1097,10 +1095,14 @@ async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
                 .json(&json!({"data": {}}))
                 .await
                 .assert_status_ok();
-            wait_until("failed deletion to gate search", Duration::from_secs(15), || async {
-                let response = search().await;
-                is_generation_change(response.status_code(), &response.text()).then_some(())
-            })
+            wait_until(
+                "failed deletion to gate search",
+                Duration::from_secs(15),
+                || async {
+                    let response = search().await;
+                    is_generation_change(response.status_code(), &response.text()).then_some(())
+                },
+            )
             .await;
             ctx.db.execute_unprepared(remove).await.unwrap();
             yorishiro::tasks::reindex_scheduler::ReindexScheduler

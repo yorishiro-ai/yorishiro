@@ -5,6 +5,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateEntityRequest {
     /// The entity conforms to the workspace's schema, at its current active version.
     #[expect(clippy::doc_markdown, reason = "MCP exposes this description verbatim")]

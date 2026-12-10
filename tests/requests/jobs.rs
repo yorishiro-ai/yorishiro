@@ -262,7 +262,7 @@ pub(crate) async fn embedded_notes(
             .add_header("Authorization", &auth)
             .add_header("x-workspace-id", setup.workspace_id.to_string())
             .json(&serde_json::json!({
-                "schema_name": "note", "entity_type": "note", "data": { "title": title }
+                "entity_type": "note", "data": { "title": title }
             }))
             .await;
         created.assert_status(axum::http::StatusCode::CREATED);

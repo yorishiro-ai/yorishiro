@@ -33,7 +33,7 @@ async fn entity_plan_quota_expires_but_manual_limit_remains() {
         let licence = |exp| ctx.shared_store.insert(Arc::new(LicenceState::licensed(LicenceClaims {
             sub:"entity-quota".into(), plan:"free".into(), exp,
         })));
-        let body = serde_json::json!({"schema_name":"quota-note","entity_type":"note","data":{"title":"new"}});
+        let body = serde_json::json!({"entity_type":"note","data":{"title":"new"}});
         licence(chrono::Utc::now().timestamp() + 3600);
         request.post("/api/entities").add_header("Authorization", format!("Bearer {}",tenant.api_key))
             .json(&body).await.assert_status(StatusCode::CONFLICT);
@@ -245,7 +245,7 @@ async fn rest_and_mcp_list_entities_apply_json_filter_before_pagination() {
             request
                 .post("/api/entities")
                 .add_header("Authorization", &auth)
-                .json(&json!({"schema_name":"note","entity_type":"note","data":{
+                .json(&json!({"entity_type":"note","data":{
                     "title":title, "scores":scores, "groups":[{"labels":["a","b"]}],
                     "number":9_007_199_254_740_993_u64
                 }}))
@@ -325,12 +325,15 @@ async fn entity_writes_enforce_date_format_and_allow_legacy_correction() {
             request
                 .post("/api/entities")
                 .add_header("Authorization", auth.clone())
-                .json(&json!({ "schema_name": "calendar", "entity_type": "note", "data": { "day": day } }))
+                .json(&json!({ "entity_type": "note", "data": { "day": day } }))
                 .await
         };
         let invalid = create("not-a-date").await;
         invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(invalid.json::<Value>()["error"]["details"][0]["field"], "/day");
+        assert_eq!(
+            invalid.json::<Value>()["error"]["details"][0]["field"],
+            "/day"
+        );
 
         let created = create("2024-02-29").await;
         created.assert_status(StatusCode::CREATED);
@@ -344,8 +347,17 @@ async fn entity_writes_enforce_date_format_and_allow_legacy_correction() {
                 .json(&json!({ "data": { "day": day } }))
                 .await
         };
-        update("2025-02-29").await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(request.get(&path).add_header("Authorization", auth.clone()).await.json::<Value>()["data"]["day"], "2024-02-29");
+        update("2025-02-29")
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            request
+                .get(&path)
+                .add_header("Authorization", auth.clone())
+                .await
+                .json::<Value>()["data"]["day"],
+            "2024-02-29"
+        );
 
         // Direct write (a): after the fix, only an existing database can contain this invalid value.
         entity_entities::ActiveModel {
@@ -353,7 +365,10 @@ async fn entity_writes_enforce_date_format_and_allow_legacy_correction() {
             id: Set(id),
             data: Set(json!({ "day": "not-a-date" })),
             ..Default::default()
-        }.update(&ctx.db).await.unwrap();
+        }
+        .update(&ctx.db)
+        .await
+        .unwrap();
         let corrected = update("2025-03-01").await;
         corrected.assert_status(StatusCode::OK);
         assert_eq!(corrected.json::<Value>()["data"]["day"], "2025-03-01");
@@ -386,7 +401,7 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
         let created = request
             .post("/api/entities")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .json(&serde_json::json!({ "schema_name": "note", "entity_type": "note", "data": { "title": "first" } }))
+            .json(&serde_json::json!({ "entity_type": "note", "data": { "title": "first" } }))
             .await;
         created.assert_status(StatusCode::CREATED);
         let record = created.json::<serde_json::Value>();
@@ -468,7 +483,7 @@ async fn sqlite_write_contention_is_a_retryable_service_unavailable() {
         let response = request
             .post("/api/entities")
             .add_header("Authorization", &auth)
-            .json(&json!({"schema_name":"note","entity_type":"note","data":{"title":"x"}}))
+            .json(&json!({"entity_type":"note","data":{"title":"x"}}))
             .await;
         response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(response.json::<serde_json::Value>()["error"]["code"], "backend_unavailable");

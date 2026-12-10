@@ -24,7 +24,7 @@ async fn cutover_verification_requires_maintenance_and_rejects_changed_entities(
         let record = request
             .post("/api/entities")
             .add_header("Authorization", &auth)
-            .json(&json!({"schema_name":"cutover","entity_type":"note","data":{"title":"before"}}))
+            .json(&json!({"entity_type":"note","data":{"title":"before"}}))
             .await;
         record.assert_status(StatusCode::CREATED);
         let record = record.json::<Value>();

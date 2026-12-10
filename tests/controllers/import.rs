@@ -89,7 +89,7 @@ async fn importing_an_export_preserves_relation_status_and_remaps_endpoints() {
                 .post("/api/entities")
                 .add_header("Authorization", &auth)
                 .json(&json!({
-                    "schema_name": "general-notes", "entity_type": "note", "data": {"title": title}
+                    "entity_type": "note", "data": {"title": title}
                 }))
                 .await;
             response.assert_status(StatusCode::CREATED);
@@ -233,7 +233,7 @@ async fn assert_import_preserves_schema_versions(required: bool, archive_head: b
             request
                 .post("/api/entities")
                 .add_header("Authorization", &auth)
-                .json(&json!({"schema_name": "note", "entity_type": "note", "data": data}))
+                .json(&json!({"entity_type": "note", "data": data}))
                 .await
                 .assert_status(StatusCode::CREATED);
             if version == 2 && archive_head {
@@ -327,7 +327,7 @@ async fn rest_import_accepts_a_large_workspace_export() {
             .await.assert_status(StatusCode::CREATED);
         for _ in 0..3 {
             request.post("/api/entities").add_header("Authorization", &auth)
-                .json(&json!({"schema_name":"note","entity_type":"note","data":{"title":"x".repeat(700_000)}}))
+                .json(&json!({"entity_type":"note","data":{"title":"x".repeat(700_000)}}))
                 .await.assert_status(StatusCode::CREATED);
         }
         let export = request.get("/api/export").add_header("Authorization", &auth).await;

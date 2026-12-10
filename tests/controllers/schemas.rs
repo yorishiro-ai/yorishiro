@@ -139,7 +139,6 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .post("/api/entities")
             .add_header("Authorization", format!("Bearer {key}"))
             .json(&serde_json::json!({
-                "schema_name": "delete-history",
                 "entity_type": "note",
                 "data": { "title": "kept" }
             }))
