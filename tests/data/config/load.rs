@@ -732,6 +732,26 @@ async fn mcp_network_policy_follows_binding_and_validates_origins() {
         );
     }
 
+    // A public listener with configured hosts checks them instead of accepting any Host.
+    guard.set("YORISHIRO_MCP_ALLOWED_HOSTS", "mcp.example.com");
+    let mut hosted = load(&Environment::Test).unwrap();
+    hosted.server.binding = "0.0.0.0".into();
+    for (host, expected) in [
+        ("mcp.example.com", StatusCode::NOT_ACCEPTABLE),
+        ("evil.example.com", StatusCode::FORBIDDEN),
+    ] {
+        let service = StreamableHttpService::new(
+            || Ok(EmptyServer),
+            LocalSessionManager::default().into(),
+            transport_config(&hosted).unwrap(),
+        );
+        let server =
+            loco_rs::TestServer::new(axum::Router::new().fallback_service(service)).unwrap();
+        let response = server.post("/").add_header("Host", host).await;
+        assert_eq!(response.status_code(), expected, "0.0.0.0 / {host}");
+    }
+    guard.remove("YORISHIRO_MCP_ALLOWED_HOSTS");
+
     guard.set("YORISHIRO_ALLOWED_ORIGINS", r#"["https://example.com"]"#);
     config = load(&Environment::Test).unwrap();
     let service = StreamableHttpService::new(
