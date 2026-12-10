@@ -578,8 +578,17 @@ pub(crate) struct WorkspaceRecord {
 }
 
 impl WorkspaceRecord {
-    pub(crate) fn in_display_timezone(mut self, ctx: &loco_rs::app::AppContext) -> Self {
+    /// The record as a caller sees it: the display timezone, and the embedding the workspace uses.
+    /// The stored model is stamped by the first embedded write, so a workspace that has none yet would read as having no embedding although the deployment default applies.
+    pub(crate) async fn present(mut self, ctx: &loco_rs::app::AppContext) -> Self {
         self.created_at = crate::data::time::render(ctx, &self.created_at).fixed_offset();
+        if self.embedding_model.is_none()
+            && let Ok(settings) = crate::data::settings::configured(ctx)
+            && let Ok(Some(metadata)) = effective_embedding_metadata(ctx, self.id, &settings).await
+        {
+            self.embedding_model = Some(metadata.model);
+            self.embedding_dimensions = i32::try_from(metadata.dimensions).ok();
+        }
         self
     }
 }

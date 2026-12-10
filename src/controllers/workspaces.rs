@@ -19,11 +19,10 @@ pub(crate) async fn list_workspaces(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
 ) -> Result<Json<Vec<WorkspaceRecord>>, ApiError> {
-    let records = workspace_workspaces::list_for_actor(&ctx.db, &actor)
-        .await?
-        .into_iter()
-        .map(|record| record.in_display_timezone(&ctx))
-        .collect();
+    let mut records = Vec::new();
+    for record in workspace_workspaces::list_for_actor(&ctx.db, &actor).await? {
+        records.push(record.present(&ctx).await);
+    }
     Ok(Json(records))
 }
 
@@ -35,7 +34,7 @@ async fn create_workspace(
     let workspace =
         tenancy::create_workspace_in_context(&ctx, &auth, &body.name, body.max_entities).await?;
     Ok(Created(
-        WorkspaceRecord::try_from(workspace)?.in_display_timezone(&ctx),
+        WorkspaceRecord::try_from(workspace)?.present(&ctx).await,
     ))
 }
 
@@ -58,7 +57,8 @@ async fn update_workspace(
     Ok(Json(
         workspace_workspaces::update_as(&ctx.db, &actor, workspace_id, body)
             .await?
-            .in_display_timezone(&ctx),
+            .present(&ctx)
+            .await,
     ))
 }
 
