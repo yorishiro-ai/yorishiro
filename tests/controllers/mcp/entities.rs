@@ -11,6 +11,54 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+async fn update_entity_rejects_fields_not_declared_in_entity_data() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"note","entity_types":{"note":{"fields":{
+                "details":{"type":"object","properties":{"text":{"type":"string"}}},
+                "items":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"}}}}
+            }}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let id = created.json::<Value>()["entity_id"].clone();
+        let session = initialize(&request).await;
+        for data in [
+            json!({"bogus_field": true}),
+            json!({"details":{"bogus_field":true}}),
+            json!({"items":[{"bogus_field":true}]}),
+        ] {
+            let response = call_tool(
+                &request,
+                &session,
+                &tenant.api_key,
+                "update_entity",
+                json!({"entity_id":id,"data":data}),
+            )
+            .await;
+            assert_eq!(response["result"]["isError"], true, "{response}");
+            assert!(response.to_string().contains("bogus_field"), "{response}");
+        }
+        let current = request
+            .get(&format!("/api/entities/{}", id.as_str().unwrap()))
+            .add_header("Authorization", &auth)
+            .await;
+        current.assert_status_ok();
+        assert_eq!(current.json::<Value>()["data"], json!({}));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn update_entity_rejects_misspelled_conflict_guard() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
