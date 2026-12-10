@@ -64,7 +64,7 @@ shell-lint:
 # src/ is the community base and does not name the overlay; only src/lib.rs assembles it.
 # The community build has no ee/, so a real reference from src/ fails to compile; this catches the names a comment or a cfg would leave behind.
 edition-boundary-check:
-	@if git grep --untracked -nEi -e 'enterprise' -e '(^|[^[:alnum:]_.])ee/' -e 'infer[-_]fill' -e '\b(crate|super|self)::(edition::)?ee\b' -e '\bedition::ee\b' -- src ':!src/lib.rs'; then \
+	@if git grep --untracked -nEi -e 'enterprise' -e '(^|[^[:alnum:]_.])ee/' -e '\b(crate|super|self)::(edition::)?ee\b' -e '\bedition::ee\b' -- src ':!src/lib.rs'; then \
 		echo 'ERROR: src/ must not name the enterprise overlay; only src/lib.rs assembles it (see .agents/rules/editions.md)' >&2; exit 1; \
 	fi
 

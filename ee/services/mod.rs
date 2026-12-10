@@ -1,5 +1,4 @@
-//! Enterprise clients of external services: LLM inference and OAuth.
+//! Enterprise clients of external services: OAuth and outbound requests.
 
-pub mod inference;
 pub mod oauth;
 pub(crate) mod outbound;

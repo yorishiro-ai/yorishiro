@@ -10,7 +10,6 @@ use crate::controllers::mcp::McpToolSet;
 use crate::data::tenant_policy::DEFAULT_TENANT_CAP;
 use crate::edition::ee::controllers;
 use crate::edition::ee::controllers::middleware::edition;
-use crate::edition::ee::workers::infer_fill::{InferFillArgs, InferFillWorker};
 use crate::workers::registry::WorkerRegistry;
 
 pub(crate) async fn quota_override(
@@ -89,10 +88,9 @@ pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
 
 pub(crate) use super::workers::reindex::perform_partitioned_reindex;
 
-/// Adds the enterprise workers after the base's, so their tags and queue come from the worker type like every other worker's.
-pub(crate) fn workers(registry: WorkerRegistry) -> WorkerRegistry {
-    registry.register::<InferFillArgs, InferFillWorker>()
-        .register::<crate::edition::ee::workers::confirm_proposals::ConfirmProposalsArgs, crate::edition::ee::workers::confirm_proposals::ConfirmProposalsWorker>()
+/// The enterprise worker hook; no enterprise-only worker exists today.
+pub(crate) const fn workers(registry: WorkerRegistry) -> WorkerRegistry {
+    registry
 }
 
 /// Adds route groups after the base routes and applies the licence requirement declared by each group.
@@ -102,9 +100,6 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
         controllers::compute::routes(),
         controllers::embedding::routes(),
         controllers::entity_columns::routes(),
-        controllers::inference::routes(),
-        controllers::inference::gated_routes(),
-        controllers::inference::inference_job_status_routes(),
         controllers::marketplace::routes(),
         controllers::oauth::routes(),
         controllers::origin::routes(),

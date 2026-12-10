@@ -19,7 +19,7 @@ Decide ownership and licence requirements separately.
 Use `src/` for the baseline that both builds serve, and `ee/` for extensions and features that only the Enterprise build provides.
 When EE extends a shared feature, keep its entry point and default behaviour in CE and replace the relevant behaviour at the composition seam.
 When only EE provides a feature, add its routes and tools from `ee/`.
-Server-side inference, billing, external SaaS integrations and rich UI belong to EE.
+Billing, external SaaS integrations and rich UI belong to EE.
 Using the user's credentials does not change ownership.
 Ask the user before changing which build or licence state serves an existing feature.
 
@@ -44,7 +44,7 @@ They expose identical functions, checked by both builds.
 No wiring trait is needed for compile-time selection.
 Runtime differences use `QueuePolicy`, `Authenticator` and `WorkerClassResolver` in `shared_store`.
 
-`WorkerRegistry::community()` supplies the base registry, and `ee/app.rs` adds `infer-fill` through `register::<Args, Worker>()`.
+`WorkerRegistry::community()` supplies the base registry, and `ee/app.rs` can add workers through `register::<Args, Worker>()`.
 Each worker declares its tags and queue through `BackgroundWorker::tags()` and `queue()`.
 Loco registration, Redis queue configuration, and `yorishiro worker-tags` use the registry from `edition::workers()`; do not maintain separate lists.
 
@@ -72,8 +72,8 @@ Booting without `YORISHIRO_LICENSE_KEY` serves the shared baseline and the ungat
 | Tenant cap on PostgreSQL | One tenant | One tenant | Configurable |
 | Plan-based quotas and queue policy | Use base limits and queue policy | Use base limits and queue policy | Apply plan rules when enabled |
 | Automatic embedding reindex | Check at startup and every minute by default | Same | Same |
-| Workspace embedding override, entity columns, origin and schema forks, worker class, LLM provider settings | Absent | Available | Available |
-| Marketplace, inference jobs and proposals, Stripe, OAuth | Absent | Gated | Available |
+| Workspace embedding override, entity columns, origin and schema forks, worker class | Absent | Available | Available |
+| Marketplace, Stripe, OAuth | Absent | Gated | Available |
 
 SQLite limits both builds to one tenant.
 Gated REST routes return 404 without a licence, and gated MCP tools are omitted from listings and cannot be called.

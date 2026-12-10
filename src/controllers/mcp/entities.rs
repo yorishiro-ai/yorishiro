@@ -145,7 +145,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Compare an entity with the active schema and report missing fields, including fields in nested objects. Nulls and type errors do not count as missing."
+        description = "Compare an entity with the active schema and report missing fields, including fields in nested objects. Nulls and type errors do not count as missing. To fill them, decide the values yourself and write them with `update_entity`."
     )]
     pub(crate) async fn get_entity_drift(
         &self,

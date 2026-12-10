@@ -129,7 +129,6 @@ pub(super) fn tool_annotations(name: &str, read_only: bool) -> ToolAnnotations {
                 | Action::CreateWorkspace
                 | Action::CreateRelation
                 | Action::CreateImportJob
-                | Action::CreateInferenceJob
                 | Action::CreateSchemaFork
                 | Action::CreateTemplateLibraryItem
                 | Action::ForkTemplateLibraryItem
@@ -139,7 +138,7 @@ pub(super) fn tool_annotations(name: &str, read_only: bool) -> ToolAnnotations {
     let title = name
         .split('_')
         .map(|word| match word {
-            "api" | "iam" | "json" | "llm" => word.to_ascii_uppercase(),
+            "api" | "iam" | "json" => word.to_ascii_uppercase(),
             _ => word
                 .split_at_checked(1)
                 .map_or_else(String::new, |(first, rest)| {

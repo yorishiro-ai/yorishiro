@@ -473,9 +473,4 @@ fn worker_class_names_are_stable() {
     assert_eq!(EmbeddingSyncWorker::class_name(), "EmbeddingSyncWorker");
     assert_eq!(QueryEmbeddingWorker::class_name(), "QueryEmbeddingWorker");
     assert_eq!(ReindexWorker::class_name(), "ReindexWorker");
-    #[cfg(feature = "enterprise")]
-    assert_eq!(
-        yorishiro::edition::ee::workers::infer_fill::InferFillWorker::class_name(),
-        "InferFillWorker"
-    );
 }

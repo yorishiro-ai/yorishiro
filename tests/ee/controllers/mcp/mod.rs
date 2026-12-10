@@ -1,6 +1,5 @@
 mod embedding;
 mod entity_columns;
-mod llm;
 mod origin;
 mod schema_forks;
 mod worker_class;

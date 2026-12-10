@@ -46,10 +46,6 @@ pub enum Relation {
     EntitySnapshots,
     #[sea_orm(has_many = "super::import_staging::Entity")]
     ImportStaging,
-    #[sea_orm(has_many = "super::inference_jobs::Entity")]
-    InferenceJobs,
-    #[sea_orm(has_many = "super::inference_proposals::Entity")]
-    InferenceProposals,
     #[sea_orm(has_many = "super::job_results::Entity")]
     JobResults,
     #[sea_orm(has_many = "super::query_embedding_requests::Entity")]
@@ -72,8 +68,6 @@ pub enum Relation {
     TenantTenants,
     #[sea_orm(has_one = "super::workspace_embedding_keys::Entity")]
     WorkspaceEmbeddingKeys,
-    #[sea_orm(has_one = "super::workspace_llm_keys::Entity")]
-    WorkspaceLlmKeys,
     #[sea_orm(has_one = "super::workspace_worker_classes::Entity")]
     WorkspaceWorkerClasses,
 }
@@ -120,18 +114,6 @@ impl Related<super::import_staging::Entity> for Entity {
     }
 }
 
-impl Related<super::inference_jobs::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::InferenceJobs.def()
-    }
-}
-
-impl Related<super::inference_proposals::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::InferenceProposals.def()
-    }
-}
-
 impl Related<super::job_results::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::JobResults.def()
@@ -159,12 +141,6 @@ impl Related<super::tenant_tenants::Entity> for Entity {
 impl Related<super::workspace_embedding_keys::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::WorkspaceEmbeddingKeys.def()
-    }
-}
-
-impl Related<super::workspace_llm_keys::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::WorkspaceLlmKeys.def()
     }
 }
 

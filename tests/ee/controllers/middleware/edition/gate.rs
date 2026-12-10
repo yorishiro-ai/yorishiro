@@ -10,9 +10,6 @@ use yorishiro::edition::ee::controllers::middleware::edition::LicenceState;
 /// what pins the gate's ordering (see `ee::controllers::middleware::edition::licence_gate` for why that ordering matters).
 const GATED: &[&str] = &["/api/marketplace", "/auth/oauth/status"];
 
-/// Routes inside a gated controller that are deliberately NOT gated.
-const UNGATED_INSIDE_A_GATED_CONTROLLER: &[&str] = &["/api/workspace/llm-provider"];
-
 /// One per ungated controller. These must be served in both boots.
 const UNGATED: &[&str] = &["/api/schemas/upstream-changes"];
 
@@ -36,16 +33,6 @@ async fn gated_routes_are_absent_without_a_licence() {
                 response.status_code(),
                 404,
                 "{path} carries no licence gate and must stay reachable without a licence"
-            );
-        }
-
-        for path in UNGATED_INSIDE_A_GATED_CONTROLLER {
-            let response = request.get(path).await;
-            assert_ne!(
-                response.status_code(),
-                404,
-                "{path} shares a controller with a gated route but is not itself gated; it must \
-                 stay reachable without a licence"
             );
         }
     })
@@ -94,12 +81,6 @@ async fn missing_licence_state_closes_the_gate_again() {
         )
         .await;
         let licensed_tools = [
-            "confirm_inference_proposals",
-            "discard_inference_proposals",
-            "create_inference_job",
-            "get_inference_job",
-            "get_inference_confirmation",
-            "list_inference_proposals",
             "fork_marketplace_template",
             "list_marketplace_templates",
             "get_marketplace_template",

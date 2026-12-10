@@ -231,14 +231,6 @@ pub(crate) async fn target_queue(
     queue_for_tag(ctx, target.queue()).await
 }
 
-#[cfg(feature = "enterprise")]
-pub(crate) async fn job_target_queue(
-    ctx: &mut AppContext,
-    target: WorkerTarget,
-) -> Arc<loco_rs::bgworker::Queue> {
-    queue_for_tag(ctx, target.job_tag()).await
-}
-
 /// Creates the `note` schema and one entity per title through REST, then waits for the real embedding worker to embed each.
 #[expect(
     clippy::future_not_send,

@@ -105,7 +105,7 @@ pub(crate) async fn resolve(
 
 /// What a workspace has configured, without the key itself.
 ///
-/// `api_key` is absent rather than masked, as in `workspace_llm_keys::LlmKeyDescription`.
+/// `api_key` is absent rather than masked.
 #[derive(Clone, Serialize, sea_orm::FromQueryResult, schemars::JsonSchema)]
 #[schemars(rename = "EmbeddingKeyResponse")]
 pub(crate) struct EmbeddingKeyDescription {

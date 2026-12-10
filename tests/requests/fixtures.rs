@@ -402,59 +402,6 @@ pub(crate) async fn rest_create_workspace(request: &loco_rs::TestServer, api_key
         .unwrap()
 }
 
-/// Creates a `note` schema and one entity through the REST API and returns the entity ID.
-#[cfg(feature = "enterprise")]
-#[expect(
-    clippy::future_not_send,
-    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
-)]
-pub(crate) async fn rest_create_entity(request: &loco_rs::TestServer, setup: &TestTenant) -> Uuid {
-    let create_schema = request
-        .post("/api/schemas")
-        .add_header("Authorization", format!("Bearer {}", setup.api_key))
-        .json(&serde_json::json!({
-            "name": "note",
-            "entity_types": {
-                "note": {
-                    "fields": {
-                        "title": { "type": "string", "required": true },
-                        "summary": { "type": "string" }
-                    }
-                }
-            }
-        }))
-        .await;
-    assert_eq!(
-        create_schema.status_code(),
-        201,
-        "response: {:?}",
-        create_schema.text()
-    );
-
-    let create_entity = request
-        .post("/api/entities")
-        .add_header("Authorization", format!("Bearer {}", setup.api_key))
-        .json(&serde_json::json!({
-            "schema_name": "note",
-            "entity_type": "note",
-            "data": { "title": "original" }
-        }))
-        .await;
-    assert_eq!(
-        create_entity.status_code(),
-        201,
-        "response: {:?}",
-        create_entity.text()
-    );
-    let entity_id: Uuid = create_entity.json::<serde_json::Value>()["entity_id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-
-    entity_id
-}
-
 /// Renames a table, for tests that inject a fault by hiding it from the code under test.
 pub(crate) async fn rename_table(db: &sea_orm::DatabaseConnection, from: &str, to: &str) {
     use sea_orm::{

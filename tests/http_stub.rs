@@ -107,23 +107,6 @@ impl Drop for HttpStub {
     }
 }
 
-#[cfg(feature = "enterprise")]
-pub(crate) async fn llm_provider() -> HttpStub {
-    llm_provider_returning(serde_json::json!({})).await
-}
-
-#[cfg(feature = "enterprise")]
-pub(crate) async fn llm_provider_returning(content: serde_json::Value) -> HttpStub {
-    let content = content.to_string();
-    HttpStub::start(Router::new().route(
-        "/chat/completions",
-        axum::routing::post(move || async move {
-            axum::Json(serde_json::json!({"choices":[{"message":{"content":content}}]}))
-        }),
-    ))
-    .await
-}
-
 pub(crate) async fn keyword_provider(
     width: usize,
 ) -> (

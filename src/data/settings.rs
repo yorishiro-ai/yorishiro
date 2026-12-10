@@ -152,9 +152,6 @@ pub(crate) struct HttpTimeouts {
     pub(crate) model_fetch_connect_seconds: u64,
     /// Reading from it.
     pub(crate) model_fetch_read_seconds: u64,
-    /// One inference request to a workspace's language model.
-    /// Longer than an embedding call: a chat completion over several fields is slower, and the work already runs behind a job id.
-    pub(crate) inference_request_seconds: u64,
     /// One OIDC discovery or token call.
     pub(crate) oauth_discovery_seconds: u64,
     /// One sample request when saving workspace provider credentials.
@@ -190,7 +187,6 @@ impl Default for HttpTimeouts {
             local_embedding_seconds: 30,
             model_fetch_connect_seconds: 30,
             model_fetch_read_seconds: 60,
-            inference_request_seconds: 120,
             oauth_discovery_seconds: 10,
             provider_check_seconds: 10,
         }

@@ -89,7 +89,6 @@ fn validate_settings(config: &Config) -> Result<()> {
         t.local_embedding_seconds,
         t.model_fetch_connect_seconds,
         t.model_fetch_read_seconds,
-        t.inference_request_seconds,
         t.oauth_discovery_seconds,
         t.provider_check_seconds,
     ]
