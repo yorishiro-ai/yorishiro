@@ -20,7 +20,7 @@ pub(crate) struct BulkJobStatus {
     job_name: String,
     status: LifecycleStatus,
     result: Option<serde_json::Value>,
-    error: Option<&'static str>,
+    error: Option<String>,
 }
 
 pub(crate) async fn migration_job_status(
@@ -91,7 +91,30 @@ pub(crate) async fn bulk_job_status(
     })
 }
 
-fn public_job_error(error: Option<&str>) -> &'static str {
+fn public_job_error(error: Option<&str>) -> String {
+    if let Some(location) = error.and_then(import_line) {
+        return format!("Import {location} is invalid. See the worker logs for details.");
+    }
+    public_job_message(error).to_owned()
+}
+
+/// `line N` or `line N (fields a, b)` from a stored import failure: where it happened, never the rejected value.
+fn import_line(error: &str) -> Option<&str> {
+    let rest = [
+        "validation failed: ",
+        "not found: ",
+        "conflict: ",
+        "relation type mismatch: ",
+    ]
+    .iter()
+    .find_map(|prefix| error.strip_prefix(prefix))?;
+    let (location, _) = rest.split_once(':')?;
+    let line = location.strip_prefix("line ")?;
+    let digits = line.split_once(' ').map_or(line, |(digits, _)| digits);
+    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then_some(location)
+}
+
+fn public_job_message(error: Option<&str>) -> &'static str {
     // The stored diagnostics can contain database or provider details.
     match error {
         Some(error) if error.starts_with("conflict: ") => {

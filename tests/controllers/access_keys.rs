@@ -96,16 +96,6 @@ async fn delegated_expiry_cannot_outlive_the_issuing_key() {
             .json(&serde_json::json!({"name":"third-key"}))
             .await
             .assert_status(StatusCode::FORBIDDEN);
-        let key = inherited.json::<Value>();
-        request
-            .patch(&format!(
-                "/api/access-keys/{}",
-                key["access_key_id"].as_str().unwrap()
-            ))
-            .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"replace_expires_at":true}))
-            .await
-            .assert_status(StatusCode::FORBIDDEN);
     })
     .await;
 }
@@ -452,13 +442,6 @@ async fn update_changes_name_and_enabled_flag_but_keeps_the_issued_lifetime() {
         );
         let secret = fixtures::basic_authorization(&created);
 
-        let expiry = chrono::Utc::now() + chrono::Duration::hours(2);
-        request
-            .patch(&path)
-            .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"expires_at":expiry,"replace_expires_at":true}))
-            .await
-            .assert_status(StatusCode::FORBIDDEN);
         let updated = request
             .patch(&path)
             .add_header("Authorization", &auth)

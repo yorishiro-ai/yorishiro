@@ -167,7 +167,13 @@ fn annotate_line(line_no: usize, err: YorishiroError) -> YorishiroError {
             details,
             hint,
         } => YorishiroError::ValidationFailed {
-            message: format!("line {line_no}: {message}"),
+            message: if details.is_empty() {
+                format!("line {line_no}: {message}")
+            } else {
+                let fields: Vec<&str> =
+                    details.iter().map(|detail| detail.field.as_str()).collect();
+                format!("line {line_no} (fields {}): {message}", fields.join(", "))
+            },
             details,
             hint,
         },

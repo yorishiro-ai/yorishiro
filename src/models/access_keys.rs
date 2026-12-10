@@ -309,9 +309,6 @@ impl AuthContext {
 /// The fields `update_access_key` may change; `None` leaves a field as it is.
 pub(crate) struct AccessKeyChange {
     pub(crate) name: Option<String>,
-    pub(crate) expires_at: Option<chrono::DateTime<chrono::FixedOffset>>,
-    /// Applies `expires_at` even when it is `None`, which clears the expiry.
-    pub(crate) replace_expires_at: bool,
     pub(crate) enabled: Option<bool>,
 }
 

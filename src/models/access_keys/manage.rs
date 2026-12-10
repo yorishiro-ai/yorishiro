@@ -92,47 +92,12 @@ impl Entity {
             crate::models::iam::policy::Action::UpdateAccessKey,
             async |txn| {
                 let key = Self::management_target(txn, actor, access_key_id).await?;
-                if change.replace_expires_at
-                    && key.kind != super::CredentialKind::Legacy.as_db_str()
-                {
-                    return Err(YorishiroError::AccessDenied {
-                        message: "the lifetime of this credential cannot be changed".into(),
-                        hint:
-                            "issue a new credential with the desired lifetime and revoke this one"
-                                .into(),
-                    });
-                }
                 let mut active: ActiveModel = key.into();
                 if let Some(name) = change.name {
                     active.name = ActiveValue::Set(validate_key_name(&name)?);
                 }
                 if let Some(enabled) = change.enabled {
                     active.enabled = ActiveValue::Set(enabled);
-                }
-                if change.replace_expires_at {
-                    let expires_at = change.expires_at;
-                    if expires_at.is_some_and(|expiry| expiry <= crate::data::time::now()) {
-                        return Err(YorishiroError::ValidationFailed {
-                            message: "key expiry must be in the future".into(),
-                            details: vec![],
-                            hint: "choose a future expires_at or clear it".into(),
-                        });
-                    }
-                    let caller = Self::find_by_id(actor.access_key_id)
-                        .one(txn)
-                        .await
-                        .internal()?
-                        .ok_or(YorishiroError::Unauthenticated)?;
-                    if !Model::is_root_credential(txn, actor.access_key_id).await?
-                        && let Some(limit) = caller.expires_at
-                        && expires_at.is_none_or(|expiry| expiry > limit)
-                    {
-                        return Err(YorishiroError::AccessDenied {
-                            message: "requested expiry exceeds the calling key's lifetime".into(),
-                            hint: "set expires_at no later than the calling key's expiry".into(),
-                        });
-                    }
-                    active.expires_at = ActiveValue::Set(expires_at);
                 }
                 let updated = active.update(txn).await.map_err(|error| {
                     YorishiroError::not_found_on_missing(error, "access key was not found")
