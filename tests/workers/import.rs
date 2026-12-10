@@ -163,3 +163,46 @@ async fn queued_import_rechecks_iam_policies_before_writing() {
         }
     }).await;
 }
+
+#[tokio::test]
+async fn failed_import_reports_the_line_but_not_the_rejected_value() {
+    use axum::http::StatusCode;
+
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = crate::requests::fixtures::TestTenant::create(
+            &request,
+            &ctx,
+            crate::requests::fixtures::TenantArgs::default(),
+        )
+        .await;
+        let key = crate::requests::fixtures::create_key(
+            &ctx.db,
+            tenant.workspace_id,
+            Some(tenant.owner_id),
+        )
+        .await
+        .unwrap();
+        let queued = request
+            .post("/api/import-jobs")
+            .add_header("Authorization", format!("Bearer {}", key.plaintext))
+            .text("{\"kind\":\"entity\",\"record\":{\"id\":\"secret-value-xyz\"}}")
+            .await;
+        queued.assert_status(StatusCode::ACCEPTED);
+        let id: Uuid = queued.json::<serde_json::Value>()["import_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let path = format!("/api/import-jobs/{id}");
+        finish_job(&ctx, id, "failed", Some((&request, &key.plaintext, &path))).await;
+        let status = request
+            .get(&path)
+            .add_header("Authorization", format!("Bearer {}", key.plaintext))
+            .await
+            .json::<serde_json::Value>();
+        let error = status["error"].as_str().unwrap();
+        assert!(error.starts_with("Import line 1 is invalid"), "{error}");
+        assert!(!error.contains("secret-value-xyz"), "{error}");
+    })
+    .await;
+}

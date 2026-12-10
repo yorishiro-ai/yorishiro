@@ -30,10 +30,6 @@ pub(crate) struct DeleteAccessKeyArgs {
 pub(crate) struct UpdateAccessKeyArgs {
     pub access_key_id: Uuid,
     pub name: Option<String>,
-    /// The new expiry; applied only with `replace_expires_at`, and omitted to clear the expiry.
-    pub expires_at: Option<chrono::DateTime<chrono::FixedOffset>>,
-    #[serde(default)]
-    pub replace_expires_at: bool,
     /// `false` disables the key so it no longer authenticates; `true` enables it again.
     pub enabled: Option<bool>,
 }
@@ -79,7 +75,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Change a key's name, expiry or enabled flag; a disabled key no longer authenticates. `expires_at` applies only with `replace_expires_at`; leave it out to clear the expiry."
+        description = "Change a key's name or enabled flag; a disabled key no longer authenticates. A key's lifetime is fixed when it is issued."
     )]
     pub(crate) async fn update_access_key(
         &self,
@@ -90,8 +86,6 @@ impl YorishiroMcpServer {
         let ctx = self.app_context();
         let change = UpdateAccessKeyRequest {
             name: args.name,
-            expires_at: args.expires_at,
-            replace_expires_at: args.replace_expires_at,
             enabled: args.enabled,
         }
         .into_change();
