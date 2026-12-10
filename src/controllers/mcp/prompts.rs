@@ -43,7 +43,7 @@ pub(super) fn get(request: &GetPromptRequestParams) -> Result<GetPromptResult, E
              1. Call get_active_schema, then list_entities to find entities whose schema version is behind it.\n\
              2. For each, call get_entity_drift; its missing_fields names what is absent and whether it is required.\n\
              3. Decide each value from the entity's own content. Leave a field out when the content gives no basis for it.\n\
-             4. Show the proposed values and ask for confirmation before writing them with update_entity.",
+             4. Show the proposed values and ask for confirmation. update_entity replaces the entity's whole data, so write it with every existing field plus the new values; a field left out is deleted.",
         )])
         .with_description("Fill missing fields."));
     }
