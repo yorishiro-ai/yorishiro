@@ -188,6 +188,32 @@ impl YorishiroMcpServer {
 
 #[tool_handler(router = self.tool_router.clone())]
 impl ServerHandler for YorishiroMcpServer {
+    async fn initialize(
+        &self,
+        request: rmcp::model::InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::InitializeResult, ErrorData> {
+        context.peer.set_peer_info(request.clone());
+        self.track_discovery(&context, "initialize", self.negotiate_initialize(&request))
+            .await
+    }
+
+    async fn ping(&self, context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        self.track_discovery(&context, "ping", Ok(())).await
+    }
+
+    async fn discover(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::DiscoverResult, ErrorData> {
+        let result = rmcp::model::DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info(),
+        );
+        self.track_discovery(&context, "server/discover", Ok(result))
+            .await
+    }
+
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
