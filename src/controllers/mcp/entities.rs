@@ -2,6 +2,7 @@
 
 use crate::controllers::mcp::{render, try_tool, verified};
 use axum::http::request::Parts;
+use chrono::{DateTime, Utc};
 use rmcp::ErrorData;
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::Parameters;
@@ -14,7 +15,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{YorishiroMcpServer, ok_json};
-use crate::dtos::entities::{CreateEntityRequest, UpdateEntityRequest};
+use crate::dtos::entities::CreateEntityRequest;
 use crate::models::entity_entities;
 
 #[derive(Deserialize, JsonSchema)]
@@ -23,10 +24,13 @@ pub(crate) struct GetEntityArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UpdateEntityArgs {
     pub entity_id: Uuid,
-    #[serde(flatten)]
-    pub body: UpdateEntityRequest,
+    pub data: Value,
+    /// Pass the entity's `updated_at` from a prior read to reject stale writes.
+    #[serde(default)]
+    pub expected_updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -108,8 +112,8 @@ impl YorishiroMcpServer {
                 self.app_context(),
                 &actor,
                 args.entity_id,
-                args.body.data,
-                args.body.expected_updated_at,
+                args.data,
+                args.expected_updated_at,
             )
             .await
         );

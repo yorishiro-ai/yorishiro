@@ -4,6 +4,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateRelationRequest {
     pub source_id: Uuid,
     pub target_id: Uuid,
@@ -27,6 +28,7 @@ pub struct ListRelationsParams {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UpdateRelationRequest {
     /// `active`, `deprecated` or `archived`.
     /// Traversal follows `active` relations only.
