@@ -515,6 +515,9 @@ pub(crate) async fn detail_for_actor(
     let quotas = crate::data::quotas::for_tenant(ctx, workspace.tenant_id).await?;
     txn.commit().await.internal()?;
     authorization.commit().await.internal()?;
+    let embedding = WorkspaceRecord::try_from(workspace.clone())?
+        .present(ctx)
+        .await;
     Ok(crate::dtos::workspaces::WorkspaceDetail {
         id,
         tenant_id: workspace.tenant_id,
@@ -525,6 +528,8 @@ pub(crate) async fn detail_for_actor(
             quotas.entities,
         ),
         schema_id: workspace.schema_id,
+        embedding_model: embedding.embedding_model,
+        embedding_dimensions: embedding.embedding_dimensions,
         created_at: crate::data::time::render(ctx, &workspace.created_at),
         entity_count,
         relation_count,
