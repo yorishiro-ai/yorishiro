@@ -28,6 +28,16 @@ pub(super) fn header_error(error: YorishiroError) -> ErrorData {
     }
 }
 
+pub(super) async fn attribute_public_request(ctx: &AppContext, parts: &Parts) {
+    let Some(key) = auth::extract_credential(&parts.headers) else {
+        return;
+    };
+    if let Ok(headers) = auth::header_pairs(&parts.headers) {
+        // Public methods still work anonymously if the supplied credential cannot be resolved.
+        let _ = auth::RequestAuth::new(ctx).resolve(&key, &headers).await;
+    }
+}
+
 pub(crate) async fn verify(ctx: &AppContext, parts: &Parts) -> Result<VerifyOutcome, ErrorData> {
     let presented_key = extract_credential(parts)?;
     let headers = auth::header_pairs(&parts.headers).map_err(header_error)?;
