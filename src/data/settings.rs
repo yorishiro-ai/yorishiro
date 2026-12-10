@@ -40,6 +40,10 @@ pub struct Settings {
     /// Peer networks allowed to reach REST, MCP, and the API documentation.
     #[serde(default)]
     pub(crate) http_allowed_networks: Vec<ipnet::IpNet>,
+    /// Reverse proxies whose forwarding header (`server.middlewares.remote_ip.source`) names the caller.
+    /// A header from any other peer is ignored, so a client that reaches the server directly cannot choose its own address.
+    #[serde(default)]
+    pub trusted_proxies: Vec<ipnet::IpNet>,
     /// Networks, beyond the public internet, that a workspace's provider `base_url` may reach.
     #[serde(default)]
     pub provider_allowed_networks: Vec<ipnet::IpNet>,

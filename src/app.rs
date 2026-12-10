@@ -203,7 +203,8 @@ pub(crate) fn after_routes(
         ))
     };
     let router = controllers::middleware::access_log::layer(router, ctx);
-    let router = router.layer(axum::middleware::from_fn(
+    let router = router.layer(axum::middleware::from_fn_with_state(
+        std::sync::Arc::<[ipnet::IpNet]>::from(settings.trusted_proxies),
         controllers::middleware::client_network::resolve_client_ip,
     ));
     // Loco applies `remote_ip` inside the routes, so its source is not yet set when `resolve_client_ip` runs.

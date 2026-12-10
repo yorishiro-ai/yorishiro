@@ -39,23 +39,31 @@ async fn addresses_of_one_ipv6_network_share_a_bucket() {
         "server.middlewares.remote_ip.source",
         serde_json::json!("RightmostXForwardedFor"),
     );
-    crate::requests::boot_request_with::<App, _, _>(&[source], |request, _ctx| async move {
-        let attempt = |address: String| {
-            request
+    let proxies = (
+        "settings.trusted_proxies",
+        serde_json::json!(["127.0.0.0/8", "::1/128"]),
+    );
+    crate::requests::boot_request_with::<App, _, _>(
+        &[source, proxies],
+        |request, _ctx| async move {
+            let attempt =
+                |address: String| {
+                    request
                 .post("/auth/root/login")
                 .add_header("X-Forwarded-For", address)
                 .json(&serde_json::json!({ "email": "nobody@example.com", "password": "wrong" }))
-        };
-        let mut last = StatusCode::OK;
-        for n in 0..15 {
-            last = attempt(format!("2001:db8:0:0:{n:x}::1"))
-                .await
-                .status_code();
-        }
-        assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
-        let other_network = attempt("2001:db8:0:1::1".into()).await;
-        assert_ne!(other_network.status_code(), StatusCode::TOO_MANY_REQUESTS);
-    })
+                };
+            let mut last = StatusCode::OK;
+            for n in 0..15 {
+                last = attempt(format!("2001:db8:0:0:{n:x}::1"))
+                    .await
+                    .status_code();
+            }
+            assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+            let other_network = attempt("2001:db8:0:1::1".into()).await;
+            assert_ne!(other_network.status_code(), StatusCode::TOO_MANY_REQUESTS);
+        },
+    )
     .await;
 }
 

@@ -43,7 +43,11 @@ async fn forwarded_source_decides_the_allow_list_when_configured() {
         "server.middlewares.remote_ip.source",
         json!("RightmostXForwardedFor"),
     );
-    boot_request_with::<App, _, _>(&[hosts, source], |request, _| async move {
+    let proxies = (
+        "settings.trusted_proxies",
+        json!(["127.0.0.0/8", "::1/128"]),
+    );
+    boot_request_with::<App, _, _>(&[hosts, source, proxies], |request, _| async move {
         request
             .get("/docs/openapi.json")
             .add_header("X-Forwarded-For", "192.0.2.1")
@@ -52,6 +56,24 @@ async fn forwarded_source_decides_the_allow_list_when_configured() {
         request
             .get("/docs/openapi.json")
             .add_header("X-Forwarded-For", "203.0.113.9")
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_forwarding_header_from_an_untrusted_peer_is_ignored() {
+    let hosts = ("settings.http_allowed_networks", json!(["192.0.2.0/24"]));
+    let source = (
+        "server.middlewares.remote_ip.source",
+        json!("RightmostXForwardedFor"),
+    );
+    let proxies = ("settings.trusted_proxies", json!(["198.51.100.0/24"]));
+    boot_request_with::<App, _, _>(&[hosts, source, proxies], |request, _| async move {
+        request
+            .get("/docs/openapi.json")
+            .add_header("X-Forwarded-For", "192.0.2.1")
             .await
             .assert_status(StatusCode::FORBIDDEN);
     })
