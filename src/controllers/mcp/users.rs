@@ -18,7 +18,9 @@ use crate::models::pagination::ListParams;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_users)]
 impl YorishiroMcpServer {
-    #[tool(description = "List users, excluding the tenant root, with bounded pagination.")]
+    #[tool(
+        description = "List users, excluding the tenant root; pass limit and offset to page, otherwise every user is returned."
+    )]
     pub(crate) async fn list_users(
         &self,
         Parameters(input): Parameters<ListIam>,

@@ -25,7 +25,7 @@ pub(crate) struct GetTemplateLibraryItemArgs {
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct ListTemplateLibraryArgs {
-    /// Maximum number of results (defaults to 25 if omitted).
+    /// Maximum number of results; every result is returned if omitted.
     pub limit: Option<i64>,
     /// Number of records to skip (defaults to 0 if omitted).
     pub offset: Option<i64>,

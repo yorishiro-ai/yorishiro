@@ -16,7 +16,9 @@ use crate::models::pagination::ListParams;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_policies)]
 impl YorishiroMcpServer {
-    #[tool(description = "List policies, including managed ones, with bounded pagination.")]
+    #[tool(
+        description = "List policies, including managed ones; pass limit and offset to page, otherwise every policy is returned."
+    )]
     pub(crate) async fn list_policies(
         &self,
         Parameters(input): Parameters<ListIam>,

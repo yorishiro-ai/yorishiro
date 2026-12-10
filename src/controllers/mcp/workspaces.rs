@@ -52,7 +52,9 @@ impl YorishiroMcpServer {
         render(result)
     }
 
-    #[tool(description = "Get workspace details, counts and effective entity cap")]
+    #[tool(
+        description = "Get workspace details, counts, effective entity cap and the embedding in use"
+    )]
     pub(crate) async fn get_workspace(
         &self,
         Parameters(args): Parameters<WorkspaceArgs>,
