@@ -1,6 +1,6 @@
 //! The prompts this server offers: ready-made instructions a client can show its user.
 //!
-//! A prompt carries text only and reads no data, so it needs no authentication and leaves nothing for the audit trail; anything it asks the model to do goes through the audited tools.
+//! Prompts need no authentication and their audit events exclude prompt arguments and text.
 
 use rmcp::ErrorData;
 use rmcp::model::{

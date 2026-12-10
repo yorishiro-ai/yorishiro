@@ -149,6 +149,41 @@ impl YorishiroMcpServer {
             cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
         }
     }
+
+    async fn track_discovery<T>(
+        &self,
+        context: &RequestContext<RoleServer>,
+        operation: &str,
+        result: Result<T, ErrorData>,
+    ) -> Result<T, ErrorData> {
+        use crate::models::api_events::{TrailOutcome, TrailTransport};
+
+        let (request_id, source_ip, user_agent) = request_source(context);
+        let call = access_log::Call {
+            transport: TrailTransport::Mcp,
+            operation,
+            request_id: request_id.as_ref(),
+            read_only: true,
+            source_ip,
+            user_agent: &user_agent,
+            parameters: serde_json::json!({}),
+        };
+        access_log::track(
+            call,
+            &self.ctx.db,
+            std::future::ready(result),
+            |result| match result {
+                Ok(_) => (TrailOutcome::Success, None),
+                Err(error) => (TrailOutcome::Failed, Some(i64::from(error.code.0))),
+            },
+            || {
+                Err(crate::error::mcp_internal(
+                    "the call could not be recorded in the audit trail",
+                ))
+            },
+        )
+        .await
+    }
 }
 
 #[tool_handler(router = self.tool_router.clone())]
@@ -208,29 +243,8 @@ impl ServerHandler for YorishiroMcpServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let (request_id, source_ip, user_agent) = request_source(&context);
-        let listing = self.tool_listing(&context);
-        let call = access_log::Call {
-            transport: crate::models::api_events::TrailTransport::Mcp,
-            operation: "tools/list",
-            request_id: request_id.as_ref(),
-            read_only: true,
-            source_ip,
-            user_agent: &user_agent,
-            parameters: serde_json::json!({}),
-        };
-        access_log::track(
-            call,
-            &self.ctx.db,
-            std::future::ready(Ok(listing)),
-            |_| (crate::models::api_events::TrailOutcome::Success, None),
-            || {
-                Err(crate::error::mcp_internal(
-                    "the call could not be recorded in the audit trail",
-                ))
-            },
-        )
-        .await
+        self.track_discovery(&context, "tools/list", Ok(self.tool_listing(&context)))
+            .await
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
@@ -243,28 +257,26 @@ impl ServerHandler for YorishiroMcpServer {
             .map(|tool| self.advertised_tool(tool))
     }
 
-    #[expect(
-        clippy::unused_async_trait_impl,
-        reason = "the handler trait declares this method async"
-    )]
     async fn list_prompts(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::ListPromptsResult, ErrorData> {
-        Ok(super::prompts::list())
+        self.track_discovery(&context, "prompts/list", Ok(super::prompts::list()))
+            .await
     }
 
-    #[expect(
-        clippy::unused_async_trait_impl,
-        reason = "the handler trait declares this method async"
-    )]
     async fn get_prompt(
         &self,
         request: rmcp::model::GetPromptRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::GetPromptResponse, ErrorData> {
-        super::prompts::get(&request).map(Into::into)
+        self.track_discovery(
+            &context,
+            "prompts/get",
+            super::prompts::get(&request).map(Into::into),
+        )
+        .await
     }
 
     fn get_info(&self) -> ServerConfig {
