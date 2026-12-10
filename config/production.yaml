@@ -166,6 +166,7 @@ settings:
   timezone: '<%= get_env(name="YORISHIRO_TIMEZONE", default="UTC") | replace(from="'", to="''") %>'
   max_tenants: <%= get_env(name="YORISHIRO_MAX_TENANTS", default="1") %>
   mcp:
+    # Comma-separated Host names MCP accepts. On a listener bound to all addresses (0.0.0.0, ::) an empty list accepts any Host.
     allowed_hosts: '<%= get_env(name="YORISHIRO_MCP_ALLOWED_HOSTS", default="") | replace(from="'", to="''") %>'
     sse_keep_alive_seconds: <%= get_env(name="YORISHIRO_MCP_SSE_KEEP_ALIVE", default="15") %>
     session_idle_seconds: <%= get_env(name="YORISHIRO_MCP_SESSION_IDLE", default="300") %>
