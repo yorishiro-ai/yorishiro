@@ -50,7 +50,7 @@ async fn recall_context_preserves_depth_projection_and_deduplication() {
             tool(
                 "create_entity",
                 json!({
-                    "schema_name": "chain", "entity_type": "node",
+                    "entity_type": "node",
                     "data": {"title": title, "private": "hidden"}
                 }),
             )
@@ -134,7 +134,7 @@ async fn recall_reports_truncation_at_the_maximum_limit() {
             tool(
                 "create_entity",
                 json!({
-                    "schema_name":"chain", "entity_type":"node", "data":{"title":"node"}
+                    "entity_type":"node", "data":{"title":"node"}
                 }),
             )
             .await["entity_id"]

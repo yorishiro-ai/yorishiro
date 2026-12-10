@@ -25,7 +25,7 @@ async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
             let response = request.post("/api/entities")
                 .add_header("Authorization", format!("Bearer {root}"))
                 .add_header("x-workspace-id", tenant.workspace_id.to_string())
-                .json(&serde_json::json!({"schema_name":"general-notes","entity_type":"note","data":{"title":title}}))
+                .json(&serde_json::json!({"entity_type":"note","data":{"title":title}}))
                 .await;
             response.assert_status(StatusCode::CREATED);
             entities.push(response.json::<serde_json::Value>()["entity_id"].clone());
@@ -74,7 +74,7 @@ async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
         assert_eq!(rows[0]["workspace_id"], tenant.workspace_id.to_string());
         request.post("/api/entities")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({"schema_name":"general-notes","entity_type":"note","data":{"title":"denied"}}))
+            .json(&serde_json::json!({"entity_type":"note","data":{"title":"denied"}}))
             .await.assert_status(StatusCode::FORBIDDEN);
     }).await;
 }
@@ -83,25 +83,43 @@ async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
 async fn entity_creation_selects_the_only_authorized_workspace() {
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
         let tenant = crate::requests::fixtures::TestTenant::create(
-            &request, &ctx, crate::requests::fixtures::TenantArgs::default(),
-        ).await;
-        request.post("/api/schemas")
+            &request,
+            &ctx,
+            crate::requests::fixtures::TenantArgs::default(),
+        )
+        .await;
+        request
+            .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
             .json(&crate::requests::fixtures::general_notes())
-            .await.assert_status(StatusCode::CREATED);
-        let administrator = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
-        let key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
-        let input = serde_json::json!({"schema_name":"general-notes","entity_type":"note","data":{"title":"implicit"}});
-        let created = request.post("/api/entities")
+            .await
+            .assert_status(StatusCode::CREATED);
+        let administrator =
+            crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
+                .await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator)
+                .await;
+        let input = serde_json::json!({"entity_type":"note","data":{"title":"implicit"}});
+        let created = request
+            .post("/api/entities")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&input).await;
+            .json(&input)
+            .await;
         created.assert_status(StatusCode::CREATED);
-        assert_eq!(created.json::<serde_json::Value>()["workspace_id"], tenant.workspace_id.to_string());
+        assert_eq!(
+            created.json::<serde_json::Value>()["workspace_id"],
+            tenant.workspace_id.to_string()
+        );
         crate::requests::fixtures::rest_create_workspace(&request, &key).await;
-        request.post("/api/entities")
+        request
+            .post("/api/entities")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&input).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-    }).await;
+            .json(&input)
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -116,7 +134,7 @@ async fn relation_operations_resolve_the_source_and_relation_workspaces() {
         let mut ids = Vec::new();
         for title in ["source", "target"] {
             let response = request.post("/api/entities").add_header("Authorization", format!("Bearer {key}"))
-                .json(&serde_json::json!({"schema_name":"general-notes","entity_type":"note","data":{"title":title}})).await;
+                .json(&serde_json::json!({"entity_type":"note","data":{"title":title}})).await;
             response.assert_status(StatusCode::CREATED);
             ids.push(response.json::<serde_json::Value>()["entity_id"].clone());
         }
@@ -210,7 +228,8 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
         assert!(root.starts_with("YSIA"));
-        let member = crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
+        let member =
+            crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {member}"))
@@ -256,7 +275,8 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
         assert_ne!(result["result"]["isError"], true, "{result}");
         assert!(result.get("error").is_none(), "{result}");
         let administrator =
-            crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
+            crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
+                .await;
         let delegated =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator)
                 .await;
@@ -276,30 +296,44 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
             .await;
         response.assert_status_ok();
         assert_eq!(response.json::<Vec<serde_json::Value>>().len(), 1);
-        request.get("/api/relations")
+        request
+            .get("/api/relations")
             .add_header("Authorization", format!("Bearer {delegated}"))
-            .await.assert_status_ok();
-        request.post("/api/entities")
+            .await
+            .assert_status_ok();
+        request
+            .post("/api/entities")
             .add_header("Authorization", format!("Bearer {root}"))
             .add_header("x-workspace-id", &workspace)
-            .json(&serde_json::json!({"schema_name":"general-notes","entity_type":"note","data":{"title":"visible"}}))
-            .await.assert_status(StatusCode::CREATED);
-        let response = request.get("/api/entities")
+            .json(&serde_json::json!({"entity_type":"note","data":{"title":"visible"}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let response = request
+            .get("/api/entities")
             .add_header("Authorization", format!("Bearer {delegated}"))
             .await;
         response.assert_status_ok();
         assert_eq!(response.json::<Vec<serde_json::Value>>().len(), 1);
-        let id = response.json::<Vec<serde_json::Value>>()[0]["entity_id"].as_str().unwrap().to_owned();
-        request.get(&format!("/api/entities/{id}"))
+        let id = response.json::<Vec<serde_json::Value>>()[0]["entity_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .get(&format!("/api/entities/{id}"))
             .add_header("Authorization", format!("Bearer {delegated}"))
-            .await.assert_status_ok();
-        request.put(&format!("/api/entities/{id}"))
+            .await
+            .assert_status_ok();
+        request
+            .put(&format!("/api/entities/{id}"))
             .add_header("Authorization", format!("Bearer {delegated}"))
             .json(&serde_json::json!({"data":{"title":"updated"}}))
-            .await.assert_status_ok();
-        request.delete(&format!("/api/entities/{id}"))
+            .await
+            .assert_status_ok();
+        request
+            .delete(&format!("/api/entities/{id}"))
             .add_header("Authorization", format!("Bearer {delegated}"))
-            .await.assert_status(StatusCode::NO_CONTENT);
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
     })
     .await;
 }

@@ -29,11 +29,9 @@ async fn migration_previews_and_fills_required_array_item_fields() {
         let response = request
             .post("/api/entities")
             .add_header("Authorization", &auth)
-            .json(
-                &json!({"schema_name":"order", "entity_type":"order", "data": {
-                    "lines": [{"sku":"A"}, {"sku":"B", "qty":3}, {"sku":"C"}]
-                }}),
-            )
+            .json(&json!({"entity_type":"order", "data": {
+                "lines": [{"sku":"A"}, {"sku":"B", "qty":3}, {"sku":"C"}]
+            }}))
             .await;
         response.assert_status(StatusCode::CREATED);
         let id: Uuid =
@@ -53,14 +51,13 @@ async fn migration_previews_and_fills_required_array_item_fields() {
             &session,
             &tenant.api_key,
             "preview_migration",
-            json!({"schema_name":"order"}),
+            json!({}),
         )
         .await;
         let preview = tool_result_json(&preview);
         let fill = request
             .post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", &auth)
-            .json(&json!({"schema_name":"order"}))
             .await;
         fill.assert_status(StatusCode::ACCEPTED);
         let job_id = fill.json::<Value>()["migration_job_id"]
@@ -181,7 +178,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             &read_key,
             3,
             "tools/call",
-            json!({ "name": "fill_entity_defaults", "arguments": { "schema_name": "note" } }),
+            json!({ "name": "fill_entity_defaults", "arguments": {} }),
         )
         .await;
         assert_eq!(denied["result"]["isError"], true);
@@ -202,7 +199,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             &migration_key,
             4,
             "tools/call",
-            json!({ "name": "fill_entity_defaults", "arguments": { "schema_name": "note" } }),
+            json!({ "name": "fill_entity_defaults", "arguments": {} }),
         )
         .await;
         assert_eq!(call["result"]["isError"], false, "MCP call: {call}");

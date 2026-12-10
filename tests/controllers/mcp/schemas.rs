@@ -128,7 +128,7 @@ async fn schema_archive_preserves_history_and_version_sequence() {
         created.assert_status(StatusCode::CREATED);
         let schema = created.json::<Value>()["schema"].clone();
         let id = schema["schema_id"].as_str().unwrap();
-        let entity = request.post("/api/entities").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&json!({"schema_name":"archive-history","entity_type":"note","data":{"title":"retained"}})).await;
+        let entity = request.post("/api/entities").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&json!({"entity_type":"note","data":{"title":"retained"}})).await;
         entity.assert_status(StatusCode::CREATED);
         let entity_id = entity.json::<Value>()["entity_id"].as_str().unwrap().to_owned();
         let read_key = issue_access_key(&ctx, tenant.workspace_id, crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await).await;

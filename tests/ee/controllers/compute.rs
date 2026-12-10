@@ -39,7 +39,7 @@ async fn prepare_workspace(
     request
         .post("/api/entities")
         .add_header("Authorization", auth)
-        .json(&json!({"schema_name":"notes","entity_type":"note","data":{"title":"example"}}))
+        .json(&json!({"entity_type":"note","data":{"title":"example"}}))
         .await
         .assert_status(StatusCode::CREATED);
     let provider: Arc<dyn EmbeddingProvider> =

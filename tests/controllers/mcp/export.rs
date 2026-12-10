@@ -18,7 +18,7 @@ async fn export_jsonl_tool_matches_the_rest_export() {
         let definition = json!({"name":"export-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let created_schema = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await;
         created_schema.assert_status(StatusCode::CREATED);
-        let created = request.post("/api/entities").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&json!({"schema_name":"export-history","entity_type":"note","data":{"title":"exported"}})).await;
+        let created = request.post("/api/entities").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&json!({"entity_type":"note","data":{"title":"exported"}})).await;
         created.assert_status(StatusCode::CREATED);
         let entity_id = created.json::<Value>()["entity_id"].as_str().unwrap().to_owned();
 

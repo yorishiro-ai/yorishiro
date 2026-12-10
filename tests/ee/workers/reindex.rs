@@ -73,7 +73,7 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
             .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
             .await.assert_status(StatusCode::CREATED);
         request.post("/api/entities").add_header("Authorization", &auth)
-            .json(&json!({"schema_name":"notes","entity_type":"note","data":{"title":"example"}}))
+            .json(&json!({"entity_type":"note","data":{"title":"example"}}))
             .await.assert_status(StatusCode::CREATED);
         let mut configured = ctx.clone();
         let mut settings = configured.config.settings::<Value>().unwrap();
@@ -157,7 +157,7 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
                 "title":{"type":"string","x-embed":true}
             }}}})).await.assert_status(StatusCode::CREATED);
         request.post("/api/entities").add_header("Authorization", &auth)
-            .json(&json!({"schema_name":"reindex-test","entity_type":"note","data":{"title":"original"}}))
+            .json(&json!({"entity_type":"note","data":{"title":"original"}}))
             .await.assert_status(StatusCode::CREATED);
 
         let started = Arc::new(Notify::new());
@@ -371,7 +371,7 @@ async fn workspace_provider_honors_the_configured_embedding_timeout() {
                     "title":{"type":"string","x-embed":true}
                 }}}})).await.assert_status(axum::http::StatusCode::CREATED);
             request.post("/api/entities").add_header("Authorization", &auth)
-                .json(&json!({"schema_name":"timeout-test","entity_type":"note","data":{"title":"slow"}}))
+                .json(&json!({"entity_type":"note","data":{"title":"slow"}}))
                 .await.assert_status(axum::http::StatusCode::CREATED);
             let endpoint = crate::http_stub::HttpStub::start(Router::new().route("/embeddings", post(
                 |Json(body): Json<Value>| async move {
@@ -419,7 +419,7 @@ async fn a_failed_reindex_names_every_entity_it_could_not_prepare_in_the_trail()
         let mut entities = Vec::new();
         for title in ["fine", "too long"] {
             let created = request.post("/api/entities").add_header("Authorization", &auth)
-                .json(&json!({"schema_name":"failing","entity_type":"note","data":{"title":title}}))
+                .json(&json!({"entity_type":"note","data":{"title":title}}))
                 .await;
             created.assert_status(StatusCode::CREATED);
             entities.push((title, created.json::<Value>()["entity_id"].as_str().unwrap().to_owned()));
