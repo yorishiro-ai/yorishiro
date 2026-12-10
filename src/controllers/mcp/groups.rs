@@ -16,7 +16,9 @@ use crate::models::pagination::ListParams;
 
 #[tool_router(vis = "pub(crate)", router = tool_router_groups)]
 impl YorishiroMcpServer {
-    #[tool(description = "List groups, with bounded pagination.")]
+    #[tool(
+        description = "List groups; pass limit and offset to page, otherwise every group is returned."
+    )]
     pub(crate) async fn list_groups(
         &self,
         Parameters(input): Parameters<ListIam>,
