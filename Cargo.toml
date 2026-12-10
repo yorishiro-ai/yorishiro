@@ -173,6 +173,7 @@ path = "src/bin/main.rs"
 required-features = []
 
 [dev-dependencies]
+syn = { version = "2", features = ["full"] }
 sqlx-migrate = { package = "sqlx", version = "0.9", default-features = false, features = ["migrate", "postgres"] }
 tracing-subscriber.workspace = true
 serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
