@@ -322,14 +322,19 @@ pub(crate) async fn get_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<EntityRecord, YorishiroError> {
-    WorkspaceSession::read(
+    let record = WorkspaceSession::read(
         ctx,
         actor.clone(),
         WorkspaceTarget::Entity(id),
         Action::GetEntity,
         async |session| get(session.txn(), session.workspace_id()?, id).await,
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::GetEntity,
+        &serde_json::json!({"entity_id": id}),
+    );
+    Ok(record)
 }
 
 pub(crate) async fn create_for_actor(
@@ -367,7 +372,7 @@ pub(crate) async fn update_for_actor(
     data: serde_json::Value,
     expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<EntityRecord, YorishiroError> {
-    WorkspaceSession::run(
+    let record = WorkspaceSession::run(
         ctx,
         actor.clone(),
         WorkspaceTarget::Entity(id),
@@ -387,7 +392,12 @@ pub(crate) async fn update_for_actor(
             Ok(record)
         },
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::UpdateEntity,
+        &serde_json::json!({"entity_id": id}),
+    );
+    Ok(record)
 }
 
 pub(crate) async fn delete_for_actor(

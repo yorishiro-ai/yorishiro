@@ -155,6 +155,122 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
     .await;
 }
 
+#[tokio::test]
+async fn mcp_prompt_discovery_records_outcomes_without_prompt_arguments() {
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let session = crate::controllers::mcp::initialize(&request).await;
+        for (id, method, params, outcome) in [
+            ("trail-prompts-list", "prompts/list", json!({}), "success"),
+            (
+                "trail-prompts-get",
+                "prompts/get",
+                json!({"name":"design_schema","arguments":{"purpose":"private-purpose"}}),
+                "success",
+            ),
+            (
+                "trail-prompts-error",
+                "prompts/get",
+                json!({"name":"design_schema"}),
+                "failed",
+            ),
+        ] {
+            let response = request
+                .post("/mcp")
+                .add_header("Accept", "application/json, text/event-stream")
+                .add_header("MCP-Session-Id", &session)
+                .add_header("MCP-Protocol-Version", "2025-03-26")
+                .add_header("x-request-id", id)
+                .json(&json!({"jsonrpc":"2.0","id":2,"method":method,"params":params}))
+                .await;
+            response.assert_status_ok();
+            let body = crate::controllers::mcp::rpc_body(&response.text());
+            assert_eq!(body.get("error").is_some(), outcome == "failed", "{body}");
+            let rows = events_of(&ctx, id).await;
+            let row = rows
+                .iter()
+                .find(|row| row.transport == "mcp")
+                .expect("MCP event");
+            assert_eq!(row.event_name, method);
+            assert_eq!(row.phase, "completed");
+            assert_eq!(row.outcome.as_deref(), Some(outcome));
+            assert!(row.read_only);
+            assert!(
+                !serde_json::to_string(&rows)
+                    .unwrap()
+                    .contains("private-purpose")
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn mcp_entity_access_can_be_filtered_by_entity_id() {
+    use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
+
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = root_key(&ctx, &tenant).await;
+        let bearer = format!("Bearer {key}");
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &bearer)
+            .json(&crate::requests::fixtures::general_notes())
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &bearer)
+            .json(&json!({"entity_type":"note","data":{"title":"original"}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let record = created.json::<Value>();
+        let id = record["entity_id"].as_str().unwrap();
+        let session = initialize(&request).await;
+        let data = json!({"title":"private-entity-title"});
+        let result = call_tool(
+            &request,
+            &session,
+            &key,
+            "update_entity",
+            json!({"entity_id":id,"data":data}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&result)["data"], data);
+        let result = call_tool(
+            &request,
+            &session,
+            &key,
+            "get_entity",
+            json!({"entity_id":id}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&result)["data"], data);
+
+        let response = request
+            .get(&format!("/api/api-events?resource={id}"))
+            .add_header("Authorization", &bearer)
+            .await;
+        response.assert_status_ok();
+        let rows = response.json::<Vec<Value>>();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for name in ["get_entity", "update_entity"] {
+            assert!(
+                rows.iter().any(|row| row["event_name"] == name
+                    && row["transport"] == "mcp"
+                    && row["outcome"] == "success"),
+                "{rows:?}"
+            );
+        }
+        assert!(
+            !serde_json::to_string(&rows)
+                .unwrap()
+                .contains("private-entity-title")
+        );
+    })
+    .await;
+}
+
 #[cfg(feature = "enterprise")]
 #[tokio::test]
 async fn the_trail_is_listed_by_policy_and_only_for_the_callers_tenant() {

@@ -25,7 +25,7 @@ struct Operation {
     caller: Option<AuthContext>,
     invoked_by: Option<String>,
     permissions: Vec<(Action, Resource)>,
-    /// What the call changed, noted by the model that changed it.
+    /// Resources the call accessed or changed, noted by the model.
     resources: Vec<serde_json::Value>,
     /// The code, fixed description and HTTP status of the error the call ended with.
     error: Option<(String, String, u16)>,
