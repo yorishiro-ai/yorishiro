@@ -205,6 +205,59 @@ async fn mcp_prompt_discovery_records_outcomes_without_prompt_arguments() {
 }
 
 #[tokio::test]
+async fn mcp_public_protocol_requests_are_audited() {
+    use crate::controllers::mcp::rpc_body;
+
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let initialized = request.post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .add_header("x-request-id", "audit-initialize")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                "protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"audit-test","version":"1"}
+            }})).await;
+        initialized.assert_status_ok();
+        let session = initialized.headers().get("MCP-Session-Id").unwrap().to_str().unwrap();
+        let capabilities = rpc_body(&initialized.text())["result"]["capabilities"].clone();
+        assert_eq!(capabilities.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
+            ["prompts", "tools"], "Update the MCP audit tests when publishing a capability");
+        request.post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .add_header("MCP-Session-Id", session)
+            .add_header("MCP-Protocol-Version", "2025-03-26")
+            .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .await.assert_status(StatusCode::ACCEPTED);
+        let ping = request.post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .add_header("MCP-Session-Id", session)
+            .add_header("MCP-Protocol-Version", "2025-03-26")
+            .add_header("x-request-id", "audit-ping")
+            .json(&json!({"jsonrpc":"2.0","id":2,"method":"ping"})).await;
+        ping.assert_status_ok();
+        assert!(rpc_body(&ping.text()).get("result").is_some());
+
+        let discovered = request.post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .add_header("MCP-Protocol-Version", "2026-07-28")
+            .add_header("Mcp-Method", "server/discover")
+            .add_header("x-request-id", "audit-discover")
+            .json(&json!({"jsonrpc":"2.0","id":3,"method":"server/discover","params":{"_meta":{
+                "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                "io.modelcontextprotocol/clientInfo":{"name":"audit-test","version":"1"},
+                "io.modelcontextprotocol/clientCapabilities":{}
+            }}})).await;
+        discovered.assert_status_ok();
+        assert_eq!(rpc_body(&discovered.text())["result"]["capabilities"], capabilities);
+
+        for (id, method) in [("audit-initialize", "initialize"), ("audit-ping", "ping"), ("audit-discover", "server/discover")] {
+            let rows = events_of(&ctx, id).await;
+            assert!(rows.iter().any(|row| row.transport == "mcp" && row.event_name == method
+                && row.phase == "completed" && row.outcome.as_deref() == Some("success")),
+                "missing method-level audit for {method}: {rows:?}");
+        }
+    }).await;
+}
+
+#[tokio::test]
 async fn mcp_entity_access_can_be_filtered_by_entity_id() {
     use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 
