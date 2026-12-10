@@ -642,6 +642,14 @@ async fn a_workspace_without_vectors_reports_the_deployment_embedding() {
         let listed: serde_json::Value = listed.json();
         assert_eq!(listed[0]["embedding_model"], "default-model", "{listed}");
         assert_eq!(listed[0]["embedding_dimensions"], 768, "{listed}");
+        let id = listed[0]["workspace_id"].as_str().unwrap();
+        let detail = request
+            .get(&format!("/api/workspaces/{id}"))
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .await
+            .json::<serde_json::Value>();
+        assert_eq!(detail["embedding_model"], "default-model", "{detail}");
+        assert_eq!(detail["embedding_dimensions"], 768, "{detail}");
     })
     .await;
 }

@@ -21,6 +21,9 @@ pub(crate) struct WorkspaceDetail {
     pub(crate) max_entities: Option<i32>,
     pub(crate) effective_max_entities: Option<i32>,
     pub(crate) schema_id: Option<Uuid>,
+    /// The embedding the workspace uses: its stamp, else its own provider, else the deployment default.
+    pub(crate) embedding_model: Option<String>,
+    pub(crate) embedding_dimensions: Option<i32>,
     pub(crate) created_at: DateTime<Timezone>,
     pub(crate) entity_count: i64,
     pub(crate) relation_count: i64,
