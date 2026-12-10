@@ -623,3 +623,25 @@ async fn a_missing_workspace_is_not_found_for_selection_and_for_delete() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_workspace_without_vectors_reports_the_deployment_embedding() {
+    let overrides = [
+        ("settings.embedding.provider", "openai".into()),
+        ("settings.embedding.base_url", "http://127.0.0.1:9".into()),
+        ("settings.embedding.model", "default-model".into()),
+        ("settings.embedding.dimensions", 768.into()),
+    ];
+    crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let listed = request
+            .get("/api/workspaces")
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .await;
+        listed.assert_status(StatusCode::OK);
+        let listed: serde_json::Value = listed.json();
+        assert_eq!(listed[0]["embedding_model"], "default-model", "{listed}");
+        assert_eq!(listed[0]["embedding_dimensions"], 768, "{listed}");
+    })
+    .await;
+}

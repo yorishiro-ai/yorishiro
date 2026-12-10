@@ -39,16 +39,17 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        render(
-            workspace_workspaces::list_for_actor(&self.app_context().db, &auth)
-                .await
-                .map(|records| {
-                    records
-                        .into_iter()
-                        .map(|record| record.in_display_timezone(self.app_context()))
-                        .collect::<Vec<_>>()
-                }),
-        )
+        let result = async {
+            let mut records = Vec::new();
+            for record in
+                workspace_workspaces::list_for_actor(&self.app_context().db, &auth).await?
+            {
+                records.push(record.present(self.app_context()).await);
+            }
+            Ok::<_, crate::error::YorishiroError>(records)
+        }
+        .await;
+        render(result)
     }
 
     #[tool(description = "Get workspace details, counts and effective entity cap")]
@@ -79,10 +80,10 @@ impl YorishiroMcpServer {
         )
         .await
         {
-            Ok(workspace) => render(
-                workspace_workspaces::WorkspaceRecord::try_from(workspace)
-                    .map(|record| record.in_display_timezone(self.app_context())),
-            ),
+            Ok(workspace) => match workspace_workspaces::WorkspaceRecord::try_from(workspace) {
+                Ok(record) => render(Ok(record.present(self.app_context()).await)),
+                Err(error) => Ok(err_to_tool_result(error)),
+            },
             Err(error) => Ok(err_to_tool_result(error)),
         }
     }
@@ -96,8 +97,8 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        render(
-            workspace_workspaces::update_as(
+        let result = async {
+            let record = workspace_workspaces::update_as(
                 &self.app_context().db,
                 &auth,
                 args.workspace_id,
@@ -107,9 +108,11 @@ impl YorishiroMcpServer {
                     max_entities: args.max_entities,
                 },
             )
-            .await
-            .map(|record| record.in_display_timezone(self.app_context())),
-        )
+            .await?;
+            Ok::<_, crate::error::YorishiroError>(record.present(self.app_context()).await)
+        }
+        .await;
+        render(result)
     }
 
     #[tool(
