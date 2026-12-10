@@ -157,6 +157,8 @@ workers:
 settings:
   docs_enabled: <%= get_env(name="YORISHIRO_DOCS_ENABLED", default="false") %>
   http_allowed_networks: <%= get_env(name="YORISHIRO_HTTP_ALLOWED_NETWORKS", default="[]") %>
+  # The proxies whose forwarding header is believed; required when YORISHIRO_CLIENT_IP_SOURCE is not ConnectInfo, for example [10.0.0.11/32].
+  trusted_proxies: <%= get_env(name="YORISHIRO_TRUSTED_PROXIES", default="[]") %>
   # A workspace provider URL reaches public addresses only; list extra networks here.
   provider_allowed_networks: <%= get_env(name="YORISHIRO_PROVIDER_ALLOWED_NETWORKS", default="[]") %>
   # Deployment routing declaration, not live worker discovery.

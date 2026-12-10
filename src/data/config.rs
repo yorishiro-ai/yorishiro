@@ -98,6 +98,22 @@ fn validate_settings(config: &Config) -> Result<()> {
             "settings.http_timeouts values must be greater than zero".into(),
         ));
     }
+    if settings.trusted_proxies.is_empty()
+        && config
+            .server
+            .middlewares
+            .remote_ip
+            .as_ref()
+            .is_some_and(|remote_ip| {
+                remote_ip.enable
+                    && remote_ip.source
+                        != loco_rs::controller::middleware::remote_ip::ClientIpSource::ConnectInfo
+            })
+    {
+        return Err(Error::Message(
+            "settings.trusted_proxies must list the proxies when server.middlewares.remote_ip.source is not ConnectInfo".into(),
+        ));
+    }
     if settings.max_tenants < 0 {
         return Err(Error::Message(
             "settings.max_tenants must not be negative".into(),

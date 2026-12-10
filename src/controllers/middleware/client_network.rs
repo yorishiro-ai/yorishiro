@@ -26,11 +26,31 @@ pub(crate) fn client_ip(extensions: &axum::http::Extensions) -> Option<std::net:
 
 /// Stores Loco's resolved remote IP once, so the limiter, the allow-list and the audit trail agree on the caller.
 /// Must be the outermost layer of this crate's own layers.
-pub(crate) async fn resolve_client_ip(request: Request, next: Next) -> Response {
+///
+/// A forwarding header counts only when the socket peer is one of `trusted_proxies`; otherwise the peer itself is the caller.
+pub(crate) async fn resolve_client_ip(
+    State(trusted): State<Arc<[IpNet]>>,
+    request: Request,
+    next: Next,
+) -> Response {
     let (mut parts, body) = request.into_parts();
-    if let Ok(RemoteIP::Forwarded(ip) | RemoteIP::Socket(ip)) =
-        RemoteIP::from_request_parts(&mut parts, &()).await
-    {
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(peer)| peer.ip());
+    let address = match RemoteIP::from_request_parts(&mut parts, &()).await {
+        Ok(RemoteIP::Forwarded(ip)) => peer
+            .filter(|peer| {
+                trusted
+                    .iter()
+                    .any(|net| net.contains(peer) || net.contains(&peer.to_canonical()))
+            })
+            .map(|_| ip)
+            .or(peer),
+        Ok(RemoteIP::Socket(ip)) => Some(ip),
+        _ => None,
+    };
+    if let Some(ip) = address {
         parts.extensions.insert(ClientAddr(ip));
     }
     next.run(Request::from_parts(parts, body)).await
