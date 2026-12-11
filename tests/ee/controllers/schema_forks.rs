@@ -158,7 +158,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         assert_eq!(duplicate.status_code(), StatusCode::CONFLICT);
 
         let local = request
-            .put(&format!("/api/schema-forks/{fork_id}"))
+            .patch(&format!("/api/schema-forks/{fork_id}"))
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
@@ -188,7 +188,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .await
             .unwrap();
         let renamed = request
-            .put(&format!("/api/schema-forks/{fork_id}"))
+            .patch(&format!("/api/schema-forks/{fork_id}"))
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
@@ -227,7 +227,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         );
 
         let stale = request
-            .put(&format!("/api/schema-forks/{fork_id}"))
+            .patch(&format!("/api/schema-forks/{fork_id}"))
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
@@ -274,11 +274,10 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         );
 
         let follow = request
-            .put(&format!("/api/schema-forks/{fork_id}"))
+            .post(&format!("/api/schema-forks/{fork_id}/follow"))
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
-                "action": "follow",
                 "expected_fork_schema_id": local["fork_schema_id"],
                 "expected_source_schema_id": source_v2_id
             }))
@@ -286,11 +285,10 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         assert_eq!(follow.status_code(), StatusCode::CONFLICT);
 
         let followed = request
-            .put(&format!("/api/schema-forks/{fork_id}"))
+            .post(&format!("/api/schema-forks/{fork_id}/follow"))
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
-                "action": "follow",
                 "force": true,
                 "expected_fork_schema_id": local["fork_schema_id"],
                 "expected_source_schema_id": source_v2_id
@@ -498,10 +496,10 @@ async fn schema_fork_http_routes_use_rls_for_cross_tenant_isolation() {
         assert_eq!(create_cross_tenant.status_code(), StatusCode::NOT_FOUND);
 
         let update_cross_tenant = request
-            .put(&format!("/api/schema-forks/{fork_id}"))
+            .post(&format!("/api/schema-forks/{fork_id}/follow"))
             .add_header("Authorization", format!("Bearer {schema_b}"))
             .add_header("x-workspace-id", workspace_b.to_string())
-            .json(&serde_json::json!({ "action": "follow" }))
+            .json(&serde_json::json!({}))
             .await;
         assert_eq!(update_cross_tenant.status_code(), StatusCode::NOT_FOUND);
 
@@ -961,10 +959,10 @@ async fn a_fork_follows_a_source_whose_schema_was_renamed() {
         assert_eq!(listed.json::<serde_json::Value>()["upstream_version"], 2);
 
         let followed = request
-            .put(&format!("/api/schema-forks/{fork_id}"))
+            .post(&format!("/api/schema-forks/{fork_id}/follow"))
             .add_header("Authorization", &target_auth)
             .add_header("x-workspace-id", target.id.to_string())
-            .json(&serde_json::json!({"action": "follow"}))
+            .json(&serde_json::json!({}))
             .await;
         assert_eq!(
             followed.status_code(),
