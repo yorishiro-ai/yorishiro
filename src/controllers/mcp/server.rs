@@ -171,7 +171,12 @@ impl YorishiroMcpServer {
         access_log::track(
             call,
             &self.ctx.db,
-            std::future::ready(result),
+            async {
+                if let Some(parts) = context.extensions.get::<axum::http::request::Parts>() {
+                    super::authorize::attribute_public_request(&self.ctx, parts).await;
+                }
+                result
+            },
             |result| match result {
                 Ok(_) => (TrailOutcome::Success, None),
                 Err(error) => (TrailOutcome::Failed, Some(i64::from(error.code.0))),

@@ -144,13 +144,20 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
             .add_header("Accept", "application/json, text/event-stream")
             .add_header("MCP-Session-Id", crate::controllers::mcp::initialize(&request).await)
             .add_header("MCP-Protocol-Version", "2025-03-26")
+            .add_header("Authorization", format!("Bearer {key}"))
             .add_header("x-request-id", "trail-mcp-list")
             .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}))
             .await;
         listed.assert_status_ok();
-        assert!(events_of(&ctx, "trail-mcp-list").await.iter().any(|row| {
-            row.transport == "mcp" && row.event_name == "tools/list" && row.read_only
-        }));
+        let session = crate::controllers::mcp::initialize(&request).await;
+        let audit = crate::controllers::mcp::call_tool(
+            &request, &session, &key, "list_api_events", json!({"request_id":"trail-mcp-list"}),
+        ).await;
+        let events = crate::controllers::mcp::tool_result_json(&audit);
+        assert!(events.as_array().unwrap().iter().any(|row| {
+            row["transport"] == "mcp" && row["event_name"] == "tools/list"
+                && row["read_only"] == true && row["tenant_id"] == json!(tenant.tenant_id)
+        }), "{events}");
     })
     .await;
 }
@@ -194,6 +201,7 @@ async fn mcp_prompt_discovery_records_outcomes_without_prompt_arguments() {
             assert_eq!(row.phase, "completed");
             assert_eq!(row.outcome.as_deref(), Some(outcome));
             assert!(row.read_only);
+            assert!(row.tenant_id.is_none());
             assert!(
                 !serde_json::to_string(&rows)
                     .unwrap()

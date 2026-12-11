@@ -33,7 +33,7 @@ pub(crate) struct ApiEventRecord {
     pub phase: String,
     pub event_time: chrono::DateTime<chrono::FixedOffset>,
     pub transport: String,
-    /// The REST route or the MCP tool name.
+    /// The REST route, MCP method or MCP tool name.
     pub event_name: String,
     pub read_only: bool,
     pub source_ip: Option<String>,
