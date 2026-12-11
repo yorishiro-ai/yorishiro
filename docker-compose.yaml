@@ -8,7 +8,7 @@ x-yorishiro: &yorishiro
     - path: .env
       required: false
   # To share YAML settings across all four roles, uncomment this mount.
-  # Put a complete production.yaml and optional production.local.yaml in ./operator-config.
+  # Put a complete production.yaml in ./operator-config.
   # volumes: &yorishiro-config
   #   - ./operator-config:/app/config:ro
   environment:
