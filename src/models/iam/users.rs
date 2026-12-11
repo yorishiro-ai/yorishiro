@@ -1,5 +1,7 @@
 //! User operations that span the user, membership, group, policy and access key tables.
 
+use std::collections::BTreeMap;
+
 use uuid::Uuid;
 
 use crate::error::YorishiroError;
@@ -60,19 +62,31 @@ pub(crate) async fn create_as(
     .await
 }
 
-/// Changes a user's display name when present; an explicit null clears it.
+/// Applies tag changes, with the legacy display name field as an alias for `Name`.
 pub(crate) async fn update_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
     user_id: Uuid,
     display_name: crate::dtos::common::NullableUpdate<String>,
+    mut resource_tags: BTreeMap<String, Option<String>>,
 ) -> Result<user_users::Model, YorishiroError> {
     crate::models::iam::access::run_tenant(db, actor, Action::UpdateUser, async |txn| {
-        let crate::dtos::common::NullableUpdate::Replace(display_name) = display_name else {
+        if let crate::dtos::common::NullableUpdate::Replace(name) = display_name
+            && resource_tags
+                .insert(user_users::NAME_TAG.to_owned(), name)
+                .is_some()
+        {
+            return Err(YorishiroError::ValidationFailed {
+                message: "display_name and resource_tags.Name cannot both be set".into(),
+                details: vec![],
+                hint: "provide resource_tags.Name only".into(),
+            });
+        }
+        if resource_tags.is_empty() {
             return user_users::find_in_tenant(txn, actor.tenant_id, user_id).await;
-        };
+        }
         let user =
-            user_users::update_display_name(txn, actor.tenant_id, user_id, display_name).await?;
+            user_users::update_resource_tags(txn, actor.tenant_id, user_id, resource_tags).await?;
         crate::models::api_events::record(
             actor,
             Action::UpdateUser,
