@@ -56,9 +56,7 @@ pub(crate) async fn create_oauth_user(
 ) -> Result<OAuthUser, CreateOauthUserError> {
     let active = user_users::ActiveModel {
         email: ActiveValue::Set(Some(email.to_string())),
-        resource_tags: ActiveValue::Set(crate::models::user_users::tags_from_display_name(
-            display_name,
-        )),
+        resource_tags: ActiveValue::Set(name_tag(display_name)),
         oauth_provider: ActiveValue::Set(Some(provider.to_string())),
         oauth_subject_id: ActiveValue::Set(Some(subject_id.to_string())),
         ..Default::default()
@@ -74,4 +72,17 @@ pub(crate) async fn create_oauth_user(
 
     let user = result.internal().map_err(CreateOauthUserError::Other)?;
     Ok(OAuthUser { id: user.id })
+}
+
+/// A `Name` tag from a name the identity provider supplied, left out when the tag rules reject it so a sign-in never fails over a label.
+fn name_tag(name: Option<&str>) -> serde_json::Value {
+    use crate::models::resource_tags::{Keys, NAME, from_map};
+    name.and_then(|name| {
+        from_map(
+            std::collections::BTreeMap::from([(NAME.to_owned(), name.to_owned())]),
+            Keys::IgnoreCase,
+        )
+        .ok()
+    })
+    .unwrap_or_else(|| serde_json::json!({}))
 }

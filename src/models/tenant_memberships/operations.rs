@@ -99,14 +99,14 @@ pub async fn create_tenant_user_member(
     tenant_id: Uuid,
     user_name: &str,
     password: &str,
-    display_name: Option<&str>,
+    resource_tags: serde_json::Value,
 ) -> Result<user_users::Model, YorishiroError> {
     let user = crate::models::user_users::create_tenant_user(
         txn,
         tenant_id,
         user_name,
         password,
-        display_name,
+        resource_tags,
     )
     .await?;
     add_member_in_transaction(txn, tenant_id, user.id).await?;

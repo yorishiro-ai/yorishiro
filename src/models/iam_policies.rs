@@ -174,7 +174,11 @@ impl Model {
                 });
             }
             if !changes.is_empty() {
-                crate::models::resource_tags::apply_changes(&mut policy.resource_tags, changes)?;
+                crate::models::resource_tags::apply_changes(
+                    &mut policy.resource_tags,
+                    changes,
+                    crate::models::resource_tags::Keys::Exact,
+                )?;
                 let tags = std::mem::take(&mut policy.resource_tags);
                 let mut active: ActiveModel = policy.into();
                 active.resource_tags = Set(tags);

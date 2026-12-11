@@ -61,15 +61,12 @@ async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp(
             let before = before.json::<Value>();
             assert_eq!(before["resource_tags"], json!({}));
             let rest_set =
-                rest_update(json!({"resource_tags":{"Name":"  Finance  ","name":"ordinary"}}))
-                    .await;
-            assert_eq!(rest_set["display_name"], "Finance");
+                rest_update(json!({"resource_tags":{"Name":"Finance","name":"ordinary"}})).await;
             assert_eq!(
                 rest_set["resource_tags"],
                 json!({"Name":"Finance","name":"ordinary"})
             );
             let mcp_set = mcp_update(Some(json!({"Name":"Operations"}))).await;
-            assert_eq!(mcp_set["display_name"], "Operations");
             assert_eq!(
                 mcp_set["resource_tags"],
                 json!({"Name":"Operations","name":"ordinary"})
@@ -80,12 +77,9 @@ async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp(
             assert_eq!(mcp_omit["resource_tags"], mcp_set["resource_tags"]);
             let rest_clear = rest_update(json!({"resource_tags":{"Name":null}})).await;
             assert_eq!(rest_clear["resource_tags"], json!({"name":"ordinary"}));
-            assert!(rest_clear["display_name"].is_null());
             let reset = mcp_update(Some(json!({"Name":"Temporary"}))).await;
-            assert_eq!(reset["display_name"], "Temporary");
             let mcp_clear = mcp_update(Some(json!({"Name":null}))).await;
             assert_eq!(mcp_clear["resource_tags"], json!({"name":"ordinary"}));
-            assert!(mcp_clear["display_name"].is_null());
             let after = request
                 .get(&endpoint)
                 .add_header("Authorization", &auth)

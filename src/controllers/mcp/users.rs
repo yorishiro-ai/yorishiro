@@ -56,7 +56,7 @@ impl YorishiroMcpServer {
                 &auth,
                 &input.user_name,
                 &input.password,
-                input.display_name.as_deref(),
+                input.resource_tags,
             )
             .await
             .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
@@ -89,15 +89,9 @@ impl YorishiroMcpServer {
         let auth = verified!(self, parts);
         let db = &self.app_context().db;
         render(
-            crate::models::iam::users::update_as(
-                db,
-                &auth,
-                input.user_id,
-                input.display_name,
-                input.resource_tags,
-            )
-            .await
-            .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
+            crate::models::iam::users::update_as(db, &auth, input.user_id, input.resource_tags)
+                .await
+                .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
         )
     }
 

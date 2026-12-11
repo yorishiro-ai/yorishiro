@@ -11,7 +11,9 @@ pub(crate) struct SetupStatusResponse {
 pub(crate) struct SetupRequest {
     pub(crate) email: String,
     pub(crate) password: String,
-    pub(crate) display_name: Option<String>,
+    /// Tags for the owner account; `Name` is its display name.
+    #[serde(default)]
+    pub(crate) resource_tags: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]

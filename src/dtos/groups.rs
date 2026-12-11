@@ -22,7 +22,7 @@ pub(crate) struct GroupId {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateGroupRequest {
-    /// Case-sensitive tag changes. Omitted keys stay unchanged; null removes a key.
+    /// Tag changes; keys are case-sensitive. Omitted keys stay unchanged; null removes a key.
     /// `Name` sets the display name without changing the group name or YRN.
     #[serde(default)]
     pub resource_tags: BTreeMap<String, Option<String>>,
@@ -32,7 +32,7 @@ pub(crate) struct UpdateGroupRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateGroupArgs {
     pub group_id: Uuid,
-    /// Case-sensitive tag changes. Omitted keys stay unchanged; null removes a key.
+    /// Tag changes; keys are case-sensitive. Omitted keys stay unchanged; null removes a key.
     /// `Name` sets the display name without changing the group name or YRN.
     #[serde(default)]
     pub resource_tags: BTreeMap<String, Option<String>>,
@@ -69,7 +69,6 @@ pub(crate) struct GroupRecord {
     /// `yrn:iam:<tenant-id>:group/<name>`.
     pub yrn: String,
     pub name: String,
-    pub display_name: Option<String>,
     #[schemars(with = "BTreeMap<String, String>")]
     pub resource_tags: serde_json::Value,
 }
@@ -81,8 +80,6 @@ impl From<crate::models::iam_groups::Model> for GroupRecord {
             group_id: group.id,
             tenant_id: group.tenant_id,
             name: group.name,
-            display_name: crate::models::resource_tags::display_name(&group.resource_tags)
-                .map(str::to_owned),
             resource_tags: group.resource_tags,
         }
     }
@@ -93,7 +90,8 @@ pub(crate) struct GroupMemberRecord {
     pub user_id: Uuid,
     pub yrn: String,
     pub user_name: Option<String>,
-    pub display_name: Option<String>,
+    #[schemars(with = "BTreeMap<String, String>")]
+    pub resource_tags: serde_json::Value,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -110,14 +108,11 @@ impl From<crate::models::iam_groups::GroupView> for GroupDetail {
             members: view
                 .members
                 .into_iter()
-                .map(|user| {
-                    let display_name = user.display_name().map(str::to_owned);
-                    GroupMemberRecord {
-                        user_id: user.id,
-                        yrn: user.yrn(tenant_id),
-                        user_name: user.user_name,
-                        display_name,
-                    }
+                .map(|user| GroupMemberRecord {
+                    user_id: user.id,
+                    yrn: user.yrn(tenant_id),
+                    user_name: user.user_name,
+                    resource_tags: user.resource_tags,
                 })
                 .collect(),
             group: view.group.into(),

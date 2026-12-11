@@ -232,7 +232,7 @@ async fn group_tag_updates_preserve_the_group_identity() {
         };
         for (body, tags) in [
             (
-                json!({"resource_tags":{"Name":"  On call  "}}),
+                json!({"resource_tags":{"Name":"On call"}}),
                 json!({"Name":"On call"}),
             ),
             (json!({}), json!({"Name":"On call"})),
@@ -249,7 +249,6 @@ async fn group_tag_updates_preserve_the_group_identity() {
             response.assert_status_ok();
             let updated = response.json::<Value>();
             assert_eq!(updated["resource_tags"], tags);
-            assert_eq!(updated["display_name"], tags["Name"]);
             for field in ["group_id", "yrn", "name"] {
                 assert_eq!(updated[field], group[field]);
             }
@@ -257,9 +256,15 @@ async fn group_tag_updates_preserve_the_group_identity() {
         update(json!({"name":"Rename"}))
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        update(json!({"resource_tags":{"Name":" "}}))
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        for rejected in [
+            json!({"Name":"bad#name"}),
+            json!({"yrn:owner":"x"}),
+            json!({"Yrn:owner":"x"}),
+        ] {
+            update(json!({"resource_tags":rejected}))
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
         let read = request.get(&path).add_header("Authorization", &auth).await;
         read.assert_status_ok();
         assert_eq!(

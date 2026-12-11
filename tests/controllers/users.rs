@@ -98,6 +98,27 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
         create(serde_json::json!({"user_name":"ok+=,.@_-name","password":password}))
             .await
             .assert_status(StatusCode::CREATED);
+        let tagged = create(serde_json::json!({
+            "user_name":"tagged","password":password,
+            "resource_tags":{"Name":"Tagged User","team":"ops"},
+        }))
+        .await;
+        tagged.assert_status(StatusCode::CREATED);
+        assert_eq!(
+            tagged.json::<serde_json::Value>()["resource_tags"],
+            serde_json::json!({"Name":"Tagged User","team":"ops"})
+        );
+        create(serde_json::json!({
+            "user_name":"badly-tagged","password":password,
+            "resource_tags":{"yrn:owner":"x"},
+        }))
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        create(serde_json::json!({
+            "user_name":"display-alias","password":password,"display_name":"Alias",
+        }))
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 
         let listed = request
             .get("/api/users")
@@ -131,7 +152,6 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
             .await;
         updated.assert_status_ok();
         let updated = updated.json::<serde_json::Value>();
-        assert_eq!(updated["display_name"], "Alice");
         assert_eq!(
             updated["resource_tags"],
             serde_json::json!({"Name":"Alice","department":"finance"})
@@ -141,7 +161,7 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
         request
             .patch(&format!("/api/users/{user_id}"))
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"display_name":"Alias","resource_tags":{"Name":"Conflict"}}))
+            .json(&serde_json::json!({"display_name":"Alias"}))
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         request
@@ -167,19 +187,44 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
             .await;
         cleared.assert_status_ok();
         let cleared = cleared.json::<serde_json::Value>();
-        assert!(cleared["display_name"].is_null());
         assert_eq!(cleared["resource_tags"], serde_json::json!({"department":"finance"}));
         assert_eq!(cleared["user_id"], body["user_id"]);
         assert_eq!(cleared["yrn"], body["yrn"]);
-        let aliased = request
-            .patch(&format!("/api/users/{user_id}"))
-            .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"display_name":"Display alias"}))
-            .await;
-        aliased.assert_status_ok();
+        let patch = |tags: serde_json::Value| {
+            request
+                .patch(&format!("/api/users/{user_id}"))
+                .add_header("Authorization", &auth)
+                .json(&serde_json::json!({"resource_tags": tags}))
+        };
+        // A user's tag keys ignore case: DEPARTMENT replaces department and keeps the new spelling.
+        let replaced = patch(serde_json::json!({"DEPARTMENT":"ops"})).await;
+        replaced.assert_status_ok();
         assert_eq!(
-            aliased.json::<serde_json::Value>()["resource_tags"],
-            serde_json::json!({"Name":"Display alias","department":"finance"})
+            replaced.json::<serde_json::Value>()["resource_tags"],
+            serde_json::json!({"DEPARTMENT":"ops"})
+        );
+        for rejected in [
+            serde_json::json!({"Team":"a","team":"b"}),
+            serde_json::json!({"yrn:owner":"x"}),
+            serde_json::json!({"YRN:owner":"x"}),
+            serde_json::json!({"bad#key":"x"}),
+            serde_json::json!({"key":"x".repeat(257)}),
+            serde_json::json!({"k".repeat(129):"x"}),
+            serde_json::Value::Object(
+                (0..50)
+                    .map(|index| (format!("extra{index}"), serde_json::json!("v")))
+                    .collect(),
+            ),
+        ] {
+            patch(rejected)
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let space_only = patch(serde_json::json!({"Name":" "})).await;
+        space_only.assert_status_ok();
+        assert_eq!(
+            space_only.json::<serde_json::Value>()["resource_tags"]["Name"],
+            " "
         );
 
         let login = |body: serde_json::Value| {

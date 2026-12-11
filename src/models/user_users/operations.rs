@@ -9,7 +9,7 @@ use sea_orm::{
 };
 use sea_orm::{Condition, QuerySelect};
 
-use super::{ActiveModel, Entity, Model, tags_from_display_name};
+use super::{ActiveModel, Entity, Model};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::tenant_memberships as memberships;
 use crate::models::_entities::user_users::Column;
@@ -197,7 +197,11 @@ pub(crate) async fn update_resource_tags(
         .await
         .internal()?;
     let mut user = find_in_tenant(conn, tenant_id, user_id).await?;
-    crate::models::resource_tags::apply_changes(&mut user.resource_tags, changes)?;
+    crate::models::resource_tags::apply_changes(
+        &mut user.resource_tags,
+        changes,
+        crate::models::resource_tags::Keys::IgnoreCase,
+    )?;
     let tags = std::mem::take(&mut user.resource_tags);
     let mut active: ActiveModel = user.into();
     active.resource_tags = ActiveValue::Set(tags);
@@ -238,7 +242,7 @@ pub async fn create_user(
     conn: &impl ConnectionTrait,
     email: &str,
     password: &str,
-    display_name: Option<&str>,
+    resource_tags: serde_json::Value,
 ) -> Result<Model, YorishiroError> {
     if password.chars().count() < MIN_TENANT_PASSWORD_CHARS {
         return Err(YorishiroError::ValidationFailed {
@@ -258,7 +262,7 @@ pub async fn create_user(
     let active = ActiveModel {
         email: ActiveValue::Set(Some(email.to_string())),
         password_hash: ActiveValue::Set(Some(password_hash)),
-        resource_tags: ActiveValue::Set(tags_from_display_name(display_name)),
+        resource_tags: ActiveValue::Set(resource_tags),
         ..Default::default()
     };
 
@@ -365,7 +369,7 @@ pub(crate) async fn create_tenant_user(
     tenant_id: uuid::Uuid,
     user_name: &str,
     password: &str,
-    display_name: Option<&str>,
+    resource_tags: serde_json::Value,
 ) -> Result<Model, YorishiroError> {
     validate_tenant_credentials(user_name, password)?;
     let active = ActiveModel {
@@ -373,7 +377,7 @@ pub(crate) async fn create_tenant_user(
         user_name: ActiveValue::Set(Some(user_name.to_string())),
         user_name_key: ActiveValue::Set(Some(crate::models::iam::names::name_key(user_name))),
         password_hash: ActiveValue::Set(Some(hash_blocking(password).await?)),
-        resource_tags: ActiveValue::Set(tags_from_display_name(display_name)),
+        resource_tags: ActiveValue::Set(resource_tags),
         ..Default::default()
     };
     active.insert(conn).await.map_err(|err| {

@@ -493,7 +493,11 @@ pub(crate) async fn update_as(
         let mut tags = get_workspace_in_tenant(&txn, actor.tenant_id, id)
             .await?
             .resource_tags;
-        crate::models::resource_tags::apply_changes(&mut tags, input.resource_tags)?;
+        crate::models::resource_tags::apply_changes(
+            &mut tags,
+            input.resource_tags,
+            crate::models::resource_tags::Keys::Exact,
+        )?;
         Some(tags)
     };
     let mut active: ActiveModel = workspace.into();
@@ -542,7 +546,6 @@ pub(crate) async fn detail_for_actor(
         tenant_id: record.tenant_id,
         yrn: record.yrn,
         name: record.name,
-        display_name: record.display_name,
         resource_tags: record.resource_tags,
         max_entities: record.max_entities,
         effective_max_entities: crate::data::quotas::effective_limit(
@@ -597,7 +600,6 @@ pub(crate) struct WorkspaceRecord {
     pub tenant_id: Uuid,
     pub yrn: String,
     pub name: String,
-    pub display_name: Option<String>,
     #[schemars(with = "std::collections::BTreeMap<String, String>")]
     pub resource_tags: serde_json::Value,
     pub max_entities: Option<i32>,
@@ -640,8 +642,6 @@ impl TryFrom<Model> for WorkspaceRecord {
             }
             .yrn(),
             name: model.name,
-            display_name: crate::models::resource_tags::display_name(&model.resource_tags)
-                .map(str::to_owned),
             resource_tags: model.resource_tags,
             max_entities: model.max_entities,
             status,

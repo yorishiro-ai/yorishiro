@@ -72,7 +72,7 @@ impl TestTenant {
             .json(&serde_json::json!({
                 "email": args.owner_email,
                 "password": args.owner_password,
-                "display_name": args.tenant_name,
+                "resource_tags": {"Name": args.tenant_name},
             }))
             .await;
         response.assert_status(StatusCode::CREATED);

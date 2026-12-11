@@ -26,7 +26,7 @@ async fn setup_still_works_after_hooks_seed_has_run() {
             .json(&serde_json::json!({
                 "email": "owner@example.com",
                 "password": "hunter2-hunter2",
-                "display_name": "Owner",
+                "resource_tags": {"Name": "Owner"},
             }))
             .await;
         assert_eq!(

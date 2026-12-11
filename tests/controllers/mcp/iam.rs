@@ -54,15 +54,12 @@ async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp()
             tool_result_json(&call(&request, &session, &key, "update_policy", args).await)
         };
         let rest_set =
-            rest_update(json!({"resource_tags":{"Name":"  Group reader  ","name":"ordinary"}}))
-                .await;
-        assert_eq!(rest_set["display_name"], "Group reader");
+            rest_update(json!({"resource_tags":{"Name":"Group reader","name":"ordinary"}})).await;
         assert_eq!(
             rest_set["resource_tags"],
             json!({"Name":"Group reader","name":"ordinary"})
         );
         let mcp_set = mcp_update(Some(json!({"Name":"Readers"}))).await;
-        assert_eq!(mcp_set["display_name"], "Readers");
         assert_eq!(
             mcp_set["resource_tags"],
             json!({"Name":"Readers","name":"ordinary"})
@@ -74,7 +71,6 @@ async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp()
         }
         let rest_clear = rest_update(json!({"resource_tags":{"Name":null}})).await;
         let reset = mcp_update(Some(json!({"Name":"Temporary"}))).await;
-        assert_eq!(reset["display_name"], "Temporary");
         let mcp_clear = mcp_update(Some(json!({"Name":null}))).await;
         let fetched = tool_result_json(
             &call(
@@ -87,7 +83,6 @@ async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp()
             .await,
         );
         for cleared in [&rest_clear, &mcp_clear, &fetched] {
-            assert!(cleared["display_name"].is_null());
             assert_eq!(cleared["resource_tags"], json!({"name":"ordinary"}));
         }
         for record in [
@@ -143,19 +138,24 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         let fetched = tool_result_json(&call(&request, &session, &key, "get_user", json!({"user_id":user_id})).await);
         assert_eq!(fetched["user_id"], user_id);
         let updated = tool_result_json(
-            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"MCP","name":"ordinary"}})).await,
+            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"MCP","team":"ordinary"}})).await,
         );
-        assert_eq!(updated["display_name"], "MCP");
-        assert_eq!(updated["resource_tags"], json!({"Name":"MCP","name":"ordinary"}));
+        assert_eq!(updated["resource_tags"], json!({"Name":"MCP","team":"ordinary"}));
+        // A user's keys ignore case: one request cannot hold both spellings, and a later spelling replaces the earlier.
+        let both = call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"A","name":"B"}})).await;
+        assert_eq!(both["result"]["isError"], true);
+        let respelled = tool_result_json(
+            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"TEAM":"ops"}})).await,
+        );
+        assert_eq!(respelled["resource_tags"], json!({"Name":"MCP","TEAM":"ops"}));
         let unchanged = tool_result_json(
             &call(&request, &session, &key, "update_user", json!({"user_id":user_id})).await,
         );
-        assert_eq!(unchanged["resource_tags"], updated["resource_tags"]);
+        assert_eq!(unchanged["resource_tags"], respelled["resource_tags"]);
         let cleared = tool_result_json(
-            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":null}})).await,
+            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"name":null}})).await,
         );
-        assert!(cleared["display_name"].is_null());
-        assert_eq!(cleared["resource_tags"], json!({"name":"ordinary"}));
+        assert_eq!(cleared["resource_tags"], json!({"TEAM":"ops"}));
         let fetched = tool_result_json(
             &call(&request, &session, &key, "get_user", json!({"user_id":user_id})).await,
         );
@@ -179,7 +179,6 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
             let result = call(&request, &session, &key, "update_group", args).await;
             let updated = tool_result_json(&result);
             assert_eq!(updated["resource_tags"], tags);
-            assert_eq!(updated["display_name"], tags["Name"]);
             for field in ["group_id", "yrn", "name"] {
                 assert_eq!(updated[field], group[field]);
             }

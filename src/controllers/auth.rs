@@ -44,7 +44,7 @@ async fn signup(
         max_tenants,
         &body.email,
         &body.password,
-        body.display_name.as_deref(),
+        body.resource_tags,
     )
     .await?;
 
