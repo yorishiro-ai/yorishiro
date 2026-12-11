@@ -148,6 +148,7 @@ actions! {
     ListGroups: Iam, List, Tenant;
     GetGroup: Iam, Read, Tenant;
     CreateGroup: Iam, Write, Tenant;
+    UpdateGroup: Iam, Write, Tenant;
     DeleteGroup: Iam, Write, Tenant;
     ListGroupsForUser: Iam, List, Tenant;
     AddUserToGroup: Iam, PermissionsManagement, Tenant;

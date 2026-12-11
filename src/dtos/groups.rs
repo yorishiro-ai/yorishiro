@@ -1,5 +1,7 @@
 //! Request and response types for groups.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -15,6 +17,25 @@ pub(crate) struct CreateGroup {
 #[serde(deny_unknown_fields)]
 pub(crate) struct GroupId {
     pub group_id: Uuid,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateGroupRequest {
+    /// Case-sensitive tag changes. Omitted keys stay unchanged; null removes a key.
+    /// `Name` sets the display name without changing the group name or YRN.
+    #[serde(default)]
+    pub resource_tags: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateGroupArgs {
+    pub group_id: Uuid,
+    /// Case-sensitive tag changes. Omitted keys stay unchanged; null removes a key.
+    /// `Name` sets the display name without changing the group name or YRN.
+    #[serde(default)]
+    pub resource_tags: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -48,6 +69,9 @@ pub(crate) struct GroupRecord {
     /// `yrn:iam:<tenant-id>:group/<name>`.
     pub yrn: String,
     pub name: String,
+    pub display_name: Option<String>,
+    #[schemars(with = "BTreeMap<String, String>")]
+    pub resource_tags: serde_json::Value,
 }
 
 impl From<crate::models::iam_groups::Model> for GroupRecord {
@@ -57,6 +81,9 @@ impl From<crate::models::iam_groups::Model> for GroupRecord {
             group_id: group.id,
             tenant_id: group.tenant_id,
             name: group.name,
+            display_name: crate::models::resource_tags::display_name(&group.resource_tags)
+                .map(str::to_owned),
+            resource_tags: group.resource_tags,
         }
     }
 }

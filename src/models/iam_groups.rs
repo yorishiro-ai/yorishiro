@@ -1,11 +1,12 @@
-//! IAM group model: creating, renaming, reading and deleting groups.
+//! IAM group model: creating, updating tags, reading and deleting groups.
 //! A group name is unique within its tenant regardless of case.
 
-use crate::error::OptionExt;
-pub use crate::models::_entities::iam_groups::{ActiveModel, Column, Entity, Model};
+use std::collections::BTreeMap;
+
 use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, QuerySelect, entity::prelude::*};
 
-use crate::error::{ResultExt, YorishiroError};
+use crate::error::{OptionExt, ResultExt, YorishiroError};
+pub use crate::models::_entities::iam_groups::{ActiveModel, Column, Entity, Model};
 use crate::models::iam::names;
 use crate::models::iam::policy::Action;
 
@@ -92,6 +93,35 @@ impl Model {
                 &serde_json::json!({"group_id": id}),
             )?;
             Ok(())
+        })
+        .await
+    }
+
+    pub(crate) async fn update_as(
+        db: &DatabaseConnection,
+        actor: &crate::models::access_keys::AuthContext,
+        id: Uuid,
+        changes: BTreeMap<String, Option<String>>,
+    ) -> Result<Self, YorishiroError> {
+        // UpdateGroup takes the tenant's write lock before the tag map is read.
+        crate::models::iam::access::run_tenant(db, actor, Action::UpdateGroup, async |txn| {
+            let mut group = Self::find(txn, actor.tenant_id, id)
+                .await?
+                .or_not_found("IAM group was not found")?;
+            if changes.is_empty() {
+                return Ok(group);
+            }
+            crate::models::resource_tags::apply_changes(&mut group.resource_tags, changes)?;
+            let tags = std::mem::take(&mut group.resource_tags);
+            let mut group: ActiveModel = group.into();
+            group.resource_tags = Set(tags);
+            let group = group.update(txn).await.internal()?;
+            crate::models::api_events::record(
+                actor,
+                Action::UpdateGroup,
+                &serde_json::json!({"group_id": id}),
+            )?;
+            Ok(group)
         })
         .await
     }

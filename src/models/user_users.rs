@@ -13,9 +13,7 @@ pub(crate) use operations::{verify_login, verify_tenant_login};
 
 impl Model {
     pub(crate) fn display_name(&self) -> Option<&str> {
-        self.resource_tags
-            .get(NAME_TAG)
-            .and_then(serde_json::Value::as_str)
+        crate::models::resource_tags::display_name(&self.resource_tags)
     }
 
     /// The YRN of the user in `tenant_id`; a root user has no name and uses the tenant's root YRN.
@@ -32,12 +30,10 @@ impl Model {
     }
 }
 
-pub(crate) const NAME_TAG: &str = "Name";
-
 pub(crate) fn tags_from_display_name(name: Option<&str>) -> serde_json::Value {
     name.map_or_else(
         || serde_json::json!({}),
-        |name| serde_json::json!({NAME_TAG: name}),
+        |name| serde_json::json!({crate::models::resource_tags::NAME: name}),
     )
 }
 

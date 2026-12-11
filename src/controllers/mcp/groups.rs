@@ -8,7 +8,8 @@ use rmcp::{tool, tool_router};
 
 use super::YorishiroMcpServer;
 use crate::dtos::groups::{
-    CreateGroup, GroupDetail, GroupId, GroupMember, GroupPolicy, GroupRecord, ListGroupAssociations,
+    CreateGroup, GroupDetail, GroupId, GroupMember, GroupPolicy, GroupRecord,
+    ListGroupAssociations, UpdateGroupArgs,
 };
 use crate::dtos::iam::ListIam;
 use crate::dtos::policies::AttachedPolicyRecord;
@@ -60,6 +61,28 @@ impl YorishiroMcpServer {
             crate::models::iam_groups::Model::get_as(db, &auth, input.group_id)
                 .await
                 .map(GroupDetail::from),
+        )
+    }
+
+    #[tool(
+        description = "Update a group's resource tags, including its display name (Name). Omitted keys stay unchanged; null removes a key."
+    )]
+    pub(crate) async fn update_group(
+        &self,
+        Parameters(input): Parameters<UpdateGroupArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let auth = verified!(self, parts);
+        let db = &self.app_context().db;
+        render(
+            crate::models::iam_groups::Model::update_as(
+                db,
+                &auth,
+                input.group_id,
+                input.resource_tags,
+            )
+            .await
+            .map(GroupRecord::from),
         )
     }
 

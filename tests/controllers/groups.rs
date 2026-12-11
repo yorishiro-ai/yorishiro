@@ -165,6 +165,12 @@ async fn groups_have_case_insensitive_names_members_and_policies() {
             .add_header("Authorization", format!("Bearer {member_key}"))
             .await
             .assert_status(StatusCode::FORBIDDEN);
+        request
+            .patch(&format!("/api/groups/{group_id}"))
+            .add_header("Authorization", format!("Bearer {member_key}"))
+            .json(&json!({"resource_tags":{"Name":"Denied"}}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
 
         request
             .delete(&membership)
@@ -197,6 +203,80 @@ async fn groups_have_case_insensitive_names_members_and_policies() {
             .add_header("Authorization", &auth)
             .await
             .assert_status(StatusCode::NOT_FOUND);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn group_tag_updates_preserve_the_group_identity() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let auth = format!("Bearer {key}");
+        let create = || {
+            request
+                .post("/api/groups")
+                .add_header("Authorization", &auth)
+                .json(&json!({"name":"Operators"}))
+        };
+        let created = create().await;
+        created.assert_status(StatusCode::CREATED);
+        let group = created.json::<Value>();
+        assert_eq!(group["resource_tags"], json!({}));
+        let path = format!("/api/groups/{}", group["group_id"].as_str().unwrap());
+        let update = |body: Value| {
+            request
+                .patch(&path)
+                .add_header("Authorization", &auth)
+                .json(&body)
+        };
+        for (body, tags) in [
+            (
+                json!({"resource_tags":{"Name":"  On call  "}}),
+                json!({"Name":"On call"}),
+            ),
+            (json!({}), json!({"Name":"On call"})),
+            (
+                json!({"resource_tags":{"name":"ordinary"}}),
+                json!({"Name":"On call","name":"ordinary"}),
+            ),
+            (
+                json!({"resource_tags":{"Name":null}}),
+                json!({"name":"ordinary"}),
+            ),
+        ] {
+            let response = update(body).await;
+            response.assert_status_ok();
+            let updated = response.json::<Value>();
+            assert_eq!(updated["resource_tags"], tags);
+            assert_eq!(updated["display_name"], tags["Name"]);
+            for field in ["group_id", "yrn", "name"] {
+                assert_eq!(updated[field], group[field]);
+            }
+        }
+        update(json!({"name":"Rename"}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        update(json!({"resource_tags":{"Name":" "}}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let read = request.get(&path).add_header("Authorization", &auth).await;
+        read.assert_status_ok();
+        assert_eq!(
+            read.json::<Value>()["resource_tags"],
+            json!({"name":"ordinary"})
+        );
+        request
+            .delete(&path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let recreated = create().await;
+        recreated.assert_status(StatusCode::CREATED);
+        let recreated = recreated.json::<Value>();
+        assert_ne!(recreated["group_id"], group["group_id"]);
+        assert_eq!(recreated["yrn"], group["yrn"]);
+        assert_eq!(recreated["resource_tags"], json!({}));
     })
     .await;
 }
