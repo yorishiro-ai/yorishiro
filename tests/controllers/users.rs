@@ -130,7 +130,16 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
             .json(&serde_json::json!({"display_name":"Alice"}))
             .await;
         updated.assert_status_ok();
-        assert_eq!(updated.json::<serde_json::Value>()["display_name"], "Alice");
+        let updated = updated.json::<serde_json::Value>();
+        assert_eq!(updated["display_name"], "Alice");
+        assert_eq!(updated["user_id"], body["user_id"]);
+        assert_eq!(updated["yrn"], body["yrn"]);
+        request
+            .patch(&format!("/api/users/{user_id}"))
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"display_name":"must not save","yrn":"replacement"}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         let omitted = request
             .patch(&format!("/api/users/{user_id}"))
             .add_header("Authorization", &auth)
