@@ -1,11 +1,12 @@
-//! IAM policy model: creating, reading and deleting policies, and resolving the policies that apply to a user.
+//! IAM policy model: creating, reading, tagging and deleting policies, and resolving the policies that apply to a user.
 //! A policy's document lives in its versions; see `iam_policy_versions`.
 
-use crate::error::OptionExt;
-pub use crate::models::_entities::iam_policies::{ActiveModel, Column, Entity, Model};
+use std::collections::BTreeMap;
+
 use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, QuerySelect, entity::prelude::*};
 
-use crate::error::{ResultExt, YorishiroError};
+use crate::error::{OptionExt, ResultExt, YorishiroError};
+pub use crate::models::_entities::iam_policies::{ActiveModel, Column, Entity, Model};
 use crate::models::iam::policy::{Action, Policy};
 use crate::models::iam_policy_versions;
 
@@ -18,6 +19,7 @@ pub struct PolicyView {
     pub tenant_id: Uuid,
     pub name: String,
     pub yrn: String,
+    pub resource_tags: serde_json::Value,
     pub managed: bool,
     pub default_version_id: Uuid,
     pub document: serde_json::Value,
@@ -85,6 +87,7 @@ impl Model {
                     tenant_id: row.tenant_id,
                     yrn: crate::models::iam::builtin::policy_yrn(row.tenant_id, &row.name),
                     name: row.name,
+                    resource_tags: row.resource_tags,
                     managed,
                     default_version_id,
                     document,
@@ -150,6 +153,41 @@ impl Model {
                 .await?
                 .remove(0);
             Ok(view)
+        })
+        .await
+    }
+
+    pub(crate) async fn update_as(
+        db: &DatabaseConnection,
+        actor: &crate::models::access_keys::AuthContext,
+        id: Uuid,
+        changes: BTreeMap<String, Option<String>>,
+    ) -> Result<PolicyView, YorishiroError> {
+        // UpdatePolicy takes the tenant's write lock before reading the tag map.
+        crate::models::iam::access::run_tenant(db, actor, Action::UpdatePolicy, async |txn| {
+            let mut policy = Self::find(txn, actor.tenant_id, id)
+                .await?
+                .or_not_found("IAM policy was not found")?;
+            if crate::models::iam::builtin::is_managed_policy_name(&policy.name) {
+                return Err(YorishiroError::Conflict {
+                    message: "managed policies cannot be tagged".into(),
+                });
+            }
+            if !changes.is_empty() {
+                crate::models::resource_tags::apply_changes(&mut policy.resource_tags, changes)?;
+                let tags = std::mem::take(&mut policy.resource_tags);
+                let mut active: ActiveModel = policy.into();
+                active.resource_tags = Set(tags);
+                policy = active.update(txn).await.internal()?;
+                crate::models::api_events::record(
+                    actor,
+                    Action::UpdatePolicy,
+                    &serde_json::json!({"policy_id": id}),
+                )?;
+            }
+            Ok(Self::views(txn, actor.tenant_id, vec![policy])
+                .await?
+                .remove(0))
         })
         .await
     }
@@ -369,6 +407,7 @@ impl Model {
             id,
             tenant_id,
             name: name.to_owned(),
+            resource_tags: serde_json::json!({}),
             created_at: epoch,
             updated_at: epoch,
         }

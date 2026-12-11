@@ -156,6 +156,7 @@ actions! {
     ListPolicies: Iam, List, Tenant;
     GetPolicy: Iam, Read, Tenant;
     CreatePolicy: Iam, PermissionsManagement, Tenant;
+    UpdatePolicy: Iam, Write, Tenant;
     DeletePolicy: Iam, PermissionsManagement, Tenant;
     CreatePolicyVersion: Iam, PermissionsManagement, Tenant;
     GetPolicyVersion: Iam, Read, Tenant;

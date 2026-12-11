@@ -10,7 +10,7 @@ use super::YorishiroMcpServer;
 use crate::dtos::iam::ListIam;
 use crate::dtos::policies::{
     CreatePolicy, CreatePolicyVersionArgs, PolicyId, PolicyRecord, PolicyVersionId,
-    PolicyVersionRecord,
+    PolicyVersionRecord, UpdatePolicyArgs,
 };
 use crate::models::pagination::ListParams;
 
@@ -62,6 +62,28 @@ impl YorishiroMcpServer {
             crate::models::iam_policies::Model::get_as(db, &auth, input.policy_id)
                 .await
                 .map(PolicyRecord::from),
+        )
+    }
+
+    #[tool(
+        description = "Update the resource tags of a tenant policy. Name is the display name; omitted keys stay unchanged and null removes a key. Product-managed policies cannot be tagged."
+    )]
+    pub(crate) async fn update_policy(
+        &self,
+        Parameters(input): Parameters<UpdatePolicyArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let auth = verified!(self, parts);
+        let db = &self.app_context().db;
+        render(
+            crate::models::iam_policies::Model::update_as(
+                db,
+                &auth,
+                input.policy_id,
+                input.resource_tags,
+            )
+            .await
+            .map(PolicyRecord::from),
         )
     }
 
