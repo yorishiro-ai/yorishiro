@@ -32,9 +32,13 @@ pub(crate) async fn create(
     AuthContext(auth): AuthContext,
     Json(body): Json<CreateAccessKeyRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
-    let created =
-        IdentityAccessKeys::create_delegated_access_key(&ctx.db, &auth, &body.name, body.lifetime)
-            .await?;
+    let created = IdentityAccessKeys::create_delegated_access_key(
+        &ctx.db,
+        &auth,
+        body.resource_tags,
+        body.lifetime,
+    )
+    .await?;
     Ok(Created(render_created(&ctx, created)))
 }
 
@@ -49,7 +53,7 @@ pub(crate) fn render_created(
             secret: created.plaintext,
         },
         prefix: created.key_prefix,
-        name: created.name,
+        resource_tags: created.resource_tags,
         created_at: crate::data::time::render(ctx, &created.created_at),
         grant: render_grant(ctx, created.grant),
     }
@@ -63,7 +67,7 @@ pub(crate) fn record(
     AccessKeyRecord {
         id: key.id,
         prefix: key.key_prefix,
-        name: key.name,
+        resource_tags: key.resource_tags,
         created_at: crate::data::time::render(ctx, &key.created_at),
         last_used_at: key
             .last_used_at

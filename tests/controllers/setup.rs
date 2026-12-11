@@ -148,7 +148,7 @@ async fn setup_bootstraps_once_and_refuses_a_second_call() {
         let created = request
             .post("/api/workspaces")
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name": "first-workspace"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"first-workspace"}}))
             .await;
         created.assert_status(StatusCode::CREATED);
         let workspace = created.json::<serde_json::Value>();

@@ -5,7 +5,7 @@ use crate::models::_entities::access_keys::Column;
 use super::{
     AccessKeyChange, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
     ConnectionTrait, DatabaseConnection, Entity, EntityTrait, Expr, KeyGrant, Model, QueryFilter,
-    QueryOrder, ResultExt, Uuid, YorishiroError, generate_key, hash_key, validate_key_name,
+    QueryOrder, ResultExt, Uuid, YorishiroError, generate_key, hash_key,
 };
 
 impl Entity {
@@ -77,7 +77,7 @@ impl Entity {
         .await
     }
 
-    /// Changes an access key's name, expiry or enabled flag within the actor's tenant.
+    /// Changes an access key's tags or enabled flag within the actor's tenant.
     ///
     /// A caller that is not a tenant root key cannot extend a key beyond its own expiry.
     pub(crate) async fn update_as(
@@ -91,10 +91,20 @@ impl Entity {
             actor,
             crate::models::iam::policy::Action::UpdateAccessKey,
             async |txn| {
-                let key = Self::management_target(txn, actor, access_key_id).await?;
+                let mut key = Self::management_target(txn, actor, access_key_id).await?;
+                let tags = if change.resource_tags.is_empty() {
+                    None
+                } else {
+                    crate::models::resource_tags::apply_changes(
+                        &mut key.resource_tags,
+                        change.resource_tags,
+                        crate::models::resource_tags::Keys::Exact,
+                    )?;
+                    Some(std::mem::take(&mut key.resource_tags))
+                };
                 let mut active: ActiveModel = key.into();
-                if let Some(name) = change.name {
-                    active.name = ActiveValue::Set(validate_key_name(&name)?);
+                if let Some(tags) = tags {
+                    active.resource_tags = ActiveValue::Set(tags);
                 }
                 if let Some(enabled) = change.enabled {
                     active.enabled = ActiveValue::Set(enabled);

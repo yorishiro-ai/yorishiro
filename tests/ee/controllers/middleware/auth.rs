@@ -58,7 +58,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         let created = request
             .post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
-            .json(&serde_json::json!({"name":"successor"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"successor"}}))
             .await;
         created.assert_status(StatusCode::CREATED);
         let replacement = created.json::<serde_json::Value>();

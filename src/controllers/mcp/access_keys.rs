@@ -29,7 +29,9 @@ pub(crate) struct DeleteAccessKeyArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateAccessKeyArgs {
     pub access_key_id: Uuid,
-    pub name: Option<String>,
+    /// Case-sensitive tag changes; omission keeps a key and null removes it.
+    #[serde(default)]
+    pub resource_tags: std::collections::BTreeMap<String, Option<String>>,
     /// `false` disables the key so it no longer authenticates; `true` enables it again.
     pub enabled: Option<bool>,
 }
@@ -48,7 +50,7 @@ impl YorishiroMcpServer {
         let created = IdentityAccessKeys::create_delegated_access_key(
             &self.app_context().db,
             &auth,
-            &args.name,
+            args.resource_tags,
             args.lifetime,
         )
         .await;
@@ -75,7 +77,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Change a key's name or enabled flag; a disabled key no longer authenticates. A key's lifetime is fixed when it is issued."
+        description = "Change a key's tags or enabled flag; a disabled key no longer authenticates. A key's lifetime is fixed when it is issued."
     )]
     pub(crate) async fn update_access_key(
         &self,
@@ -85,7 +87,7 @@ impl YorishiroMcpServer {
         let auth = verified!(self, parts);
         let ctx = self.app_context();
         let change = UpdateAccessKeyRequest {
-            name: args.name,
+            resource_tags: args.resource_tags,
             enabled: args.enabled,
         }
         .into_change();

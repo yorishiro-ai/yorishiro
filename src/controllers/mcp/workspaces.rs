@@ -27,7 +27,6 @@ pub(crate) struct WorkspaceArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateWorkspaceArgs {
     pub workspace_id: Uuid,
-    pub name: Option<String>,
     /// Set the manual entity cap; null clears it and omission leaves it unchanged.
     #[serde(default)]
     pub max_entities: crate::dtos::common::NullableUpdate<i32>,
@@ -82,7 +81,7 @@ impl YorishiroMcpServer {
         match tenancy::create_workspace_in_context(
             self.app_context(),
             &auth,
-            &args.name,
+            args.resource_tags,
             args.max_entities,
         )
         .await
@@ -96,7 +95,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update a workspace's name or resource tags, including its display name (Name). Changing the manual entity cap also needs permission to update the tenant."
+        description = "Update a workspace's resource tags, including its display name (Name). Changing the manual entity cap also needs permission to update the tenant."
     )]
     pub(crate) async fn update_workspace(
         &self,
@@ -110,7 +109,6 @@ impl YorishiroMcpServer {
                 &auth,
                 args.workspace_id,
                 crate::dtos::workspaces::UpdateWorkspaceRequest {
-                    name: args.name,
                     max_entities: args.max_entities,
                     resource_tags: args.resource_tags,
                 },

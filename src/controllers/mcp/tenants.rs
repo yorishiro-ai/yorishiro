@@ -30,7 +30,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update the tenant name, resource tags (including the display name Name), or manual workspace cap."
+        description = "Update the tenant's resource tags (including the display name Name) or manual workspace cap."
     )]
     pub(crate) async fn update_tenant(
         &self,

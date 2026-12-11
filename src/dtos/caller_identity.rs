@@ -9,7 +9,7 @@ pub(crate) struct CallerIdentityResponse {
     /// The user this key was issued for, if it is attributed to a user.
     pub(crate) user_id: Option<Uuid>,
     pub(crate) workspace_name: Option<String>,
-    pub(crate) tenant_name: String,
+    pub(crate) tenant_name: Option<String>,
     pub(crate) identity_kind: &'static str,
     /// Whether the credential is a key of the tenant root user.
     pub(crate) tenant_root: bool,

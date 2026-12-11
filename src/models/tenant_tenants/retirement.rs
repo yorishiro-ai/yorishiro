@@ -18,7 +18,7 @@ const DELETE_GRACE_PERIOD: chrono::Duration = chrono::Duration::days(7);
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct RetirementInventory {
     pub tenant_id: Uuid,
-    pub tenant_name: String,
+    pub tenant_name: Option<String>,
     pub disabled_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub delete_scheduled_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub workspace_ids: Vec<Uuid>,
@@ -575,7 +575,8 @@ pub async fn inventory(
         .internal()?;
     Ok(RetirementInventory {
         tenant_id,
-        tenant_name: tenant.name,
+        tenant_name: crate::models::resource_tags::display_name(&tenant.resource_tags)
+            .map(str::to_owned),
         disabled_at: tenant.disabled_at,
         delete_scheduled_at: tenant.delete_scheduled_at,
         workspace_ids,

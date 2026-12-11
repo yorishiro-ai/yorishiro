@@ -16,7 +16,7 @@ async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
         let session = initialize(&request).await;
         let administrator = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await.unwrap();
-        let created = mcp_call(&request, &session, &issuer.plaintext, 3, "tools/call", json!({"name":"create_access_key","arguments":{"name":"tenant-scoped"}})).await;
+        let created = mcp_call(&request, &session, &issuer.plaintext, 3, "tools/call", json!({"name":"create_access_key","arguments":{"resource_tags":{"Name":"tenant-scoped"}}})).await;
         let record = tool_result_json(&created);
         assert!(record["workspace_id"].is_null(), "record: {record:?}");
         let authorization = crate::requests::fixtures::basic_authorization(&record);
@@ -26,13 +26,13 @@ async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
         rest_identity.assert_status(StatusCode::OK);
         let identity = mcp_call_with_authorization(&request, &session, &authorization, 8, "tools/call", json!({"name":"get_caller_identity","arguments":{}})).await;
         assert_eq!(tool_result_json(&identity), rest_identity.json::<Value>());
-        let rest = request.post("/api/access-keys").add_header("Authorization", format!("Bearer {}", issuer.plaintext)).json(&json!({"name":"rest-twin"})).await;
+        let rest = request.post("/api/access-keys").add_header("Authorization", format!("Bearer {}", issuer.plaintext)).json(&json!({"resource_tags":{"Name":"rest-twin"}})).await;
         rest.assert_status(StatusCode::CREATED);
         let rest_record = rest.json::<Value>();
         assert!(rest_record["workspace_id"].is_null());
-        let updated = mcp_call(&request, &session, &issuer.plaintext, 6, "tools/call", json!({"name":"update_access_key","arguments":{"access_key_id":record["access_key_id"].as_str().unwrap(),"name":"renamed","enabled":false}})).await;
+        let updated = mcp_call(&request, &session, &issuer.plaintext, 6, "tools/call", json!({"name":"update_access_key","arguments":{"access_key_id":record["access_key_id"].as_str().unwrap(),"resource_tags":{"Name":"renamed"},"enabled":false}})).await;
         let updated = tool_result_json(&updated);
-        assert_eq!(updated["name"], "renamed");
+        assert_eq!(updated["resource_tags"]["Name"], "renamed");
         assert_eq!(updated["state"], "disabled");
         let listed = mcp_call(&request, &session, &issuer.plaintext, 7, "tools/call", json!({"name":"list_access_keys","arguments":{}})).await;
         assert!(tool_result_json(&listed)["keys"].as_array().unwrap().iter().any(|key| key["access_key_id"] == record["access_key_id"]));

@@ -196,13 +196,13 @@ pub(crate) async fn setup_first_account(
     })
 }
 
-/// A login candidate carries tenant labels because workspace names are tenant-local.
+/// A login candidate carries optional display labels alongside the stable IDs.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct LoginWorkspace {
     pub workspace_id: Uuid,
-    pub workspace_name: String,
+    pub workspace_name: Option<String>,
     pub tenant_id: Uuid,
-    pub tenant_name: String,
+    pub tenant_name: Option<String>,
 }
 
 /// Discovers workspaces within the authenticated credential's tenant boundary.
@@ -247,9 +247,13 @@ pub(crate) async fn discover_workspaces(
                 let tenant = tenant.ok_or(YorishiroError::Unauthenticated)?;
                 candidates.push(LoginWorkspace {
                     workspace_id: workspace.id,
-                    workspace_name: workspace.name,
+                    workspace_name: crate::models::resource_tags::display_name(
+                        &workspace.resource_tags,
+                    )
+                    .map(str::to_owned),
                     tenant_id: tenant.id,
-                    tenant_name: tenant.name,
+                    tenant_name: crate::models::resource_tags::display_name(&tenant.resource_tags)
+                        .map(str::to_owned),
                 });
             }
             Err(YorishiroError::AccessDenied { .. }) => {}
@@ -262,7 +266,7 @@ pub(crate) async fn discover_workspaces(
 
 struct LoginMembership {
     tenant_id: Uuid,
-    tenant_name: String,
+    tenant_name: Option<String>,
 }
 
 /// Lists the workspaces a verified user may open, across the tenants they belong to.
@@ -285,7 +289,8 @@ pub async fn login_options(
         }
         memberships.push(LoginMembership {
             tenant_id: tenant.id,
-            tenant_name: tenant.name,
+            tenant_name: crate::models::resource_tags::display_name(&tenant.resource_tags)
+                .map(str::to_owned),
         });
     }
     memberships.sort_by_key(|membership| membership.tenant_id);
@@ -346,7 +351,10 @@ pub async fn login_options(
                 .or_internal("workspace membership missing")?;
             candidates.push(LoginWorkspace {
                 workspace_id: workspace.id,
-                workspace_name: workspace.name,
+                workspace_name: crate::models::resource_tags::display_name(
+                    &workspace.resource_tags,
+                )
+                .map(str::to_owned),
                 tenant_id: workspace.tenant_id,
                 tenant_name: (*tenant_name).clone(),
             });
@@ -369,13 +377,15 @@ pub async fn create_workspace(
     name: &str,
     max_entities: Option<i32>,
 ) -> Result<workspace_workspaces::Model, YorishiroError> {
-    create_workspace_with_quota(conn, tenant_id, name, max_entities, None).await
+    use crate::models::resource_tags::{Keys, NAME, from_map};
+    let tags = from_map([(NAME.to_owned(), name.to_owned())].into(), Keys::Exact)?;
+    create_workspace_with_quota(conn, tenant_id, tags, max_entities, None).await
 }
 
 pub(crate) async fn create_workspace_with_quota(
     conn: &DatabaseTransaction,
     tenant_id: Uuid,
-    name: &str,
+    resource_tags: serde_json::Value,
     max_entities: Option<i32>,
     workspace_quota: Option<i32>,
 ) -> Result<workspace_workspaces::Model, YorishiroError> {
@@ -411,29 +421,25 @@ pub(crate) async fn create_workspace_with_quota(
 
     let active = workspace_workspaces::ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
-        name: ActiveValue::Set(name.to_string()),
+        resource_tags: ActiveValue::Set(resource_tags),
         max_entities: ActiveValue::Set(max_entities),
         status: ActiveValue::Set(WorkspaceStatus::SchemaPending.as_db_str().to_owned()),
         ..Default::default()
     };
 
-    active.insert(conn).await.map_err(|error| {
-        YorishiroError::conflict_on_unique(error, "a workspace with this name already exists")
-    })
+    active.insert(conn).await.internal()
 }
 
 pub(crate) async fn create_workspace_in_context(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
-    name: &str,
+    resource_tags: std::collections::BTreeMap<String, String>,
     max_entities: Option<i32>,
 ) -> Result<workspace_workspaces::Model, YorishiroError> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 100 {
-        return Err(YorishiroError::Conflict {
-            message: "workspace name must contain 1-100 characters".into(),
-        });
-    }
+    let tags = crate::models::resource_tags::from_map(
+        resource_tags,
+        crate::models::resource_tags::Keys::Exact,
+    )?;
     if max_entities.is_some_and(|limit| limit < 0) {
         return Err(YorishiroError::Conflict {
             message: "max_entities must not be negative".into(),
@@ -451,7 +457,7 @@ pub(crate) async fn create_workspace_in_context(
     .await?;
     let quota = crate::data::quotas::for_tenant(ctx, actor.tenant_id).await?;
     let workspace =
-        create_workspace_with_quota(&txn, actor.tenant_id, name, max_entities, quota.workspaces)
+        create_workspace_with_quota(&txn, actor.tenant_id, tags, max_entities, quota.workspaces)
             .await?;
     crate::models::api_events::record(
         actor,

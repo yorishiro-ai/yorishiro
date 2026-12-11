@@ -4,6 +4,7 @@ use super::{ActiveModel, Entity, INFRASTRUCTURE_TENANT_ID, Model};
 use crate::data::tenant_policy::TenantLimit;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::tenant_tenants::Column;
+use crate::models::resource_tags::{Keys, NAME, from_map};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
     PaginatorTrait, QueryFilter,
@@ -38,8 +39,11 @@ pub async fn create_tenant(
         }
     }
 
+    // An email-derived label can be invalid as a tag without making the account invalid.
+    let tags = from_map([(NAME.to_owned(), name.to_owned())].into(), Keys::Exact)
+        .unwrap_or_else(|_| serde_json::json!({}));
     let active = ActiveModel {
-        name: ActiveValue::Set(name.to_string()),
+        resource_tags: ActiveValue::Set(tags),
         max_workspaces: ActiveValue::Set(None),
         ..Default::default()
     };

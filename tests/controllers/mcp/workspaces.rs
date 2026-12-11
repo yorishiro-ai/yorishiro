@@ -59,7 +59,7 @@ async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp(
                 .await;
             before.assert_status_ok();
             let before = before.json::<Value>();
-            assert_eq!(before["resource_tags"], json!({}));
+            assert!(before["resource_tags"]["Name"].is_string());
             let rest_set =
                 rest_update(json!({"resource_tags":{"Name":"Finance","name":"ordinary"}})).await;
             assert_eq!(
@@ -100,7 +100,7 @@ async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp(
             ] {
                 assert_eq!(record[format!("{kind}_id")], json!(id));
                 assert_eq!(record["yrn"], yrn);
-                assert_eq!(record["name"], before["name"]);
+                assert!(record.get("name").is_none());
             }
         }
     })
@@ -192,8 +192,8 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
         let member = crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         let denied_quota = mcp_call(&request, &session, &member, 22, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"max_entities":42}})).await;
         assert_eq!(denied_quota["result"]["isError"], true);
-        let updated = mcp_call(&request, &session, &tenant_key, 3, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"name":"renamed","max_entities":42}})).await;
-        assert_eq!(tool_result_json(&updated)["name"],"renamed");
+        let updated = mcp_call(&request, &session, &tenant_key, 3, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"resource_tags":{"Name":"renamed"},"max_entities":42}})).await;
+        assert_eq!(tool_result_json(&updated)["resource_tags"]["Name"],"renamed");
         assert_eq!(tool_result_json(&updated)["workspace_id"], json!(tenant.workspace_id));
         let rejected = call_tool(&request, &session, &tenant_key, "update_workspace",
             json!({"workspace_id":tenant.workspace_id,"name":"must not save","yrn":"replacement"})).await;
@@ -201,16 +201,16 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
         let rest = request.get(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {}",tenant.api_key)).await;
         let rest = rest.json::<Value>();
         assert_eq!(rest["max_entities"],42);
-        assert_eq!(rest["name"],"renamed");
+        assert_eq!(rest["resource_tags"]["Name"],"renamed");
         let rest = request.patch(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {tenant_key}")).json(&json!({"max_entities":null})).await;
         rest.assert_status_ok();
         assert!(rest.json::<Value>()["max_entities"].is_null());
-        let invalid = request.patch(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {tenant_key}")).json(&json!({"name":"must-not-save","max_entities":-1})).await;
+        let invalid = request.patch(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {tenant_key}")).json(&json!({"resource_tags":{"Name":"must-not-save"},"max_entities":-1})).await;
         assert!(!invalid.status_code().is_success());
-        let created = mcp_call(&request, &session, &tenant_key, 4, "tools/call", json!({"name":"create_workspace","arguments":{"name":"second"}})).await;
+        let created = mcp_call(&request, &session, &tenant_key, 4, "tools/call", json!({"name":"create_workspace","arguments":{"resource_tags":{"Name":"second"}}})).await;
         let second = tool_result_json(&created)["workspace_id"].as_str().unwrap().to_owned();
-        let targeted = mcp_call(&request, &session, &tenant_key, 9, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":second,"name":"targeted"}})).await;
-        assert_eq!(tool_result_json(&targeted)["name"], "targeted");
+        let targeted = mcp_call(&request, &session, &tenant_key, 9, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":second,"resource_tags":{"Name":"targeted"}}})).await;
+        assert_eq!(tool_result_json(&targeted)["resource_tags"]["Name"], "targeted");
         let deleted = mcp_call(&request, &session, &tenant_key, 10, "tools/call", json!({"name":"delete_workspace","arguments":{"workspace_id":second}})).await;
         assert_eq!(tool_result_json(&deleted)["deleted"],true);
     }).await;

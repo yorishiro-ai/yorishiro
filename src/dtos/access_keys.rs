@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::data::time::Timezone;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -6,7 +8,9 @@ use uuid::Uuid;
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateAccessKeyRequest {
-    pub(crate) name: String,
+    /// Tags for the new key; `Name` is its display name.
+    #[serde(default)]
+    pub(crate) resource_tags: BTreeMap<String, String>,
     /// Days the key stays valid (1 to 36600), or `"unlimited"` (default), which inherits any expiry of the issuing long-term key.
     /// A key issued with a long-term key cannot outlast it; one issued from a login session can.
     #[serde(default)]
@@ -21,7 +25,9 @@ pub(crate) struct AccessKeyIdPath {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateAccessKeyRequest {
-    pub(crate) name: Option<String>,
+    /// Case-sensitive tag changes; omission keeps a key and null removes it.
+    #[serde(default)]
+    pub(crate) resource_tags: BTreeMap<String, Option<String>>,
     /// `false` disables the key so it no longer authenticates; `true` enables it again.
     pub(crate) enabled: Option<bool>,
 }
@@ -29,7 +35,7 @@ pub(crate) struct UpdateAccessKeyRequest {
 impl UpdateAccessKeyRequest {
     pub(crate) fn into_change(self) -> crate::models::access_keys::AccessKeyChange {
         crate::models::access_keys::AccessKeyChange {
-            name: self.name,
+            resource_tags: self.resource_tags,
             enabled: self.enabled,
         }
     }
@@ -40,7 +46,8 @@ pub(crate) struct AccessKeyRecord {
     #[serde(rename = "access_key_id")]
     pub(crate) id: Uuid,
     pub(crate) prefix: String,
-    pub(crate) name: String,
+    #[schemars(with = "BTreeMap<String, String>")]
+    pub(crate) resource_tags: serde_json::Value,
     pub(crate) created_at: DateTime<Timezone>,
     pub(crate) last_used_at: Option<DateTime<Timezone>>,
     #[serde(flatten)]
@@ -54,7 +61,8 @@ pub(crate) struct CreateAccessKeyResponse {
     pub(crate) prefix: String,
     /// The secret is returned once, with the public ID used for HTTP Basic.
     pub(crate) credentials: AccessKeyCredentials,
-    pub(crate) name: String,
+    #[schemars(with = "BTreeMap<String, String>")]
+    pub(crate) resource_tags: serde_json::Value,
     pub(crate) created_at: DateTime<Timezone>,
     #[serde(flatten)]
     pub(crate) grant: crate::models::access_keys::KeyGrant,

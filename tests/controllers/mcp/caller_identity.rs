@@ -59,7 +59,7 @@ async fn viewer_discovery_agrees_across_login_rest_and_mcp() {
         let sibling = request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {administrator_key}"))
-            .json(&json!({"name":format!("private-{}", Uuid::new_v4())}))
+            .json(&json!({"resource_tags":{"Name":format!("private-{}", Uuid::new_v4())}}))
             .await;
         assert_eq!(sibling.status_code(), StatusCode::CREATED);
         let sibling_id = sibling.json::<Value>()["workspace_id"].as_str().unwrap().to_owned();

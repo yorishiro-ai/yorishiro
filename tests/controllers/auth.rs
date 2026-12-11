@@ -17,7 +17,7 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         let result = request
             .post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {issuer}"))
-            .json(&json!({"name":"client"}))
+            .json(&json!({"resource_tags":{"Name":"client"}}))
             .await;
         result.assert_status(StatusCode::CREATED);
         let key = result.json::<Value>();

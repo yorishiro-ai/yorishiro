@@ -6,7 +6,6 @@ use super::{
     AccessKeyLifetime, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
     CreatedAccessKey, CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity,
     EntityTrait, Model, PaginatorTrait, QueryFilter, ResultExt, Uuid, YorishiroError, hash_key,
-    validate_key_name,
 };
 
 impl Entity {
@@ -24,7 +23,9 @@ impl Entity {
             user_id: ActiveValue::Set(Some(user_id)),
             key_hash: ActiveValue::Set(hash_key(&plaintext)),
             key_prefix: ActiveValue::Set(prefix),
-            name: ActiveValue::Set("login".to_string()),
+            resource_tags: ActiveValue::Set(
+                serde_json::json!({ crate::models::resource_tags::NAME: "login" }),
+            ),
             kind: ActiveValue::Set(CredentialKind::Temporary.as_db_str().into()),
             expires_at: ActiveValue::Set(Some(expires_at)),
             ..Default::default()
@@ -84,11 +85,14 @@ impl Entity {
     pub(crate) async fn create_delegated_access_key(
         db: &DatabaseConnection,
         issuer: &AuthContext,
-        name: &str,
+        resource_tags: std::collections::BTreeMap<String, String>,
         lifetime: AccessKeyLifetime,
     ) -> Result<CreatedAccessKey, YorishiroError> {
         let txn = crate::db::begin_write(db).await.internal()?;
-        let name = validate_key_name(name)?;
+        let tags = crate::models::resource_tags::from_map(
+            resource_tags,
+            crate::models::resource_tags::Keys::Exact,
+        )?;
         crate::models::iam::access::require_key_attribution(&txn, issuer.tenant_id, issuer.user_id)
             .await?;
         crate::models::iam::access::require_iam_action(
@@ -156,7 +160,7 @@ impl Entity {
             key_hash: ActiveValue::Set(hash_key(&format!("{prefix}:{plaintext}"))),
             key_prefix: ActiveValue::Set(prefix),
             kind: ActiveValue::Set(CredentialKind::LongTerm.as_db_str().into()),
-            name: ActiveValue::Set(name),
+            resource_tags: ActiveValue::Set(tags),
             expires_at: ActiveValue::Set(expires_at),
             ..Default::default()
         }
@@ -175,7 +179,7 @@ impl Entity {
             id: inserted.id,
             grant,
             key_prefix: inserted.key_prefix,
-            name: inserted.name,
+            resource_tags: inserted.resource_tags,
             created_at: inserted.created_at,
             plaintext,
         })

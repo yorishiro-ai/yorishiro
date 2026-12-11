@@ -465,12 +465,6 @@ pub(crate) async fn update_as(
             message: "max_entities must not be negative".into(),
         });
     }
-    let name = input.name.as_deref().map(str::trim);
-    if name.is_some_and(|name| name.is_empty() || name.chars().count() > 100) {
-        return Err(YorishiroError::Conflict {
-            message: "workspace name must contain 1-100 characters".into(),
-        });
-    }
     if !input.max_entities.is_keep() {
         // Manual quota policy belongs to the tenant, not a delegated workspace administrator.
         crate::models::iam::access::require_iam_action(
@@ -501,18 +495,13 @@ pub(crate) async fn update_as(
         Some(tags)
     };
     let mut active: ActiveModel = workspace.into();
-    if let Some(name) = name {
-        active.name = Set(name.to_owned());
-    }
     if let crate::dtos::common::NullableUpdate::Replace(cap) = input.max_entities {
         active.max_entities = Set(cap);
     }
     if let Some(tags) = tags {
         active.resource_tags = Set(tags);
     }
-    let saved = active.update(&txn).await.map_err(|error| {
-        YorishiroError::conflict_on_unique(error, "a workspace with this name already exists")
-    })?;
+    let saved = active.update(&txn).await.internal()?;
     crate::models::api_events::record(
         actor,
         crate::models::iam::policy::Action::UpdateWorkspace,
@@ -545,7 +534,6 @@ pub(crate) async fn detail_for_actor(
         id,
         tenant_id: record.tenant_id,
         yrn: record.yrn,
-        name: record.name,
         resource_tags: record.resource_tags,
         max_entities: record.max_entities,
         effective_max_entities: crate::data::quotas::effective_limit(
@@ -599,7 +587,6 @@ pub(crate) struct WorkspaceRecord {
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub yrn: String,
-    pub name: String,
     #[schemars(with = "std::collections::BTreeMap<String, String>")]
     pub resource_tags: serde_json::Value,
     pub max_entities: Option<i32>,
@@ -641,7 +628,6 @@ impl TryFrom<Model> for WorkspaceRecord {
                 workspace_id: model.id,
             }
             .yrn(),
-            name: model.name,
             resource_tags: model.resource_tags,
             max_entities: model.max_entities,
             status,

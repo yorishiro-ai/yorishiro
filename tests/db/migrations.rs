@@ -112,6 +112,97 @@ async fn verify_user_tag_backfill(uri: &str) {
     db.close().await.unwrap();
 }
 
+async fn verify_resource_name_backfill(uri: &str) {
+    use sea_orm::sea_query::{Alias, Query, Value};
+    use sea_orm::{ConnectionTrait, EntityTrait};
+    use serde_json::json;
+    use uuid::Uuid;
+    use yorishiro::models::{access_keys, tenant_tenants, workspace_workspaces};
+
+    let db = Database::connect(uri).await.unwrap();
+    let before = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name() == "m20261211_000031_drop_name_columns")
+        .unwrap();
+    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
+        .await
+        .unwrap();
+    let (tenant, workspace, key) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let now = chrono::Utc::now().fixed_offset();
+    for (table, columns, values) in [
+        (
+            "tenant_tenants",
+            vec!["id", "name", "created_at", "resource_tags"],
+            vec![
+                tenant.into(),
+                "old tenant".into(),
+                now.into(),
+                json!({"Name":"custom","team":"ops"}).into(),
+            ],
+        ),
+        (
+            "workspace_workspaces",
+            vec!["id", "tenant_id", "name", "created_at", "resource_tags"],
+            vec![
+                workspace.into(),
+                tenant.into(),
+                "old workspace".into(),
+                now.into(),
+                json!({"team":"ops"}).into(),
+            ],
+        ),
+        (
+            "access_keys",
+            vec![
+                "id",
+                "tenant_id",
+                "name",
+                "created_at",
+                "key_hash",
+                "key_prefix",
+            ],
+            vec![
+                key.into(),
+                tenant.into(),
+                "old key".into(),
+                now.into(),
+                Value::from(vec![1_u8]),
+                "test".into(),
+            ],
+        ),
+    ] {
+        let row = Query::insert()
+            .into_table(Alias::new(table))
+            .columns(columns.into_iter().map(Alias::new))
+            .values_panic(values.into_iter().map(Into::into))
+            .to_owned();
+        db.execute(&row).await.unwrap();
+    }
+    Migrator::up(&db, None).await.unwrap();
+    let tenant = tenant_tenants::Entity::find_by_id(tenant)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = workspace_workspaces::Entity::find_by_id(workspace)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let key = access_keys::Entity::find_by_id(key)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tenant.resource_tags, json!({"Name":"custom","team":"ops"}));
+    assert_eq!(
+        workspace.resource_tags,
+        json!({"Name":"old workspace","team":"ops"})
+    );
+    assert_eq!(key.resource_tags, json!({"Name":"old key"}));
+    db.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn user_display_names_migrate_to_name_tags() {
     let _environment = crate::EnvironmentRead::enter();
@@ -123,12 +214,25 @@ async fn user_display_names_migrate_to_name_tags() {
             directory.path().join("user-tags.sqlite").display()
         );
         verify_user_tag_backfill(&uri).await;
+        verify_resource_name_backfill(&format!(
+            "sqlite://{}?mode=rwc",
+            directory.path().join("resource-tags.sqlite").display()
+        ))
+        .await;
     } else {
         let config = App::load_config(&loco_rs::environment::Environment::Test)
             .await
             .unwrap();
         let uri = crate::requests::postgres::create(&config.database.uri).await;
         let outcome = std::panic::AssertUnwindSafe(verify_user_tag_backfill(&uri))
+            .catch_unwind()
+            .await;
+        crate::requests::postgres::drop(&uri).await;
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+        let uri = crate::requests::postgres::create(&config.database.uri).await;
+        let outcome = std::panic::AssertUnwindSafe(verify_resource_name_backfill(&uri))
             .catch_unwind()
             .await;
         crate::requests::postgres::drop(&uri).await;
