@@ -12,14 +12,19 @@ pub struct Model {
         unique_key = "uq_iam_policies_tenant_id_id"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "uq_iam_policies_tenant_id_name")]
+    #[sea_orm(unique_key = "uq_iam_policies_tenant_id_name_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(column_type = "Text", unique_key = "uq_iam_policies_tenant_id_name")]
+    #[sea_orm(column_type = "Text")]
     pub name: String,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "JsonBinary")]
     pub resource_tags: Json,
+    #[sea_orm(
+        column_type = "Text",
+        unique_key = "uq_iam_policies_tenant_id_name_key"
+    )]
+    pub name_key: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

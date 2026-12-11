@@ -57,6 +57,11 @@ pub fn managed_policy_id(name: &str) -> Option<Uuid> {
         .map(|(_, id)| *id)
 }
 
+/// The id of the managed `AdministratorAccess`.
+pub(crate) const fn administrator_access_id() -> Uuid {
+    MANAGED_POLICY_IDS[0].1
+}
+
 pub(crate) fn managed_policy_name(id: Uuid) -> Option<&'static str> {
     MANAGED_POLICY_IDS
         .iter()
@@ -74,13 +79,21 @@ const WORKSPACE_DATA_SERVICES: [Service; 4] = [
     Service::Migration,
 ];
 
+/// Whether a new policy name collides with a managed one; names compare ignoring case, as AWS does.
 pub(crate) fn is_managed_policy_name(name: &str) -> bool {
-    MANAGED_POLICY_NAMES.contains(&name)
+    MANAGED_POLICY_NAMES
+        .iter()
+        .any(|managed| managed.eq_ignore_ascii_case(name))
+}
+
+/// Whether the id is a managed policy's. Identity is by id, so a stored policy that happens to carry a managed name is never treated as managed.
+pub(crate) fn is_managed_policy_id(id: Uuid) -> bool {
+    managed_policy_name(id).is_some()
 }
 
 /// The YRN a policy is attached and referred to by; a managed policy has an empty tenant field.
-pub(crate) fn policy_yrn(tenant_id: Uuid, name: &str) -> String {
-    if is_managed_policy_name(name) {
+pub(crate) fn policy_yrn(tenant_id: Uuid, id: Uuid, name: &str) -> String {
+    if is_managed_policy_id(id) {
         format!("yrn:iam::policy/{name}")
     } else {
         format!("yrn:iam:{tenant_id}:policy/{name}")
@@ -140,12 +153,9 @@ pub(crate) fn managed_document(name: &str) -> Option<serde_json::Value> {
     Some(json!({"Version": VERSION, "Statement": [statement]}))
 }
 
-/// The parsed policy of a managed name, or `None` when `name` is not one.
-pub(crate) fn managed_policy(
-    name: &str,
-    tenant_id: Uuid,
-) -> Result<Option<Policy>, YorishiroError> {
-    let Some(document) = managed_document(name) else {
+/// The parsed policy of a managed id, or `None` when `id` is not one.
+pub(crate) fn managed_policy(id: Uuid, tenant_id: Uuid) -> Result<Option<Policy>, YorishiroError> {
+    let Some(document) = managed_policy_name(id).and_then(managed_document) else {
         return Ok(None);
     };
     let rendered = serde_json::to_string(&document).internal()?;

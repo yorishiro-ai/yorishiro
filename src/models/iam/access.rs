@@ -275,6 +275,7 @@ pub(crate) struct IamEvaluation<'a> {
     root: bool,
     policies: Vec<crate::models::iam::policy::Policy>,
     policy_names: Vec<String>,
+    policy_ids: Vec<Uuid>,
 }
 
 /// Rejects a caller that neither is the tenant root nor holds `AdministratorAccess`.
@@ -478,9 +479,11 @@ impl<'a> IamEvaluation<'a> {
         };
         let mut policies = Vec::with_capacity(effective.len());
         let mut policy_names = Vec::with_capacity(effective.len());
+        let mut policy_ids = Vec::with_capacity(effective.len());
         for policy in effective {
             policies.push(policy.parse(current.tenant_id)?);
             policy_names.push(policy.name);
+            policy_ids.push(policy.id);
         }
         Ok(Self {
             txn,
@@ -488,6 +491,7 @@ impl<'a> IamEvaluation<'a> {
             root,
             policies,
             policy_names,
+            policy_ids,
         })
     }
 
@@ -495,9 +499,8 @@ impl<'a> IamEvaluation<'a> {
     fn holds_administrator_access(&self) -> bool {
         self.root
             || self
-                .policy_names
-                .iter()
-                .any(|name| name == crate::models::iam::builtin::ADMINISTRATOR_ACCESS)
+                .policy_ids
+                .contains(&crate::models::iam::builtin::administrator_access_id())
     }
 
     pub(crate) async fn require(
