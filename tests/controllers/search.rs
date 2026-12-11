@@ -34,6 +34,83 @@ fn titles(response: &serde_json::Value) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn search_reports_idle_after_a_document_embedding_job_fails() {
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+    use serde_json::{Value, json};
+    use yorishiro::models::queue_job_lifecycles::{Column, Entity, LifecycleStatus};
+    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+
+    // Reject a document that exceeds the stub's input limit while accepting the short query.
+    let server = crate::http_stub::HttpStub::start(Router::new().route(
+        "/embeddings",
+        post(|Json(body): Json<Value>| async move {
+            let inputs = body["input"].as_array().expect("embedding inputs");
+            if inputs.iter().any(|text| text.as_str().unwrap().len() > 64) {
+                return (StatusCode::BAD_REQUEST, "input exceeds the context length")
+                    .into_response();
+            }
+            let data: Vec<_> = (0..inputs.len())
+                .map(|index| json!({"index": index, "embedding": vec![1.0; 768]}))
+                .collect();
+            Json(json!({"data": data})).into_response()
+        }),
+    ))
+    .await;
+    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+        base_url: server.url.clone(),
+        api_key: "test-key".into(),
+        model: "limited-input".into(),
+        dimensions: 768,
+        send_dimensions_param: false,
+        query_instruction: String::new(),
+        document_prefix: String::new(),
+    }));
+    boot_with_query_worker(provider, |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&crate::requests::fixtures::note_schema(
+                "bounded-input",
+                true,
+            ))
+            .await
+            .assert_status(StatusCode::CREATED);
+        request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"title":"alpha ".repeat(64)}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        crate::requests::jobs::wait_until(
+            "document embedding job to fail",
+            Duration::from_secs(15),
+            || async {
+                Entity::find()
+                    .filter(Column::WorkspaceId.eq(tenant.workspace_id))
+                    .filter(Column::JobName.eq("embedding_sync"))
+                    .filter(Column::Status.eq(LifecycleStatus::Failed.as_db_str()))
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+            },
+        )
+        .await;
+
+        let response = request
+            .get("/api/search?query_text=alpha")
+            .add_header("Authorization", &auth)
+            .await;
+        response.assert_status_ok();
+        let body = response.json::<Value>();
+        assert_eq!(body["index"]["indexing"], false, "{body}");
+        assert_eq!(body["hits"], json!([]), "{body}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn postgres_search_and_listing_match_equivalent_numeric_filters() {
     if !crate::require_postgres_backend() {
         return;
