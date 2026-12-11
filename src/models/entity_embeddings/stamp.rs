@@ -32,6 +32,9 @@ pub(crate) async fn restamp_workspace_embedding(
     use crate::models::_entities::workspace_workspaces::{Column, Entity};
     use sea_orm::sea_query::Expr;
 
+    let revision =
+        crate::models::workspace_workspaces::embedding_revision(conn, workspace_id).await?;
+    super::results::record_success(conn, workspace_id, None, revision).await?;
     Entity::update_many()
         .col_expr(Column::EmbeddingModel, Expr::value(model))
         .col_expr(Column::EmbeddingDimensions, Expr::value(dimensions))

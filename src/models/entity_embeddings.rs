@@ -5,6 +5,7 @@ mod lock;
 mod persistence;
 pub(crate) mod reindex;
 mod resolution;
+mod results;
 mod stamp;
 mod write;
 
@@ -14,6 +15,7 @@ pub use lock::{
     WorkspaceReindexLockGuard, acquire_workspace_reindex_lock, workspace_reindex_lock_key,
 };
 pub use reindex::{ReindexFailure, ReindexOutcome, reindex_workspace};
+pub(crate) use results::{has_failed_embeddings, record_failure};
 pub(crate) use write::EmbeddingWriteOutcome;
 pub(crate) use write::sync_embedding_for_snapshot;
 

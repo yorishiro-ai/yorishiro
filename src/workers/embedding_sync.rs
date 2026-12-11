@@ -17,7 +17,8 @@ use uuid::Uuid;
 use crate::error::YorishiroError;
 use crate::models::db_enum::db_enum;
 use crate::models::entity_embeddings;
-use crate::models::entity_entities;
+use crate::models::queue_job_lifecycles::{Admission, LifecycleStatus};
+use crate::models::{entity_entities, queue_job_lifecycles};
 
 db_enum! {
     /// The class is recorded on the job's lifecycle row and decides its priority band and concurrency limit.
@@ -55,16 +56,10 @@ enum EmbeddingSyncOutcome {
     Superseded,
 }
 
-fn classify_embedding_error(error: YorishiroError) -> Result<EmbeddingSyncOutcome, YorishiroError> {
-    match error {
-        YorishiroError::Conflict { .. } => Ok(EmbeddingSyncOutcome::Superseded),
-        error => Err(error),
-    }
-}
-
 async fn perform_embedding_sync(
     ctx: &AppContext,
     args: &EmbeddingSyncArgs,
+    failed_snapshot: &mut Option<(i64, String)>,
 ) -> Result<EmbeddingSyncOutcome, YorishiroError> {
     let provider =
         crate::models::workspace_workspaces::embedding_provider(ctx, args.workspace_id).await?;
@@ -83,16 +78,23 @@ async fn perform_embedding_sync(
         }
     };
 
+    let mut attempt_revision = None;
     let write = match entity_embeddings::sync_embedding_for_snapshot(
         &ctx.db,
         args.workspace_id,
         &record,
         provider.as_deref(),
+        &mut attempt_revision,
     )
     .await
     {
         Ok(write) => write,
-        Err(error) => return classify_embedding_error(error),
+        Err(YorishiroError::Conflict { .. }) => return Ok(EmbeddingSyncOutcome::Superseded),
+        Err(error) => {
+            *failed_snapshot =
+                attempt_revision.map(|revision| (revision, record.embedding_sync_token));
+            return Err(error);
+        }
     };
     Ok(match write {
         entity_embeddings::EmbeddingWriteOutcome::Persisted => EmbeddingSyncOutcome::Persisted,
@@ -115,67 +117,59 @@ async fn perform_embedding_with_lifecycle(
 ) -> loco_rs::Result<()> {
     let _permit = crate::workers::embedding_permit(ctx).await?;
     let Some(id) = args.lifecycle_id else {
-        return perform_embedding_sync(ctx, args)
+        return perform_embedding_sync(ctx, args, &mut None)
             .await
             .map(|_| ())
             .map_err(Into::into);
     };
-    let attempt = match crate::models::queue_job_lifecycles::Entity::start(&ctx.db, id)
+    let attempt = match queue_job_lifecycles::Entity::start(&ctx.db, id)
         .await
         .map_err(loco_rs::Error::wrap)?
     {
-        crate::models::queue_job_lifecycles::Admission::Started { attempt }
-        | crate::models::queue_job_lifecycles::Admission::Recovered { attempt } => attempt,
-        crate::models::queue_job_lifecycles::Admission::Duplicate { .. }
-        | crate::models::queue_job_lifecycles::Admission::NotDue
-        | crate::models::queue_job_lifecycles::Admission::Terminal => return Ok(()),
-        crate::models::queue_job_lifecycles::Admission::Saturated { .. } => {
+        Admission::Started { attempt } | Admission::Recovered { attempt } => attempt,
+        Admission::Duplicate { .. } | Admission::NotDue | Admission::Terminal => return Ok(()),
+        Admission::Saturated { .. } => {
             unreachable!("capacity is non-authoritative for embedding workers")
         }
     };
-    let heartbeat =
-        crate::models::queue_job_lifecycles::Entity::heartbeat(ctx.db.clone(), id, attempt);
-    let result = perform_embedding_sync(ctx, args).await;
+    let heartbeat = queue_job_lifecycles::Entity::heartbeat(ctx.db.clone(), id, attempt);
+    let mut failed_snapshot = None;
+    let result = perform_embedding_sync(ctx, args, &mut failed_snapshot).await;
     heartbeat.abort();
-    let (status, diagnostic, error, superseded) = match result {
-        Ok(EmbeddingSyncOutcome::Persisted) => (
-            crate::models::queue_job_lifecycles::LifecycleStatus::Completed,
-            None,
-            None,
-            false,
-        ),
-        Ok(EmbeddingSyncOutcome::Noop(diagnostic)) => (
-            crate::models::queue_job_lifecycles::LifecycleStatus::Completed,
-            Some(diagnostic),
-            None,
-            false,
-        ),
+    let (status, diagnostic, error) = match result {
+        Ok(EmbeddingSyncOutcome::Persisted) => (LifecycleStatus::Completed, None, None),
+        Ok(EmbeddingSyncOutcome::Noop(diagnostic)) => {
+            (LifecycleStatus::Completed, Some(diagnostic), None)
+        }
         Ok(EmbeddingSyncOutcome::Superseded) => (
-            crate::models::queue_job_lifecycles::LifecycleStatus::Cancelled,
+            LifecycleStatus::Cancelled,
             Some("superseded by a newer entity update"),
             None,
-            true,
         ),
-        Err(error) => (
-            crate::models::queue_job_lifecycles::LifecycleStatus::Failed,
-            None,
-            Some(error),
-            false,
-        ),
+        Err(error) => (LifecycleStatus::Failed, None, Some(error)),
     };
     let error_diagnostic = error.as_ref().map(ToString::to_string);
     let diagnostic = diagnostic.or(error_diagnostic.as_deref());
-    crate::models::queue_job_lifecycles::Entity::finish(
-        &ctx.db,
-        id,
-        Some(attempt),
-        status,
-        diagnostic,
-    )
-    .await
-    .map_err(loco_rs::Error::wrap)?;
-    if superseded {
-        return Ok(());
+    if let Some((revision, token)) = failed_snapshot {
+        let txn = crate::db::begin_write(&ctx.db)
+            .await
+            .map_err(loco_rs::Error::wrap)?;
+        entity_embeddings::record_failure(
+            &txn,
+            args.workspace_id,
+            args.entity_id,
+            &token,
+            revision,
+        )
+        .await?;
+        queue_job_lifecycles::Entity::finish(&txn, id, Some(attempt), status, diagnostic)
+            .await
+            .map_err(loco_rs::Error::wrap)?;
+        txn.commit().await.map_err(loco_rs::Error::wrap)?;
+    } else {
+        queue_job_lifecycles::Entity::finish(&ctx.db, id, Some(attempt), status, diagnostic)
+            .await
+            .map_err(loco_rs::Error::wrap)?;
     }
     error.map_or(Ok(()), |error| Err(error.into()))
 }
