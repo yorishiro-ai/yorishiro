@@ -16,14 +16,17 @@ use sea_orm::sqlx::sqlite::SqliteConnectOptions;
 
 use crate::error::YorishiroError;
 
-/// A production start with neither `production.yaml` nor `production.local.yaml` in the configuration folder uses the defaults embedded in the binary.
+/// Production uses `production.yaml` or the embedded defaults, with environment overrides.
 pub fn load(environment: &Environment) -> Result<Config> {
     let folder = crate::data::env::config_folder().map(PathBuf::from);
     let path = folder.as_deref().unwrap_or_else(|| Path::new("config"));
-    let config = if matches!(environment, Environment::Production)
-        && !path.join("production.yaml").try_exists()?
-        && !path.join("production.local.yaml").try_exists()?
-    {
+    let production = matches!(environment, Environment::Production);
+    if production && path.join("production.local.yaml").try_exists()? {
+        return Err(Error::Message(
+            "production.local.yaml is not supported; move its settings to production.yaml or environment variables".into(),
+        ));
+    }
+    let config = if production && !path.join("production.yaml").try_exists()? {
         load_production_defaults(environment)?
     } else if let Some(folder) = folder.as_deref() {
         // `Environment::load` reads the variable as UTF-8 and would fall back to `./config` for any other path.

@@ -303,6 +303,22 @@ async fn production_uses_embedded_defaults_and_ignores_the_example() {
     std::fs::remove_file(directory.path().join("production.yaml.example")).unwrap();
     let config_without_example = load(&Environment::Production).unwrap();
     assert_eq!(config_without_example.database.uri, config.database.uri);
+
+    std::fs::write(directory.path().join("production.local.yaml"), "{}").unwrap();
+    for base_exists in [false, true] {
+        if base_exists {
+            std::fs::copy(
+                "config/production.yaml",
+                directory.path().join("production.yaml"),
+            )
+            .unwrap();
+        }
+        let error = load(&Environment::Production).unwrap_err().to_string();
+        assert!(
+            error.contains("move its settings to production.yaml or environment variables"),
+            "{error}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -494,20 +510,16 @@ fn sql_queue_connections_and_logging_are_independent_of_the_database() {
             Environment::Production,
         ] {
             let name = format!("{env}.yaml");
-            std::fs::copy(
-                std::path::Path::new("config").join(&name),
-                directory.path().join(name),
-            )
-            .unwrap();
-            let local = directory.path().join(format!("{env}.local.yaml"));
-            for (expected, overlay) in [
-                ((1, 20, 5000, 60000, false), "{}"),
-                (
-                    (3, 5, 2000, 3000, true),
-                    "queue: { min_connections: 3, max_connections: 5, connect_timeout: 2000, idle_timeout: 3000, enable_logging: true }",
-                ),
+            let template =
+                std::fs::read_to_string(std::path::Path::new("config").join(&name)).unwrap();
+            let configured = template
+                .replace("  connect_timeout: 5000\n", "  connect_timeout: 2000\n  min_connections: 3\n  max_connections: 5\n  enable_logging: true\n")
+                .replace("  idle_timeout: 60000\n", "  idle_timeout: 3000\n");
+            for (expected, contents) in [
+                ((1, 20, 5000, 60000, false), template),
+                ((3, 5, 2000, 3000, true), configured),
             ] {
-                std::fs::write(&local, overlay).unwrap();
+                std::fs::write(directory.path().join(&name), contents).unwrap();
                 let config = load(&env).unwrap();
                 assert_eq!(
                     (
