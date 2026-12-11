@@ -326,15 +326,17 @@ async fn mcp_entity_access_can_be_filtered_by_entity_id() {
             .json(&crate::requests::fixtures::general_notes())
             .await
             .assert_status(StatusCode::CREATED);
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &bearer)
-            .json(&json!({"entity_type":"note","data":{"title":"original"}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let record = created.json::<Value>();
-        let id = record["entity_id"].as_str().unwrap();
         let session = initialize(&request).await;
+        let created = call_tool(
+            &request,
+            &session,
+            &key,
+            "create_entity",
+            json!({"entity_type":"note","data":{"title":"original"}}),
+        )
+        .await;
+        let record = tool_result_json(&created);
+        let id = record["entity_id"].as_str().unwrap();
         let data = json!({"title":"private-entity-title"});
         let result = call_tool(
             &request,
@@ -361,8 +363,8 @@ async fn mcp_entity_access_can_be_filtered_by_entity_id() {
             .await;
         response.assert_status_ok();
         let rows = response.json::<Vec<Value>>();
-        assert_eq!(rows.len(), 2, "{rows:?}");
-        for name in ["get_entity", "update_entity"] {
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        for name in ["create_entity", "get_entity", "update_entity"] {
             assert!(
                 rows.iter().any(|row| row["event_name"] == name
                     && row["transport"] == "mcp"
@@ -370,6 +372,14 @@ async fn mcp_entity_access_can_be_filtered_by_entity_id() {
                 "{rows:?}"
             );
         }
+        let creation = rows
+            .iter()
+            .find(|row| row["event_name"] == "create_entity")
+            .unwrap();
+        assert_eq!(
+            creation["resources"],
+            json!([{"action":"entity:CreateEntity","detail":{"entity_id":id,"entity_type":"note"}}])
+        );
         assert!(
             !serde_json::to_string(&rows)
                 .unwrap()

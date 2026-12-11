@@ -11,6 +11,36 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+async fn update_entity_advertises_required_object_data() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let listed = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            2,
+            "tools/list",
+            json!({}),
+        )
+        .await;
+        let tool = tool_inventory(&listed)
+            .iter()
+            .find(|tool| tool["name"] == "update_entity")
+            .expect("update_entity tool");
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["properties"]["data"]["type"], "object", "{schema}");
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("data"))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn update_entity_rejects_fields_not_declared_in_entity_data() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

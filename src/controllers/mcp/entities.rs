@@ -27,6 +27,7 @@ pub(crate) struct GetEntityArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateEntityArgs {
     pub entity_id: Uuid,
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub data: Value,
     /// Pass the entity's `updated_at` from a prior read to reject stale writes.
     #[serde(default)]
