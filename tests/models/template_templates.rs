@@ -18,7 +18,7 @@ fn persisted_visibility_maps_to_the_record() {
         let record = templates::TemplateRecord::try_from(template_templates::Model {
             id: Uuid::new_v4(),
             tenant_id: Uuid::new_v4(),
-            name: "template".into(),
+            title: "template".into(),
             description: None,
             definition: note_definition("template"),
             locale: None,
@@ -28,7 +28,8 @@ fn persisted_visibility_maps_to_the_record() {
             created_by: None,
             created_at: Utc::now().fixed_offset(),
             updated_at: Utc::now().fixed_offset(),
-            tags: serde_json::json!([]),
+            categories: serde_json::json!([]),
+            resource_tags: serde_json::json!({}),
         })
         .unwrap();
         assert_eq!(record.visibility, visibility);
@@ -66,7 +67,7 @@ async fn list_and_get_respect_tenant_and_community_visibility() {
             let response = request
                 .post("/api/template-library")
                 .add_header("Authorization", format!("Bearer {key}"))
-                .json(&json!({"name": name, "definition": note_definition(name)}))
+                .json(&json!({"title": name, "definition": note_definition(name)}))
                 .await;
             assert_eq!(response.status_code(), 201, "{}", response.text());
             let body: serde_json::Value = response.json();

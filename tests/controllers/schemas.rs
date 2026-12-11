@@ -210,7 +210,7 @@ async fn create_schema_from_a_library_template_links_the_origin() {
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {library_key}"))
             .json(&serde_json::json!({
-                "name": name,
+                "title": name,
                 "definition": {
                     "name": name,
                     "entity_types": {
@@ -263,7 +263,7 @@ async fn a_second_version_with_no_origin_inherits_the_first_versions_link() {
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {library_key}"))
             .json(&serde_json::json!({
-                "name": name,
+                "title": name,
                 "definition": {
                     "name": name,
                     "entity_types": {

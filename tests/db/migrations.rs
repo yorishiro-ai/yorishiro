@@ -203,6 +203,230 @@ async fn verify_resource_name_backfill(uri: &str) {
     db.close().await.unwrap();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one legacy template and its four references must cross the same migration"
+)]
+async fn verify_template_references(uri: &str) {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, Value};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let db = Database::connect(uri).await.unwrap();
+    let before = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name() == "m20261212_000032_template_titles")
+        .unwrap();
+    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
+        .await
+        .unwrap();
+
+    let official = Uuid::nil();
+    let [legacy, tenant, fork, version, review, workspace, schema] =
+        std::array::from_fn(|_| Uuid::now_v7());
+    let now = chrono::Utc::now().fixed_offset();
+    let definition = json!({"name":"general-notes","entity_types":{}});
+    let insert = |table: &str, columns: &[&str], values: Vec<Value>| {
+        Query::insert()
+            .into_table(Alias::new(table))
+            .columns(columns.iter().map(|column| Alias::new(*column)))
+            .values_panic(values.into_iter().map(Into::into))
+            .to_owned()
+    };
+    for id in [official, tenant] {
+        db.execute(&insert(
+            "tenant_tenants",
+            &["id", "created_at"],
+            vec![id.into(), now.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    let templates = [
+        (legacy, official, "general-notes", None),
+        (fork, tenant, "fork", Some(legacy)),
+    ];
+    for (id, owner, name, parent) in templates {
+        db.execute(&insert(
+            "template_templates",
+            &[
+                "id",
+                "tenant_id",
+                "name",
+                "definition",
+                "tags",
+                "fork_of",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                id.into(),
+                owner.into(),
+                name.into(),
+                definition.clone().into(),
+                json!(["notes"]).into(),
+                parent.into(),
+                now.into(),
+                now.into(),
+            ],
+        ))
+        .await
+        .unwrap();
+    }
+    for (table, row) in [
+        (
+            "template_versions",
+            insert(
+                "template_versions",
+                &[
+                    "id",
+                    "template_id",
+                    "version",
+                    "definition",
+                    "status",
+                    "created_at",
+                ],
+                vec![
+                    version.into(),
+                    legacy.into(),
+                    1.into(),
+                    definition.clone().into(),
+                    "stable".into(),
+                    now.into(),
+                ],
+            ),
+        ),
+        (
+            "template_reviews",
+            insert(
+                "template_reviews",
+                &[
+                    "id",
+                    "template_id",
+                    "tenant_id",
+                    "rating",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    review.into(),
+                    legacy.into(),
+                    tenant.into(),
+                    5_i16.into(),
+                    now.into(),
+                    now.into(),
+                ],
+            ),
+        ),
+        (
+            "workspace_workspaces",
+            insert(
+                "workspace_workspaces",
+                &["id", "tenant_id", "created_at"],
+                vec![workspace.into(), tenant.into(), now.into()],
+            ),
+        ),
+        (
+            "schema_schemas",
+            insert(
+                "schema_schemas",
+                &[
+                    "id",
+                    "workspace_id",
+                    "tenant_id",
+                    "name",
+                    "definition",
+                    "origin_template_id",
+                    "created_at",
+                ],
+                vec![
+                    schema.into(),
+                    workspace.into(),
+                    tenant.into(),
+                    "general-notes".into(),
+                    definition.into(),
+                    legacy.into(),
+                    now.into(),
+                ],
+            ),
+        ),
+    ] {
+        db.execute(&row)
+            .await
+            .unwrap_or_else(|err| panic!("insert {table}: {err}"));
+    }
+
+    Migrator::up(&db, None).await.unwrap();
+    let expected = Uuid::new_v5(&official, b"general-notes");
+    for (table, column, id) in [
+        ("template_templates", "fork_of", fork),
+        ("template_versions", "template_id", version),
+        ("template_reviews", "template_id", review),
+        ("schema_schemas", "origin_template_id", schema),
+    ] {
+        let row = db
+            .query_one(
+                Query::select()
+                    .column(Alias::new(column))
+                    .from(Alias::new(table))
+                    .and_where(Expr::col(Alias::new("id")).eq(id)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<Uuid>("", column).unwrap(),
+            expected,
+            "{table}.{column}"
+        );
+    }
+    let mut listing = Query::select();
+    listing
+        .columns(["id", "categories", "resource_tags"].map(Alias::new))
+        .from(Alias::new("template_templates"))
+        .and_where(Expr::col(Alias::new("tenant_id")).eq(official));
+    let rows = db.query_all(&listing).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].try_get::<Uuid>("", "id").unwrap(), expected);
+    assert_eq!(
+        rows[0]
+            .try_get::<serde_json::Value>("", "categories")
+            .unwrap(),
+        json!(["notes"])
+    );
+    assert_eq!(
+        rows[0]
+            .try_get::<serde_json::Value>("", "resource_tags")
+            .unwrap(),
+        json!({})
+    );
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn template_migration_preserves_references_to_official_templates() {
+    let _environment = crate::EnvironmentRead::enter();
+    if crate::require_sqlite_backend() {
+        yorishiro::db::register_sqlite_extensions();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("templates.sqlite");
+        verify_template_references(&format!("sqlite://{}?mode=rwc", path.display())).await;
+    } else {
+        let config = App::load_config(&loco_rs::environment::Environment::Test)
+            .await
+            .unwrap();
+        let uri = crate::requests::postgres::create(&config.database.uri).await;
+        let outcome = std::panic::AssertUnwindSafe(verify_template_references(&uri))
+            .catch_unwind()
+            .await;
+        crate::requests::postgres::drop(&uri).await;
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
 #[tokio::test]
 async fn user_display_names_migrate_to_name_tags() {
     let _environment = crate::EnvironmentRead::enter();

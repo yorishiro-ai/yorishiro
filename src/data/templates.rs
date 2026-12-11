@@ -51,26 +51,35 @@ pub struct TemplateSummary {
     pub description: Option<String>,
 }
 
+#[derive(serde::Deserialize)]
+struct EmbeddedTemplate {
+    id: String,
+    #[serde(flatten)]
+    definition: MetaSchemaDefinition,
+}
+
+fn parse_embedded(template: &BuiltinTemplate) -> EmbeddedTemplate {
+    serde_json::from_str(template.source)
+        .unwrap_or_else(|err| panic!("built-in template '{}' failed to parse: {err}", template.id))
+}
+
 ///
 /// # Panics
 /// Panics if an internal invariant required by this operation is violated.
 #[must_use]
 pub fn parse(template: &BuiltinTemplate) -> MetaSchemaDefinition {
-    serde_json::from_str(template.source)
-        .unwrap_or_else(|err| panic!("built-in template '{}' failed to parse: {err}", template.id))
+    parse_embedded(template).definition
 }
 
 #[must_use]
 pub fn list_templates() -> Vec<TemplateSummary> {
     TEMPLATES
         .iter()
-        .map(|template| {
-            let definition = parse(template);
-            TemplateSummary {
-                id: template.id.to_string(),
-                name: definition.name,
-                description: definition.description,
-            }
+        .map(parse_embedded)
+        .map(|embedded| TemplateSummary {
+            id: embedded.id,
+            name: embedded.definition.name,
+            description: embedded.definition.description,
         })
         .collect()
 }
@@ -78,7 +87,8 @@ pub fn list_templates() -> Vec<TemplateSummary> {
 pub fn get_template(id: &str) -> Result<MetaSchemaDefinition, YorishiroError> {
     TEMPLATES
         .iter()
+        .map(parse_embedded)
         .find(|template| template.id == id)
-        .map(parse)
+        .map(|template| template.definition)
         .or_not_found(format!("no template named '{id}'"))
 }

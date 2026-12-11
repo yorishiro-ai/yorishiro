@@ -19,7 +19,7 @@ async fn create_template(
     let response = request
         .post("/api/template-library")
         .add_header("Authorization", format!("Bearer {key}"))
-        .json(&json!({ "name": "library-note", "definition": definition }))
+        .json(&json!({ "title": "library-note", "definition": definition }))
         .await;
     response.assert_status(StatusCode::CREATED);
     serde_json::from_value(response.json::<serde_json::Value>()["template_id"].clone())

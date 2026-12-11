@@ -30,7 +30,7 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
 
     for template in crate::models::template_templates::seed_official_library(&ctx.db).await? {
         let (template_id, name, definition_json) =
-            (template.id, template.name, template.definition);
+            (template.id, template.title, template.definition);
 
         // The advisory lock is transaction-scoped, so the comparison and the publish share one transaction:
         // processes that start together do not both publish the same definition.

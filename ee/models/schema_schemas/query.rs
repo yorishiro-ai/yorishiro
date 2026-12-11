@@ -22,7 +22,7 @@ struct Row {
     schema_name: String,
     version: i32,
     template_id: Uuid,
-    template_name: String,
+    template_title: String,
     changed_at: DateTime<Utc>,
     origin_updated_at: Option<DateTime<Utc>>,
     template_definition: sea_orm::prelude::Json,
@@ -52,7 +52,7 @@ pub(crate) async fn list_for_actor(
         .column_as(schema::Column::Name, "schema_name")
         .column(schema::Column::Version)
         .column_as(template::Column::Id, "template_id")
-        .column_as(template::Column::Name, "template_name")
+        .column_as(template::Column::Title, "template_title")
         .column_as(template::Column::UpdatedAt, "changed_at")
         .column(schema::Column::OriginUpdatedAt)
         .column_as(template::Column::Definition, "template_definition")
@@ -107,7 +107,7 @@ pub(crate) async fn list_for_actor(
                 schema_name: row.schema_name,
                 version: row.version,
                 template_id: row.template_id,
-                template_name: row.template_name,
+                template_title: row.template_title,
                 changed_at: row.changed_at,
                 pending_notification: row.origin_updated_at.is_none(),
                 summary,

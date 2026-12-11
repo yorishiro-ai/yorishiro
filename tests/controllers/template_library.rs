@@ -18,7 +18,7 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
         let tenant_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let created = request.post("/api/template-library")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&serde_json::json!({"name":format!("fenced-{}",uuid::Uuid::new_v4()),"definition":note_definition()})).await;
+            .json(&serde_json::json!({"title":format!("fenced-{}",uuid::Uuid::new_v4()),"definition":note_definition()})).await;
         created.assert_status(StatusCode::CREATED);
         let id = created.json::<serde_json::Value>()["template_id"].as_str().unwrap().parse().unwrap();
         let administrator = fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
@@ -26,9 +26,9 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
         let actor = access_keys::AuthContext { access_key_id:key.id, workspace_id:None,
             tenant_id:tenant.tenant_id, user_id:Some(administrator), };
         template_templates::update_as(&ctx.db, &actor, id, UpdateTemplateInput {
-            name: None, description: NullableUpdate::Replace(Some("before-revocation".into())), definition: None, tags: None, locale: NullableUpdate::Keep,
+            title: None, description: NullableUpdate::Replace(Some("before-revocation".into())), definition: None, categories: None, resource_tags: Default::default(), locale: NullableUpdate::Keep,
         }).await.unwrap();
-        let input = || UpdateTemplateInput { name:None,description:NullableUpdate::Replace(Some("must-not-save".into())),definition:None,tags:None,locale:NullableUpdate::Keep };
+        let input = || UpdateTemplateInput { title:None,description:NullableUpdate::Replace(Some("must-not-save".into())),definition:None,categories:None,resource_tags:Default::default(),locale:NullableUpdate::Keep };
         fixtures::revoke_key(&ctx, key.id).await;
         assert!(matches!(template_templates::update_as(&ctx.db, &actor, id, input()).await,
             Err(yorishiro::YorishiroError::Unauthenticated)));
@@ -47,7 +47,7 @@ async fn member_role_cannot_manage_the_template_library() {
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {member_key}"))
             .json(&serde_json::json!({
-                "name": "library-note",
+                "title": "library-note",
                 "definition": note_definition(),
             }))
             .await;
@@ -57,58 +57,52 @@ async fn member_role_cannot_manage_the_template_library() {
 }
 
 #[tokio::test]
-async fn creating_forking_or_renaming_onto_a_taken_template_name_conflicts() {
+async fn template_titles_can_repeat_and_forks_do_not_copy_resource_tags() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        use serde_json::{Value, json};
+
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
-        let name = format!("taken-{}", uuid::Uuid::new_v4());
         let create = || async {
-            request
+            let response = request
                 .post("/api/template-library")
                 .add_header("Authorization", &auth)
-                .json(&serde_json::json!({"name":name,"definition":note_definition()}))
-                .await
+                .json(&json!({"title":"repeated", "definition":note_definition(),
+                    "categories":["notes"], "resource_tags":{"Name":"private", "team":"ops"}}))
+                .await;
+            response.assert_status(StatusCode::CREATED);
+            response.json::<Value>()
         };
-        let created = create().await;
-        created.assert_status(StatusCode::CREATED);
-        let id = created.json::<serde_json::Value>()["template_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let message = format!("a template named '{name}' already exists for this tenant");
-
+        let original = create().await;
         let duplicate = create().await;
-        duplicate.assert_status(StatusCode::CONFLICT);
-        assert!(duplicate.text().contains(&message), "{}", duplicate.text());
-
-        let fork = request
-            .post(&format!("/api/template-library/{id}/fork"))
-            .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":name}))
-            .await;
-        fork.assert_status(StatusCode::CONFLICT);
-        assert!(fork.text().contains(&message), "{}", fork.text());
-
-        let other = request
-            .post("/api/template-library")
-            .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":"other","definition":note_definition()}))
-            .await;
-        other.assert_status(StatusCode::CREATED);
-        let other = other.json::<serde_json::Value>();
-        let other_id = other["template_id"].as_str().unwrap();
-        let path = format!("/api/template-library/{other_id}");
-        let renamed = request
+        assert_ne!(original["template_id"], duplicate["template_id"]);
+        assert_eq!(
+            original["resource_tags"],
+            json!({"Name":"private", "team":"ops"})
+        );
+        let id = original["template_id"].as_str().unwrap();
+        let path = format!("/api/template-library/{id}");
+        let updated = request
             .patch(&path)
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":name}))
+            .json(&json!({"title":"repeated", "resource_tags":{"Name":null,"Team":"dev"}}))
             .await;
-        renamed.assert_status(StatusCode::CONFLICT);
-        assert!(renamed.text().contains(&message), "{}", renamed.text());
-        let saved = request.get(&path).add_header("Authorization", &auth).await;
-        saved.assert_status_ok();
-        assert_eq!(saved.json::<serde_json::Value>()["name"], "other");
+        updated.assert_status_ok();
+        let updated = updated.json::<Value>();
+        assert_eq!(updated["template_id"], original["template_id"]);
+        assert_eq!(updated["resource_tags"], json!({"team":"ops","Team":"dev"}));
+        let fork = request
+            .post(&format!("{path}/fork"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"title":"repeated"}))
+            .await;
+        fork.assert_status(StatusCode::CREATED);
+        let fork = fork.json::<Value>();
+        assert_ne!(fork["template_id"], original["template_id"]);
+        assert_eq!(fork["fork_of"], original["template_id"]);
+        assert_eq!(fork["categories"], json!(["notes"]));
+        assert_eq!(fork["resource_tags"], json!({}));
     })
     .await;
 }
@@ -130,7 +124,7 @@ async fn a_non_unique_insert_failure_is_internal_not_a_conflict() {
         let response = request
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({"name":"orphan","definition":note_definition()}))
+            .json(&serde_json::json!({"title":"orphan","definition":note_definition()}))
             .await;
         response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
         assert!(
@@ -156,8 +150,12 @@ async fn official_templates_are_listed_and_usable_from_the_start() {
         let listed = listed.json::<Vec<serde_json::Value>>();
         let official = listed
             .iter()
-            .find(|template| template["name"] == "general-notes")
+            .find(|template| template["title"] == "general-notes")
             .expect("the official general-notes template is listed");
+        assert_eq!(
+            official["template_id"],
+            "f4119e25-2874-57b2-9f8d-65eb2aa77567"
+        );
         assert_eq!(official["author"], "Yorishiro");
         assert_eq!(official["visibility"], "community");
 
