@@ -34,6 +34,244 @@ fn titles(response: &serde_json::Value) -> Vec<String> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one document is rejected, observed over both transports, and recovered by retrying its embedding"
+)]
+async fn search_reports_a_failed_document_embedding_until_it_recovers() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+    use loco_rs::task::Vars;
+    use sea_orm::PaginatorTrait;
+    use serde_json::{Value, json};
+    use yorishiro::models::queue_job_lifecycles::{Column, Entity, LifecycleStatus};
+    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+    use yorishiro::workers::embedding_sync::{EmbeddingSyncArgs, WorkerClass, enqueue_for_class};
+
+    // Reject a document that exceeds the stub's input limit while accepting the short query.
+    let reject_long = Arc::new(AtomicBool::new(true));
+    let reject = reject_long.clone();
+    let server = crate::http_stub::HttpStub::start(Router::new().route(
+        "/embeddings",
+        post(move |Json(body): Json<Value>| {
+            let reject = reject.load(Ordering::Relaxed);
+            async move {
+                let inputs = body["input"].as_array().expect("embedding inputs");
+                if reject && inputs.iter().any(|text| text.as_str().unwrap().len() > 64) {
+                    return (StatusCode::BAD_REQUEST, "input exceeds the context length")
+                        .into_response();
+                }
+                let data: Vec<_> = (0..inputs.len())
+                    .map(|index| json!({"index": index, "embedding": vec![1.0; 768]}))
+                    .collect();
+                Json(json!({"data": data})).into_response()
+            }
+        }),
+    ))
+    .await;
+    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+        base_url: server.url.clone(),
+        api_key: "test-key".into(),
+        model: "limited-input".into(),
+        dimensions: 768,
+        send_dimensions_param: false,
+        query_instruction: String::new(),
+        document_prefix: String::new(),
+    }));
+    boot_with_query_worker(provider.clone(), |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let search = async || {
+            let response = request
+                .get("/api/search?query_text=alpha")
+                .add_header("Authorization", &auth)
+                .add_header("x-workspace-id", tenant.workspace_id.to_string())
+                .await;
+            response.assert_status_ok();
+            response.json::<Value>()
+        };
+        let session = super::mcp::initialize(&request).await;
+        let mcp_search = async || {
+            let response = super::mcp::call_tool(
+                &request,
+                &session,
+                &tenant.api_key,
+                "search_entities",
+                json!({"query_text":"alpha","filter":{"title":"no match"}}),
+            )
+            .await;
+            super::mcp::tool_result_json(&response)
+        };
+        assert_eq!(search().await["index"]["has_failed_embeddings"], false);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&crate::requests::fixtures::note_schema(
+                "bounded-input",
+                true,
+            ))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"title":"alpha ".repeat(64)}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let entity_id = created.json::<entity_entities::EntityRecord>().id;
+        let wait_for_failures = async |count| {
+            crate::requests::jobs::wait_until(
+                "document embedding failures to be recorded",
+                Duration::from_secs(15),
+                || async {
+                    let failed = Entity::find()
+                        .filter(Column::WorkspaceId.eq(tenant.workspace_id))
+                        .filter(Column::JobName.eq("embedding_sync"))
+                        .filter(Column::Status.eq(LifecycleStatus::Failed.as_db_str()))
+                        .count(&ctx.db)
+                        .await
+                        .unwrap();
+                    (failed == count).then_some(())
+                },
+            )
+            .await;
+        };
+        wait_for_failures(1).await;
+
+        for body in [search().await, mcp_search().await] {
+            assert_eq!(body["index"]["indexing"], false, "{body}");
+            assert_eq!(body["index"]["has_failed_embeddings"], true, "{body}");
+            assert_eq!(body["hits"], json!([]), "{body}");
+        }
+
+        let other =
+            crate::requests::fixtures::rest_create_workspace(&request, &tenant.api_key).await;
+        let isolated = request
+            .get("/api/search?query_text=alpha")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", other.to_string())
+            .await;
+        isolated.assert_status_ok();
+        assert_eq!(
+            isolated.json::<Value>()["index"]["has_failed_embeddings"],
+            false
+        );
+        request
+            .delete(&format!("/api/workspaces/{other}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+
+        reject_long.store(false, Ordering::Relaxed);
+        loco_rs::boot::run_task::<App>(
+            &ctx,
+            Some(&"resync_embeddings".to_owned()),
+            &Vars::from_cli_args(vec![(
+                "workspace_id".into(),
+                tenant.workspace_id.to_string(),
+            )]),
+        )
+        .await
+        .unwrap();
+        crate::requests::jobs::wait_until(
+            "document re-embedding to complete",
+            Duration::from_secs(15),
+            || async {
+                Entity::find()
+                    .filter(Column::WorkspaceId.eq(tenant.workspace_id))
+                    .filter(Column::JobName.eq("embedding_sync"))
+                    .filter(Column::Status.eq(LifecycleStatus::Completed.as_db_str()))
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+            },
+        )
+        .await;
+        let recovered = search().await;
+        assert_eq!(titles(&recovered), ["alpha ".repeat(64)]);
+        for body in [recovered, mcp_search().await] {
+            assert_eq!(body["index"]["indexing"], false, "{body}");
+            assert_eq!(body["index"]["has_failed_embeddings"], false, "{body}");
+        }
+
+        // A duplicate delivery can fail even though the same document and revision already have a vector.
+        reject_long.store(true, Ordering::Relaxed);
+        enqueue_for_class(
+            &ctx,
+            EmbeddingSyncArgs {
+                lifecycle_id: None,
+                workspace_id: tenant.workspace_id,
+                entity_id,
+                worker_class: WorkerClass::Shared,
+            },
+        )
+        .await
+        .unwrap();
+        wait_for_failures(2).await;
+        let unchanged = search().await;
+        assert_eq!(
+            unchanged["index"]["has_failed_embeddings"], false,
+            "{unchanged}"
+        );
+        assert_eq!(titles(&unchanged), ["alpha ".repeat(64)]);
+
+        let updated = request
+            .put(&format!("/api/entities/{entity_id}"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data":{"title":"beta ".repeat(64)}}))
+            .await;
+        updated.assert_status_ok();
+        wait_for_failures(3).await;
+
+        request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"title":"gamma ".repeat(64)}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        wait_for_failures(4).await;
+
+        // The harness serves only Shared deliveries; this real queue job stays pending.
+        enqueue_for_class(
+            &ctx,
+            EmbeddingSyncArgs {
+                lifecycle_id: None,
+                workspace_id: tenant.workspace_id,
+                entity_id,
+                worker_class: WorkerClass::Official,
+            },
+        )
+        .await
+        .unwrap();
+        let both = search().await;
+        assert_eq!(both["index"]["indexing"], true);
+        assert_eq!(both["index"]["has_failed_embeddings"], true);
+
+        request
+            .delete(&format!("/api/entities/{entity_id}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        assert_eq!(search().await["index"]["has_failed_embeddings"], true);
+
+        reject_long.store(false, Ordering::Relaxed);
+        let reindexed = yorishiro::models::entity_embeddings::reindex_workspace(
+            &ctx.db,
+            tenant.workspace_id,
+            provider.as_ref(),
+        )
+        .await
+        .unwrap();
+        assert!(reindexed.failures.is_empty());
+        let after_reindex = search().await;
+        assert_eq!(after_reindex["index"]["has_failed_embeddings"], false);
+        assert_eq!(titles(&after_reindex), ["gamma ".repeat(64)]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn postgres_search_and_listing_match_equivalent_numeric_filters() {
     if !crate::require_postgres_backend() {
         return;

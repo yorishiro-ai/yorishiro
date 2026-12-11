@@ -21,7 +21,7 @@ pub use crate::models::_entities::entity_entities::{ActiveModel, Entity, Model};
 use crate::models::schema_schemas::metaschema;
 
 /// Written by hand because the generated `Model` carries `embedding_sync_token`, which the entity hardening script treats as secret-bearing and therefore strips `Debug` from.
-/// The token is a concurrency guard, never needed in a log line, so it is the one field left out.
+/// The embedding tokens and outcome bookkeeping are not needed in log lines.
 impl std::fmt::Debug for Model {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter

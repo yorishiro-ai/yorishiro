@@ -86,6 +86,7 @@ async fn sync_embedding(
     record: &EmbeddingSnapshot,
     entity_type_def: &EntityTypeDef,
     provider: Option<&dyn EmbeddingProvider>,
+    attempt_revision: &mut Option<i64>,
 ) -> Result<EmbeddingWriteOutcome, YorishiroError> {
     let Some(text) = compose_embedding_text(entity_type_def, &record.data) else {
         remove_embedding(conn, workspace_id, record).await?;
@@ -99,8 +100,11 @@ async fn sync_embedding(
         return Ok(EmbeddingWriteOutcome::ProviderUnavailable);
     };
 
-    let revision =
-        crate::models::workspace_workspaces::embedding_revision(conn, workspace_id).await?;
+    let revision = match provider.workspace_revision() {
+        Some(revision) => revision,
+        None => crate::models::workspace_workspaces::embedding_revision(conn, workspace_id).await?,
+    };
+    *attempt_revision = Some(revision);
     let vector = provider.embed_as(EmbedKind::Document, &text).await?;
     let txn = crate::db::begin_write(conn).await.internal()?;
     crate::models::workspace_workspaces::fence_embedding(&txn, workspace_id, revision).await?;
@@ -159,6 +163,9 @@ async fn sync_embedding(
     )
     .await?;
 
+    if written {
+        super::results::record_success(conn, workspace_id, Some(record.id), revision).await?;
+    }
     if chain.workspace_model.is_none() && written {
         let dimensions = i32::try_from(provider.dimensions()).map_err(|_| {
             YorishiroError::Internal(
@@ -189,12 +196,13 @@ async fn sync_embedding(
 
 /// Resolves the schema definition for an entity snapshot and synchronizes its embedding.
 ///
-/// The embedding sync worker and the `resync_embeddings` task call this after their own snapshot read, which already carries the concurrency token.
+/// Captures the index revision only if the worker attempts to generate a vector.
 pub(crate) async fn sync_embedding_for_snapshot(
     conn: &DatabaseConnection,
     workspace_id: Uuid,
     record: &EmbeddingSnapshot,
     provider: Option<&dyn EmbeddingProvider>,
+    attempt_revision: &mut Option<i64>,
 ) -> Result<EmbeddingWriteOutcome, YorishiroError> {
     let schema =
         crate::models::schema_schemas::get_by_id(conn, workspace_id, record.schema_id).await?;
@@ -209,5 +217,13 @@ pub(crate) async fn sync_embedding_for_snapshot(
             ))
         })?;
 
-    sync_embedding(conn, workspace_id, record, entity_type_def, provider).await
+    sync_embedding(
+        conn,
+        workspace_id,
+        record,
+        entity_type_def,
+        provider,
+        attempt_revision,
+    )
+    .await
 }

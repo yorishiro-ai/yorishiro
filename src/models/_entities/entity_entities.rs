@@ -22,6 +22,11 @@ pub struct Model {
     pub updated_by: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable)]
+    #[serde(skip_serializing)]
+    pub embedding_result_token: Option<String>,
+    pub embedding_result_revision: Option<i64>,
+    pub embedding_result_failed: Option<bool>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

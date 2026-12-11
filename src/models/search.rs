@@ -133,6 +133,9 @@ async fn search_text(
                 super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
                     .await
                     .internal()?;
+            let has_failed_embeddings =
+                super::entity_embeddings::has_failed_embeddings(txn, workspace_id, revision)
+                    .await?;
             let started = std::time::Instant::now();
             let hits = search_by_vector(txn, workspace_id, embedded.vector, query).await?;
             let elapsed = started.elapsed();
@@ -151,6 +154,7 @@ async fn search_text(
                     workspace_id,
                     embedding_revision: revision,
                     indexing,
+                    has_failed_embeddings,
                 },
             ))
         },
@@ -196,6 +200,9 @@ struct SearchIndex {
     /// Document embedding jobs are pending in this workspace, so results can be incomplete.
     /// An idle queue does not certify coverage because jobs can fail.
     indexing: bool,
+    /// A current document embedding failed and has not recovered in this workspace, regardless of the search filter.
+    /// False means no known unresolved failure; it does not certify coverage.
+    has_failed_embeddings: bool,
 }
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
