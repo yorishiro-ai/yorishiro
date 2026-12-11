@@ -77,6 +77,12 @@ async fn policies_are_named_and_versioned_and_evaluate_their_default_version() {
                 .status_code()
         };
         assert_eq!(can_list_groups().await, StatusCode::OK);
+        request
+            .patch(&format!("/api/policies/{policy_id}"))
+            .add_header("Authorization", &member)
+            .json(&json!({"resource_tags":{"Name":"Unauthorized"}}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
 
         // A new version does not change evaluation until it becomes the default.
         let second = request

@@ -11,7 +11,7 @@ use crate::dtos::common::PolicyIdPath;
 use crate::dtos::iam::ListIam;
 use crate::dtos::policies::{
     CreatePolicy, CreatePolicyVersionRequest, PolicyRecord, PolicyVersionIdPath,
-    PolicyVersionRecord,
+    PolicyVersionRecord, UpdatePolicyRequest,
 };
 use crate::models::pagination::ListParams;
 
@@ -46,6 +46,24 @@ async fn get_policy(
         crate::models::iam_policies::Model::get_as(&ctx.db, &actor, policy_id)
             .await?
             .into(),
+    ))
+}
+
+async fn update_policy(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath<uuid::Uuid>>,
+    Json(input): Json<UpdatePolicyRequest>,
+) -> Result<Json<PolicyRecord>, ApiError> {
+    Ok(Json(
+        crate::models::iam_policies::Model::update_as(
+            &ctx.db,
+            &actor,
+            policy_id,
+            input.resource_tags,
+        )
+        .await?
+        .into(),
     ))
 }
 
@@ -146,6 +164,10 @@ pub(crate) fn routes() -> Routes {
         .add(
             "/{policy_id}",
             aide::axum::routing::get_with(get_policy, |op| op.id("GetPolicy")),
+        )
+        .add(
+            "/{policy_id}",
+            aide::axum::routing::patch_with(update_policy, |op| op.id("UpdatePolicy")),
         )
         .add(
             "/{policy_id}",
