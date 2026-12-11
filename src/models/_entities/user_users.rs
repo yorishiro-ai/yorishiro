@@ -13,8 +13,6 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub password_hash: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
-    pub display_name: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
     pub oauth_provider: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub oauth_subject_id: Option<String>,
@@ -24,6 +22,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub user_name_key: Option<String>,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub resource_tags: Json,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -79,7 +79,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update or clear the display name of a user; the caller edits itself through its own user id"
+        description = "Update a user's resource tags, including its display name (Name). Omitted keys stay unchanged; null removes a key."
     )]
     pub(crate) async fn update_user(
         &self,
@@ -89,9 +89,15 @@ impl YorishiroMcpServer {
         let auth = verified!(self, parts);
         let db = &self.app_context().db;
         render(
-            crate::models::iam::users::update_as(db, &auth, input.user_id, input.display_name)
-                .await
-                .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
+            crate::models::iam::users::update_as(
+                db,
+                &auth,
+                input.user_id,
+                input.display_name,
+                input.resource_tags,
+            )
+            .await
+            .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
         )
     }
 

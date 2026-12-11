@@ -52,7 +52,7 @@ async fn root_reset_revokes_attributed_keys_and_fences_verified_old_password() {
             after.password_hash.as_deref().unwrap()
         ));
         assert_eq!(after.email, before.email);
-        assert_eq!(after.display_name, before.display_name);
+        assert_eq!(after.resource_tags, before.resource_tags);
         assert_eq!(after.tenant_id, before.tenant_id);
         assert_eq!(after.user_name, before.user_name);
         let _membership = tenant_memberships::Entity::find()

@@ -63,6 +63,81 @@ async fn concurrent_first_sqlite_migrations_serialize_before_reading_versions() 
     race_migrations(&uri).await;
 }
 
+async fn verify_user_tag_backfill(uri: &str) {
+    use sea_orm::sea_query::{Alias, Query};
+    use sea_orm::{ConnectionTrait, EntityTrait};
+    use serde_json::json;
+    use uuid::Uuid;
+    use yorishiro::models::user_users;
+
+    let db = Database::connect(uri).await.unwrap();
+    let old_versions = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name() == "m20261211_000025_user_resource_tags")
+        .unwrap();
+    Migrator::up(&db, Some(u32::try_from(old_versions).unwrap()))
+        .await
+        .unwrap();
+    let names = [Some("  Émilie \"Example\"  "), None];
+    let mut users = Vec::new();
+    for (index, name) in names.into_iter().enumerate() {
+        let id = Uuid::now_v7();
+        let row = Query::insert()
+            .into_table(Alias::new("user_users"))
+            .columns(["id", "email", "password_hash", "display_name", "created_at"].map(Alias::new))
+            .values_panic([
+                id.into(),
+                format!("legacy-{index}@example.com").into(),
+                "legacy-hash".into(),
+                name.into(),
+                chrono::Utc::now().fixed_offset().into(),
+            ])
+            .to_owned();
+        db.execute(&row).await.unwrap();
+        users.push((id, name));
+    }
+    Migrator::up(&db, None).await.unwrap();
+    for (id, name) in users {
+        let user = user_users::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(user.id, id);
+        assert_eq!(
+            user.resource_tags,
+            name.map_or_else(|| json!({}), |name| json!({"Name": name})),
+        );
+    }
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn user_display_names_migrate_to_name_tags() {
+    let _environment = crate::EnvironmentRead::enter();
+    if crate::require_sqlite_backend() {
+        yorishiro::db::register_sqlite_extensions();
+        let directory = tempfile::tempdir().unwrap();
+        let uri = format!(
+            "sqlite://{}?mode=rwc",
+            directory.path().join("user-tags.sqlite").display()
+        );
+        verify_user_tag_backfill(&uri).await;
+    } else {
+        let config = App::load_config(&loco_rs::environment::Environment::Test)
+            .await
+            .unwrap();
+        let uri = crate::requests::postgres::create(&config.database.uri).await;
+        let outcome = std::panic::AssertUnwindSafe(verify_user_tag_backfill(&uri))
+            .catch_unwind()
+            .await;
+        crate::requests::postgres::drop(&uri).await;
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
 #[tokio::test]
 async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_ledger() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};

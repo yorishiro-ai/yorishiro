@@ -83,11 +83,14 @@ impl From<crate::models::iam_groups::GroupView> for GroupDetail {
             members: view
                 .members
                 .into_iter()
-                .map(|user| GroupMemberRecord {
-                    user_id: user.id,
-                    yrn: user.yrn(tenant_id),
-                    user_name: user.user_name,
-                    display_name: user.display_name,
+                .map(|user| {
+                    let display_name = user.display_name().map(str::to_owned);
+                    GroupMemberRecord {
+                        user_id: user.id,
+                        yrn: user.yrn(tenant_id),
+                        user_name: user.user_name,
+                        display_name,
+                    }
                 })
                 .collect(),
             group: view.group.into(),

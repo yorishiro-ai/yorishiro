@@ -41,9 +41,27 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         let fetched = tool_result_json(&call(&request, &session, &key, "get_user", json!({"user_id":user_id})).await);
         assert_eq!(fetched["user_id"], user_id);
         let updated = tool_result_json(
-            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"display_name":"MCP"})).await,
+            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"MCP","name":"ordinary"}})).await,
         );
         assert_eq!(updated["display_name"], "MCP");
+        assert_eq!(updated["resource_tags"], json!({"Name":"MCP","name":"ordinary"}));
+        let unchanged = tool_result_json(
+            &call(&request, &session, &key, "update_user", json!({"user_id":user_id})).await,
+        );
+        assert_eq!(unchanged["resource_tags"], updated["resource_tags"]);
+        let cleared = tool_result_json(
+            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":null}})).await,
+        );
+        assert!(cleared["display_name"].is_null());
+        assert_eq!(cleared["resource_tags"], json!({"name":"ordinary"}));
+        let fetched = tool_result_json(
+            &call(&request, &session, &key, "get_user", json!({"user_id":user_id})).await,
+        );
+        assert_eq!(fetched["resource_tags"], cleared["resource_tags"]);
+        for record in [updated, unchanged, cleared, fetched] {
+            assert_eq!(record["user_id"], user_id);
+            assert_eq!(record["yrn"], user["yrn"]);
+        }
         let listed = tool_result_json(&call(&request, &session, &key, "list_users", json!({})).await);
         assert!(listed.as_array().unwrap().iter().any(|u| u["user_id"] == user_id));
         let reset = call(&request, &session, &key, "update_login_profile", json!({"user_id":user_id,"password":"another-password"})).await;

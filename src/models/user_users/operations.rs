@@ -1,5 +1,7 @@
 //! User creation, self-service profiles and authentication lookups.
 
+use std::collections::BTreeMap;
+
 use crate::error::OptionExt;
 use loco_rs::hash;
 use sea_orm::{
@@ -7,7 +9,7 @@ use sea_orm::{
 };
 use sea_orm::{Condition, QuerySelect};
 
-use super::{ActiveModel, Entity, Model};
+use super::{ActiveModel, Entity, Model, NAME_TAG, tags_from_display_name};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::tenant_memberships as memberships;
 use crate::models::_entities::user_users::Column;
@@ -183,27 +185,42 @@ pub async fn delete_by_operator(
     Ok(outcome)
 }
 
-/// Changes the display name of a user of `tenant_id`, or clears it with `None`.
-pub(crate) async fn update_display_name(
-    conn: &impl ConnectionTrait,
+/// Applies a partial tag update to a user of `tenant_id`.
+pub(crate) async fn update_resource_tags(
+    conn: &sea_orm::DatabaseTransaction,
     tenant_id: uuid::Uuid,
     user_id: uuid::Uuid,
-    display_name: Option<String>,
+    mut changes: BTreeMap<String, Option<String>>,
 ) -> Result<Model, YorishiroError> {
-    let display_name = display_name.map(|name| name.trim().to_owned());
-    if display_name
-        .as_ref()
-        .is_some_and(|name| name.is_empty() || name.chars().count() > 100)
-    {
-        return Err(YorishiroError::ValidationFailed {
-            message: "display name must contain 1 to 100 characters, or be null".into(),
-            details: vec![],
-            hint: "provide a shorter display name or null to clear it".into(),
-        });
+    if let Some(Some(name)) = changes.get_mut(NAME_TAG) {
+        *name = name.trim().to_owned();
+        if name.is_empty() || name.chars().count() > 100 {
+            return Err(YorishiroError::ValidationFailed {
+                message: "display name must contain 1 to 100 characters, or be null".into(),
+                details: vec![],
+                hint: "provide a shorter display name or null to clear it".into(),
+            });
+        }
     }
-    let user = find_in_tenant(conn, tenant_id, user_id).await?;
+    // SQLite's write transaction already serializes writers; PostgreSQL needs a per-user lock before reading the map.
+    crate::db::lock_for_update(conn, &format!("user-resource-tags:{user_id}"))
+        .await
+        .internal()?;
+    let mut user = find_in_tenant(conn, tenant_id, user_id).await?;
+    let tags = user
+        .resource_tags
+        .as_object_mut()
+        .or_internal("invalid user resource tags")?;
+    for (key, value) in changes {
+        if let Some(value) = value {
+            tags.insert(key, value.into());
+        } else {
+            tags.remove(&key);
+        }
+    }
+    let tags = std::mem::take(&mut user.resource_tags);
     let mut active: ActiveModel = user.into();
-    active.display_name = ActiveValue::Set(display_name);
+    active.resource_tags = ActiveValue::Set(tags);
     active
         .update(conn)
         .await
@@ -261,7 +278,7 @@ pub async fn create_user(
     let active = ActiveModel {
         email: ActiveValue::Set(Some(email.to_string())),
         password_hash: ActiveValue::Set(Some(password_hash)),
-        display_name: ActiveValue::Set(display_name.map(str::to_string)),
+        resource_tags: ActiveValue::Set(tags_from_display_name(display_name)),
         ..Default::default()
     };
 
@@ -376,7 +393,7 @@ pub(crate) async fn create_tenant_user(
         user_name: ActiveValue::Set(Some(user_name.to_string())),
         user_name_key: ActiveValue::Set(Some(crate::models::iam::names::name_key(user_name))),
         password_hash: ActiveValue::Set(Some(hash_blocking(password).await?)),
-        display_name: ActiveValue::Set(display_name.map(str::to_string)),
+        resource_tags: ActiveValue::Set(tags_from_display_name(display_name)),
         ..Default::default()
     };
     active.insert(conn).await.map_err(|err| {
