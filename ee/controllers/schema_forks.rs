@@ -9,6 +9,7 @@ use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
 use uuid::Uuid;
 
+use crate::edition::ee::dtos::schema_forks::{EditForkRequest, FollowForkRequest};
 use crate::edition::ee::models::workspace_schema_forks as model;
 
 async fn list(
@@ -41,8 +42,33 @@ async fn update(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
     Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
-    Json(input): Json<model::UpdateInput>,
+    Json(input): Json<EditForkRequest>,
 ) -> Result<Json<model::ForkRecord>, ApiError> {
+    let input = model::UpdateInput {
+        definition: Some(input.definition),
+        action: None,
+        force: false,
+        expected_fork_schema_id: input.expected_fork_schema_id,
+        expected_source_schema_id: None,
+    };
+    Ok(Json(
+        model::update_for_actor(&ctx, actor, fork_id, input).await?,
+    ))
+}
+
+async fn follow(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
+    Json(input): Json<FollowForkRequest>,
+) -> Result<Json<model::ForkRecord>, ApiError> {
+    let input = model::UpdateInput {
+        definition: None,
+        action: Some("follow".into()),
+        force: input.force,
+        expected_fork_schema_id: input.expected_fork_schema_id,
+        expected_source_schema_id: input.expected_source_schema_id,
+    };
     Ok(Json(
         model::update_for_actor(&ctx, actor, fork_id, input).await?,
     ))
@@ -75,7 +101,11 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{fork_id}",
-            aide::axum::routing::put_with(update, |op| op.id("UpdateSchemaFork")),
+            aide::axum::routing::patch_with(update, |op| op.id("UpdateSchemaFork")),
+        )
+        .add(
+            "/{fork_id}/follow",
+            aide::axum::routing::post_with(follow, |op| op.id("FollowSchemaFork")),
         )
         .add(
             "/{fork_id}",

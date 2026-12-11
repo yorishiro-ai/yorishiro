@@ -73,7 +73,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update a schema fork with a definition, or with action=follow; force discards local edits."
+        description = "Edit a schema fork by supplying a complete definition, or explicitly follow its upstream source with action=follow. Following refuses to discard local edits unless force is true."
     )]
     pub(crate) async fn update_schema_fork(
         &self,
