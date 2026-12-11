@@ -9,7 +9,7 @@ use sea_orm::{
 };
 use sea_orm::{Condition, QuerySelect};
 
-use super::{ActiveModel, Entity, Model, NAME_TAG, tags_from_display_name};
+use super::{ActiveModel, Entity, Model, tags_from_display_name};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::tenant_memberships as memberships;
 use crate::models::_entities::user_users::Column;
@@ -190,34 +190,14 @@ pub(crate) async fn update_resource_tags(
     conn: &sea_orm::DatabaseTransaction,
     tenant_id: uuid::Uuid,
     user_id: uuid::Uuid,
-    mut changes: BTreeMap<String, Option<String>>,
+    changes: BTreeMap<String, Option<String>>,
 ) -> Result<Model, YorishiroError> {
-    if let Some(Some(name)) = changes.get_mut(NAME_TAG) {
-        *name = name.trim().to_owned();
-        if name.is_empty() || name.chars().count() > 100 {
-            return Err(YorishiroError::ValidationFailed {
-                message: "display name must contain 1 to 100 characters, or be null".into(),
-                details: vec![],
-                hint: "provide a shorter display name or null to clear it".into(),
-            });
-        }
-    }
     // SQLite's write transaction already serializes writers; PostgreSQL needs a per-user lock before reading the map.
     crate::db::lock_for_update(conn, &format!("user-resource-tags:{user_id}"))
         .await
         .internal()?;
     let mut user = find_in_tenant(conn, tenant_id, user_id).await?;
-    let tags = user
-        .resource_tags
-        .as_object_mut()
-        .or_internal("invalid user resource tags")?;
-    for (key, value) in changes {
-        if let Some(value) = value {
-            tags.insert(key, value.into());
-        } else {
-            tags.remove(&key);
-        }
-    }
+    crate::models::resource_tags::apply_changes(&mut user.resource_tags, changes)?;
     let tags = std::mem::take(&mut user.resource_tags);
     let mut active: ActiveModel = user.into();
     active.resource_tags = ActiveValue::Set(tags);

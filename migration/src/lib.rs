@@ -26,6 +26,7 @@ mod m20261207_000022_drop_prefix_indexes;
 mod m20261209_000023_fork_source_latest;
 mod m20261210_000024_drop_inference;
 mod m20261211_000025_user_resource_tags;
+mod m20261211_000026_group_resource_tags;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -103,6 +104,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261209_000023_fork_source_latest::Migration),
             Box::new(m20261210_000024_drop_inference::Migration),
             Box::new(m20261211_000025_user_resource_tags::Migration),
+            Box::new(m20261211_000026_group_resource_tags::Migration),
             // inject-above (do not remove this comment)
         ]
     }

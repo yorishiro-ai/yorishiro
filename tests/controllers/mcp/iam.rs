@@ -69,9 +69,23 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
 
         let group = tool_result_json(&call(&request, &session, &key, "create_group", json!({"name":"mcp-group"})).await);
         let group_id = group["group_id"].as_str().unwrap().to_owned();
+        for (args, tags) in [
+            (json!({"group_id":group_id,"resource_tags":{"Name":"Operators","team":"ops"}}), json!({"Name":"Operators","team":"ops"})),
+            (json!({"group_id":group_id}), json!({"Name":"Operators","team":"ops"})),
+            (json!({"group_id":group_id,"resource_tags":{"Name":null}}), json!({"team":"ops"})),
+        ] {
+            let result = call(&request, &session, &key, "update_group", args).await;
+            let updated = tool_result_json(&result);
+            assert_eq!(updated["resource_tags"], tags);
+            assert_eq!(updated["display_name"], tags["Name"]);
+            for field in ["group_id", "yrn", "name"] {
+                assert_eq!(updated[field], group[field]);
+            }
+        }
         call(&request, &session, &key, "add_user_to_group", json!({"group_id":group_id,"user_id":user_id})).await;
         let detail = tool_result_json(&call(&request, &session, &key, "get_group", json!({"group_id":group_id})).await);
         assert_eq!(detail["members"][0]["user_id"], user_id);
+        assert_eq!(detail["resource_tags"], json!({"team":"ops"}));
         let of_user = tool_result_json(&call(&request, &session, &key, "list_groups_for_user", json!({"user_id":user_id})).await);
         assert_eq!(of_user[0]["group_id"], group_id);
 
@@ -194,6 +208,7 @@ async fn removed_tools_are_not_listed_and_new_ones_are() {
             "list_groups",
             "create_group",
             "get_group",
+            "update_group",
             "delete_group",
             "add_user_to_group",
             "remove_user_from_group",

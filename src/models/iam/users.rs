@@ -73,7 +73,7 @@ pub(crate) async fn update_as(
     crate::models::iam::access::run_tenant(db, actor, Action::UpdateUser, async |txn| {
         if let crate::dtos::common::NullableUpdate::Replace(name) = display_name
             && resource_tags
-                .insert(user_users::NAME_TAG.to_owned(), name)
+                .insert(crate::models::resource_tags::NAME.to_owned(), name)
                 .is_some()
         {
             return Err(YorishiroError::ValidationFailed {

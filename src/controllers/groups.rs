@@ -8,7 +8,7 @@ use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::controllers::{ApiError, Created};
 use crate::dtos::common::{GroupIdPath, GroupIdPolicyIdPath, GroupIdUserIdPath};
-use crate::dtos::groups::{CreateGroup, GroupDetail, GroupRecord};
+use crate::dtos::groups::{CreateGroup, GroupDetail, GroupRecord, UpdateGroupRequest};
 use crate::dtos::iam::ListIam;
 use crate::dtos::policies::AttachedPolicyRecord;
 use crate::models::pagination::ListParams;
@@ -42,6 +42,18 @@ async fn get_group(
             .await?
             .into(),
     ))
+}
+
+async fn update_group(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(GroupIdPath { group_id }): Path<GroupIdPath<uuid::Uuid>>,
+    Json(body): Json<UpdateGroupRequest>,
+) -> Result<Json<GroupRecord>, ApiError> {
+    let group =
+        crate::models::iam_groups::Model::update_as(&ctx.db, &actor, group_id, body.resource_tags)
+            .await?;
+    Ok(Json(group.into()))
 }
 
 async fn delete_group(
@@ -133,6 +145,10 @@ pub(crate) fn routes() -> Routes {
         .add(
             "/{group_id}",
             aide::axum::routing::get_with(get_group, |op| op.id("GetGroup")),
+        )
+        .add(
+            "/{group_id}",
+            aide::axum::routing::patch_with(update_group, |op| op.id("UpdateGroup")),
         )
         .add(
             "/{group_id}",
