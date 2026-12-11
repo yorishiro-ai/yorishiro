@@ -253,7 +253,7 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
             let created = request
                 .post("/api/workspaces")
                 .add_header("Authorization", format!("Bearer {schema_key}"))
-                .json(&json!({"name": format!("origin-page-workspace-{index}")}))
+                .json(&json!({"resource_tags":{"Name":format!("origin-page-workspace-{index}")}}))
                 .await;
             created.assert_status(StatusCode::CREATED);
             workspaces.push(

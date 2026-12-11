@@ -28,7 +28,7 @@ pub(crate) async fn detail_as(
     Ok(tenant)
 }
 
-/// Updates the current tenant's name, resource tags and manual workspace cap.
+/// Updates the current tenant's resource tags and manual workspace cap.
 ///
 /// # Errors
 /// Rejects unauthorized credentials, invalid names or caps and propagates persistence errors.
@@ -64,15 +64,6 @@ pub(crate) async fn update_as(
     let mut active: ActiveModel = tenant.into();
     if let Some(tags) = tags {
         active.resource_tags = sea_orm::ActiveValue::Set(tags);
-    }
-    if let Some(name) = input.name {
-        let name = name.trim();
-        if name.is_empty() || name.chars().count() > 100 {
-            return Err(YorishiroError::Conflict {
-                message: "name must be between 1 and 100 characters".into(),
-            });
-        }
-        active.name = sea_orm::ActiveValue::Set(name.to_owned());
     }
     if let crate::dtos::common::NullableUpdate::Replace(cap) = input.max_workspaces {
         active.max_workspaces = sea_orm::ActiveValue::Set(cap);

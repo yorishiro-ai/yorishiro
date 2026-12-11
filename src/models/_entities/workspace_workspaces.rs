@@ -8,13 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(unique_key = "workspace_workspaces_tenant_id_name_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(
-        column_type = "Text",
-        unique_key = "workspace_workspaces_tenant_id_name_key"
-    )]
-    pub name: String,
     pub max_entities: Option<i32>,
     #[sea_orm(column_type = "Text")]
     pub status: String,

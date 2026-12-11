@@ -790,7 +790,7 @@ async fn sqlite_schema_fork_integrity_rejects_cross_tenant_rows() {
 
         // Direct writes below (b): bypass the one-tenant policy to exercise the database's cross-tenant integrity trigger.
         let tenant_b = tenant_tenants::ActiveModel {
-            name: ActiveValue::Set("sqlite-tenant-b".into()),
+            resource_tags: ActiveValue::Set(serde_json::json!({"Name":"sqlite-tenant-b"})),
             ..Default::default()
         }
         .insert(&ctx.db)

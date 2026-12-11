@@ -239,13 +239,13 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {member}"))
-            .json(&serde_json::json!({"name":"denied"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"denied"}}))
             .await
             .assert_status(StatusCode::FORBIDDEN);
         let response = request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {root}"))
-            .json(&serde_json::json!({"name":"root-created"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"root-created"}}))
             .await;
         response.assert_status(StatusCode::CREATED);
         let workspace = response.json::<serde_json::Value>()["workspace_id"]

@@ -44,7 +44,7 @@ async fn populated_tenant_cleanup_removes_schema_forks_entities_and_templates() 
         }
         let workspace = request.post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&json!({"name":format!("retirement-fork-{}", uuid::Uuid::new_v4())})).await;
+            .json(&json!({"resource_tags":{"Name":format!("retirement-fork-{}", uuid::Uuid::new_v4())}})).await;
         assert_eq!(workspace.status_code(), StatusCode::CREATED);
         let workspace_id = workspace.json::<Value>()["workspace_id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap();
         let fork_key = crate::requests::fixtures::issue_access_key(&ctx, workspace_id, target.owner_id).await;

@@ -565,7 +565,7 @@ async fn search_needs_one_workspace_and_returns_only_its_results() {
         let response = request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({"name":"second-search"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"second-search"}}))
             .await;
         response.assert_status(StatusCode::CREATED);
         let second = TestTenant {
@@ -629,7 +629,7 @@ async fn an_unavailable_workspace_does_not_spend_the_search_budget() {
         let response = request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {root}"))
-            .json(&serde_json::json!({"name":"unavailable-search"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"unavailable-search"}}))
             .await;
         response.assert_status(StatusCode::CREATED);
         let unavailable: uuid::Uuid =

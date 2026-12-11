@@ -19,7 +19,7 @@ async fn concurrent_issuance_respects_the_two_key_limit() {
             request
                 .post("/api/access-keys")
                 .add_header("Authorization", format!("Bearer {key}"))
-                .json(&serde_json::json!({"name": name}))
+                .json(&serde_json::json!({"resource_tags":{"Name":name}}))
         };
         issue("existing").await.assert_status(StatusCode::CREATED);
         let (left, right) = tokio::join!(issue("left"), issue("right"));
@@ -59,7 +59,7 @@ async fn tenant_key_issuance_rechecks_authority_after_waiting_for_policy_detachm
         let issue = async {
             request.post("/api/access-keys")
                 .add_header("Authorization", format!("Bearer {}", issuer.plaintext))
-                .json(&serde_json::json!({"name":"must-not-exist"})).await
+                .json(&serde_json::json!({"resource_tags":{"Name":"must-not-exist"}})).await
         };
         let demote = async {
             // Observe the real fence wait rather than guessing how long the HTTP request needs.
@@ -81,7 +81,7 @@ async fn tenant_key_issuance_rechecks_authority_after_waiting_for_policy_detachm
         response.assert_status(StatusCode::FORBIDDEN);
         assert!(access_keys::Entity::find()
             .filter(yorishiro::models::_entities::access_keys::Column::UserId.eq(admin.id))
-            .filter(yorishiro::models::_entities::access_keys::Column::Name.eq("must-not-exist"))
+            .filter(yorishiro::models::_entities::access_keys::Column::Kind.eq(access_keys::CredentialKind::LongTerm.as_db_str()))
             .one(&ctx.db).await.unwrap().is_none());
     }).await;
 }

@@ -14,7 +14,6 @@ pub(crate) struct DisableTenantRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateTenantRequest {
-    pub(crate) name: Option<String>,
     /// Set the manual workspace cap; null clears it and omission leaves it unchanged.
     #[serde(default)]
     pub(crate) max_workspaces: crate::dtos::common::NullableUpdate<i32>,
@@ -28,7 +27,6 @@ pub(crate) struct TenantRecord {
     #[serde(rename = "tenant_id")]
     pub(crate) id: Uuid,
     pub(crate) yrn: String,
-    pub(crate) name: String,
     #[schemars(with = "BTreeMap<String, String>")]
     pub(crate) resource_tags: serde_json::Value,
     pub(crate) max_workspaces: Option<i32>,
@@ -46,7 +44,6 @@ impl TenantRecord {
                 tenant_id: tenant.id,
             }
             .yrn(),
-            name: tenant.name,
             resource_tags: tenant.resource_tags,
             max_workspaces: tenant.max_workspaces,
             created_at: crate::data::time::render(ctx, &tenant.created_at),

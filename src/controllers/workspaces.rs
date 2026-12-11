@@ -32,7 +32,8 @@ async fn create_workspace(
     Json(body): Json<CreateWorkspaceRequest>,
 ) -> Result<Created<WorkspaceRecord>, ApiError> {
     let workspace =
-        tenancy::create_workspace_in_context(&ctx, &auth, &body.name, body.max_entities).await?;
+        tenancy::create_workspace_in_context(&ctx, &auth, body.resource_tags, body.max_entities)
+            .await?;
     Ok(Created(
         WorkspaceRecord::try_from(workspace)?.present(&ctx).await,
     ))

@@ -625,7 +625,7 @@ pub struct AccessIdentity {
     pub current: AuthContext,
     pub yrn: String,
     pub workspace_name: Option<String>,
-    pub tenant_name: String,
+    pub tenant_name: Option<String>,
     pub tenant_root: bool,
 }
 
@@ -668,8 +668,11 @@ pub async fn identity(
     Ok(AccessIdentity {
         current,
         yrn,
-        workspace_name: workspace.map(|workspace| workspace.name),
-        tenant_name: tenant.name,
+        workspace_name: workspace.and_then(|workspace| {
+            crate::models::resource_tags::display_name(&workspace.resource_tags).map(str::to_owned)
+        }),
+        tenant_name: crate::models::resource_tags::display_name(&tenant.resource_tags)
+            .map(str::to_owned),
         tenant_root,
     })
 }

@@ -324,7 +324,6 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let mut neighbor_workspace = workspace_workspaces::Entity::find_by_id(fixture.workspace_id)
             .one(&ctx.db).await.unwrap().unwrap().into_active_model();
         neighbor_workspace.id = Set(neighbor);
-        neighbor_workspace.name = Set(format!("neighbor-{neighbor}"));
         neighbor_workspace.insert(&ctx.db).await.unwrap();
         let neighbor_ids: Vec<_> = (0..3000).map(|_| uuid::Uuid::now_v7()).collect();
         entities::Entity::insert_many(neighbor_ids.iter().map(|id| {

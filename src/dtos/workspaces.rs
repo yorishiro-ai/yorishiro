@@ -9,7 +9,9 @@ use crate::data::time::Timezone;
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateWorkspaceRequest {
-    pub(crate) name: String,
+    /// Tags for the new workspace; `Name` is its display name.
+    #[serde(default)]
+    pub(crate) resource_tags: BTreeMap<String, String>,
     /// Explicit operational cap on entities, independent of any additional deployment policy.
     /// Omit for no explicit cap.
     pub(crate) max_entities: Option<i32>,
@@ -21,7 +23,6 @@ pub(crate) struct WorkspaceDetail {
     pub(crate) id: Uuid,
     pub(crate) tenant_id: Uuid,
     pub(crate) yrn: String,
-    pub(crate) name: String,
     #[schemars(with = "BTreeMap<String, String>")]
     pub(crate) resource_tags: serde_json::Value,
     pub(crate) max_entities: Option<i32>,
@@ -40,7 +41,6 @@ pub(crate) struct WorkspaceDetail {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateWorkspaceRequest {
-    pub(crate) name: Option<String>,
     /// Set the manual entity cap; null clears it and omission leaves it unchanged.
     #[serde(default)]
     pub(crate) max_entities: crate::dtos::common::NullableUpdate<i32>,

@@ -207,7 +207,9 @@ async fn ensure_official_tenant(conn: &impl ConnectionTrait) -> Result<(), Yoris
     // Bypasses tenant_tenants::create_tenant: the owner is infrastructure, not subject to the tenant cap.
     let active = tenant_tenants::ActiveModel {
         id: ActiveValue::Set(OFFICIAL_TENANT_ID),
-        name: ActiveValue::Set(OFFICIAL_TENANT_NAME.to_string()),
+        resource_tags: ActiveValue::Set(
+            serde_json::json!({ (crate::models::resource_tags::NAME): OFFICIAL_TENANT_NAME }),
+        ),
         ..Default::default()
     };
     let active = ActiveModelBehavior::before_save(active, conn, true)

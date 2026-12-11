@@ -96,7 +96,7 @@ impl TestTenant {
         let workspace = request
             .post("/api/workspaces")
             .add_header("Authorization", &bearer)
-            .json(&serde_json::json!({"name": args.workspace_name}))
+            .json(&serde_json::json!({"resource_tags":{"Name":args.workspace_name}}))
             .await;
         workspace.assert_status(StatusCode::CREATED);
         let workspace_id: Uuid =
@@ -392,7 +392,7 @@ pub(crate) async fn rest_create_workspace(request: &loco_rs::TestServer, api_key
     let response = request
         .post("/api/workspaces")
         .add_header("Authorization", format!("Bearer {api_key}"))
-        .json(&serde_json::json!({"name": "default"}))
+        .json(&serde_json::json!({"resource_tags":{"Name":"default"}}))
         .await;
     response.assert_status(StatusCode::CREATED);
     response.json::<serde_json::Value>()["workspace_id"]

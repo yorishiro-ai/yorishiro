@@ -32,7 +32,7 @@ async fn root_credential_management_requires_a_root_session() {
         let denied = request
             .post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {root}"))
-            .json(&serde_json::json!({"name":"root-integration"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"root-integration"}}))
             .await;
         denied.assert_status(StatusCode::FORBIDDEN);
         assert!(denied.text().contains("create an IAM user"));
@@ -68,7 +68,7 @@ async fn delegated_expiry_cannot_outlive_the_issuing_key() {
         let issued = request
             .post("/api/access-keys")
             .add_header("Authorization", &owner)
-            .json(&serde_json::json!({"name":"short-admin","lifetime":1}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"short-admin"},"lifetime":1}))
             .await;
         issued.assert_status(StatusCode::CREATED);
         let issued = issued.json::<Value>();
@@ -76,7 +76,7 @@ async fn delegated_expiry_cannot_outlive_the_issuing_key() {
         let inherited = request
             .post("/api/access-keys")
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":"inherit"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"inherit"}}))
             .await;
         inherited.assert_status(StatusCode::CREATED);
         assert_eq!(
@@ -86,14 +86,14 @@ async fn delegated_expiry_cannot_outlive_the_issuing_key() {
         request
             .post("/api/access-keys")
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":"longer","lifetime":2}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"longer"},"lifetime":2}))
             .await
             .assert_status(StatusCode::FORBIDDEN);
         request
             .post("/api/access-keys")
             .add_header("Authorization", &auth)
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({"name":"third-key"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"third-key"}}))
             .await
             .assert_status(StatusCode::FORBIDDEN);
     })
@@ -131,11 +131,14 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {owner_key}"))
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({ "name": "  my-client  " }))
+            .json(&serde_json::json!({ "resource_tags":{"Name":"my-client"} }))
             .await;
         assert_eq!(created.status_code(), StatusCode::CREATED);
         let created_body: Value = created.json();
-        assert_eq!(created_body["name"], "my-client");
+        assert_eq!(
+            created_body["resource_tags"],
+            serde_json::json!({"Name":"my-client"})
+        );
         assert_eq!(created_body["identity_kind"], "user");
         let secret = created_body["credentials"]["YORISHIRO_SECRET_ACCESS_KEY"]
             .as_str()
@@ -177,7 +180,7 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {owner_key}"))
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({"name":"unsupported", "binding":"tenant"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"unsupported"}, "binding":"tenant"}))
             .await;
         assert_eq!(unsupported.status_code(), StatusCode::UNPROCESSABLE_ENTITY);
         let listed = request
@@ -261,7 +264,7 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {owner_key}"))
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({ "name": "   " }))
+            .json(&serde_json::json!({ "resource_tags":{"yrn:owner":"x"} }))
             .await;
         assert_eq!(invalid.status_code(), StatusCode::UNPROCESSABLE_ENTITY);
 
@@ -298,7 +301,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
             .post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {}", issuer.plaintext))
             .json(&serde_json::json!({
-                "name": "tenant-scoped",
+                "resource_tags":{"Name":"tenant-scoped"},
             }))
             .await;
         created.assert_status(StatusCode::CREATED);
@@ -316,7 +319,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
         request
             .post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {member_key}"))
-            .json(&serde_json::json!({"name": "member-tenant"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"member-tenant"}}))
             .await
             .assert_status(StatusCode::FORBIDDEN);
 
@@ -338,13 +341,13 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
             .await.assert_status(StatusCode::NO_CONTENT);
         request.post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {}", member_tenant_key.plaintext))
-            .json(&serde_json::json!({"name":"iam-member-write"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"iam-member-write"}}))
             .await.assert_status(StatusCode::CREATED);
         request.delete(&attachment).add_header("Authorization", format!("Bearer {}", issuer.plaintext))
             .await.assert_status(StatusCode::NO_CONTENT);
         request.post("/api/access-keys")
             .add_header("Authorization", format!("Bearer {}", member_tenant_key.plaintext))
-            .json(&serde_json::json!({"name":"denied-member"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"denied-member"}}))
             .await.assert_status(StatusCode::FORBIDDEN);
 
         let txn = ctx.db.begin().await.unwrap();
@@ -432,7 +435,7 @@ async fn update_changes_name_and_enabled_flag_but_keeps_the_issued_lifetime() {
             .post("/api/access-keys")
             .add_header("Authorization", &auth)
             .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .json(&serde_json::json!({"name":"before","lifetime":1}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"before"},"lifetime":1}))
             .await;
         created.assert_status(StatusCode::CREATED);
         let created: Value = created.json();
@@ -445,11 +448,14 @@ async fn update_changes_name_and_enabled_flag_but_keeps_the_issued_lifetime() {
         let updated = request
             .patch(&path)
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":" after "}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"after","team":"ops"}}))
             .await;
         updated.assert_status(StatusCode::OK);
         let updated: Value = updated.json();
-        assert_eq!(updated["name"], "after");
+        assert_eq!(
+            updated["resource_tags"],
+            serde_json::json!({"Name":"after","team":"ops"})
+        );
         assert_eq!(updated["expires_at"], created["expires_at"]);
         assert_eq!(updated["enabled"], true);
         assert_eq!(updated["state"], "active");
@@ -484,7 +490,7 @@ async fn update_changes_name_and_enabled_flag_but_keeps_the_issued_lifetime() {
         request
             .patch(&format!("/api/access-keys/{}", Uuid::new_v4()))
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":"missing"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"missing"}}))
             .await
             .assert_status(StatusCode::NOT_FOUND);
         request
@@ -530,7 +536,7 @@ async fn update_rejects_invalid_key_metadata() {
         let created = request
             .post("/api/access-keys")
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"name":"validation"}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"validation"}}))
             .await;
         created.assert_status(StatusCode::CREATED);
         let created: Value = created.json();
@@ -539,7 +545,8 @@ async fn update_rejects_invalid_key_metadata() {
             created["access_key_id"].as_str().unwrap()
         );
         for body in [
-            serde_json::json!({"name":"  "}),
+            serde_json::json!({"resource_tags":{"yrn:owner":"x"}}),
+            serde_json::json!({"name":"legacy"}),
             serde_json::json!({"unknown":1}),
         ] {
             request
@@ -565,7 +572,7 @@ async fn lifetime_is_a_number_of_days_or_unlimited() {
             request
                 .post("/api/access-keys")
                 .add_header("Authorization", &auth)
-                .json(&serde_json::json!({"name":"k","lifetime":lifetime}))
+                .json(&serde_json::json!({"resource_tags":{"Name":"k"},"lifetime":lifetime}))
         };
 
         let thirty = issue(serde_json::json!(30)).await;

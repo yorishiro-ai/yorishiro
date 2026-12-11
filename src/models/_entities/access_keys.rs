@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub name: String,
     pub tenant_id: Uuid,
     pub user_id: Option<Uuid>,
     #[sea_orm(column_type = "VarBinary(StringLen::None)", unique)]
@@ -22,6 +21,8 @@ pub struct Model {
     pub enabled: bool,
     #[sea_orm(column_type = "Text")]
     pub kind: String,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub resource_tags: Json,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

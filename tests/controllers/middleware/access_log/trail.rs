@@ -54,7 +54,7 @@ async fn a_read_and_a_write_record_who_when_where_what_and_the_outcome() {
             .post("/api/workspaces")
             .add_header("Authorization", &bearer)
             .add_header("x-request-id", "trail-write")
-            .json(&json!({"name": "trail-workspace"}))
+            .json(&json!({"resource_tags":{"Name":"trail-workspace"}}))
             .await;
         let write = events_of(&ctx, "trail-write").await;
         let phases: Vec<_> = write.iter().map(|row| row.phase.as_str()).collect();

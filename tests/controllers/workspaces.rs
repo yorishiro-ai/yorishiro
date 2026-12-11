@@ -28,21 +28,21 @@ async fn plan_workspace_quota_expires_without_erasing_manual_caps() {
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&serde_json::json!({"name":format!("blocked-{}", Uuid::new_v4())}))
+            .json(&serde_json::json!({"resource_tags":{"Name":format!("blocked-{}", Uuid::new_v4())}}))
             .await
             .assert_status(StatusCode::CONFLICT);
         set_licence(chrono::Utc::now().timestamp() - 1);
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&serde_json::json!({"name":format!("allowed-{}", Uuid::new_v4())}))
+            .json(&serde_json::json!({"resource_tags":{"Name":format!("allowed-{}", Uuid::new_v4())}}))
             .await
             .assert_status(StatusCode::CREATED);
         crate::requests::fixtures::set_workspace_cap(&request, &tenant_key, 0).await;
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&serde_json::json!({"name":format!("manual-{}", Uuid::new_v4())}))
+            .json(&serde_json::json!({"resource_tags":{"Name":format!("manual-{}", Uuid::new_v4())}}))
             .await
             .assert_status(StatusCode::CONFLICT);
     })
@@ -62,14 +62,14 @@ async fn disabled_plan_policy_ignores_free_quota_but_keeps_manual_cap() {
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&serde_json::json!({"name":format!("off-{}", Uuid::new_v4())}))
+            .json(&serde_json::json!({"resource_tags":{"Name":format!("off-{}", Uuid::new_v4())}}))
             .await
             .assert_status(StatusCode::CREATED);
         crate::requests::fixtures::set_workspace_cap(&request, &tenant_key, 0).await;
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&serde_json::json!({"name":format!("manual-off-{}", Uuid::new_v4())}))
+            .json(&serde_json::json!({"resource_tags":{"Name":format!("manual-off-{}", Uuid::new_v4())}}))
             .await
             .assert_status(StatusCode::CONFLICT);
     })
@@ -102,11 +102,11 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
         let response = request
             .post("/api/workspaces")
             .add_header("Authorization", &owner_auth)
-            .json(&serde_json::json!({ "name": "staging" }))
+            .json(&serde_json::json!({"resource_tags":{"Name":"staging"}}))
             .await;
         assert_eq!(response.status_code(), StatusCode::CREATED);
         let body: serde_json::Value = response.json();
-        assert_eq!(body["name"], "staging");
+        assert_eq!(body["resource_tags"]["Name"], "staging");
         assert_eq!(body["tenant_id"], tenant_id.to_string());
         let created =
             chrono::DateTime::parse_from_rfc3339(body["created_at"].as_str().unwrap()).unwrap();
@@ -126,7 +126,7 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|w| w["name"].as_str().unwrap())
+            .map(|w| w["resource_tags"]["Name"].as_str().unwrap())
             .collect();
         assert!(names.contains(&initial_name.as_str()));
         assert!(names.contains(&"staging"));
@@ -192,7 +192,7 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
             2,
             "tools/call",
             json!({
-                "name": "create_workspace", "arguments": {"name": "local-time"}
+                "name": "create_workspace", "arguments": {"resource_tags": {"Name": "local-time"}}
             }),
         )
         .await;
@@ -205,12 +205,12 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
             "tools/call",
             json!({
                 "name": "update_workspace",
-                "arguments": {"workspace_id": created["workspace_id"], "name": "renamed"}
+                "arguments": {"workspace_id": created["workspace_id"], "resource_tags": {"Name": "renamed"}}
             }),
         )
         .await;
         let updated = tool_result_json(&updated);
-        assert_eq!(updated["name"], "renamed");
+        assert_eq!(updated["resource_tags"]["Name"], "renamed");
         let timestamp = created["created_at"].as_str().unwrap();
         assert!(timestamp.ends_with("+09:00"), "{timestamp}");
         assert_eq!(updated["created_at"], created["created_at"]);
@@ -287,7 +287,7 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
         let create = request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {}", key.plaintext))
-            .json(&serde_json::json!({"name": "must-not-create"}));
+            .json(&serde_json::json!({"resource_tags":{"Name":"must-not-create"}}));
         let demote_after_authentication = async {
             tokio::time::timeout(std::time::Duration::from_secs(10), resolved.notified())
                 .await
@@ -321,7 +321,7 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
         let create = request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {}", key.plaintext))
-            .json(&serde_json::json!({"name": "must-not-create"}));
+            .json(&serde_json::json!({"resource_tags":{"Name":"must-not-create"}}));
         let revoke_after_authentication = async {
             tokio::time::timeout(std::time::Duration::from_secs(10), resolved.notified())
                 .await
@@ -371,7 +371,7 @@ async fn member_role_cannot_create_or_delete_workspaces() {
         let response = request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {member_key}"))
-            .json(&serde_json::json!({ "name": "staging" }))
+            .json(&serde_json::json!({"resource_tags":{"Name":"staging"}}))
             .await;
         assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 
@@ -475,7 +475,7 @@ async fn a_new_workspace_becomes_active_on_first_schema() {
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&serde_json::json!({"name":"rejected", "schema_id":null}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"rejected"}, "schema_id":null}))
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 
@@ -495,58 +495,35 @@ async fn a_new_workspace_becomes_active_on_first_schema() {
     .await;
 }
 
-/// Creating or renaming a workspace to an existing name returns 409 with a duplicate-name message.
+/// A workspace is identified by its id, so two workspaces may carry the same `Name` tag.
 #[tokio::test]
-async fn duplicate_workspace_names_conflict_instead_of_failing_internally() {
+async fn workspaces_may_share_a_display_name() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
         let auth = format!("Bearer {key}");
-        let create = |name: &'static str| {
+        let create = || {
             request
                 .post("/api/workspaces")
                 .add_header("Authorization", auth.clone())
-                .json(&serde_json::json!({ "name": name }))
+                .json(&serde_json::json!({"resource_tags":{"Name":"demo"}}))
         };
-        create("demo").await.assert_status(StatusCode::CREATED);
-        let other = create("other").await;
-        other.assert_status(StatusCode::CREATED);
-        let other_id = other.json::<serde_json::Value>()["workspace_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-
-        let duplicate = create("demo").await;
-        duplicate.assert_status(StatusCode::CONFLICT);
-        assert!(
-            duplicate
-                .text()
-                .contains("a workspace with this name already exists")
+        let first = create().await;
+        first.assert_status(StatusCode::CREATED);
+        let second = create().await;
+        second.assert_status(StatusCode::CREATED);
+        assert_ne!(
+            first.json::<serde_json::Value>()["workspace_id"],
+            second.json::<serde_json::Value>()["workspace_id"]
         );
-        let session = super::mcp::initialize(&request).await;
-        let duplicate = super::mcp::call_tool(
-            &request,
-            &session,
-            &key,
-            "create_workspace",
-            serde_json::json!({"name":"demo"}),
-        )
-        .await;
-        let error = &duplicate["result"]["structuredContent"]["error"];
-        assert_eq!(error["code"], "conflict");
-        assert_eq!(
-            error["message"],
-            "a workspace with this name already exists"
-        );
-
-        let rename = request
-            .patch(&format!("/api/workspaces/{other_id}"))
+        request
+            .post("/api/workspaces")
             .add_header("Authorization", auth.clone())
-            .json(&serde_json::json!({ "name": "demo" }))
-            .await;
-        rename.assert_status(StatusCode::CONFLICT);
+            .json(&serde_json::json!({"name":"legacy"}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     })
     .await;
 }
@@ -586,7 +563,7 @@ async fn a_negative_entity_limit_is_rejected_when_creating_a_workspace() {
         request
             .post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({"name":"negative","max_entities":-1}))
+            .json(&serde_json::json!({"resource_tags":{"Name":"negative"},"max_entities":-1}))
             .await
             .assert_status(StatusCode::CONFLICT);
     })

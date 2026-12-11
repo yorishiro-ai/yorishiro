@@ -308,7 +308,7 @@ impl AuthContext {
 
 /// The fields `update_access_key` may change; `None` leaves a field as it is.
 pub(crate) struct AccessKeyChange {
-    pub(crate) name: Option<String>,
+    pub(crate) resource_tags: std::collections::BTreeMap<String, Option<String>>,
     pub(crate) enabled: Option<bool>,
 }
 
@@ -316,7 +316,7 @@ pub struct CreatedAccessKey {
     pub id: Uuid,
     pub(crate) grant: KeyGrant,
     pub(crate) key_prefix: String,
-    pub(crate) name: String,
+    pub(crate) resource_tags: serde_json::Value,
     pub(crate) created_at: chrono::DateTime<chrono::FixedOffset>,
     pub plaintext: String,
 }
@@ -359,23 +359,4 @@ impl ActiveModelBehavior for ActiveModel {
         }
         Ok(this)
     }
-}
-
-/// Trims a key name and enforces its 1 to 100 character bound.
-fn validate_key_name(name: &str) -> Result<String, YorishiroError> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 100 {
-        return Err(YorishiroError::ValidationFailed {
-            message: "name must be between 1 and 100 characters".into(),
-            details: vec![crate::error::ValidationDetail {
-                field: "name".into(),
-                problem: "name must not be empty and must be at most 100 characters".into(),
-                code: crate::error::ValidationErrorCode::EmptyRequired,
-                expected: Some("1-100 characters".into()),
-                actual: Some(name.chars().count().to_string()),
-            }],
-            hint: "provide a non-empty access key name".into(),
-        });
-    }
-    Ok(name.to_owned())
 }
