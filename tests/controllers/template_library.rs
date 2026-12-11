@@ -10,6 +10,7 @@ fn note_definition() -> serde_json::Value {
 
 #[tokio::test]
 async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
+    use yorishiro::dtos::common::NullableUpdate;
     use yorishiro::models::access_keys;
     use yorishiro::models::template_templates::{self, UpdateTemplateInput};
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -25,9 +26,9 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
         let actor = access_keys::AuthContext { access_key_id:key.id, workspace_id:None,
             tenant_id:tenant.tenant_id, user_id:Some(administrator), };
         template_templates::update_as(&ctx.db, &actor, id, UpdateTemplateInput {
-            name: None, description: Some("before-revocation".into()), definition: None, tags: None, locale: None,
+            name: None, description: NullableUpdate::Replace(Some("before-revocation".into())), definition: None, tags: None, locale: NullableUpdate::Keep,
         }).await.unwrap();
-        let input = || UpdateTemplateInput { name:None,description:Some("must-not-save".into()),definition:None,tags:None,locale:None };
+        let input = || UpdateTemplateInput { name:None,description:NullableUpdate::Replace(Some("must-not-save".into())),definition:None,tags:None,locale:NullableUpdate::Keep };
         fixtures::revoke_key(&ctx, key.id).await;
         assert!(matches!(template_templates::update_as(&ctx.db, &actor, id, input()).await,
             Err(yorishiro::YorishiroError::Unauthenticated)));
@@ -99,7 +100,7 @@ async fn creating_forking_or_renaming_onto_a_taken_template_name_conflicts() {
         let other_id = other["template_id"].as_str().unwrap();
         let path = format!("/api/template-library/{other_id}");
         let renamed = request
-            .put(&path)
+            .patch(&path)
             .add_header("Authorization", &auth)
             .json(&serde_json::json!({"name":name}))
             .await;

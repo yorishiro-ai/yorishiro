@@ -143,7 +143,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             }
         });
         let update = request
-            .put(&format!("/api/template-library/{template_id}"))
+            .patch(&format!("/api/template-library/{template_id}"))
             .add_header("Authorization", format!("Bearer {library_key}"))
             .json(&json!({ "definition": updated }))
             .await;
@@ -289,7 +289,7 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
             let mut changed = crate::requests::fixtures::note_schema(&name, false);
             changed["entity_types"]["note"]["fields"]["category"] = json!({"type": "string"});
             request
-                .put(&format!("/api/template-library/{template_id}"))
+                .patch(&format!("/api/template-library/{template_id}"))
                 .add_header("Authorization", format!("Bearer {library_key}"))
                 .json(&json!({ "definition": changed }))
                 .await

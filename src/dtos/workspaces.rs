@@ -35,8 +35,7 @@ pub(crate) struct WorkspaceDetail {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateWorkspaceRequest {
     pub(crate) name: Option<String>,
-    /// When true, replace the manual cap, including clearing it with null.
+    /// Set the manual entity cap; null clears it and omission leaves it unchanged.
     #[serde(default)]
-    pub(crate) replace_max_entities: bool,
-    pub(crate) max_entities: Option<i32>,
+    pub(crate) max_entities: crate::dtos::common::NullableUpdate<i32>,
 }

@@ -16,11 +16,15 @@ pub(crate) struct CreateTemplateRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct UpdateTemplateRequest {
     pub(crate) name: Option<String>,
-    pub(crate) description: Option<String>,
+    /// Null clears the description; omission preserves it.
+    #[serde(default)]
+    pub(crate) description: crate::dtos::common::NullableUpdate<String>,
     #[schemars(with = "Option<serde_json::Value>")]
     pub(crate) definition: Option<MetaSchemaDefinition>,
     pub(crate) tags: Option<Vec<String>>,
-    pub(crate) locale: Option<String>,
+    /// Null clears the locale; omission preserves it.
+    #[serde(default)]
+    pub(crate) locale: crate::dtos::common::NullableUpdate<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

@@ -23,6 +23,14 @@ async fn template_library_mutations_match_rest_and_remain_tenant_owned() {
         let rest = request.get(&format!("/api/template-library/{id}")).add_header("Authorization", format!("Bearer {tenant_admin_key}")).await;
         rest.assert_status_ok();
         assert_eq!(tool_result_json(&updated), rest.json::<Value>());
+        let omitted = call_tool(&request, &session, &tenant_admin_key,
+            "update_template_library_item", json!({"template_id":id,"tags":["kept"]})).await;
+        assert_eq!(tool_result_json(&omitted)["description"], "updated through MCP");
+        let cleared = call_tool(&request, &session, &tenant_admin_key,
+            "update_template_library_item", json!({"template_id":id,"description":null})).await;
+        let cleared = tool_result_json(&cleared);
+        assert!(cleared["description"].is_null());
+        assert_eq!(cleared["tags"], json!(["kept"]));
         let fork = mcp_call(&request, &session, &tenant_admin_key, 4, "tools/call",
             json!({"name":"fork_template_library_item","arguments":{"template_id":id,"name":format!("fork-{}",Uuid::now_v7())}})).await;
         let fork = tool_result_json(&fork);

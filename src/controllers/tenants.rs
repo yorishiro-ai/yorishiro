@@ -57,7 +57,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/",
-            aide::axum::routing::put_with(update, |op| {
+            aide::axum::routing::patch_with(update, |op| {
                 op.id("UpdateTenant").security_requirement("bearer_auth")
             }),
         )

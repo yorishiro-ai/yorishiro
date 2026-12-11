@@ -131,6 +131,13 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
             .await;
         updated.assert_status_ok();
         assert_eq!(updated.json::<serde_json::Value>()["display_name"], "Alice");
+        let omitted = request
+            .patch(&format!("/api/users/{user_id}"))
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({}))
+            .await;
+        omitted.assert_status_ok();
+        assert_eq!(omitted.json::<serde_json::Value>()["display_name"], "Alice");
         let cleared = request
             .patch(&format!("/api/users/{user_id}"))
             .add_header("Authorization", &auth)
