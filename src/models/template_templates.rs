@@ -290,14 +290,16 @@ pub(crate) struct CreateTemplateInput {
 }
 
 /// Input for updating an existing template.
-/// Every field is optional; `None` leaves the existing value unchanged.
+/// Omitted fields leave the existing value unchanged.
 #[derive(Clone, serde::Deserialize)]
 pub struct UpdateTemplateInput {
     pub name: Option<String>,
-    pub description: Option<String>,
+    #[serde(default)]
+    pub description: crate::dtos::common::NullableUpdate<String>,
     pub definition: Option<MetaSchemaDefinition>,
     pub tags: Option<Vec<String>>,
-    pub locale: Option<String>,
+    #[serde(default)]
+    pub locale: crate::dtos::common::NullableUpdate<String>,
 }
 
 pub(crate) async fn create_template(
@@ -452,10 +454,10 @@ pub async fn update_template(
     }
 
     if input.name.is_none()
-        && input.description.is_none()
+        && input.description.is_keep()
         && input.definition.is_none()
         && input.tags.is_none()
-        && input.locale.is_none()
+        && input.locale.is_keep()
     {
         return get_template(conn, tenant_id, template_id).await;
     }
@@ -483,8 +485,8 @@ pub async fn update_template(
     if let Some(name) = input.name {
         active.name = ActiveValue::Set(name);
     }
-    if let Some(description) = input.description {
-        active.description = ActiveValue::Set(Some(description));
+    if let crate::dtos::common::NullableUpdate::Replace(description) = input.description {
+        active.description = ActiveValue::Set(description);
     }
     if let Some(definition) = changed_definition {
         active.definition = ActiveValue::Set(definition);
@@ -492,8 +494,8 @@ pub async fn update_template(
     if let Some(tags) = input.tags {
         active.tags = ActiveValue::Set(tags_to_json(&tags));
     }
-    if let Some(locale) = input.locale {
-        active.locale = ActiveValue::Set(Some(locale));
+    if let crate::dtos::common::NullableUpdate::Replace(locale) = input.locale {
+        active.locale = ActiveValue::Set(locale);
     }
 
     let record = active

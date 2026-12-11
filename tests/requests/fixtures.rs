@@ -34,9 +34,9 @@ pub(crate) fn task_management() -> serde_json::Value {
 )]
 pub(crate) async fn set_workspace_cap(request: &loco_rs::TestServer, tenant_key: &str, cap: i32) {
     request
-        .put("/api/tenants/current")
+        .patch("/api/tenants/current")
         .add_header("Authorization", format!("Bearer {tenant_key}"))
-        .json(&serde_json::json!({"replace_max_workspaces": true, "max_workspaces": cap}))
+        .json(&serde_json::json!({"max_workspaces": cap}))
         .await
         .assert_status_ok();
 }

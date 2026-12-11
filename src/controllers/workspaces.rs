@@ -89,7 +89,7 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{workspace_id}",
-            aide::axum::routing::put_with(update_workspace, |op| op.id("UpdateWorkspace")),
+            aide::axum::routing::patch_with(update_workspace, |op| op.id("UpdateWorkspace")),
         )
         .add(
             "/{workspace_id}",

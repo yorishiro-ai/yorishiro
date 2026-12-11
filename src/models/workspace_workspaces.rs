@@ -453,12 +453,8 @@ pub(crate) async fn update_as(
         },
     )
     .await?;
-    if input.max_entities.is_some() && !input.replace_max_entities {
-        return Err(YorishiroError::Conflict {
-            message: "max_entities requires replace_max_entities=true".into(),
-        });
-    }
-    if input.max_entities.is_some_and(|limit| limit < 0) {
+    if matches!(input.max_entities, crate::dtos::common::NullableUpdate::Replace(Some(limit)) if limit < 0)
+    {
         return Err(YorishiroError::Conflict {
             message: "max_entities must not be negative".into(),
         });
@@ -473,7 +469,7 @@ pub(crate) async fn update_as(
         }
         active.name = Set(name.to_owned());
     }
-    if input.replace_max_entities {
+    if let crate::dtos::common::NullableUpdate::Replace(cap) = input.max_entities {
         // Manual quota policy belongs to the tenant, not a delegated workspace administrator.
         crate::models::iam::access::require_iam_action(
             &txn,
@@ -484,7 +480,7 @@ pub(crate) async fn update_as(
             },
         )
         .await?;
-        active.max_entities = Set(input.max_entities);
+        active.max_entities = Set(cap);
     }
     let saved = active.update(&txn).await.map_err(|error| {
         YorishiroError::conflict_on_unique(error, "a workspace with this name already exists")

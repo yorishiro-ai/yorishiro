@@ -55,7 +55,7 @@ async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused(
             .to_owned();
         definition["relation_types"] = json!({"about": {"source": "note", "target": "topic"}});
         request
-            .put(&format!("/api/template-library/{template}"))
+            .patch(&format!("/api/template-library/{template}"))
             .add_header("Authorization", format!("Bearer {library_key}"))
             .json(&json!({"definition": definition}))
             .await
@@ -212,7 +212,7 @@ async fn upstream_changes_preview_and_merge_round_trip() {
             .expect("parse updated definition");
         for _ in 0..2 {
             request
-                .put(&format!("/api/template-library/{template}"))
+                .patch(&format!("/api/template-library/{template}"))
                 .add_header("Authorization", format!("Bearer {library_key}"))
                 .json(&json!({ "definition": updated_definition }))
                 .await
@@ -305,7 +305,7 @@ async fn upstream_changes_preview_and_merge_round_trip() {
         assert_eq!(merge_body["summary"]["has_conflicts"], false);
 
         request
-            .put(&format!("/api/template-library/{template}"))
+            .patch(&format!("/api/template-library/{template}"))
             .add_header("Authorization", format!("Bearer {library_key}"))
             .json(&json!({ "definition": updated_definition }))
             .await
@@ -354,7 +354,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
             .unwrap();
 
         request
-            .put(&format!("/api/template-library/{template}"))
+            .patch(&format!("/api/template-library/{template}"))
             .add_header("Authorization", format!("Bearer {library_key}"))
             .json(&json!({ "definition": {
                 "name": "library-note",
@@ -406,7 +406,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
         let update_request = request.clone();
         let update_key = library_key.clone();
         let update = async move {
-            update_request.put(&format!("/api/template-library/{template}"))
+            update_request.patch(&format!("/api/template-library/{template}"))
                 .add_header("Authorization", format!("Bearer {update_key}"))
                 .json(&json!({ "definition": {
                     "name": "library-note",
@@ -482,7 +482,7 @@ async fn merging_a_conflicting_field_is_refused() {
         .expect("active local schema ID");
 
         request
-            .put(&format!("/api/template-library/{template}"))
+            .patch(&format!("/api/template-library/{template}"))
             .add_header("Authorization", format!("Bearer {library_key}"))
             .json(&json!({ "definition": {
                         "name": "library-note",

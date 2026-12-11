@@ -48,9 +48,10 @@ pub(crate) struct CreateUserRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateUserRequest {
     /// New display name.
-    /// Null clears it.
+    /// Null clears it; omission preserves it.
     /// The user name, email, password and OAuth subject are not editable here.
-    pub(crate) display_name: Option<String>,
+    #[serde(default)]
+    pub(crate) display_name: crate::dtos::common::NullableUpdate<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -72,8 +73,9 @@ pub(crate) struct UserId {
 pub(crate) struct UpdateUserArgs {
     pub user_id: Uuid,
     /// New display name.
-    /// Null clears it.
-    pub display_name: Option<String>,
+    /// Null clears it; omission preserves it.
+    #[serde(default)]
+    pub display_name: crate::dtos::common::NullableUpdate<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]

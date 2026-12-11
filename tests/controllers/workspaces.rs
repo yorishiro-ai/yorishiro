@@ -542,7 +542,7 @@ async fn duplicate_workspace_names_conflict_instead_of_failing_internally() {
         );
 
         let rename = request
-            .put(&format!("/api/workspaces/{other_id}"))
+            .patch(&format!("/api/workspaces/{other_id}"))
             .add_header("Authorization", auth.clone())
             .json(&serde_json::json!({ "name": "demo" }))
             .await;

@@ -26,9 +26,9 @@ pub(crate) struct WorkspaceArgs {
 pub(crate) struct UpdateWorkspaceArgs {
     pub workspace_id: Uuid,
     pub name: Option<String>,
+    /// Set the manual entity cap; null clears it and omission leaves it unchanged.
     #[serde(default)]
-    pub replace_max_entities: bool,
-    pub max_entities: Option<i32>,
+    pub max_entities: crate::dtos::common::NullableUpdate<i32>,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_workspaces)]
@@ -106,7 +106,6 @@ impl YorishiroMcpServer {
                 args.workspace_id,
                 crate::dtos::workspaces::UpdateWorkspaceRequest {
                     name: args.name,
-                    replace_max_entities: args.replace_max_entities,
                     max_entities: args.max_entities,
                 },
             )

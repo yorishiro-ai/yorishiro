@@ -13,10 +13,9 @@ pub(crate) struct DisableTenantRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateTenantRequest {
     pub(crate) name: Option<String>,
-    /// Explicitly replace the manual workspace cap, including clearing it with null.
+    /// Set the manual workspace cap; null clears it and omission leaves it unchanged.
     #[serde(default)]
-    pub(crate) replace_max_workspaces: bool,
-    pub(crate) max_workspaces: Option<i32>,
+    pub(crate) max_workspaces: crate::dtos::common::NullableUpdate<i32>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]

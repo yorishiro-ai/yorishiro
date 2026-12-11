@@ -60,14 +60,17 @@ pub(crate) async fn create_as(
     .await
 }
 
-/// Changes a user's display name; `None` clears it.
+/// Changes a user's display name when present; an explicit null clears it.
 pub(crate) async fn update_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
     user_id: Uuid,
-    display_name: Option<String>,
+    display_name: crate::dtos::common::NullableUpdate<String>,
 ) -> Result<user_users::Model, YorishiroError> {
     crate::models::iam::access::run_tenant(db, actor, Action::UpdateUser, async |txn| {
+        let crate::dtos::common::NullableUpdate::Replace(display_name) = display_name else {
+            return user_users::find_in_tenant(txn, actor.tenant_id, user_id).await;
+        };
         let user =
             user_users::update_display_name(txn, actor.tenant_id, user_id, display_name).await?;
         crate::models::api_events::record(

@@ -2,6 +2,22 @@
 
 use crate::error::YorishiroError;
 
+/// Omitted fields stay unchanged; a present null clears the value.
+#[derive(Clone, Default, serde::Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum NullableUpdate<T> {
+    #[default]
+    #[serde(skip)]
+    Keep,
+    Replace(Option<T>),
+}
+
+impl<T> NullableUpdate<T> {
+    pub(crate) const fn is_keep(&self) -> bool {
+        matches!(self, Self::Keep)
+    }
+}
+
 /// The `limit`/`offset` query-string pair every list endpoint accepts, the same pair the MCP list tools take.
 /// `#[serde(flatten)]` this into a request's own `Params` struct alongside its filters.
 #[derive(Default, serde::Deserialize, schemars::JsonSchema)]

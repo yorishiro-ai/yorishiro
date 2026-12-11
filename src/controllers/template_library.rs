@@ -91,7 +91,9 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{template_id}",
-            aide::axum::routing::put_with(update_template, |op| op.id("UpdateTemplateLibraryItem")),
+            aide::axum::routing::patch_with(update_template, |op| {
+                op.id("UpdateTemplateLibraryItem")
+            }),
         )
         .add(
             "/{template_id}",

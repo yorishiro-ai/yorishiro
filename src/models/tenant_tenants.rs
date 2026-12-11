@@ -44,12 +44,8 @@ pub(crate) async fn update_as(
         crate::models::iam::policy::Action::UpdateTenant,
     )
     .await?;
-    if input.max_workspaces.is_some() && !input.replace_max_workspaces {
-        return Err(YorishiroError::Conflict {
-            message: "max_workspaces requires replace_max_workspaces=true".into(),
-        });
-    }
-    if input.max_workspaces.is_some_and(|limit| limit < 0) {
+    if matches!(input.max_workspaces, crate::dtos::common::NullableUpdate::Replace(Some(limit)) if limit < 0)
+    {
         return Err(YorishiroError::Conflict {
             message: "max_workspaces must be non-negative".into(),
         });
@@ -64,8 +60,8 @@ pub(crate) async fn update_as(
         }
         tenant.name = sea_orm::ActiveValue::Set(name.to_owned());
     }
-    if input.replace_max_workspaces {
-        tenant.max_workspaces = sea_orm::ActiveValue::Set(input.max_workspaces);
+    if let crate::dtos::common::NullableUpdate::Replace(cap) = input.max_workspaces {
+        tenant.max_workspaces = sea_orm::ActiveValue::Set(cap);
     }
     let updated = tenant
         .update(&txn)
