@@ -29,7 +29,9 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Update the tenant name, or replace or clear its manual workspace cap.")]
+    #[tool(
+        description = "Update the tenant name, resource tags (including the display name Name), or manual workspace cap."
+    )]
     pub(crate) async fn update_tenant(
         &self,
         Parameters(input): Parameters<crate::dtos::tenants::UpdateTenantRequest>,

@@ -443,6 +443,12 @@ pub(crate) async fn update_as(
     use sea_orm::ActiveValue::Set;
     let txn = crate::db::begin_write(db).await.internal()?;
     let workspace = get_workspace_in_tenant(&txn, actor.tenant_id, id).await?;
+    if !input.max_entities.is_keep() {
+        // A cap update requires the exclusive tenant lock before the workspace authorization takes a shared hold.
+        crate::db::lock_tenant_membership(&txn, actor.tenant_id)
+            .await
+            .internal()?;
+    }
     crate::models::iam::access::require_iam_action(
         &txn,
         actor,
@@ -459,17 +465,13 @@ pub(crate) async fn update_as(
             message: "max_entities must not be negative".into(),
         });
     }
-    let mut active: ActiveModel = workspace.into();
-    if let Some(name) = input.name {
-        let name = name.trim();
-        if name.is_empty() || name.chars().count() > 100 {
-            return Err(YorishiroError::Conflict {
-                message: "workspace name must contain 1-100 characters".into(),
-            });
-        }
-        active.name = Set(name.to_owned());
+    let name = input.name.as_deref().map(str::trim);
+    if name.is_some_and(|name| name.is_empty() || name.chars().count() > 100) {
+        return Err(YorishiroError::Conflict {
+            message: "workspace name must contain 1-100 characters".into(),
+        });
     }
-    if let crate::dtos::common::NullableUpdate::Replace(cap) = input.max_entities {
+    if !input.max_entities.is_keep() {
         // Manual quota policy belongs to the tenant, not a delegated workspace administrator.
         crate::models::iam::access::require_iam_action(
             &txn,
@@ -480,7 +482,29 @@ pub(crate) async fn update_as(
             },
         )
         .await?;
+    }
+    let tags = if input.resource_tags.is_empty() {
+        None
+    } else {
+        // Re-read after taking the lock so concurrent updates to different tag keys compose.
+        crate::db::lock_for_update(&txn, &format!("workspace-resource-tags:{id}"))
+            .await
+            .internal()?;
+        let mut tags = get_workspace_in_tenant(&txn, actor.tenant_id, id)
+            .await?
+            .resource_tags;
+        crate::models::resource_tags::apply_changes(&mut tags, input.resource_tags)?;
+        Some(tags)
+    };
+    let mut active: ActiveModel = workspace.into();
+    if let Some(name) = name {
+        active.name = Set(name.to_owned());
+    }
+    if let crate::dtos::common::NullableUpdate::Replace(cap) = input.max_entities {
         active.max_entities = Set(cap);
+    }
+    if let Some(tags) = tags {
+        active.resource_tags = Set(tags);
     }
     let saved = active.update(&txn).await.map_err(|error| {
         YorishiroError::conflict_on_unique(error, "a workspace with this name already exists")
@@ -511,22 +535,24 @@ pub(crate) async fn detail_for_actor(
     let quotas = crate::data::quotas::for_tenant(ctx, workspace.tenant_id).await?;
     txn.commit().await.internal()?;
     authorization.commit().await.internal()?;
-    let embedding = WorkspaceRecord::try_from(workspace.clone())?
-        .present(ctx)
-        .await;
+    let created_at = crate::data::time::render(ctx, &workspace.created_at);
+    let record = WorkspaceRecord::try_from(workspace)?.present(ctx).await;
     Ok(crate::dtos::workspaces::WorkspaceDetail {
         id,
-        tenant_id: workspace.tenant_id,
-        name: workspace.name,
-        max_entities: workspace.max_entities,
+        tenant_id: record.tenant_id,
+        yrn: record.yrn,
+        name: record.name,
+        display_name: record.display_name,
+        resource_tags: record.resource_tags,
+        max_entities: record.max_entities,
         effective_max_entities: crate::data::quotas::effective_limit(
-            workspace.max_entities,
+            record.max_entities,
             quotas.entities,
         ),
-        schema_id: workspace.schema_id,
-        embedding_model: embedding.embedding_model,
-        embedding_dimensions: embedding.embedding_dimensions,
-        created_at: crate::data::time::render(ctx, &workspace.created_at),
+        schema_id: record.schema_id,
+        embedding_model: record.embedding_model,
+        embedding_dimensions: record.embedding_dimensions,
+        created_at,
         entity_count,
         relation_count,
         schema_count,
@@ -569,7 +595,11 @@ pub(crate) struct WorkspaceRecord {
     #[serde(rename = "workspace_id")]
     pub id: Uuid,
     pub tenant_id: Uuid,
+    pub yrn: String,
     pub name: String,
+    pub display_name: Option<String>,
+    #[schemars(with = "std::collections::BTreeMap<String, String>")]
+    pub resource_tags: serde_json::Value,
     pub max_entities: Option<i32>,
     pub status: WorkspaceStatus,
     pub embedding_model: Option<String>,
@@ -604,7 +634,15 @@ impl TryFrom<Model> for WorkspaceRecord {
         Ok(Self {
             id: model.id,
             tenant_id: model.tenant_id,
+            yrn: crate::models::iam::policy::Resource::Workspace {
+                tenant_id: model.tenant_id,
+                workspace_id: model.id,
+            }
+            .yrn(),
             name: model.name,
+            display_name: crate::models::resource_tags::display_name(&model.resource_tags)
+                .map(str::to_owned),
+            resource_tags: model.resource_tags,
             max_entities: model.max_entities,
             status,
             embedding_model: model.embedding_model,
