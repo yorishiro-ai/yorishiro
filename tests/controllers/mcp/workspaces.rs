@@ -96,8 +96,14 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
         assert_eq!(denied_quota["result"]["isError"], true);
         let updated = mcp_call(&request, &session, &tenant_key, 3, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"name":"renamed","max_entities":42}})).await;
         assert_eq!(tool_result_json(&updated)["name"],"renamed");
+        assert_eq!(tool_result_json(&updated)["workspace_id"], json!(tenant.workspace_id));
+        let rejected = call_tool(&request, &session, &tenant_key, "update_workspace",
+            json!({"workspace_id":tenant.workspace_id,"name":"must not save","yrn":"replacement"})).await;
+        assert_eq!(rejected["result"]["isError"], true, "{rejected}");
         let rest = request.get(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {}",tenant.api_key)).await;
-        assert_eq!(rest.json::<Value>()["max_entities"],42);
+        let rest = rest.json::<Value>();
+        assert_eq!(rest["max_entities"],42);
+        assert_eq!(rest["name"],"renamed");
         let rest = request.patch(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {tenant_key}")).json(&json!({"max_entities":null})).await;
         rest.assert_status_ok();
         assert!(rest.json::<Value>()["max_entities"].is_null());
