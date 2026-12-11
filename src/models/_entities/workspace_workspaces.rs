@@ -28,6 +28,8 @@ pub struct Model {
     pub schema_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub embedding_reindexing: bool,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub resource_tags: Json,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

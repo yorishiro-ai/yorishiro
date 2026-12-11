@@ -1,7 +1,10 @@
-use crate::data::time::Timezone;
+use std::collections::BTreeMap;
+
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::data::time::Timezone;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -17,7 +20,11 @@ pub(crate) struct WorkspaceDetail {
     #[serde(rename = "workspace_id")]
     pub(crate) id: Uuid,
     pub(crate) tenant_id: Uuid,
+    pub(crate) yrn: String,
     pub(crate) name: String,
+    pub(crate) display_name: Option<String>,
+    #[schemars(with = "BTreeMap<String, String>")]
+    pub(crate) resource_tags: serde_json::Value,
     pub(crate) max_entities: Option<i32>,
     pub(crate) effective_max_entities: Option<i32>,
     pub(crate) schema_id: Option<Uuid>,
@@ -38,4 +45,7 @@ pub(crate) struct UpdateWorkspaceRequest {
     /// Set the manual entity cap; null clears it and omission leaves it unchanged.
     #[serde(default)]
     pub(crate) max_entities: crate::dtos::common::NullableUpdate<i32>,
+    /// Case-sensitive tag changes. `Name` is the display name; omission keeps a key and null removes it.
+    #[serde(default)]
+    pub(crate) resource_tags: BTreeMap<String, Option<String>>,
 }

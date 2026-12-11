@@ -28,7 +28,7 @@ pub(crate) async fn detail_as(
     Ok(tenant)
 }
 
-/// Updates the current tenant's name and manual workspace cap.
+/// Updates the current tenant's name, resource tags and manual workspace cap.
 ///
 /// # Errors
 /// Rejects unauthorized credentials, invalid names or caps and propagates persistence errors.
@@ -50,7 +50,20 @@ pub(crate) async fn update_as(
             message: "max_workspaces must be non-negative".into(),
         });
     }
-    let mut tenant: ActiveModel = Model::find_by_id(&txn, actor.tenant_id).await?.into();
+    let mut tenant = Model::find_by_id(&txn, actor.tenant_id).await?;
+    let tags = if input.resource_tags.is_empty() {
+        None
+    } else {
+        crate::models::resource_tags::apply_changes(
+            &mut tenant.resource_tags,
+            input.resource_tags,
+        )?;
+        Some(std::mem::take(&mut tenant.resource_tags))
+    };
+    let mut active: ActiveModel = tenant.into();
+    if let Some(tags) = tags {
+        active.resource_tags = sea_orm::ActiveValue::Set(tags);
+    }
     if let Some(name) = input.name {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 100 {
@@ -58,12 +71,12 @@ pub(crate) async fn update_as(
                 message: "name must be between 1 and 100 characters".into(),
             });
         }
-        tenant.name = sea_orm::ActiveValue::Set(name.to_owned());
+        active.name = sea_orm::ActiveValue::Set(name.to_owned());
     }
     if let crate::dtos::common::NullableUpdate::Replace(cap) = input.max_workspaces {
-        tenant.max_workspaces = sea_orm::ActiveValue::Set(cap);
+        active.max_workspaces = sea_orm::ActiveValue::Set(cap);
     }
-    let updated = tenant
+    let updated = active
         .update(&txn)
         .await
         .map_err(|error| YorishiroError::not_found_on_missing(error, "tenant was not found"))?;

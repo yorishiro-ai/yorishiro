@@ -1,5 +1,7 @@
 //! MCP tools for workspaces.
 
+use std::collections::BTreeMap;
+
 use crate::controllers::mcp::{render, verified};
 use axum::http::request::Parts;
 use rmcp::ErrorData;
@@ -29,6 +31,9 @@ pub(crate) struct UpdateWorkspaceArgs {
     /// Set the manual entity cap; null clears it and omission leaves it unchanged.
     #[serde(default)]
     pub max_entities: crate::dtos::common::NullableUpdate<i32>,
+    /// Case-sensitive tag changes. `Name` is the display name; omission keeps a key and null removes it.
+    #[serde(default)]
+    pub resource_tags: BTreeMap<String, Option<String>>,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_workspaces)]
@@ -91,7 +96,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update a workspace's name; replacing or clearing its manual entity cap also needs permission to update the tenant."
+        description = "Update a workspace's name or resource tags, including its display name (Name). Changing the manual entity cap also needs permission to update the tenant."
     )]
     pub(crate) async fn update_workspace(
         &self,
@@ -107,6 +112,7 @@ impl YorishiroMcpServer {
                 crate::dtos::workspaces::UpdateWorkspaceRequest {
                     name: args.name,
                     max_entities: args.max_entities,
+                    resource_tags: args.resource_tags,
                 },
             )
             .await?;

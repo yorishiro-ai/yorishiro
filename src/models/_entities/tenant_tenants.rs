@@ -14,6 +14,8 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     pub disabled_at: Option<DateTimeWithTimeZone>,
     pub delete_scheduled_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub resource_tags: Json,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

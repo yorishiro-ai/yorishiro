@@ -10,6 +10,110 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let auth = format!("Bearer {key}");
+        let session = initialize(&request).await;
+        for (kind, endpoint, id, yrn) in [
+            (
+                "tenant",
+                "/api/tenants/current".to_owned(),
+                tenant.tenant_id,
+                format!("yrn:tenant:{}", tenant.tenant_id),
+            ),
+            (
+                "workspace",
+                format!("/api/workspaces/{}", tenant.workspace_id),
+                tenant.workspace_id,
+                format!("yrn:workspace:{}:{}", tenant.tenant_id, tenant.workspace_id),
+            ),
+        ] {
+            let rest_update = async |body: Value| {
+                let response = request
+                    .patch(&endpoint)
+                    .add_header("Authorization", &auth)
+                    .json(&body)
+                    .await;
+                response.assert_status_ok();
+                response.json::<Value>()
+            };
+            let mcp_update = async |tags: Option<Value>| {
+                let mut args = json!({});
+                if kind == "workspace" {
+                    args["workspace_id"] = json!(id);
+                }
+                if let Some(tags) = tags {
+                    args["resource_tags"] = tags;
+                }
+                tool_result_json(
+                    &call_tool(&request, &session, &key, &format!("update_{kind}"), args).await,
+                )
+            };
+            let before = request
+                .get(&endpoint)
+                .add_header("Authorization", &auth)
+                .await;
+            before.assert_status_ok();
+            let before = before.json::<Value>();
+            assert_eq!(before["resource_tags"], json!({}));
+            let rest_set =
+                rest_update(json!({"resource_tags":{"Name":"  Finance  ","name":"ordinary"}}))
+                    .await;
+            assert_eq!(rest_set["display_name"], "Finance");
+            assert_eq!(
+                rest_set["resource_tags"],
+                json!({"Name":"Finance","name":"ordinary"})
+            );
+            let mcp_set = mcp_update(Some(json!({"Name":"Operations"}))).await;
+            assert_eq!(mcp_set["display_name"], "Operations");
+            assert_eq!(
+                mcp_set["resource_tags"],
+                json!({"Name":"Operations","name":"ordinary"})
+            );
+            let rest_omit = rest_update(json!({})).await;
+            let mcp_omit = mcp_update(None).await;
+            assert_eq!(rest_omit["resource_tags"], mcp_set["resource_tags"]);
+            assert_eq!(mcp_omit["resource_tags"], mcp_set["resource_tags"]);
+            let rest_clear = rest_update(json!({"resource_tags":{"Name":null}})).await;
+            assert_eq!(rest_clear["resource_tags"], json!({"name":"ordinary"}));
+            assert!(rest_clear["display_name"].is_null());
+            let reset = mcp_update(Some(json!({"Name":"Temporary"}))).await;
+            assert_eq!(reset["display_name"], "Temporary");
+            let mcp_clear = mcp_update(Some(json!({"Name":null}))).await;
+            assert_eq!(mcp_clear["resource_tags"], json!({"name":"ordinary"}));
+            assert!(mcp_clear["display_name"].is_null());
+            let after = request
+                .get(&endpoint)
+                .add_header("Authorization", &auth)
+                .await;
+            after.assert_status_ok();
+            let after = after.json::<Value>();
+            assert_eq!(after["resource_tags"], mcp_clear["resource_tags"]);
+            for record in [
+                &before,
+                &rest_set,
+                &mcp_set,
+                &rest_omit,
+                &mcp_omit,
+                &rest_clear,
+                &reset,
+                &mcp_clear,
+                &after,
+            ] {
+                assert_eq!(record[format!("{kind}_id")], json!(id));
+                assert_eq!(record["yrn"], yrn);
+                assert_eq!(record["name"], before["name"]);
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn workspace_deletion_reports_fork_references_without_exposing_destination() {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, ModelTrait, TransactionTrait};
     use yorishiro::models::{_entities::workspace_schema_forks, tenancy};
