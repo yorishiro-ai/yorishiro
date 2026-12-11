@@ -57,6 +57,7 @@ pub(crate) async fn update_as(
         crate::models::resource_tags::apply_changes(
             &mut tenant.resource_tags,
             input.resource_tags,
+            crate::models::resource_tags::Keys::Exact,
         )?;
         Some(std::mem::take(&mut tenant.resource_tags))
     };

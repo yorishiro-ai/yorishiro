@@ -80,7 +80,7 @@ async fn signup_without_invite_creates_its_own_tenant() {
             .json(&serde_json::json!({
                 "email": "no-invite@example.com",
                 "password": "correct-horse-battery-staple",
-                "display_name": "No Invite",
+                "resource_tags": {"Name": "No Invite"},
             }))
             .await;
         assert_eq!(
@@ -229,7 +229,7 @@ async fn login_without_membership_is_rejected() {
             &ctx.db,
             &crate::requests::fixtures::unique_email("no-membership"),
             "hunter2-hunter2",
-            None,
+            serde_json::json!({}),
         )
         .await
         .unwrap();

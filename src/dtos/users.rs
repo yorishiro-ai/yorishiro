@@ -14,7 +14,6 @@ pub(crate) struct UserRecord {
     pub(crate) tenant_id: Uuid,
     pub(crate) email: Option<String>,
     pub(crate) user_name: Option<String>,
-    pub(crate) display_name: Option<String>,
     #[schemars(with = "BTreeMap<String, String>")]
     pub(crate) resource_tags: serde_json::Value,
     pub(crate) created_at: String,
@@ -26,14 +25,12 @@ impl UserRecord {
         tenant_id: Uuid,
         user: crate::models::user_users::Model,
     ) -> Self {
-        let display_name = user.display_name().map(str::to_owned);
         Self {
             user_id: user.id,
             yrn: user.yrn(tenant_id),
             tenant_id,
             email: user.email,
             user_name: user.user_name,
-            display_name,
             resource_tags: user.resource_tags,
             created_at: crate::data::time::render(ctx, &user.created_at).to_rfc3339(),
         }
@@ -47,16 +44,15 @@ pub(crate) struct CreateUserRequest {
     pub(crate) user_name: String,
     /// At least 12 characters.
     pub(crate) password: String,
-    pub(crate) display_name: Option<String>,
+    /// Tags for the new user; `Name` is its display name.
+    #[serde(default)]
+    pub(crate) resource_tags: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateUserRequest {
-    /// Alias for `resource_tags.Name`. Do not send both.
-    #[serde(default)]
-    pub(crate) display_name: crate::dtos::common::NullableUpdate<String>,
-    /// Case-sensitive tag changes. Omitted keys stay unchanged; null removes a key.
+    /// Tag changes; keys are compared ignoring case. Omitted keys stay unchanged; null removes a key.
     /// `Name` sets the display name. The user name and YRN do not change.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, Option<String>>,
@@ -80,10 +76,7 @@ pub(crate) struct UserId {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateUserArgs {
     pub user_id: Uuid,
-    /// Alias for `resource_tags.Name`. Do not send both.
-    #[serde(default)]
-    pub(crate) display_name: crate::dtos::common::NullableUpdate<String>,
-    /// Case-sensitive tag changes. Omitted keys stay unchanged; null removes a key.
+    /// Tag changes; keys are compared ignoring case. Omitted keys stay unchanged; null removes a key.
     /// `Name` sets the display name. The user name and YRN do not change.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, Option<String>>,

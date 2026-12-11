@@ -131,9 +131,9 @@ pub async fn register_member(
     tenant_id: Uuid,
     email: &str,
     password: &str,
-    display_name: Option<&str>,
+    resource_tags: serde_json::Value,
 ) -> Result<crate::models::user_users::Model, YorishiroError> {
-    let user = crate::models::user_users::create_user(txn, email, password, display_name).await?;
+    let user = crate::models::user_users::create_user(txn, email, password, resource_tags).await?;
     crate::models::tenant_memberships::add_member_in_transaction(txn, tenant_id, user.id).await?;
     Ok(user)
 }
@@ -143,16 +143,18 @@ pub(crate) async fn signup_account(
     max_tenants: Option<i32>,
     email: &str,
     password: &str,
-    display_name: Option<&str>,
+    resource_tags: std::collections::BTreeMap<String, String>,
 ) -> Result<(crate::models::user_users::Model, Uuid), YorishiroError> {
+    let tags = crate::models::resource_tags::from_map(
+        resource_tags,
+        crate::models::resource_tags::Keys::IgnoreCase,
+    )?;
+    let name = crate::models::resource_tags::display_name(&tags)
+        .unwrap_or(email)
+        .to_owned();
     let txn = crate::db::begin_write(db).await.internal()?;
-    let tenant = crate::models::tenant_tenants::create_tenant(
-        &txn,
-        display_name.unwrap_or(email),
-        max_tenants,
-    )
-    .await?;
-    let user = register_member(&txn, tenant.id, email, password, display_name).await?;
+    let tenant = crate::models::tenant_tenants::create_tenant(&txn, &name, max_tenants).await?;
+    let user = register_member(&txn, tenant.id, email, password, tags).await?;
     assign_initial_root(&txn, tenant.id, user.id).await?;
     txn.commit().await.internal()?;
     Ok((user, tenant.id))
@@ -163,10 +165,14 @@ pub(crate) async fn setup_first_account(
     max_tenants: Option<i32>,
     email: &str,
     password: &str,
-    display_name: Option<&str>,
+    resource_tags: std::collections::BTreeMap<String, String>,
 ) -> Result<SetupAccount, YorishiroError> {
     use crate::models::tenant_tenants;
 
+    let tags = crate::models::resource_tags::from_map(
+        resource_tags,
+        crate::models::resource_tags::Keys::IgnoreCase,
+    )?;
     if max_tenants.is_none() {
         return Err(YorishiroError::not_found(
             "the setup wizard is not enabled on this deployment",
@@ -180,7 +186,7 @@ pub(crate) async fn setup_first_account(
         });
     }
     let tenant = tenant_tenants::create_tenant(&txn, "default", max_tenants).await?;
-    let user = register_member(&txn, tenant.id, email, password, display_name).await?;
+    let user = register_member(&txn, tenant.id, email, password, tags).await?;
     assign_initial_root(&txn, tenant.id, user.id).await?;
     txn.commit().await.internal()?;
     Ok(SetupAccount {

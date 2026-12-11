@@ -45,7 +45,7 @@ async fn failed_setup_rolls_back_before_a_valid_retry() {
             &ctx.db,
             "taken@example.com",
             "hunter2-hunter2",
-            None,
+            serde_json::json!({}),
         )
         .await
         .unwrap();
@@ -117,7 +117,7 @@ async fn setup_bootstraps_once_and_refuses_a_second_call() {
             .json(&serde_json::json!({
                 "email": "owner@example.com",
                 "password": "hunter2-hunter2",
-                "display_name": "Owner",
+                "resource_tags": {"Name": "Owner"},
             }))
             .await;
         response.assert_status(StatusCode::CREATED);

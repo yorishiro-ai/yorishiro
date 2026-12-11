@@ -41,7 +41,7 @@ pub(crate) async fn create_as(
     actor: &AuthContext,
     user_name: &str,
     password: &str,
-    display_name: Option<&str>,
+    resource_tags: BTreeMap<String, String>,
 ) -> Result<user_users::Model, YorishiroError> {
     crate::models::iam::access::run_tenant(db, actor, Action::CreateUser, async |txn| {
         let user = crate::models::tenant_memberships::create_tenant_user_member(
@@ -49,7 +49,10 @@ pub(crate) async fn create_as(
             actor.tenant_id,
             user_name,
             password,
-            display_name,
+            crate::models::resource_tags::from_map(
+                resource_tags,
+                crate::models::resource_tags::Keys::IgnoreCase,
+            )?,
         )
         .await?;
         crate::models::api_events::record(
@@ -62,26 +65,14 @@ pub(crate) async fn create_as(
     .await
 }
 
-/// Applies tag changes, with the legacy display name field as an alias for `Name`.
+/// Applies partial tag changes to a user.
 pub(crate) async fn update_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
     user_id: Uuid,
-    display_name: crate::dtos::common::NullableUpdate<String>,
-    mut resource_tags: BTreeMap<String, Option<String>>,
+    resource_tags: BTreeMap<String, Option<String>>,
 ) -> Result<user_users::Model, YorishiroError> {
     crate::models::iam::access::run_tenant(db, actor, Action::UpdateUser, async |txn| {
-        if let crate::dtos::common::NullableUpdate::Replace(name) = display_name
-            && resource_tags
-                .insert(crate::models::resource_tags::NAME.to_owned(), name)
-                .is_some()
-        {
-            return Err(YorishiroError::ValidationFailed {
-                message: "display_name and resource_tags.Name cannot both be set".into(),
-                details: vec![],
-                hint: "provide resource_tags.Name only".into(),
-            });
-        }
         if resource_tags.is_empty() {
             return user_users::find_in_tenant(txn, actor.tenant_id, user_id).await;
         }

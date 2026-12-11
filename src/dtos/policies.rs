@@ -97,7 +97,6 @@ pub(crate) struct PolicyRecord {
     /// `yrn:iam:<tenant-id>:policy/<name>`; a managed policy uses `yorishiro` in place of the tenant id.
     pub yrn: String,
     pub name: String,
-    pub display_name: Option<String>,
     #[schemars(with = "BTreeMap<String, String>")]
     pub resource_tags: serde_json::Value,
     /// A managed policy is defined by the product and cannot be tagged, versioned or deleted.
@@ -114,8 +113,6 @@ impl From<crate::models::iam_policies::PolicyView> for PolicyRecord {
             tenant_id: policy.tenant_id,
             yrn: policy.yrn,
             name: policy.name,
-            display_name: crate::models::resource_tags::display_name(&policy.resource_tags)
-                .map(str::to_owned),
             resource_tags: policy.resource_tags,
             managed: policy.managed,
             default_version_id: policy.default_version_id,

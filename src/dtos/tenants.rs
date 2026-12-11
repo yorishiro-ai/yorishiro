@@ -29,7 +29,6 @@ pub(crate) struct TenantRecord {
     pub(crate) id: Uuid,
     pub(crate) yrn: String,
     pub(crate) name: String,
-    pub(crate) display_name: Option<String>,
     #[schemars(with = "BTreeMap<String, String>")]
     pub(crate) resource_tags: serde_json::Value,
     pub(crate) max_workspaces: Option<i32>,
@@ -48,8 +47,6 @@ impl TenantRecord {
             }
             .yrn(),
             name: tenant.name,
-            display_name: crate::models::resource_tags::display_name(&tenant.resource_tags)
-                .map(str::to_owned),
             resource_tags: tenant.resource_tags,
             max_workspaces: tenant.max_workspaces,
             created_at: crate::data::time::render(ctx, &tenant.created_at),

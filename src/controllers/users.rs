@@ -41,7 +41,7 @@ async fn create_user(
         &actor,
         &body.user_name,
         &body.password,
-        body.display_name.as_deref(),
+        body.resource_tags,
     )
     .await?;
     Ok(Created(UserRecord::render(&ctx, actor.tenant_id, user)))
@@ -62,14 +62,8 @@ async fn update_user(
     Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
     Json(body): Json<UpdateUserRequest>,
 ) -> Result<Json<UserRecord>, ApiError> {
-    let user = crate::models::iam::users::update_as(
-        &ctx.db,
-        &actor,
-        user_id,
-        body.display_name,
-        body.resource_tags,
-    )
-    .await?;
+    let user =
+        crate::models::iam::users::update_as(&ctx.db, &actor, user_id, body.resource_tags).await?;
     Ok(Json(UserRecord::render(&ctx, actor.tenant_id, user)))
 }
 

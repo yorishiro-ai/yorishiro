@@ -6,7 +6,9 @@ pub struct SignupRequest {
     /// The email the new tenant root signs in with.
     pub email: String,
     pub password: String,
-    pub display_name: Option<String>,
+    /// Tags for the new account; `Name` is its display name, and the tenant takes it as its name.
+    #[serde(default)]
+    pub resource_tags: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]

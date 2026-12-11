@@ -12,10 +12,6 @@ pub(crate) use operations::{find_in_tenant, update_resource_tags};
 pub(crate) use operations::{verify_login, verify_tenant_login};
 
 impl Model {
-    pub(crate) fn display_name(&self) -> Option<&str> {
-        crate::models::resource_tags::display_name(&self.resource_tags)
-    }
-
     /// The YRN of the user in `tenant_id`; a root user has no name and uses the tenant's root YRN.
     pub(crate) fn yrn(&self, tenant_id: Uuid) -> String {
         self.user_name.as_deref().map_or_else(
@@ -28,13 +24,6 @@ impl Model {
     pub(crate) fn root_email(&self) -> String {
         self.email.clone().unwrap_or_default()
     }
-}
-
-pub(crate) fn tags_from_display_name(name: Option<&str>) -> serde_json::Value {
-    name.map_or_else(
-        || serde_json::json!({}),
-        |name| serde_json::json!({crate::models::resource_tags::NAME: name}),
-    )
 }
 
 crate::models::stamped::stamped_behavior!(id, created);

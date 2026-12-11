@@ -111,7 +111,11 @@ impl Model {
             if changes.is_empty() {
                 return Ok(group);
             }
-            crate::models::resource_tags::apply_changes(&mut group.resource_tags, changes)?;
+            crate::models::resource_tags::apply_changes(
+                &mut group.resource_tags,
+                changes,
+                crate::models::resource_tags::Keys::Exact,
+            )?;
             let tags = std::mem::take(&mut group.resource_tags);
             let mut group: ActiveModel = group.into();
             group.resource_tags = Set(tags);

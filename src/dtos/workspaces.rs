@@ -22,7 +22,6 @@ pub(crate) struct WorkspaceDetail {
     pub(crate) tenant_id: Uuid,
     pub(crate) yrn: String,
     pub(crate) name: String,
-    pub(crate) display_name: Option<String>,
     #[schemars(with = "BTreeMap<String, String>")]
     pub(crate) resource_tags: serde_json::Value,
     pub(crate) max_entities: Option<i32>,
