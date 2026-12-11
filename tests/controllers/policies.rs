@@ -36,7 +36,9 @@ async fn policies_are_named_and_versioned_and_evaluate_their_default_version() {
 
         for (name, document, status) in [
             ("group-lister", allow("iam:ListGroups"), StatusCode::CONFLICT),
+            ("GROUP-Lister", allow("iam:ListGroups"), StatusCode::CONFLICT),
             ("AdministratorAccess", allow("iam:ListGroups"), StatusCode::CONFLICT),
+            ("administratoraccess", allow("iam:ListGroups"), StatusCode::CONFLICT),
             ("bad name", allow("iam:ListGroups"), StatusCode::UNPROCESSABLE_ENTITY),
             ("old-format", json!({"statements":[]}), StatusCode::UNPROCESSABLE_ENTITY),
             ("unknown-action", allow("iam:Nope"), StatusCode::UNPROCESSABLE_ENTITY),
@@ -327,6 +329,33 @@ async fn a_delegate_cannot_mint_a_policy_that_grants_everything() {
         create(&root_auth, "everything", everything)
             .await
             .assert_status(StatusCode::CREATED);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stored_policy_with_a_managed_name_is_not_managed() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let auth = format!("Bearer {key}");
+        // A row from before names were reserved ignoring case: the name alone must not make it managed.
+        let legacy = yorishiro::models::iam_policies::ActiveModel {
+            tenant_id: Set(tenant.tenant_id),
+            name: Set("administratoraccess".to_owned()),
+            name_key: Set("administratoraccess".to_owned()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        request
+            .delete(&format!("/api/policies/{}", legacy.id))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
     })
     .await;
 }

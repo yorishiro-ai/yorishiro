@@ -38,6 +38,7 @@ pub struct AttachedPolicy {
 /// The document that decides requests for one policy a user holds.
 #[derive(Clone, Debug)]
 pub(crate) struct EffectivePolicy {
+    pub(crate) id: Uuid,
     pub(crate) name: String,
     document: serde_json::Value,
 }
@@ -45,7 +46,7 @@ pub(crate) struct EffectivePolicy {
 impl EffectivePolicy {
     /// Parses the document, using the one generated from code for a managed policy.
     pub(crate) fn parse(&self, tenant_id: Uuid) -> Result<Policy, YorishiroError> {
-        if let Some(managed) = crate::models::iam::builtin::managed_policy(&self.name, tenant_id)? {
+        if let Some(managed) = crate::models::iam::builtin::managed_policy(self.id, tenant_id)? {
             return Ok(managed);
         }
         let json = serde_json::to_string(&self.document).internal()?;
@@ -69,7 +70,7 @@ impl Model {
         .await?;
         rows.into_iter()
             .map(|row| {
-                let managed = crate::models::iam::builtin::is_managed_policy_name(&row.name);
+                let managed = crate::models::iam::builtin::is_managed_policy_id(row.id);
                 let (default_version_id, document) =
                     if let Some(version) = iam_policy_versions::virtual_version(&row) {
                         (version.id, version.document)
@@ -85,7 +86,7 @@ impl Model {
                 Ok(PolicyView {
                     id: row.id,
                     tenant_id: row.tenant_id,
-                    yrn: crate::models::iam::builtin::policy_yrn(row.tenant_id, &row.name),
+                    yrn: crate::models::iam::builtin::policy_yrn(row.tenant_id, row.id, &row.name),
                     name: row.name,
                     resource_tags: row.resource_tags,
                     managed,
@@ -168,7 +169,7 @@ impl Model {
             let mut policy = Self::find(txn, actor.tenant_id, id)
                 .await?
                 .or_not_found("IAM policy was not found")?;
-            if crate::models::iam::builtin::is_managed_policy_name(&policy.name) {
+            if crate::models::iam::builtin::is_managed_policy_id(policy.id) {
                 return Err(YorishiroError::Conflict {
                     message: "managed policies cannot be tagged".into(),
                 });
@@ -209,7 +210,7 @@ impl Model {
             let policy = Self::find(txn, actor.tenant_id, id)
                 .await?
                 .or_not_found("IAM policy was not found")?;
-            if crate::models::iam::builtin::is_managed_policy_name(&policy.name) {
+            if crate::models::iam::builtin::is_managed_policy_id(policy.id) {
                 return Err(YorishiroError::Conflict {
                     message: "managed policies cannot be deleted".into(),
                 });
@@ -289,7 +290,7 @@ impl Model {
             .filter_map(|id| rows.iter().find(|row| row.id == *id))
             .map(|row| AttachedPolicy {
                 policy_id: row.id,
-                yrn: crate::models::iam::builtin::policy_yrn(tenant_id, &row.name),
+                yrn: crate::models::iam::builtin::policy_yrn(tenant_id, row.id, &row.name),
                 name: row.name.clone(),
             })
             .collect())
@@ -321,7 +322,7 @@ impl Model {
 
     /// Whether the policy is the managed `AdministratorAccess`.
     pub(crate) fn is_administrator_access(&self) -> bool {
-        self.name == crate::models::iam::builtin::ADMINISTRATOR_ACCESS
+        self.id == crate::models::iam::builtin::administrator_access_id()
     }
 
     /// Every policy that applies to a user, from direct attachments and from group memberships, with the document that decides requests.
@@ -335,6 +336,7 @@ impl Model {
         Ok(views
             .into_iter()
             .map(|view| EffectivePolicy {
+                id: view.id,
                 name: view.name,
                 document: view.document,
             })
@@ -392,6 +394,7 @@ impl Model {
         iam_policy_versions::validate_document(txn, tenant_id, &document).await?;
         let policy = ActiveModel {
             tenant_id: Set(tenant_id),
+            name_key: Set(name.to_lowercase()),
             name: Set(name),
             ..Default::default()
         }
@@ -411,6 +414,7 @@ impl Model {
             id,
             tenant_id,
             name: name.to_owned(),
+            name_key: name.to_lowercase(),
             resource_tags: serde_json::json!({}),
             created_at: epoch,
             updated_at: epoch,
