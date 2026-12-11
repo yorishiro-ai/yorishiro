@@ -347,7 +347,7 @@ pub(crate) async fn create_for_actor(
         crate::models::iam::access::select_workspace(&ctx.db, &actor, Action::CreateEntity).await?;
     actor.workspace_id = Some(workspace_id);
     let quotas = crate::data::quotas::for_tenant(ctx, actor.tenant_id).await?;
-    WorkspaceSession::run(
+    let record = WorkspaceSession::run(
         ctx,
         actor,
         WorkspaceTarget::Workspace(workspace_id),
@@ -362,7 +362,12 @@ pub(crate) async fn create_for_actor(
             Ok(record)
         },
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::CreateEntity,
+        &serde_json::json!({"entity_id": record.id, "entity_type": record.entity_type}),
+    );
+    Ok(record)
 }
 
 pub(crate) async fn update_for_actor(
