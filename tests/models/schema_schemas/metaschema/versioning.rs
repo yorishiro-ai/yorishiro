@@ -102,6 +102,16 @@ fn breaking_changes_are_reported() {
                 "relation_types": { "part_of": { "source": "task", "target": "project" } }
             }),
         ),
+    ];
+    for (old, new) in cases {
+        let d = diff(&parse(old.clone()), &parse(new.clone()));
+        assert!(d.is_breaking, "{old} -> {new}: {:?}", d.reasons);
+    }
+}
+
+#[test]
+fn breaking_changes_to_nested_fields_are_reported() {
+    let cases = [
         // removing nested object field is breaking
         (
             json!({
@@ -157,7 +167,7 @@ fn breaking_changes_are_reported() {
     ];
     for (old, new) in cases {
         let d = diff(&parse(old.clone()), &parse(new.clone()));
-        assert!(d.is_breaking, "{old} -> {new}");
+        assert!(d.is_breaking, "{old} -> {new}: {:?}", d.reasons);
     }
 }
 
