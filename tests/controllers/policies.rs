@@ -225,6 +225,16 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
             .json::<Vec<Value>>();
         assert_eq!(versions.len(), 1);
         assert_eq!(versions[0]["version_id"], administrator["default_version_id"]);
+        assert_eq!(versions[0]["version_number"], 1);
+        let mut document = administrator["document"].clone();
+        document.sort_all_objects();
+        let expected = uuid::Uuid::new_v5(&policy_id.parse().unwrap(), document.to_string().as_bytes());
+        assert_eq!(versions[0]["version_id"], expected.to_string());
+        request
+            .get(&format!("/api/policies/{policy_id}/versions/{policy_id}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
         request
             .get(&format!(
                 "/api/policies/{policy_id}/versions/{}",

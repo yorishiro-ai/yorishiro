@@ -1,7 +1,7 @@
 //! IAM policy versions: a policy's document only changes by adding a version, and evaluation uses the default one.
 //!
 //! A policy holds at most five versions.
-//! A managed policy exposes one virtual version generated from code, whose id is the policy's own id.
+//! A managed policy exposes one virtual version whose ID depends on its generated document.
 
 use crate::error::OptionExt;
 pub use crate::models::_entities::iam_policy_versions::{ActiveModel, Column, Entity, Model};
@@ -340,10 +340,11 @@ impl Model {
 
 /// The single version a managed policy exposes, or `None` for a tenant-owned policy.
 pub(crate) fn virtual_version(policy: &iam_policies::Model) -> Option<PolicyVersion> {
-    let document = crate::models::iam::builtin::managed_policy_name(policy.id)
+    let mut document = crate::models::iam::builtin::managed_policy_name(policy.id)
         .and_then(crate::models::iam::builtin::managed_document)?;
+    document.sort_all_objects();
     Some(PolicyVersion {
-        id: policy.id,
+        id: Uuid::new_v5(&policy.id, document.to_string().as_bytes()),
         policy_id: policy.id,
         version_number: 1,
         is_default: true,
