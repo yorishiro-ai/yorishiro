@@ -5,8 +5,8 @@ use chrono::{DateTime, Utc};
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
 use sea_orm::{
-    ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, FromQueryResult,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -84,9 +84,14 @@ pub struct ForkRecord {
 #[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "CreateForkRequest")]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the request groups the three source selectors"
+)]
 pub struct CreateInput {
     pub source_workspace_id: Uuid,
     pub source_schema_id: Uuid,
+    pub source_schema_version: i32,
 }
 
 #[derive(Clone, Deserialize, schemars::JsonSchema)]
@@ -97,8 +102,8 @@ pub struct UpdateInput {
     pub action: Option<String>,
     #[serde(default)]
     pub force: bool,
-    pub expected_fork_schema_id: Option<Uuid>,
-    pub expected_source_schema_id: Option<Uuid>,
+    pub expected_fork_schema_version: Option<i32>,
+    pub expected_source_schema_version: Option<i32>,
 }
 
 #[derive(FromQueryResult)]
@@ -110,21 +115,23 @@ fn parse_definition(value: Json) -> Result<MetaSchemaDefinition, YorishiroError>
     serde_json::from_value(value).internal()
 }
 
-async fn source_by_id<C: ConnectionTrait>(
+async fn source_by_version<C: ConnectionTrait>(
     conn: &C,
     tenant_id: Uuid,
     source_workspace_id: Uuid,
     source_schema_id: Uuid,
+    version: i32,
 ) -> Result<Option<schema_schemas::Model>, YorishiroError> {
     // PostgreSQL uses the scoped SECURITY DEFINER function so fork source reads can cross workspace RLS; SQLite is single-tenant.
     if crate::db::is_postgres(conn) {
         let query = Query::select()
             .column(Asterisk)
             .from_function(
-                Func::cust(Alias::new("workspace_schema_fork_source_by_id")).args([
+                Func::cust(Alias::new("workspace_schema_fork_source_version")).args([
                     Expr::val(tenant_id),
                     Expr::val(source_workspace_id),
                     Expr::val(source_schema_id),
+                    Expr::val(version),
                 ]),
                 Alias::new("source"),
             )
@@ -136,7 +143,8 @@ async fn source_by_id<C: ConnectionTrait>(
     }
 
     schema_schemas::Entity::find()
-        .filter(SchemaColumn::Id.eq(source_schema_id))
+        .filter(SchemaColumn::SchemaBodyId.eq(source_schema_id))
+        .filter(SchemaColumn::Version.eq(version))
         .filter(SchemaColumn::TenantId.eq(tenant_id))
         .filter(SchemaColumn::WorkspaceId.eq(source_workspace_id))
         .one(conn)
@@ -221,13 +229,20 @@ async fn current_source<C: ConnectionTrait>(
     tenant_id: Uuid,
     source_workspace_id: Uuid,
     source_schema_id: Uuid,
+    version: i32,
 ) -> Result<schema_schemas::Model, YorishiroError> {
-    let source = source_by_id(conn, tenant_id, source_workspace_id, source_schema_id)
-        .await?
-        .or_not_found("source schema was not found")?;
+    let source = source_by_version(
+        conn,
+        tenant_id,
+        source_workspace_id,
+        source_schema_id,
+        version,
+    )
+    .await?
+    .or_not_found("source schema was not found")?;
     if source.status != schema_schemas::SchemaStatus::Active.as_db_str() {
         return Err(YorishiroError::ValidationFailed {
-            message: "source_schema_id must name the active source schema".into(),
+            message: "the source schema version must be active".into(),
             details: vec![],
             hint: "use the current active schema version".into(),
         });
@@ -261,20 +276,6 @@ async fn get_fork<C: ConnectionTrait>(
         .or_not_found(format!("schema fork '{fork_id}' was not found"))
 }
 
-async fn next_version<C: ConnectionTrait>(
-    conn: &C,
-    workspace_id: Uuid,
-) -> Result<i32, YorishiroError> {
-    let max = schema_schemas::Entity::find()
-        .filter(SchemaColumn::WorkspaceId.eq(workspace_id))
-        .order_by_desc(SchemaColumn::Version)
-        .one(conn)
-        .await
-        .internal()?
-        .map_or(0, |row| row.version);
-    Ok(max + 1)
-}
-
 async fn insert_fork_head<C: ConnectionTrait>(
     conn: &C,
     tenant_id: Uuid,
@@ -284,10 +285,17 @@ async fn insert_fork_head<C: ConnectionTrait>(
     validate_definition(definition)?;
     let name = definition.name.clone();
     schema_schemas::lock_version(conn, workspace_id).await?;
-    let version = next_version(conn, workspace_id).await?;
+    let (body_id, version) =
+        crate::models::schema_bodies::issue_version(conn, workspace_id).await?;
     schema_schemas::ActiveModel {
+        id: ActiveValue::Set(if version == 1 {
+            body_id
+        } else {
+            crate::db::new_id()
+        }),
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
+        schema_body_id: ActiveValue::Set(body_id),
         name: ActiveValue::Set(name),
         version: ActiveValue::Set(version),
         definition: ActiveValue::Set(serde_json::to_value(definition).internal()?),
@@ -308,28 +316,33 @@ async fn insert_fork_head<C: ConnectionTrait>(
 }
 
 async fn to_record<C: ConnectionTrait>(conn: &C, row: Model) -> Result<ForkRecord, YorishiroError> {
-    let head = schema_schemas::Entity::find_by_id(row.fork_schema_id)
-        .one(conn)
-        .await
-        .internal()?
-        .or_internal("fork head is missing")?;
+    let head = schema_schemas::get_exact_version(
+        conn,
+        row.workspace_id,
+        row.fork_schema_body_id,
+        row.fork_schema_version,
+    )
+    .await?;
     let source_active = latest_source_by_name(conn, row.tenant_id, row.source_workspace_id).await?;
     let upstream_version = source_active
-        .filter(|source| source.version > row.source_schema_version)
+        .filter(|source| {
+            source.schema_body_id == row.source_schema_body_id
+                && source.version > row.source_schema_version
+        })
         .map(|source| source.version);
     Ok(ForkRecord {
         id: row.id,
         tenant_id: row.tenant_id,
         workspace_id: row.workspace_id,
         source_workspace_id: row.source_workspace_id,
-        source_schema_id: row.source_schema_id,
+        source_schema_id: row.source_schema_body_id,
         source_schema_version: row.source_schema_version,
         source_schema_name: row.source_schema_name,
-        fork_schema_id: row.fork_schema_id,
+        fork_schema_id: row.fork_schema_body_id,
         fork_schema_version: head.version,
         customized: row.customized,
         upstream_version,
-        definition: parse_definition(head.definition)?,
+        definition: head.definition,
         created_at: row.created_at.into(),
         updated_at: row.updated_at.into(),
     })
@@ -375,6 +388,7 @@ pub async fn create<C: ConnectionTrait>(
         tenant_id,
         input.source_workspace_id,
         input.source_schema_id,
+        input.source_schema_version,
     )
     .await?;
     let mut pending = vec![input.source_workspace_id];
@@ -401,10 +415,11 @@ pub async fn create<C: ConnectionTrait>(
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
         source_workspace_id: ActiveValue::Set(input.source_workspace_id),
-        source_schema_id: ActiveValue::Set(source.id),
+        source_schema_body_id: ActiveValue::Set(source.schema_body_id),
         source_schema_version: ActiveValue::Set(source.version),
         source_schema_name: ActiveValue::Set(source.name),
-        fork_schema_id: ActiveValue::Set(head.id),
+        fork_schema_body_id: ActiveValue::Set(head.schema_body_id),
+        fork_schema_version: ActiveValue::Set(head.version),
         customized: ActiveValue::Set(false),
         ..Default::default()
     };
@@ -418,7 +433,8 @@ pub async fn create<C: ConnectionTrait>(
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
         fork_id: ActiveValue::Set(row.id),
-        schema_id: ActiveValue::Set(row.fork_schema_id),
+        schema_body_id: ActiveValue::Set(row.fork_schema_body_id),
+        schema_version: ActiveValue::Set(row.fork_schema_version),
         ..Default::default()
     }
     .insert(conn)
@@ -445,8 +461,8 @@ pub async fn update<C: ConnectionTrait>(
         .await
         .internal()?;
     let fork = get_fork(conn, tenant_id, workspace_id, fork_id).await?;
-    if let Some(expected) = input.expected_fork_schema_id
-        && expected != fork.fork_schema_id
+    if let Some(expected) = input.expected_fork_schema_version
+        && expected != fork.fork_schema_version
     {
         return Err(YorishiroError::Conflict {
             message: "the schema fork changed since it was read".into(),
@@ -454,13 +470,6 @@ pub async fn update<C: ConnectionTrait>(
     }
     let (definition, source_update) = if let Some(definition) = input.definition {
         validate_definition(&definition)?;
-        if definition.name != fork.source_schema_name {
-            return Err(YorishiroError::ValidationFailed {
-                message: "a fork definition cannot rename its source schema".into(),
-                details: vec![],
-                hint: "keep definition.name equal to source_schema_name".into(),
-            });
-        }
         (definition, None)
     } else {
         if input.action.as_deref() != Some("follow") {
@@ -476,8 +485,13 @@ pub async fn update<C: ConnectionTrait>(
             });
         }
         let source = latest_source(conn, tenant_id, fork.source_workspace_id).await?;
-        if let Some(expected) = input.expected_source_schema_id
-            && expected != source.id
+        if source.schema_body_id != fork.source_schema_body_id {
+            return Err(YorishiroError::Conflict {
+                message: "the source workspace has a different schema body".into(),
+            });
+        }
+        if let Some(expected) = input.expected_source_schema_version
+            && expected != source.version
         {
             return Err(YorishiroError::Conflict {
                 message: "the source schema changed since it was read".into(),
@@ -485,22 +499,23 @@ pub async fn update<C: ConnectionTrait>(
         }
         (parse_definition(source.definition.clone())?, Some(source))
     };
-    let previous_head_id = fork.fork_schema_id;
+    let previous_head = (fork.fork_schema_body_id, fork.fork_schema_version);
     let head = insert_fork_head(conn, tenant_id, workspace_id, &definition).await?;
+    let head_body_id = head.schema_body_id;
     let mut active: ActiveModel = fork.into();
-    active.fork_schema_id = ActiveValue::Set(head.id);
+    active.fork_schema_body_id = ActiveValue::Set(head_body_id);
+    active.fork_schema_version = ActiveValue::Set(head.version);
     active.customized = ActiveValue::Set(source_update.is_none());
     active.updated_at = ActiveValue::Set(crate::data::time::now().into());
     if let Some(source) = source_update {
-        active.source_schema_id = ActiveValue::Set(source.id);
         active.source_schema_version = ActiveValue::Set(source.version);
-        // The source's name may have changed since the fork was made; the fork's new head carries the same name.
         active.source_schema_name = ActiveValue::Set(source.name);
     }
     let updated = Entity::update_many()
         .set(active)
         .filter(Column::Id.eq(fork_id))
-        .filter(Column::ForkSchemaId.eq(previous_head_id))
+        .filter(Column::ForkSchemaBodyId.eq(previous_head.0))
+        .filter(Column::ForkSchemaVersion.eq(previous_head.1))
         .exec(conn)
         .await
         .internal()?;
@@ -513,7 +528,8 @@ pub async fn update<C: ConnectionTrait>(
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
         fork_id: ActiveValue::Set(fork_id),
-        schema_id: ActiveValue::Set(head.id),
+        schema_body_id: ActiveValue::Set(head_body_id),
+        schema_version: ActiveValue::Set(head.version),
         ..Default::default()
     }
     .insert(conn)
@@ -528,23 +544,30 @@ pub async fn delete<C: ConnectionTrait>(
     workspace_id: Uuid,
     fork_id: Uuid,
 ) -> Result<(), YorishiroError> {
+    use crate::models::_entities::entity_entities as entities;
+
     crate::db::lock_for_update(conn, &format!("schema-fork:{workspace_id}:{fork_id}"))
         .await
         .internal()?;
     let fork = get_fork(conn, tenant_id, workspace_id, fork_id).await?;
-    let head_ids = fork_heads::Entity::find()
-        .filter(fork_heads::Column::ForkId.eq(fork.id))
-        .filter(fork_heads::Column::TenantId.eq(tenant_id))
-        .filter(fork_heads::Column::WorkspaceId.eq(workspace_id))
-        .all(conn)
-        .await
-        .internal()?
-        .into_iter()
-        .map(|head| head.schema_id)
-        .collect::<Vec<_>>();
-    let referenced = crate::models::_entities::entity_entities::Entity::find()
-        .filter(crate::models::_entities::entity_entities::Column::WorkspaceId.eq(workspace_id))
-        .filter(crate::models::_entities::entity_entities::Column::SchemaId.is_in(head_ids))
+    let referenced_heads = Query::select()
+        .expr(Expr::val(1))
+        .from(fork_heads::Entity)
+        .and_where(fork_heads::Column::ForkId.eq(fork.id))
+        .and_where(fork_heads::Column::TenantId.eq(tenant_id))
+        .and_where(fork_heads::Column::WorkspaceId.eq(workspace_id))
+        .and_where(
+            Expr::col((fork_heads::Entity, fork_heads::Column::SchemaBodyId))
+                .equals((entities::Entity, entities::Column::SchemaId)),
+        )
+        .and_where(
+            Expr::col((fork_heads::Entity, fork_heads::Column::SchemaVersion))
+                .equals((entities::Entity, entities::Column::SchemaVersion)),
+        )
+        .to_owned();
+    let referenced = entities::Entity::find()
+        .filter(entities::Column::WorkspaceId.eq(workspace_id))
+        .filter(Expr::exists(referenced_heads))
         .count(conn)
         .await
         .internal()?

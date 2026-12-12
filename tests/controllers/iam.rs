@@ -204,15 +204,15 @@ async fn schema_ids_resolve_the_workspace_and_creation_refuses_ambiguity() {
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         request
-            .post(&format!("/api/schemas/{id}:archive"))
+            .post(&format!("/api/schemas/{id}/versions/1/archive"))
             .add_header("Authorization", format!("Bearer {key}"))
             .await
             .assert_status_ok();
         request
-            .delete(&format!("/api/schemas/{id}"))
+            .delete(&format!("/api/schemas/{id}/versions/1"))
             .add_header("Authorization", format!("Bearer {key}"))
             .await
-            .assert_status(StatusCode::CONFLICT);
+            .assert_status(StatusCode::NO_CONTENT);
     })
     .await;
 }

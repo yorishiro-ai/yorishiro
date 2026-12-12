@@ -31,7 +31,10 @@ async fn reindex_embedding_for_record(
     workspace_id: Uuid,
     record: &EmbeddingSnapshot,
     provider: &dyn EmbeddingProvider,
-    schemas: &mut std::collections::HashMap<Uuid, crate::models::schema_schemas::SchemaRecord>,
+    schemas: &mut std::collections::HashMap<
+        (Uuid, i32),
+        crate::models::schema_schemas::SchemaRecord,
+    >,
 ) -> Result<Option<Vec<f32>>, YorishiroError> {
     let Some(text) = reindex_document(conn, workspace_id, record, schemas).await? else {
         return Ok(None);
@@ -45,13 +48,22 @@ pub(crate) async fn reindex_document(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     record: &EmbeddingSnapshot,
-    schemas: &mut std::collections::HashMap<Uuid, crate::models::schema_schemas::SchemaRecord>,
+    schemas: &mut std::collections::HashMap<
+        (Uuid, i32),
+        crate::models::schema_schemas::SchemaRecord,
+    >,
 ) -> Result<Option<String>, YorishiroError> {
-    // Schema definitions are versioned by ID; a new version cannot change this snapshot's schema.
-    let schema = match schemas.entry(record.schema_id) {
+    let key = (record.schema_id, record.schema_version);
+    let schema = match schemas.entry(key) {
         std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
         std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
-            crate::models::schema_schemas::get_by_id(conn, workspace_id, record.schema_id).await?,
+            crate::models::schema_schemas::get_exact_version(
+                conn,
+                workspace_id,
+                record.schema_id,
+                record.schema_version,
+            )
+            .await?,
         ),
     };
     let entity_type_def = schema

@@ -240,7 +240,7 @@ async fn assert_import_preserves_schema_versions(required: bool, archive_head: b
                 let schema = schema.json::<Value>();
                 let id = schema["schema"]["schema_id"].as_str().unwrap();
                 request
-                    .post(&format!("/api/schemas/{id}:archive"))
+                    .post(&format!("/api/schemas/{id}/versions/{version}/archive"))
                     .add_header("Authorization", &auth)
                     .await
                     .assert_status_ok();

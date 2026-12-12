@@ -1,7 +1,7 @@
 //! Schema drift reports and batch migration: dry run, and fill-defaults for entities behind the active schema version.
 
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue, PaginatorTrait, QueryOrder, QuerySelect};
+use sea_orm::{ActiveValue, ExprTrait, PaginatorTrait, QueryOrder, QuerySelect};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -69,7 +69,8 @@ pub async fn migration_dry_run(
     while let Some(page) = rows.fetch_and_next().await.internal()? {
         for row in page {
             total += 1;
-            if row.schema_id == active.id {
+            if Some(row.schema_id) == active.schema_body_id && row.schema_version == active.version
+            {
                 current += 1;
                 continue;
             }
@@ -192,7 +193,11 @@ pub(crate) async fn fill_defaults(
             Column::EmbeddingSyncToken,
         ])
         .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::SchemaId.ne(active.id))
+        .filter(
+            Column::SchemaId
+                .ne(active.schema_body_id)
+                .or(Column::SchemaVersion.ne(active.version)),
+        )
         .into_model::<FillCandidate>()
         .all(conn)
         .await

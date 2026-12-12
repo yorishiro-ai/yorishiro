@@ -7,6 +7,67 @@ use yorishiro::models::{entity_entities, schema_schemas};
 
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
+#[tokio::test]
+async fn entity_update_uses_its_exact_schema_version_after_a_new_version_is_created() {
+    use axum::http::StatusCode;
+    use sea_orm::EntityTrait;
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let schema = |name, field_type| {
+            json!({
+                "name": name,
+                "entity_types": {"note": {"fields": {"value": {"type": field_type}}}}
+            })
+        };
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&schema("original", "string"))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let response = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"value":"before"}}))
+            .await;
+        response.assert_status(StatusCode::CREATED);
+        let id: Uuid = response.json::<Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&schema("revised", "integer"))
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        request
+            .put(&format!("/api/entities/{id}"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data":{"value":"after"}}))
+            .await
+            .assert_status_ok();
+        let row = entity_entities::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let active = schema_schemas::get_workspace_schema(&ctx.db, tenant.workspace_id)
+            .await
+            .unwrap();
+        assert_eq!(row.schema_version, 1);
+        assert_eq!(active.schema_body_id, Some(row.schema_id));
+        assert_eq!(active.version, 2);
+        assert_eq!(row.data["value"], "after");
+    })
+    .await;
+}
+
 #[cfg(feature = "enterprise")]
 #[tokio::test]
 async fn entity_plan_quota_expires_but_manual_limit_remains() {

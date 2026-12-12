@@ -6,11 +6,11 @@ use crate::controllers::ApiError;
 use crate::controllers::Created;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
+use crate::dtos::schemas::SchemaVersionPath;
 use crate::models::schema_schemas::UpstreamChange;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 use crate::edition::ee::dtos::origin::MergeResponse;
 use crate::edition::ee::models::schema_schemas as origin;
@@ -26,29 +26,25 @@ async fn list_upstream_changes(
     Ok(Json(changes))
 }
 
-/// `GET /api/schemas/{schema_id}/merge-preview`: what following the template would do.
+/// Previews following the origin template for an exact schema version.
 async fn merge_preview(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
-        crate::dtos::common::SchemaIdPath<Uuid>,
-    >,
+    Path(SchemaVersionPath { schema_id, version }): Path<SchemaVersionPath>,
 ) -> Result<Json<MergePlan>, ApiError> {
     Ok(Json(
-        origin::merge_preview_for_actor(&ctx, actor, schema_id).await?,
+        origin::merge_preview_for_actor(&ctx, actor, schema_id, version).await?,
     ))
 }
 
-/// `POST /api/schemas/{schema_id}/merge`: write the merged definition as the next version.
+/// Writes the merged definition as the next version.
 async fn merge_apply(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
-        crate::dtos::common::SchemaIdPath<Uuid>,
-    >,
+    Path(SchemaVersionPath { schema_id, version }): Path<SchemaVersionPath>,
 ) -> Result<Created<MergeResponse>, ApiError> {
     Ok(Created(
-        origin::merge_apply_for_actor(&ctx, actor, schema_id).await?,
+        origin::merge_apply_for_actor(&ctx, actor, schema_id, version).await?,
     ))
 }
 
@@ -63,11 +59,11 @@ pub fn routes() -> Routes {
             }),
         )
         .add(
-            "/{schema_id}/merge-preview",
+            "/{schema_id}/versions/{version}/merge-preview",
             aide::axum::routing::get_with(merge_preview, |op| op.id("PreviewSchemaMerge")),
         )
         .add(
-            "/{schema_id}/merge",
+            "/{schema_id}/versions/{version}/merge",
             aide::axum::routing::post_with(merge_apply, |op| op.id("ApplySchemaMerge")),
         )
 }

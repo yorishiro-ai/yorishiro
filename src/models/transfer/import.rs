@@ -31,7 +31,7 @@ pub struct ImportResult {
 /// Records are re-inserted with freshly generated IDs.
 /// Source schema IDs and source entity IDs must each be unique within the document.
 /// A schema line preserves its exported status.
-/// An entity line uses the exact destination schema version mapped from its exported `schema_id`, or that ID itself if it already exists in the destination.
+/// Entity references resolve by schema body ID and version.
 /// A relation line preserves its exported status and remaps `source_id` and `target_id` through the entity lines already processed.
 /// A schema or entity line must therefore appear before anything that references it, which is the order `export::export_jsonl` produces.
 ///
@@ -58,7 +58,7 @@ pub(crate) async fn import_with_quota(
 ) -> Result<ImportResult, YorishiroError> {
     let mut result = ImportResult::default();
     let mut entity_id_map: HashMap<Uuid, Uuid> = HashMap::new();
-    let mut schema_id_map: HashMap<Uuid, Uuid> = HashMap::new();
+    let mut schema_versions = HashMap::new();
 
     for (line_no, line) in reader.lines().enumerate() {
         let line_no = line_no + 1;
@@ -79,8 +79,17 @@ pub(crate) async fn import_with_quota(
 
         match record {
             ExportRecord::Schema(schema) => {
-                let old_id = schema.id;
-                reject_duplicate(&schema_id_map, old_id, "schema", line_no)?;
+                let source = (schema.schema_body_id.unwrap_or(schema.id), schema.version);
+                if schema_versions.contains_key(&source) {
+                    return Err(YorishiroError::ValidationFailed {
+                        message: format!(
+                            "line {line_no}: duplicate source schema ID {} version {}",
+                            source.0, source.1
+                        ),
+                        details: vec![],
+                        hint: "each source schema body ID and version may appear only once".into(),
+                    });
+                }
                 let (created, _) = schema_schemas::create_schema_with_status(
                     conn,
                     tenant_id,
@@ -91,21 +100,22 @@ pub(crate) async fn import_with_quota(
                 )
                 .await
                 .map_err(|err| annotate_line(line_no, err))?;
-                schema_id_map.insert(old_id, created.id);
+                let body_id = created.schema_body_id.ok_or_else(|| {
+                    YorishiroError::Internal("imported schema has no body".into())
+                })?;
+                schema_versions.insert(source, (body_id, created.version));
                 result.schemas += 1;
             }
             ExportRecord::Entity(entity) => {
                 let old_id = entity.id;
                 reject_duplicate(&entity_id_map, old_id, "entity", line_no)?;
 
-                let schema_id = schema_id_map
-                    .get(&entity.schema_id)
-                    .copied()
-                    .unwrap_or(entity.schema_id);
+                let source = (entity.schema_id, entity.schema_version);
+                let schema = schema_versions.get(&source).copied().unwrap_or(source);
                 let created = entity_entities::create_at_schema_version(
                     conn,
                     workspace_id,
-                    schema_id,
+                    schema,
                     entity.entity_type,
                     entity.data,
                     imported_by,

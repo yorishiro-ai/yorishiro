@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -5,6 +7,19 @@ use uuid::Uuid;
 use crate::error::YorishiroError;
 use crate::models::schema_schemas::SchemaRecord;
 use crate::models::schema_schemas::metaschema::{MetaSchemaDefinition, VersioningDiff};
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct SchemaVersionPath {
+    pub(crate) schema_id: Uuid,
+    pub(crate) version: i32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateSchemaRequest {
+    /// Tags to set. A null value removes the key.
+    pub(crate) resource_tags: BTreeMap<String, Option<String>>,
+}
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct CreateSchemaResponse {

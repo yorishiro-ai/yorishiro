@@ -1,6 +1,5 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use uuid::Uuid;
 use yorishiro::App;
 
 use crate::requests::boot_request;
@@ -23,7 +22,7 @@ async fn schema_fork_tools_match_rest_and_enforce_workspace_scope() {
         let workspace_id = target["workspace_id"].as_str().unwrap().parse().unwrap();
         let key = issue_access_key(&ctx, workspace_id, tenant.owner_id).await;
         let read_key = issue_access_key(&ctx, workspace_id, crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await).await;
-        let input = json!({"workspace_id":workspace_id,"source_workspace_id":tenant.workspace_id,"source_schema_id":source["schema"]["schema_id"]});
+        let input = json!({"workspace_id":workspace_id,"source_workspace_id":tenant.workspace_id,"source_schema_id":source["schema"]["schema_id"],"source_schema_version":1});
         let denied = mcp_call(&request, &session, &read_key, 2, "tools/call", json!({"name":"create_schema_fork","arguments":input})).await;
         assert_eq!(denied["result"]["isError"], true);
         let created = mcp_call(&request, &session, &key, 3, "tools/call", json!({"name":"create_schema_fork","arguments":input})).await;
@@ -34,9 +33,9 @@ async fn schema_fork_tools_match_rest_and_enforce_workspace_scope() {
         assert_eq!(fork, rest.json::<Value>());
         let listed = mcp_call(&request, &session, &read_key, 4, "tools/call", json!({"name":"list_schema_forks","arguments":{"workspace_id":workspace_id}})).await;
         assert_eq!(tool_result_json(&listed), json!([fork.clone()]));
-        let stale = mcp_call(&request, &session, &key, 6, "tools/call", json!({"name":"update_schema_fork","arguments":{"workspace_id":workspace_id,"fork_id":id,"definition":fork["definition"],"expected_fork_schema_id":Uuid::new_v4()}})).await;
+        let stale = mcp_call(&request, &session, &key, 6, "tools/call", json!({"name":"update_schema_fork","arguments":{"workspace_id":workspace_id,"fork_id":id,"definition":fork["definition"],"expected_fork_schema_version":99}})).await;
         assert_eq!(stale["result"]["isError"], true);
-        let updated = mcp_call(&request, &session, &key, 7, "tools/call", json!({"name":"update_schema_fork","arguments":{"workspace_id":workspace_id,"fork_id":id,"definition":fork["definition"],"expected_fork_schema_id":fork["fork_schema_id"]}})).await;
+        let updated = mcp_call(&request, &session, &key, 7, "tools/call", json!({"name":"update_schema_fork","arguments":{"workspace_id":workspace_id,"fork_id":id,"definition":fork["definition"],"expected_fork_schema_version":fork["fork_schema_version"]}})).await;
         assert_eq!(tool_result_json(&updated)["fork_id"], fork["fork_id"]);
         let denied = mcp_call(&request, &session, &read_key, 8, "tools/call", json!({"name":"delete_schema_fork","arguments":{"workspace_id":workspace_id,"fork_id":id}})).await;
         assert_eq!(denied["result"]["isError"], true);

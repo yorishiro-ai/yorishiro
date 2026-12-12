@@ -309,7 +309,7 @@ async fn delete_disabled_in(
     tenant_id: Uuid,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::workspace_schema_fork_heads;
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set, sea_query::Expr};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
     crate::db::lock_for_update(txn, "schema-fork-cycle")
         .await
@@ -346,16 +346,7 @@ async fn delete_disabled_in(
         .exec(txn)
         .await
         .internal()?;
-    // Break workspace/schema and entity/schema dependencies before workspace cascades run.
-    workspace_workspaces::Entity::update_many()
-        .col_expr(
-            workspace_workspaces::Column::SchemaId,
-            Expr::value(Option::<Uuid>::None),
-        )
-        .filter(workspace_workspaces::Column::TenantId.eq(tenant_id))
-        .exec(txn)
-        .await
-        .internal()?;
+    // Break entity/schema dependencies before workspace cascades run.
     entity_entities::Entity::delete_many()
         .filter(entity_entities::Column::WorkspaceId.is_in(workspace_ids.clone()))
         .exec(txn)

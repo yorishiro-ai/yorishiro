@@ -103,7 +103,7 @@ pub(crate) async fn list_for_actor(
             let summary = merge::three_way(&base, &template_definition, &schema_definition).summary;
             Ok(UpstreamChange {
                 workspace_id: row.workspace_id,
-                schema_id: row.schema_id,
+                schema_id: schema.schema_body_id,
                 schema_name: row.schema_name,
                 version: row.version,
                 template_id: row.template_id,

@@ -127,9 +127,10 @@ async fn workspace_deletion_reports_fork_references_without_exposing_destination
         // Direct write (a): no operation creates a fork onto a schema the test names; the fork operation makes its own, and fails on PostgreSQL inside this transaction.
         let fork = workspace_schema_forks::ActiveModel {
             id: Set(Uuid::now_v7()), tenant_id: Set(tenant.tenant_id), workspace_id: Set(destination.id),
-            source_workspace_id: Set(tenant.workspace_id), source_schema_id: Set(source.id),
+            source_workspace_id: Set(tenant.workspace_id), source_schema_body_id: Set(source.schema_body_id.unwrap()),
             source_schema_version: Set(1), source_schema_name: Set("workspace-fork".into()),
-            fork_schema_id: Set(target.id), customized: Set(false), ..Default::default()
+            fork_schema_body_id: Set(target.schema_body_id.unwrap()), fork_schema_version: Set(target.version),
+            customized: Set(false), ..Default::default()
         }.insert(&txn).await.unwrap();
         txn.commit().await.unwrap();
         let denied = mcp_call(&request, &session, &tenant_admin_key, 2, "tools/call",

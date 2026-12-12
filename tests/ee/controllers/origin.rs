@@ -62,13 +62,13 @@ async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused(
             .assert_status_ok();
         for _ in 0..2 {
             let preview = request
-                .get(&format!("/api/schemas/{schema}/merge-preview"))
+                .get(&format!("/api/schemas/{schema}/versions/1/merge-preview"))
                 .add_header("Authorization", &auth)
                 .await;
             preview.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
             assert!(preview.text().contains("changes relation types"));
             request
-                .post(&format!("/api/schemas/{schema}/merge"))
+                .post(&format!("/api/schemas/{schema}/versions/1/merge"))
                 .add_header("Authorization", &auth)
                 .await
                 .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
@@ -123,7 +123,7 @@ async fn a_schema_with_no_origin_is_never_reported_or_mergeable() {
         );
 
         let preview = request
-            .get(&format!("/api/schemas/{schema_id}/merge-preview"))
+            .get(&format!("/api/schemas/{schema_id}/versions/1/merge-preview"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(
@@ -253,7 +253,7 @@ async fn upstream_changes_preview_and_merge_round_trip() {
         assert_eq!(after_body[0]["summary"]["keep_local"], 1);
 
         let preview = request
-            .get(&format!("/api/schemas/{schema_id}/merge-preview"))
+            .get(&format!("/api/schemas/{schema_id}/versions/3/merge-preview"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(
@@ -281,7 +281,7 @@ async fn upstream_changes_preview_and_merge_round_trip() {
         );
 
         let merge = request
-            .post(&format!("/api/schemas/{schema_id}/merge"))
+            .post(&format!("/api/schemas/{schema_id}/versions/3/merge"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(
@@ -374,7 +374,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
         let merge_request = request.clone();
         let merge_key = setup.api_key.clone();
         let merge = async move {
-            merge_request.post(&format!("/api/schemas/{schema_id}/merge"))
+            merge_request.post(&format!("/api/schemas/{schema_id}/versions/1/merge"))
                 .add_header("Authorization", format!("Bearer {merge_key}"))
                 .await
         };
@@ -494,7 +494,7 @@ async fn merging_a_conflicting_field_is_refused() {
             .assert_status(StatusCode::OK);
 
         let merge = request
-            .post(&format!("/api/schemas/{schema_id}/merge"))
+            .post(&format!("/api/schemas/{schema_id}/versions/2/merge"))
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
         assert_eq!(

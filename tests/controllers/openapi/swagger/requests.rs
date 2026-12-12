@@ -67,12 +67,13 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
         assert!(document["paths"]["/api/users"]["get"]["x-yorishiro-required-actions"].is_null());
         for (path, id) in [
             ("/api/policies/{policy_id}/versions/{version_id}:set-default", "SetDefaultPolicyVersion"),
-            ("/api/schemas/{schema_id}:archive", "ArchiveSchema"),
             ("/api/migration-jobs/{migration_job_id}:undo", "UndoMigrationJob"),
         ] {
             assert_eq!(document["paths"][path]["post"]["operationId"], id);
             assert!(document["paths"][path.split_once(':').unwrap().0]["post"].is_null());
         }
+        assert_eq!(document["paths"]["/api/schemas/{schema_id}/versions/{version}/archive"]["post"]["operationId"], "ArchiveSchemaVersion");
+        assert!(document["paths"]["/api/schemas/{schema_id}:archive"].is_null());
         assert_eq!(document["paths"]["/api/schemas/{schema_id}"]["get"]["operationId"], "GetSchema");
         assert_eq!(document["paths"]["/api/schemas/{schema_id}"]["delete"]["operationId"], "DeleteSchema");
         let security = document["paths"]["/api/entities"]["post"]["security"].as_array().unwrap();

@@ -72,7 +72,7 @@ pub(crate) enum WorkspaceTarget {
     Workspace(Uuid),
     Job(Uuid),
     SnapshotJob(Uuid),
-    Schema(Uuid),
+    SchemaBody(Uuid),
     Relation(Uuid),
     Entity(Uuid),
     Permission(crate::models::iam::policy::Action),
@@ -137,8 +137,8 @@ impl WorkspaceTarget {
                 check_workspace_target(db, actor, workspace).await
             }
             Self::Workspace(id) => check_workspace_target(db, actor, id).await,
-            Self::Schema(id) => {
-                crate::models::schema_schemas::workspace_for_actor(db, actor, id).await
+            Self::SchemaBody(id) => {
+                crate::models::schema_bodies::workspace_for_actor(db, actor, id).await
             }
             Self::Relation(id) => {
                 crate::models::entity_relations::workspace_for_actor(db, actor, id).await

@@ -6,40 +6,45 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "workspace_schema_forks")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_name_key")]
-    pub workspace_id: Uuid,
-    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_name_key")]
-    pub source_workspace_id: Uuid,
-    pub source_schema_id: Uuid,
-    pub source_schema_version: i32,
     #[sea_orm(
-        column_type = "Text",
-        unique_key = "workspace_schema_forks_workspace_source_name_key"
+        primary_key,
+        auto_increment = false,
+        unique_key = "workspace_schema_forks_id_workspace_id_tenant_id_key"
     )]
+    pub id: Uuid,
+    #[sea_orm(unique_key = "workspace_schema_forks_id_workspace_id_tenant_id_key")]
+    pub tenant_id: Uuid,
+    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
+    pub workspace_id: Uuid,
+    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
+    pub source_workspace_id: Uuid,
+    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
+    pub source_schema_version: i32,
+    #[sea_orm(column_type = "Text")]
     pub source_schema_name: String,
-    pub fork_schema_id: Uuid,
     pub customized: bool,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
+    pub source_schema_body_id: Uuid,
+    pub fork_schema_body_id: Uuid,
+    pub fork_schema_version: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::schema_schemas::Entity",
-        from = "Column::ForkSchemaId",
-        to = "super::schema_schemas::Column::Id",
+        from = "(Column::SourceWorkspaceId, Column::TenantId, Column::SourceSchemaBodyId, Column::SourceSchemaVersion)",
+        to = "(super::schema_schemas::Column::WorkspaceId, super::schema_schemas::Column::TenantId, super::schema_schemas::Column::SchemaBodyId, super::schema_schemas::Column::Version)",
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
     SchemaSchemas2,
     #[sea_orm(
         belongs_to = "super::schema_schemas::Entity",
-        from = "Column::SourceSchemaId",
-        to = "super::schema_schemas::Column::Id",
+        from = "(Column::WorkspaceId, Column::TenantId, Column::ForkSchemaBodyId, Column::ForkSchemaVersion)",
+        to = "(super::schema_schemas::Column::WorkspaceId, super::schema_schemas::Column::TenantId, super::schema_schemas::Column::SchemaBodyId, super::schema_schemas::Column::Version)",
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
@@ -61,13 +66,29 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
-    WorkspaceWorkspaces2,
+    WorkspaceWorkspaces4,
     #[sea_orm(
         belongs_to = "super::workspace_workspaces::Entity",
         from = "Column::WorkspaceId",
         to = "super::workspace_workspaces::Column::Id",
         on_update = "NoAction",
         on_delete = "Cascade"
+    )]
+    WorkspaceWorkspaces3,
+    #[sea_orm(
+        belongs_to = "super::workspace_workspaces::Entity",
+        from = "(Column::SourceWorkspaceId, Column::TenantId)",
+        to = "(super::workspace_workspaces::Column::Id, super::workspace_workspaces::Column::TenantId)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    WorkspaceWorkspaces2,
+    #[sea_orm(
+        belongs_to = "super::workspace_workspaces::Entity",
+        from = "(Column::WorkspaceId, Column::TenantId)",
+        to = "(super::workspace_workspaces::Column::Id, super::workspace_workspaces::Column::TenantId)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
     )]
     WorkspaceWorkspaces1,
 }

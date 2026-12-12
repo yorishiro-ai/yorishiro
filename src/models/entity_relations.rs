@@ -93,7 +93,7 @@ pub struct ListRelationsQuery {
 }
 
 /// Validates that `relation_type` doesn't conflict with the source/target `entity_types`.
-/// The metaschema definition is resolved against the schema the source entity was actually created with (the row's `schema_id`), so existing relationships between entities don't silently break even as the active schema evolves.
+/// The metaschema definition comes from the source entity's stored version, so existing relationships survive changes to the active schema.
 async fn validate_relation_type(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -101,8 +101,13 @@ async fn validate_relation_type(
     target: &EntityRecord,
     relation_type: &str,
 ) -> Result<(), YorishiroError> {
-    let schema =
-        crate::models::schema_schemas::get_by_id(conn, workspace_id, source.schema_id).await?;
+    let schema = crate::models::schema_schemas::get_exact_version(
+        conn,
+        workspace_id,
+        source.schema_id,
+        source.schema_version,
+    )
+    .await?;
 
     let relation_def = schema
         .definition

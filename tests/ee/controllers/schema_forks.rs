@@ -77,7 +77,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": source_workspace_id,
-                "source_schema_id": source_schema_id
+                "source_schema_id": source_schema_id, "source_schema_version": 1
             }))
             .await;
         assert_eq!(denied.status_code(), StatusCode::FORBIDDEN);
@@ -88,7 +88,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": source_workspace_id,
-                "source_schema_id": source_schema_id
+                "source_schema_id": source_schema_id, "source_schema_version": 1
             }))
             .await;
         assert_eq!(
@@ -112,8 +112,8 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         // Direct write (b): proves the fork-head history trigger rejects updates.
         let history_update = workspace_schema_fork_heads::Entity::update_many()
             .col_expr(
-                workspace_schema_fork_heads::Column::SchemaId,
-                sea_orm::sea_query::Expr::value(original_head_id),
+                workspace_schema_fork_heads::Column::SchemaVersion,
+                sea_orm::sea_query::Expr::value(original_head_version),
             )
             .filter(
                 workspace_schema_fork_heads::Column::ForkId.eq(fork_id.parse::<Uuid>().unwrap()),
@@ -152,7 +152,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": source_workspace_id,
-                "source_schema_id": source_schema_id
+                "source_schema_id": source_schema_id, "source_schema_version": 1
             }))
             .await;
         assert_eq!(duplicate.status_code(), StatusCode::CONFLICT);
@@ -163,7 +163,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "definition": fork["definition"],
-                "expected_fork_schema_id": fork["fork_schema_id"]
+                "expected_fork_schema_version": fork["fork_schema_version"]
             }))
             .await;
         assert_eq!(local.status_code(), StatusCode::OK, "{}", local.text());
@@ -193,18 +193,13 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "definition": renamed_definition,
-                "expected_fork_schema_id": local["fork_schema_id"]
+                "expected_fork_schema_version": local["fork_schema_version"]
             }))
             .await;
+        assert_eq!(renamed.status_code(), StatusCode::OK, "{}", renamed.text());
         assert_eq!(
-            renamed.status_code(),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{}",
-            renamed.text()
-        );
-        assert_eq!(
-            renamed.json::<serde_json::Value>()["error"]["code"],
-            "validation_failed"
+            renamed.json::<serde_json::Value>()["definition"]["name"],
+            "renamed-fork"
         );
         let fork_after_rename = request
             .get(&format!("/api/schema-forks/{fork_id}"))
@@ -214,6 +209,10 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         assert_eq!(fork_after_rename.status_code(), StatusCode::OK);
         let fork_after_rename: serde_json::Value = fork_after_rename.json();
         assert_eq!(fork_after_rename["fork_schema_id"], local["fork_schema_id"]);
+        assert_ne!(
+            fork_after_rename["fork_schema_version"],
+            local["fork_schema_version"]
+        );
         assert_eq!(
             workspace_schema_fork_heads::Entity::find()
                 .filter(
@@ -223,7 +222,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
                 .count(&ctx.db)
                 .await
                 .unwrap(),
-            history_before_rename
+            history_before_rename + 1
         );
 
         let stale = request
@@ -232,7 +231,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "definition": local["definition"],
-                "expected_fork_schema_id": original_head_id
+                "expected_fork_schema_version": original_head_version
             }))
             .await;
         assert_eq!(stale.status_code(), StatusCode::CONFLICT);
@@ -278,8 +277,8 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
-                "expected_fork_schema_id": local["fork_schema_id"],
-                "expected_source_schema_id": source_v2_id
+                "expected_fork_schema_version": fork_after_rename["fork_schema_version"],
+                "expected_source_schema_version": source_v2["schema"]["version"]
             }))
             .await;
         assert_eq!(follow.status_code(), StatusCode::CONFLICT);
@@ -290,8 +289,8 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "force": true,
-                "expected_fork_schema_id": local["fork_schema_id"],
-                "expected_source_schema_id": source_v2_id
+                "expected_fork_schema_version": fork_after_rename["fork_schema_version"],
+                "expected_source_schema_version": source_v2["schema"]["version"]
             }))
             .await;
         assert_eq!(
@@ -376,9 +375,14 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
                 .unwrap(),
             0
         );
-        for head_id in [original_head_id, current_head_id] {
+        for (head_id, version) in [
+            (original_head_id, original_head_version),
+            (current_head_id, current_head_version),
+        ] {
             let preserved = request
-                .get(&format!("/api/schemas/{head_id}"))
+                .get(&format!(
+                    "/api/schemas/{original_head_id}/versions/{version}"
+                ))
                 .add_header("Authorization", format!("Bearer {target_key}"))
                 .add_header("x-workspace-id", target.id.to_string())
                 .await;
@@ -393,6 +397,28 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
                 head_id.to_string()
             );
         }
+        request
+            .delete(&format!(
+                "/api/schemas/{current_head_id}/versions/{current_head_version}"
+            ))
+            .add_header("Authorization", format!("Bearer {target_key}"))
+            .add_header("x-workspace-id", target.id.to_string())
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let recreated = request
+            .post("/api/schema-forks")
+            .add_header("Authorization", format!("Bearer {target_key}"))
+            .add_header("x-workspace-id", target.id.to_string())
+            .json(&serde_json::json!({
+                "source_workspace_id": source_workspace_id,
+                "source_schema_id": source_v2_id,
+                "source_schema_version": source_v2["schema"]["version"]
+            }))
+            .await;
+        recreated.assert_status(StatusCode::CREATED);
+        let recreated: serde_json::Value = recreated.json();
+        assert_eq!(recreated["fork_schema_id"], current_head_id.to_string());
+        assert_eq!(recreated["fork_schema_version"], current_head_version + 1);
     })
     .await;
 }
@@ -439,7 +465,7 @@ async fn schema_fork_http_routes_use_rls_for_cross_tenant_isolation() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": source_workspace,
-                "source_schema_id": source_schema_id
+                "source_schema_id": source_schema_id, "source_schema_version": 1
             }))
             .await;
         assert_eq!(
@@ -490,7 +516,7 @@ async fn schema_fork_http_routes_use_rls_for_cross_tenant_isolation() {
             .add_header("x-workspace-id", workspace_b.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": source_workspace,
-                "source_schema_id": source_schema_id
+                "source_schema_id": source_schema_id, "source_schema_version": 1
             }))
             .await;
         assert_eq!(create_cross_tenant.status_code(), StatusCode::NOT_FOUND);
@@ -568,7 +594,7 @@ async fn schema_forks_reject_transitive_workspace_cycles() {
             .add_header("x-workspace-id", workspace_b.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": workspace_a,
-                "source_schema_id": schemas[0]
+                "source_schema_id": schemas[0], "source_schema_version": 1
             }))
             .await;
         assert_eq!(
@@ -584,7 +610,7 @@ async fn schema_forks_reject_transitive_workspace_cycles() {
             .add_header("x-workspace-id", workspace_c.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": workspace_b.id,
-                "source_schema_id": schemas[1]
+                "source_schema_id": schemas[1], "source_schema_version": 1
             }))
             .await;
         assert_eq!(
@@ -600,7 +626,7 @@ async fn schema_forks_reject_transitive_workspace_cycles() {
             .add_header("x-workspace-id", workspace_a.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": workspace_c.id,
-                "source_schema_id": schemas[2]
+                "source_schema_id": schemas[2], "source_schema_version": 1
             }))
             .await;
         assert_eq!(
@@ -654,7 +680,7 @@ async fn schema_fork_rls_and_integrity_reject_cross_tenant_rows() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": source_workspace,
-                "source_schema_id": source_schema_id
+                "source_schema_id": source_schema_id, "source_schema_version": 1
             }))
             .await;
         assert_eq!(
@@ -729,10 +755,11 @@ async fn schema_fork_rls_and_integrity_reject_cross_tenant_rows() {
             tenant_id: ActiveValue::Set(tenant_b),
             workspace_id: ActiveValue::Set(target.id),
             source_workspace_id: ActiveValue::Set(original.source_workspace_id),
-            source_schema_id: ActiveValue::Set(original.source_schema_id),
+            source_schema_body_id: ActiveValue::Set(original.source_schema_body_id),
             source_schema_version: ActiveValue::Set(original.source_schema_version),
             source_schema_name: ActiveValue::Set(original.source_schema_name),
-            fork_schema_id: ActiveValue::Set(original.fork_schema_id),
+            fork_schema_body_id: ActiveValue::Set(original.fork_schema_body_id),
+            fork_schema_version: ActiveValue::Set(original.fork_schema_version),
             customized: ActiveValue::Set(false),
             ..Default::default()
         }
@@ -771,7 +798,7 @@ async fn sqlite_schema_fork_integrity_rejects_cross_tenant_rows() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": source_workspace,
-                "source_schema_id": source["schema"]["schema_id"]
+                "source_schema_id": source["schema"]["schema_id"], "source_schema_version": 1
             }))
             .await;
         assert_eq!(
@@ -788,7 +815,7 @@ async fn sqlite_schema_fork_integrity_rejects_cross_tenant_rows() {
             .unwrap()
             .unwrap();
 
-        // Direct writes below (b): bypass the one-tenant policy to exercise the database's cross-tenant integrity trigger.
+        // Direct writes below (b): bypass the one-tenant policy to exercise the database's tenant foreign keys.
         let tenant_b = tenant_tenants::ActiveModel {
             resource_tags: ActiveValue::Set(serde_json::json!({"Name":"sqlite-tenant-b"})),
             ..Default::default()
@@ -807,28 +834,33 @@ async fn sqlite_schema_fork_integrity_rejects_cross_tenant_rows() {
             .await;
         assert!(
             update.is_err(),
-            "SQLite trigger must reject mismatched UPDATE"
+            "SQLite foreign keys must reject mismatched UPDATE"
         );
 
+        workspace_schema_forks::Entity::delete_by_id(fork_id)
+            .exec(&ctx.db)
+            .await
+            .unwrap();
         let insert = workspace_schema_forks::ActiveModel {
             id: ActiveValue::Set(Uuid::new_v4()),
             tenant_id: ActiveValue::Set(tenant_b.id),
             workspace_id: ActiveValue::Set(target.id),
             source_workspace_id: ActiveValue::Set(original.source_workspace_id),
-            source_schema_id: ActiveValue::Set(original.source_schema_id),
+            source_schema_body_id: ActiveValue::Set(original.source_schema_body_id),
             source_schema_version: ActiveValue::Set(original.source_schema_version),
             source_schema_name: ActiveValue::Set(original.source_schema_name),
-            fork_schema_id: ActiveValue::Set(original.fork_schema_id),
+            fork_schema_body_id: ActiveValue::Set(original.fork_schema_body_id),
+            fork_schema_version: ActiveValue::Set(original.fork_schema_version),
             customized: ActiveValue::Set(false),
             ..Default::default()
         }
         .insert(&ctx.db)
         .await;
         let insert_error = insert
-            .expect_err("SQLite trigger must reject mismatched INSERT")
+            .expect_err("SQLite foreign keys must reject mismatched INSERT")
             .to_string();
         assert!(
-            insert_error.contains("workspace_schema_forks target workspace mismatch"),
+            insert_error.contains("FOREIGN KEY"),
             "unexpected SQLite integrity error: {insert_error}"
         );
     })
@@ -890,7 +922,7 @@ async fn a_fork_needs_permission_to_read_the_source_schema() {
                 .add_header("x-workspace-id", target.id.to_string())
                 .json(&serde_json::json!({
                     "source_workspace_id": source_workspace_id,
-                    "source_schema_id": source_schema_id,
+                    "source_schema_id": source_schema_id, "source_schema_version": 1,
                 }))
                 .await
         };
@@ -931,7 +963,7 @@ async fn a_fork_follows_a_source_whose_schema_was_renamed() {
             .add_header("x-workspace-id", target.id.to_string())
             .json(&serde_json::json!({
                 "source_workspace_id": source_workspace_id,
-                "source_schema_id": source_schema_id
+                "source_schema_id": source_schema_id, "source_schema_version": 1
             }))
             .await;
         fork.assert_status(StatusCode::CREATED);

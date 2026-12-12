@@ -174,7 +174,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             "tools/call",
             json!({
                 "name": "preview_schema_merge",
-                "arguments": { "schema_id": schema_id }
+                "arguments": { "schema_id": schema_id, "version": 1 }
             }),
         )
         .await;
@@ -189,7 +189,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             "tools/call",
             json!({
                 "name": "apply_schema_merge",
-                "arguments": { "schema_id": schema_id }
+                "arguments": { "schema_id": schema_id, "version": 1 }
             }),
         )
         .await;
@@ -214,7 +214,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             "tools/call",
             json!({
                 "name": "apply_schema_merge",
-                "arguments": { "schema_id": schema_id }
+                "arguments": { "schema_id": schema_id, "version": 1 }
             }),
         )
         .await;

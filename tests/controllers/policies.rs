@@ -233,7 +233,7 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
             ("PowerUserAccess", "319f2f39-9ac7-4acd-a8e7-eb3f027bc4a0", "ff8ffa232a2907ffb9632b719a3aa9f97c7de2ae56e75d0a1d34b3086027bd83"),
             ("ReadOnlyAccess", "546ea7f5-b7ee-4670-8549-f7fe6bfe806e", "2d8fa6b958c357a3903cf9345b45261a26874b6043b0d067b0c57b4df48b9ed2"),
             ("WorkspaceViewerAccess", "95d8ed2a-9df8-4819-a778-ac70261ff539", "215da753f7737d4f11c7e2ce89173e3c1cea80e8391213dd245bc753a92c675d"),
-            ("WorkspaceContributorAccess", "191ec75f-063b-4d56-9779-2c3dcf92606f", "34000597b71174e700e50b01f007e48dc38ec89189d524bad83451f059762cc4"),
+            ("WorkspaceContributorAccess", "f0e271a3-f0f8-4852-b44f-21fd0f9381d9", "6dfa38be3140d37b260db879afc1353b1195eb6916cca90242db5e3a3d505c7e"),
         ]) {
             let mut document = policy["document"].clone();
             document.sort_all_objects();

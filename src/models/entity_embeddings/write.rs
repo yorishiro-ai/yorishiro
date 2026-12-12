@@ -204,8 +204,13 @@ pub(crate) async fn sync_embedding_for_snapshot(
     provider: Option<&dyn EmbeddingProvider>,
     attempt_revision: &mut Option<i64>,
 ) -> Result<EmbeddingWriteOutcome, YorishiroError> {
-    let schema =
-        crate::models::schema_schemas::get_by_id(conn, workspace_id, record.schema_id).await?;
+    let schema = crate::models::schema_schemas::get_exact_version(
+        conn,
+        workspace_id,
+        record.schema_id,
+        record.schema_version,
+    )
+    .await?;
     let entity_type_def = schema
         .definition
         .entity_types

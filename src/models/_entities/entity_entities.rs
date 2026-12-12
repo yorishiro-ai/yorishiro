@@ -12,7 +12,6 @@ pub struct Model {
     #[serde(skip_serializing)]
     pub embedding_sync_token: String,
     pub workspace_id: Uuid,
-    pub schema_id: Uuid,
     pub schema_version: i32,
     #[sea_orm(column_type = "Text")]
     pub entity_type: String,
@@ -27,6 +26,7 @@ pub struct Model {
     pub embedding_result_token: Option<String>,
     pub embedding_result_revision: Option<i64>,
     pub embedding_result_failed: Option<bool>,
+    pub schema_id: Uuid,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -37,8 +37,8 @@ pub enum Relation {
     EntityEmbeddings,
     #[sea_orm(
         belongs_to = "super::schema_schemas::Entity",
-        from = "Column::SchemaId",
-        to = "super::schema_schemas::Column::Id",
+        from = "(Column::WorkspaceId, Column::SchemaId, Column::SchemaVersion)",
+        to = "(super::schema_schemas::Column::WorkspaceId, super::schema_schemas::Column::SchemaBodyId, super::schema_schemas::Column::Version)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

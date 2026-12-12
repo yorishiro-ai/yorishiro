@@ -140,10 +140,16 @@ pub async fn undo_job(
             changed_since_job += 1;
             continue;
         }
+        let Some(schema_id) = snap.schema_id else {
+            return Err(YorishiroError::not_found(format!(
+                "snapshot '{}' has no resolvable schema",
+                snap.id
+            )));
+        };
         let active = ActiveModel {
             id: ActiveValue::Unchanged(snap.entity_id),
             data: ActiveValue::Set(snap.data.clone()),
-            schema_id: ActiveValue::Set(snap.schema_id),
+            schema_id: ActiveValue::Set(schema_id),
             schema_version: ActiveValue::Set(snap.schema_version),
             ..Default::default()
         };

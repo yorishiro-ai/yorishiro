@@ -11,11 +11,12 @@ pub struct Model {
     pub job_id: Uuid,
     pub workspace_id: Uuid,
     pub entity_id: Uuid,
-    pub schema_id: Uuid,
+    pub unresolved_schema_id: Option<Uuid>,
     pub schema_version: i32,
     #[sea_orm(column_type = "JsonBinary")]
     pub data: Json,
     pub created_at: DateTimeWithTimeZone,
+    pub schema_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

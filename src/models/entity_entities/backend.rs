@@ -13,7 +13,7 @@ pub(super) async fn insert_snapshot(
     job_id: Uuid,
 ) -> Result<u64, DbErr> {
     use crate::models::_entities::{entity_entities, entity_snapshots};
-    let source = Query::select()
+    let mut source = Query::select()
         .expr(Expr::val(crate::db::ordered_id()))
         .expr(Expr::val(job_id))
         .columns([
@@ -28,6 +28,10 @@ pub(super) async fn insert_snapshot(
         .and_where(Expr::col(entity_entities::Column::WorkspaceId).eq(workspace_id))
         .and_where(Expr::col(entity_entities::Column::Id).eq(entity_id))
         .to_owned();
+    // Keep the source entity's schema reference live until its snapshot commits.
+    if crate::db::is_postgres(conn) {
+        source.lock(sea_orm::sea_query::LockType::Update);
+    }
     let insert = Query::insert()
         .into_table(entity_snapshots::Entity)
         .columns([

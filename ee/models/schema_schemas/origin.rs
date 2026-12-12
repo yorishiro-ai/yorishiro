@@ -29,9 +29,9 @@ pub(crate) async fn merge_preview(
     ctx: &AppContext,
     tenant_id: Uuid,
     workspace_id: Uuid,
-    schema_id: Uuid,
+    target: (Uuid, i32),
 ) -> Result<MergePlan, YorishiroError> {
-    let sides = merge_sides(schema_conn, ctx, tenant_id, workspace_id, schema_id).await?;
+    let sides = merge_sides(schema_conn, ctx, tenant_id, workspace_id, target).await?;
     Ok(merge::three_way(
         &sides.base,
         &sides.upstream,
@@ -52,9 +52,10 @@ async fn merge_sides(
     ctx: &AppContext,
     tenant_id: Uuid,
     workspace_id: Uuid,
-    schema_id: Uuid,
+    (schema_id, version): (Uuid, i32),
 ) -> Result<MergeSides, YorishiroError> {
-    let schema = schema_schemas::get_by_id(schema_conn, workspace_id, schema_id).await?;
+    let schema =
+        schema_schemas::get_exact_version(schema_conn, workspace_id, schema_id, version).await?;
 
     // `create_schema` installs the merge result as the new active version, so merging an archived version would resurrect an abandoned definition.
     if schema.status != schema_schemas::SchemaStatus::Active {
@@ -127,7 +128,7 @@ pub(crate) async fn merge_apply(
     ctx: &AppContext,
     tenant_id: Uuid,
     workspace_id: Uuid,
-    schema_id: Uuid,
+    target: (Uuid, i32),
 ) -> Result<
     (
         SchemaRecord,
@@ -136,7 +137,7 @@ pub(crate) async fn merge_apply(
     ),
     YorishiroError,
 > {
-    let sides = merge_sides(schema_conn, ctx, tenant_id, workspace_id, schema_id).await?;
+    let sides = merge_sides(schema_conn, ctx, tenant_id, workspace_id, target).await?;
 
     let plan = merge::three_way(&sides.base, &sides.upstream, &sides.local.definition);
     let merged = merge::apply_plan(&plan, &sides.upstream, &sides.local.definition)?;
@@ -161,11 +162,12 @@ pub(crate) async fn merge_preview_for_actor(
     ctx: &AppContext,
     actor: crate::models::access_keys::AuthContext,
     schema_id: Uuid,
+    version: i32,
 ) -> Result<MergePlan, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
         actor,
-        crate::models::iam::access::WorkspaceTarget::Schema(schema_id),
+        crate::models::iam::access::WorkspaceTarget::SchemaBody(schema_id),
         crate::models::iam::policy::Action::PreviewSchemaMerge,
         async |session| {
             // The schema is read on the scoped transaction, the template through `ctx.db`.
@@ -174,7 +176,7 @@ pub(crate) async fn merge_preview_for_actor(
                 ctx,
                 session.ctx.tenant_id,
                 session.workspace_id()?,
-                schema_id,
+                (schema_id, version),
             )
             .await
         },
@@ -187,11 +189,12 @@ pub(crate) async fn merge_apply_for_actor(
     ctx: &AppContext,
     actor: crate::models::access_keys::AuthContext,
     schema_id: Uuid,
+    version: i32,
 ) -> Result<crate::edition::ee::dtos::origin::MergeResponse, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
-        crate::models::iam::access::WorkspaceTarget::Schema(schema_id),
+        crate::models::iam::access::WorkspaceTarget::SchemaBody(schema_id),
         Some(crate::models::iam::policy::Action::ApplySchemaMerge),
         async |session| {
             let (schema, diff, summary) = merge_apply(
@@ -199,7 +202,7 @@ pub(crate) async fn merge_apply_for_actor(
                 ctx,
                 session.ctx.tenant_id,
                 session.workspace_id()?,
-                schema_id,
+                (schema_id, version),
             )
             .await?;
             Ok(crate::edition::ee::dtos::origin::MergeResponse {

@@ -8,15 +8,16 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    #[sea_orm(unique_key = "schema_schemas_workspace_id_tenant_id_schema_body_id_versio_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "schema_schemas_workspace_name_version_key")]
+    #[sea_orm(unique_key = "schema_schemas_workspace_id_tenant_id_schema_body_id_versio_key")]
     pub workspace_id: Uuid,
     #[sea_orm(
         column_type = "Text",
         unique_key = "schema_schemas_workspace_name_version_key"
     )]
     pub name: String,
-    #[sea_orm(unique_key = "schema_schemas_workspace_name_version_key")]
+    #[sea_orm(unique_key = "schema_schemas_workspace_id_tenant_id_schema_body_id_versio_key")]
     pub version: i32,
     #[sea_orm(column_type = "JsonBinary")]
     pub definition: Json,
@@ -30,12 +31,22 @@ pub struct Model {
     pub origin_updated_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(unique_key = "schema_schemas_workspace_id_tenant_id_schema_body_id_versio_key")]
+    pub schema_body_id: Uuid,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(has_many = "super::entity_entities::Entity")]
     EntityEntities,
+    #[sea_orm(
+        belongs_to = "super::schema_bodies::Entity",
+        from = "(Column::WorkspaceId, Column::SchemaBodyId)",
+        to = "(super::schema_bodies::Column::WorkspaceId, super::schema_bodies::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "Cascade"
+    )]
+    SchemaBodies,
     #[sea_orm(
         belongs_to = "super::template_templates::Entity",
         from = "Column::OriginTemplateId",
@@ -67,6 +78,12 @@ pub enum Relation {
 impl Related<super::entity_entities::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EntityEntities.def()
+    }
+}
+
+impl Related<super::schema_bodies::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SchemaBodies.def()
     }
 }
 

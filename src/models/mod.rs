@@ -45,6 +45,7 @@ pub mod iam_tenant_roots;
 pub mod iam_user_policy_attachments;
 
 // Schemas, forks and the template library.
+pub(crate) mod schema_bodies;
 pub mod schema_schemas;
 pub mod template_reviews;
 pub mod template_templates;

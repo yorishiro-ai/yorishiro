@@ -93,7 +93,7 @@ pub async fn recall_context(
 
     let entity = entity_entities::get(conn, workspace_id, entity_id).await?;
 
-    let mut schema_cache: HashMap<Uuid, SchemaRecord> = HashMap::new();
+    let mut schema_cache: HashMap<(Uuid, i32), SchemaRecord> = HashMap::new();
 
     let mut visited: HashSet<Uuid> = HashSet::from([entity_id]);
     let mut frontier: Vec<Uuid> = vec![entity_id];
@@ -124,13 +124,19 @@ pub async fn recall_context(
                 let neighbor_entity = if full {
                     neighbor.entity
                 } else {
-                    let schema_id = neighbor.entity.schema_id;
-                    let schema = if let Some(schema) = schema_cache.get(&schema_id) {
+                    let record = &neighbor.entity;
+                    let key = (record.schema_id, record.schema_version);
+                    let schema = if let Some(schema) = schema_cache.get(&key) {
                         schema
                     } else {
-                        let schema =
-                            schema_schemas::get_by_id(conn, workspace_id, schema_id).await?;
-                        schema_cache.entry(schema_id).or_insert(schema)
+                        let schema = schema_schemas::get_exact_version(
+                            conn,
+                            workspace_id,
+                            record.schema_id,
+                            record.schema_version,
+                        )
+                        .await?;
+                        schema_cache.entry(key).or_insert(schema)
                     };
                     shallow_copy(schema, neighbor.entity)
                 };
