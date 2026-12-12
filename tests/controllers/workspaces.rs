@@ -77,6 +77,53 @@ async fn disabled_plan_policy_ignores_free_quota_but_keeps_manual_cap() {
 }
 
 #[tokio::test]
+async fn workspace_fixed_names_ignore_case_and_survive_display_tag_changes() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let auth = format!("Bearer {key}");
+        let created = request
+            .post("/api/workspaces")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"TeamNotes","resource_tags":{"Name":"Shared notes"}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let workspace: Value = created.json();
+        assert_eq!(workspace["name"], "TeamNotes");
+        let id = workspace["workspace_id"].as_str().unwrap();
+
+        request
+            .post("/api/workspaces")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"teamnotes","resource_tags":{"Name":"Other notes"}}))
+            .await
+            .assert_status(StatusCode::CONFLICT);
+
+        let path = format!("/api/workspaces/{id}");
+        request
+            .patch(&path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"Renamed"}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let updated = request
+            .patch(&path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"resource_tags":{"Name":"Renamed"}}))
+            .await;
+        updated.assert_status_ok();
+        let updated: Value = updated.json();
+        assert_eq!(updated["name"], "TeamNotes");
+        assert_eq!(updated["resource_tags"]["Name"], "Renamed");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn owner_can_create_list_view_and_delete_workspaces() {
     boot_request_with_timezone::<App, _, _>("America/New_York", |request, ctx| async move {
         let timezone = ctx
@@ -192,11 +239,13 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
             2,
             "tools/call",
             json!({
-                "name": "create_workspace", "arguments": {"resource_tags": {"Name": "local-time"}}
+                "name": "create_workspace",
+                "arguments": {"name": "LocalTime", "resource_tags": {"Name": "local-time"}}
             }),
         )
         .await;
         let created = tool_result_json(&created);
+        assert_eq!(created["name"], "LocalTime");
         let updated = mcp_call(
             &request,
             &session,
@@ -514,16 +563,12 @@ async fn workspaces_may_share_a_display_name() {
         first.assert_status(StatusCode::CREATED);
         let second = create().await;
         second.assert_status(StatusCode::CREATED);
-        assert_ne!(
-            first.json::<serde_json::Value>()["workspace_id"],
-            second.json::<serde_json::Value>()["workspace_id"]
-        );
-        request
-            .post("/api/workspaces")
-            .add_header("Authorization", auth.clone())
-            .json(&serde_json::json!({"name":"legacy"}))
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        for response in [first, second] {
+            let workspace = response.json::<serde_json::Value>();
+            let id: Uuid = workspace["workspace_id"].as_str().unwrap().parse().unwrap();
+            assert_eq!(workspace["name"], format!("workspace-{}", id.simple()));
+            assert_eq!(workspace["resource_tags"]["Name"], "demo");
+        }
     })
     .await;
 }

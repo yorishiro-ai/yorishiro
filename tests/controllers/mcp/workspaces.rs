@@ -100,7 +100,11 @@ async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp(
             ] {
                 assert_eq!(record[format!("{kind}_id")], json!(id));
                 assert_eq!(record["yrn"], yrn);
-                assert!(record.get("name").is_none());
+                if kind == "workspace" {
+                    assert_eq!(record["name"], format!("workspace-{}", id.simple()));
+                } else {
+                    assert!(record.get("name").is_none());
+                }
             }
         }
     })

@@ -670,6 +670,7 @@ pub(crate) async fn detail_for_actor(
         id,
         tenant_id: record.tenant_id,
         yrn: record.yrn,
+        name: record.name,
         resource_tags: record.resource_tags,
         max_entities: record.max_entities,
         effective_max_entities: crate::data::quotas::effective_limit(
@@ -724,6 +725,7 @@ pub(crate) struct WorkspaceRecord {
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub yrn: String,
+    pub name: String,
     #[schemars(with = "std::collections::BTreeMap<String, String>")]
     pub resource_tags: serde_json::Value,
     pub max_entities: Option<i32>,
@@ -766,6 +768,7 @@ impl TryFrom<Model> for WorkspaceRecord {
                 workspace_id: model.id,
             }
             .yrn(),
+            name: model.name,
             resource_tags: model.resource_tags,
             max_entities: model.max_entities,
             status,

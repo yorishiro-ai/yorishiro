@@ -9,6 +9,8 @@ use crate::data::time::Timezone;
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateWorkspaceRequest {
+    /// Immutable name unique within the tenant, ignoring case. Omit to generate a name.
+    pub(crate) name: Option<String>,
     /// Tags for the new workspace; `Name` is its display name.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, String>,
@@ -23,6 +25,7 @@ pub(crate) struct WorkspaceDetail {
     pub(crate) id: Uuid,
     pub(crate) tenant_id: Uuid,
     pub(crate) yrn: String,
+    pub(crate) name: String,
     #[schemars(with = "BTreeMap<String, String>")]
     pub(crate) resource_tags: serde_json::Value,
     pub(crate) max_entities: Option<i32>,

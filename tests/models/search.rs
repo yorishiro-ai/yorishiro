@@ -324,6 +324,9 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let mut neighbor_workspace = workspace_workspaces::Entity::find_by_id(fixture.workspace_id)
             .one(&ctx.db).await.unwrap().unwrap().into_active_model();
         neighbor_workspace.id = Set(neighbor);
+        let neighbor_name = format!("workspace-{}", neighbor.simple());
+        neighbor_workspace.name = Set(neighbor_name.clone());
+        neighbor_workspace.name_key = Set(neighbor_name);
         neighbor_workspace.insert(&ctx.db).await.unwrap();
         // Direct write (a): the copied entities need a schema version inside the copied workspace.
         let neighbor_body = uuid::Uuid::now_v7();

@@ -123,14 +123,7 @@ impl YorishiroMcpServer {
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
-        match tenancy::create_workspace_in_context(
-            self.app_context(),
-            &auth,
-            args.resource_tags,
-            args.max_entities,
-        )
-        .await
-        {
+        match tenancy::create_workspace_in_context(self.app_context(), &auth, args).await {
             Ok(workspace) => match workspace_workspaces::WorkspaceRecord::try_from(workspace) {
                 Ok(record) => render(Ok(record.present(self.app_context()).await)),
                 Err(error) => Ok(err_to_tool_result(error)),
