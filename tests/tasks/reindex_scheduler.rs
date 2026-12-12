@@ -1,11 +1,11 @@
 use loco_rs::task::Task;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, QuerySelect, QueryTrait,
+    QueryFilter,
 };
-use yorishiro::services::embedding::{
-    EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
-};
+use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+use yorishiro::models::queue_job_lifecycles as lifecycles;
+use yorishiro::services::embedding::EmbeddingProvider;
 
 #[tokio::test]
 async fn community_task_scans_mismatch_without_constructing_a_provider() {
@@ -25,20 +25,11 @@ async fn community_task_scans_mismatch_without_constructing_a_provider() {
         let metadata = yorishiro::services::embedding::deployment_embedding_metadata(&settings)
             .unwrap()
             .expect("the test config provides deployment metadata");
-        let mismatched = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: "http://unused.invalid".into(),
-            api_key: "secret".into(),
-            model: "previous-model".into(),
-            dimensions: metadata.dimensions,
-            send_dimensions_param: false,
-            query_instruction: String::new(),
-            document_prefix: String::new(),
-        });
         stamp_workspace(
             &ctx,
             fixture.workspace_id,
-            &mismatched.model_name(),
-            mismatched.dimensions(),
+            "previous-model",
+            metadata.dimensions,
         )
         .await;
         let task = yorishiro::tasks::reindex_scheduler::ReindexScheduler;
@@ -52,44 +43,25 @@ async fn community_task_scans_mismatch_without_constructing_a_provider() {
             task.run(&ctx, &loco_rs::task::Vars::default())
                 .await
                 .unwrap();
-            let lifecycle_count = yorishiro::models::queue_job_lifecycles::Entity::find()
-                .filter(
-                    yorishiro::models::queue_job_lifecycles::Column::WorkspaceId
-                        .eq(fixture.workspace_id),
-                )
-                .filter(yorishiro::models::queue_job_lifecycles::Column::JobName.eq("startup_reindex"))
-                .count(&ctx.db)
+            let jobs = lifecycles::Entity::find()
+                .filter(lifecycles::Column::WorkspaceId.eq(fixture.workspace_id))
+                .filter(lifecycles::Column::JobName.eq("startup_reindex"))
+                .all(&ctx.db)
                 .await
                 .unwrap();
             assert_eq!(
-                lifecycle_count, 1,
-                "the metadata-only scan enqueued the mismatch without installing a provider"
+                jobs.len(),
+                1,
+                "the metadata-only scan enqueues exactly once"
             );
-            let outbox_count = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find()
-                .filter(
-                    yorishiro::models::_entities::queue_job_dispatch_outbox::Column::WorkspaceId
-                        .eq(fixture.workspace_id),
-                )
-                .filter(
-                    yorishiro::models::_entities::queue_job_dispatch_outbox::Column::Id.in_subquery(
-                        yorishiro::models::queue_job_lifecycles::Entity::find()
-                            .select_only()
-                            .column(yorishiro::models::queue_job_lifecycles::Column::Id)
-                            .filter(
-                                yorishiro::models::queue_job_lifecycles::Column::JobName
-                                    .eq("startup_reindex"),
-                            )
-                            .filter(
-                                yorishiro::models::queue_job_lifecycles::Column::WorkspaceId
-                                    .eq(fixture.workspace_id),
-                            )
-                            .into_query(),
-                    ),
-                )
-                .count(&ctx.db)
-                .await
-                .unwrap();
-            assert_eq!(outbox_count, 1);
+            assert!(
+                outbox::Entity::find_by_id(jobs[0].id)
+                    .filter(outbox::Column::WorkspaceId.eq(fixture.workspace_id))
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
         }
         assert!(
             crate::has_active_job(&ctx.db, "startup_reindex", fixture.workspace_id)
@@ -227,7 +199,6 @@ fn configure_deployment_metadata(ctx: &mut loco_rs::app::AppContext) {
 #[tokio::test]
 async fn the_scan_waits_after_a_failed_scheduled_reindex() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        use yorishiro::models::queue_job_lifecycles as lifecycles;
         let mut ctx = ctx;
         configure_deployment_metadata(&mut ctx);
         let fixture = crate::requests::fixtures::TestTenant::create(
