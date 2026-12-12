@@ -149,7 +149,7 @@ impl ActiveModelBehavior for ActiveModel {
         C: ConnectionTrait,
     {
         let mut this = self;
-        this.id = crate::db::generated_id(this.id);
+        crate::models::stamped::stamp!(this, insert, id);
         this.created_at = crate::db::stamped_created_at(insert, this.created_at);
         this.updated_at = crate::db::stamped_updated_at(this.updated_at);
         if !this.embedding_sync_token.is_set() {
@@ -179,7 +179,7 @@ impl ActiveModelBehavior for ActiveModel {
 
 /// A token that changes with every write, so a reader can tell whether the entity moved since it read it.
 pub(crate) fn new_sync_token() -> String {
-    Uuid::now_v7().to_string()
+    crate::db::new_id().to_string()
 }
 
 async fn workspace_of(db: &impl ConnectionTrait, id: Uuid) -> Result<Option<Uuid>, DbErr> {

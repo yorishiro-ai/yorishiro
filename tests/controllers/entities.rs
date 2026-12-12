@@ -339,6 +339,7 @@ async fn entity_writes_enforce_date_format_and_allow_legacy_correction() {
         created.assert_status(StatusCode::CREATED);
         let body = created.json::<Value>();
         let id = body["entity_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        assert_eq!(id.get_version_num(), 4);
         let path = format!("/api/entities/{id}");
         let update = async |day: &str| {
             request

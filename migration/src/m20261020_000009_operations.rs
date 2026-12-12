@@ -103,7 +103,7 @@ async fn up_tenant_retirement_events(manager: &SchemaManager<'_>) -> Result<(), 
     // No cascading foreign keys: retirement evidence outlives the tenant and its users.
     let mut table = Table::create()
         .table(Alias::new("tenant_retirement_events"))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
         .col(helpers::uuid_col(manager, Alias::new("actor_user_id")))
         .col(ColumnDef::new(Alias::new("action")).text().not_null())

@@ -115,7 +115,7 @@ async fn up_compute_credit_ledger(manager: &SchemaManager<'_>) -> Result<(), DbE
 
     let mut table = Table::create()
         .table(Alias::new("compute_credit_ledger"))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
         .col(
             ColumnDef::new(Alias::new("amount"))

@@ -31,7 +31,7 @@ async fn up_entities(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("entity_entities"))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(token)
                 .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new("schema_id")).not_null())

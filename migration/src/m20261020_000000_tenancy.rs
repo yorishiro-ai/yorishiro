@@ -40,7 +40,7 @@ async fn up_tenants(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("tenant_tenants"))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(ColumnDef::new(Alias::new("name")).text().not_null())
                 .col(ColumnDef::new(Alias::new("max_workspaces")).integer())
                 .col(helpers::created_at(manager))
@@ -77,7 +77,7 @@ async fn down_tenants(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn up_users(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let mut table = Table::create()
         .table(Alias::new("user_users"))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(ColumnDef::new(Alias::new("email")).text().unique_key())
         .col(ColumnDef::new(Alias::new("password_hash")).text())
         .col(ColumnDef::new(Alias::new("display_name")).text())
@@ -142,7 +142,7 @@ async fn down_users(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn up_tenant_memberships(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let table = Table::create()
         .table(Alias::new("tenant_memberships"))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
         .col(helpers::uuid_col(manager, Alias::new("user_id")).not_null())
         .col(helpers::created_at(manager))

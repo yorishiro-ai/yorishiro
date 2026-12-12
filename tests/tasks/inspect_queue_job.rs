@@ -208,9 +208,17 @@ async fn recovery_publishes_a_fresh_import_behind_a_full_batch_of_claimed_import
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let mut claimed = Vec::with_capacity(100);
+        let older = (Utc::now() - TimeDelta::minutes(3)).fixed_offset();
         for _ in 0..100 {
             let id = submit_import(&request, &tenant.api_key).await;
+            let mut lifecycle = Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into_active_model();
+            lifecycle.enqueue_at = Set(older);
+            lifecycle.update(&ctx.db).await.unwrap();
             // Simulate an interrupted publisher whose lease outlasts the retry cooldown.
             let mut row = Outbox::find_by_id(id)
                 .one(&ctx.db)
@@ -222,10 +230,14 @@ async fn recovery_publishes_a_fresh_import_behind_a_full_batch_of_claimed_import
             row.claim_token = Set(Some(Uuid::now_v7().to_string()));
             row.claim_until = Set(Some((Utc::now() + TimeDelta::minutes(10)).fixed_offset()));
             row.update(&ctx.db).await.unwrap();
-            claimed.push(id);
         }
         let fresh = submit_import(&request, &tenant.api_key).await;
-        assert!(claimed.iter().all(|id| *id < fresh));
+        let fresh_lifecycle = Entity::find_by_id(fresh)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(older < fresh_lifecycle.enqueue_at);
         loco_rs::boot::run_task::<App>(
             &ctx,
             Some(&"recover_worker_dispatches".to_owned()),

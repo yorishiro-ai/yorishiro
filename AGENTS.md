@@ -93,7 +93,7 @@ Each tool authenticates, parses its arguments, calls a model operation, and rend
 - SQLite supports a single tenant without RLS.
 - `src/db.rs::require_min_sqlite_connections(2)` requires at least 2 connections.
 - Vector search uses sqlite-vec (BLOB storage).
-- Models create ids and timestamps on both backends through `db::generated_id` and `db::stamped_*`; no database default or trigger supplies them.
+- Models create ids and timestamps on both backends through `db::new_id`, `db::ordered_id` and `db::stamped_*`; no database default or trigger supplies them.
 - The embedding sync token and the template origin detach are application code, not triggers.
 - The embedding column lives in `entity_embeddings` on both backends, with a `(workspace_id, entity_id)` primary key.
 - PostgreSQL uses 64 workspace hash partitions, tenant RLS, and scheduled workspace-specific HNSW promotion starting at 2,000 vectors.
@@ -110,7 +110,7 @@ Both backends enforce fork integrity with triggers.
 ### Migration helpers (`migration/src/helpers.rs`)
 
 - `use_transaction()` forces a transaction on every backend.
-- `uuidv7_pk(manager)` is the `id` column: `UUID PRIMARY KEY` on PG, `BLOB PRIMARY KEY` on SQLite, with no default.
+- `uuid_pk(manager)` is the `id` column: `UUID PRIMARY KEY` on PG, `BLOB PRIMARY KEY` on SQLite, with no default.
 - `uuid_col(manager, name)` is `UUID` on PG, `BLOB` on SQLite.
 - `json_col(manager, name)` is `JSONB` on PG, `TEXT` on SQLite.
 - `ts_tz_col(manager, name)` is `TIMESTAMPTZ` on PG, `TEXT` on SQLite.

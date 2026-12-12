@@ -84,6 +84,7 @@ async fn template_titles_can_repeat_and_forks_do_not_copy_resource_tags() {
             json!({"Name":"private", "team":"ops"})
         );
         let id = original["template_id"].as_str().unwrap();
+        assert_eq!(id.parse::<uuid::Uuid>().unwrap().get_version_num(), 4);
         let path = format!("/api/template-library/{id}");
         let updated = request
             .patch(&path)
@@ -156,7 +157,7 @@ async fn official_templates_are_listed_and_usable_from_the_start() {
             .expect("the official general-notes template is listed");
         assert_eq!(
             official["template_id"],
-            "f4119e25-2874-57b2-9f8d-65eb2aa77567"
+            "22374310-21f5-4437-b28e-24b9763bcd19"
         );
         assert_eq!(official["author"], "Yorishiro");
         assert_eq!(official["visibility"], "community");

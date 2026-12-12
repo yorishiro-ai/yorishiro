@@ -41,17 +41,9 @@ impl fmt::Debug for Model {
     }
 }
 
-#[loco_rs::prelude::async_trait]
-impl ActiveModelBehavior for outbox::ActiveModel {
-    async fn before_save<C>(self, _db: &C, _insert: bool) -> Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        let mut this = self;
-        this.id = crate::db::generated_id(this.id);
-        Ok(this)
-    }
-}
+use outbox::ActiveModel;
+
+impl ActiveModelBehavior for ActiveModel {}
 
 #[derive(Clone)]
 pub struct PendingDispatch {
@@ -119,7 +111,7 @@ pub async fn record_in_transaction(
     if let Value::Object(fields) = &mut payload {
         fields.insert("lifecycle_id".into(), Value::String(id.to_string()));
     }
-    outbox::ActiveModel {
+    ActiveModel {
         id: Set(id),
         lifecycle_id: Set(id),
         workspace_id: Set(payload_workspace_id(&payload)),
@@ -154,7 +146,7 @@ pub async fn rearm(
         .await?
         .ok_or_else(|| DbErr::RecordNotFound("retryable queue lifecycle".into()))?;
     let result = outbox::Entity::update_many()
-        .set(outbox::ActiveModel {
+        .set(ActiveModel {
             queue_name: Set(Some(tag.clone())),
             tags: Set(Some(serde_json::json!([tag]))),
             last_attempt_at: Set(None),
@@ -233,6 +225,10 @@ pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroEr
                 .add(outbox::Column::LastAttemptAt.is_null())
                 .add(last_attempt.lte(instant(Expr::val(cooldown)))),
         )
+        .order_by_asc(instant(Expr::col((
+            lifecycle::Entity,
+            lifecycle::Column::EnqueueAt,
+        ))))
         .order_by_asc(outbox::Column::Id)
         .limit(RECOVERY_BATCH_SIZE)
         .select_only()

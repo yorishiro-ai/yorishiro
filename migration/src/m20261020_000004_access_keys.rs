@@ -28,7 +28,7 @@ async fn up_access_keys(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("access_keys"))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(
                     ColumnDef::new(Alias::new("name"))
                         .string()
@@ -125,7 +125,7 @@ async fn down_access_keys(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn up_job_results(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let mut table = Table::create()
         .table(Alias::new("job_results"))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
         .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
         .col(helpers::uuid_col(manager, Alias::new("access_key_id")))

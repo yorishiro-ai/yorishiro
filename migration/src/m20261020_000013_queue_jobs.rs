@@ -33,7 +33,7 @@ async fn up_queue_job_lifecycles(manager: &SchemaManager<'_>) -> Result<(), DbEr
             .create_table(
                 Table::create()
                     .table(Alias::new("queue_job_lifecycles"))
-                    .col(helpers::uuidv7_pk(manager))
+                    .col(helpers::uuid_pk(manager))
                     .col(ColumnDef::new(Alias::new("provider_job_id")).string().unique_key())
                     .col(ColumnDef::new(Alias::new("job_name")).string().not_null())
                     .col(ColumnDef::new(Alias::new("worker_class")).string().not_null())
@@ -188,7 +188,7 @@ async fn up_query_embedding_requests(manager: &SchemaManager<'_>) -> Result<(), 
     let [created_at, updated_at] = helpers::timestamps(manager);
     let mut table = Table::create()
         .table(Alias::new(REQUESTS))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
         .col(ColumnDef::new(Alias::new("query_text")).text().not_null())
         .col(ColumnDef::new(Alias::new("status")).text().not_null())
@@ -272,7 +272,7 @@ async fn up_import_staging(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             Table::create()
                 .table(Alias::new("import_staging"))
                 .col(helpers::uuid_col(manager, Alias::new("lifecycle_id")).not_null())
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
                 .col(ColumnDef::new(Alias::new("body")).text().not_null())

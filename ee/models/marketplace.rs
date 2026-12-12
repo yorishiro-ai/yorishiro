@@ -610,7 +610,7 @@ pub(crate) async fn insert_next_version(
     require_postgres(conn, "publishing a template version")?;
     validate_version_definition(&request.definition)?;
     let select = Query::select()
-        .expr(Expr::val(Uuid::now_v7()))
+        .expr(Expr::val(crate::db::new_id()))
         .expr(Expr::val(template_id))
         .expr(Expr::col(Column::Version).max().if_null(0).add(1))
         .expr(Expr::val(request.definition.clone()))

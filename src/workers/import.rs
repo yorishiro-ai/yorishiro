@@ -107,7 +107,7 @@ pub(crate) async fn enqueue_for_actor(
             let workspace_id = session.workspace_id()?;
             let worker_class =
                 crate::workers::target::resolve_worker_class(ctx, workspace_id).await?;
-            let staging_id = Uuid::now_v7();
+            let staging_id = crate::db::new_id();
             let args = ImportArgs {
                 lifecycle_id: None,
                 actor: job_results::JobActor::from_auth(auth)?,

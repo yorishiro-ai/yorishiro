@@ -2,22 +2,25 @@
 
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
-use uuid::Uuid;
+use sea_orm_migration::sea_orm::entity::prelude::Uuid;
 
 use super::helpers;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
 
-const LEGACY_OFFICIAL_IDS: &[&str] = &[
-    "general-notes",
-    "task-management",
-    "creative-writing",
-    "trpg-campaign",
-    "game-dev-lore",
-    "research-knowledge-base",
-    "worldbuilding",
-    "software-adr",
+const LEGACY_OFFICIAL_IDS: &[(&str, &str)] = &[
+    ("general-notes", "22374310-21f5-4437-b28e-24b9763bcd19"),
+    ("task-management", "22325f81-c85f-409b-8382-dcfb85a76860"),
+    ("creative-writing", "8ec7e0e2-15cf-42d8-b7c3-3f6fbe5211be"),
+    ("trpg-campaign", "5b02af01-5b00-4b20-81d2-a0c1d4c26e46"),
+    ("game-dev-lore", "93081f7f-c2e2-4d8d-bd18-44d8498eda8f"),
+    (
+        "research-knowledge-base",
+        "d18c21ca-6fff-43cd-8d73-e40b41aef396",
+    ),
+    ("worldbuilding", "12909a80-19e4-49d6-b566-e813d2874d21"),
+    ("software-adr", "d523488c-1c14-4e4e-a03b-a7881e3752ff"),
 ];
 const CONTENT_COLUMNS: &str = "categories, tenant_id, title, description, definition, locale, \
     visibility, author, fork_of, created_by, created_at, updated_at";
@@ -42,8 +45,9 @@ impl MigrationTrait for Migration {
                 db.execute_unprepared(sql).await?;
             }
         }
-        for slug in LEGACY_OFFICIAL_IDS {
-            replace_official_id(manager, slug).await?;
+        for &(slug, id) in LEGACY_OFFICIAL_IDS {
+            let id = Uuid::parse_str(id).map_err(|err| DbErr::Migration(err.to_string()))?;
+            replace_official_id(manager, slug, id).await?;
         }
         Ok(())
     }
@@ -101,12 +105,15 @@ async fn rebuild_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     Ok(())
 }
 
-async fn replace_official_id(manager: &SchemaManager<'_>, slug: &str) -> Result<(), DbErr> {
+async fn replace_official_id(
+    manager: &SchemaManager<'_>,
+    slug: &str,
+    new_id: Uuid,
+) -> Result<(), DbErr> {
     let db = manager.get_connection();
     let table = Alias::new("template_templates");
     let id = Alias::new("id");
     let tenant_id = Uuid::nil();
-    let new_id = Uuid::new_v5(&tenant_id, slug.as_bytes());
     let mut lookup = Query::select();
     lookup
         .column(id.clone())

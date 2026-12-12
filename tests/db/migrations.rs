@@ -73,7 +73,7 @@ async fn verify_user_tag_backfill(uri: &str) {
     let db = Database::connect(uri).await.unwrap();
     let old_versions = Migrator::migrations()
         .iter()
-        .position(|migration| migration.name() == "m20261211_000025_user_resource_tags")
+        .position(|migration| migration.name() == "m20261211_000025_resource_tags")
         .unwrap();
     Migrator::up(&db, Some(u32::try_from(old_versions).unwrap()))
         .await
@@ -358,7 +358,7 @@ async fn verify_template_references(uri: &str) {
     }
 
     Migrator::up(&db, None).await.unwrap();
-    let expected = Uuid::new_v5(&official, b"general-notes");
+    let expected = Uuid::parse_str("22374310-21f5-4437-b28e-24b9763bcd19").unwrap();
     for (table, column, id) in [
         ("template_templates", "fork_of", fork),
         ("template_versions", "template_id", version),

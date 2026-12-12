@@ -1,4 +1,4 @@
-//! Moves user display names into the reserved `Name` resource tag.
+//! Adds resource tags and moves user display names into the `Name` tag.
 
 use sea_orm_migration::prelude::*;
 
@@ -14,18 +14,26 @@ impl MigrationTrait for Migration {
     }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(Alias::new("user_users"))
-                    .add_column(
-                        helpers::json_col(manager, Alias::new("resource_tags"))
-                            .not_null()
-                            .default("{}"),
-                    )
-                    .to_owned(),
-            )
-            .await?;
+        for table in [
+            "user_users",
+            "iam_groups",
+            "tenant_tenants",
+            "workspace_workspaces",
+            "iam_policies",
+        ] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new(table))
+                        .add_column(
+                            helpers::json_col(manager, Alias::new("resource_tags"))
+                                .not_null()
+                                .default("{}"),
+                        )
+                        .to_owned(),
+                )
+                .await?;
+        }
         // The two backends use different JSON constructors for the one-time backfill.
         let tags = helpers::by_backend(
             manager,
@@ -53,7 +61,7 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
         Err(DbErr::Migration(
-            "user resource tags cannot be reduced to display names without losing tags".into(),
+            "dropping resource tags would lose data".into(),
         ))
     }
 }

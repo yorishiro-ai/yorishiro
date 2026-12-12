@@ -47,6 +47,6 @@ pub async fn create_tenant(
         max_workspaces: ActiveValue::Set(None),
         ..Default::default()
     };
-    // `id` is filled in by tenant_tenants::ActiveModel's before_save (crate::db::generated_id), not here.
+    // `id` is filled in by tenant_tenants::ActiveModel's before_save (the shared stamp hook), not here.
     active.insert(conn).await.internal()
 }

@@ -395,14 +395,16 @@ impl DbHandle {
     }
 }
 
-/// Both backends use it, so no table depends on a database default for its primary key.
+/// Generates an ID with no ordering contract.
 #[must_use]
-pub fn generated_id(current: sea_orm::ActiveValue<Uuid>) -> sea_orm::ActiveValue<Uuid> {
-    if current.is_not_set() {
-        sea_orm::ActiveValue::Set(Uuid::now_v7())
-    } else {
-        current
-    }
+pub(crate) fn new_id() -> Uuid {
+    Uuid::new_v4()
+}
+
+/// Generates a time-ordered ID for append-only records that sort by ID.
+#[must_use]
+pub(crate) fn ordered_id() -> Uuid {
+    Uuid::now_v7()
 }
 
 #[must_use]
