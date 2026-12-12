@@ -477,3 +477,75 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn entity_version_tools_list_and_restore_history() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let versioning_path = format!("/api/workspaces/{}/versioning", tenant.workspace_id);
+        request
+            .put(&versioning_path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"versioning": "enabled"}))
+            .await
+            .assert_status_ok();
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"string"}}}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"value":"one"}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let id: Uuid = created.json::<Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        request
+            .put(&format!("/api/entities/{id}"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data":{"value":"two"}}))
+            .await
+            .assert_status_ok();
+
+        let session = initialize(&request).await;
+        let state = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "get_workspace_versioning",
+            json!({"workspace_id": tenant.workspace_id}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&state)["versioning"], "enabled");
+        let listed = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "list_entity_versions",
+            json!({"entity_id": id}),
+        )
+        .await;
+        let listed = tool_result_json(&listed);
+        assert_eq!(listed.as_array().unwrap().len(), 2);
+        assert_eq!(listed[1]["data"]["value"], "one");
+        let restored = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "restore_entity_version",
+            json!({"entity_id": id, "version": 1}),
+        )
+        .await;
+        let restored = tool_result_json(&restored);
+        assert_eq!(restored["version"], 3);
+        assert_eq!(restored["data"]["value"], "one");
+    })
+    .await;
+}

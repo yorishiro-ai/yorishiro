@@ -2,7 +2,7 @@
 
 use futures::TryStreamExt;
 use sea_orm::entity::prelude::*;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Condition, Expr};
 use sea_orm::{ActiveValue, ConnectionTrait, QueryOrder, QuerySelect, StreamTrait};
 use uuid::Uuid;
 
@@ -13,6 +13,7 @@ use super::{
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 use crate::models::schema_schemas;
+use crate::models::workspace_workspaces::WorkspaceVersioning;
 
 /// Checks the workspace's `max_entities` cap before an insert.
 /// `NULL` means unlimited.
@@ -58,6 +59,7 @@ pub async fn count(conn: &impl ConnectionTrait, workspace_id: Uuid) -> Result<i6
 
     Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
         .count(conn)
         .await
         .internal()
@@ -173,7 +175,23 @@ async fn insert_entity(
         ..Default::default()
     };
 
-    active.insert(conn).await.internal().map(EntityRecord::from)
+    let saved = active.insert(conn).await.internal()?;
+    if crate::models::workspace_workspaces::versioning(conn, workspace_id).await?
+        == WorkspaceVersioning::Enabled
+    {
+        crate::models::entity_versions::record(
+            conn,
+            workspace_id,
+            saved.id,
+            saved.version,
+            saved.schema_id,
+            saved.schema_version,
+            &saved.data,
+            saved.created_by,
+        )
+        .await?;
+    }
+    Ok(EntityRecord::from(saved))
 }
 
 pub async fn get(
@@ -186,6 +204,7 @@ pub async fn get(
     Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::Id.eq(id))
+        .filter(Column::DeletedAt.is_null())
         .into_model::<EntityRecord>()
         .one(conn)
         .await
@@ -206,6 +225,7 @@ pub async fn update(
 
     let row = Entity::find_by_id(input.id)
         .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
         .one(conn)
         .await
         .internal()?
@@ -232,14 +252,32 @@ pub async fn update(
     let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
     validate_data(entity_type_def, &input.data)?;
 
-    let active = ActiveModel {
+    let workspace_versioning =
+        crate::models::workspace_workspaces::versioning(conn, workspace_id).await?;
+    if workspace_versioning == WorkspaceVersioning::Enabled {
+        crate::models::entity_versions::record(
+            conn,
+            workspace_id,
+            existing.id,
+            existing.version,
+            existing.schema_id,
+            existing.schema_version,
+            &existing.data,
+            existing.updated_by.or(existing.created_by),
+        )
+        .await?;
+    }
+    let mut active = ActiveModel {
         id: ActiveValue::Unchanged(input.id),
         data: ActiveValue::Set(input.data),
         updated_by: ActiveValue::Set(input.updated_by),
         ..Default::default()
     };
-    if input.expected_updated_at.is_some() {
-        return update_if_token_matches(conn, workspace_id, input.id, current_token, active)
+    if workspace_versioning == WorkspaceVersioning::Enabled {
+        active.version = ActiveValue::Set(existing.version + 1);
+    }
+    let saved = if input.expected_updated_at.is_some() {
+        update_if_token_matches(conn, workspace_id, input.id, current_token, active)
             .await?
             .map(EntityRecord::from)
             .ok_or_else(|| YorishiroError::Conflict {
@@ -247,13 +285,43 @@ pub async fn update(
                     "entity '{}' changed while it was being edited; re-read it and retry",
                     input.id
                 ),
-            });
+            })?
+    } else {
+        active
+            .update(conn)
+            .await
+            .map_err(|error| YorishiroError::not_found_on_missing(error, "entity was not found"))
+            .map(EntityRecord::from)?
+    };
+    match workspace_versioning {
+        WorkspaceVersioning::Enabled => {
+            crate::models::entity_versions::record(
+                conn,
+                workspace_id,
+                saved.id,
+                saved.version,
+                saved.schema_id,
+                saved.schema_version,
+                &saved.data,
+                saved.updated_by.or(saved.created_by),
+            )
+            .await?;
+        }
+        WorkspaceVersioning::Suspended => {
+            crate::models::entity_versions::overwrite_current(
+                conn,
+                workspace_id,
+                saved.id,
+                saved.version,
+                saved.schema_id,
+                saved.schema_version,
+                &saved.data,
+            )
+            .await?;
+        }
+        WorkspaceVersioning::Disabled => {}
     }
-    active
-        .update(conn)
-        .await
-        .map_err(|error| YorishiroError::not_found_on_missing(error, "entity was not found"))
-        .map(EntityRecord::from)
+    Ok(saved)
 }
 
 /// A conditional write also uses the model hooks for timestamps and embedding invalidation.
@@ -279,32 +347,75 @@ pub(super) async fn update_if_token_matches(
     Ok(rows.pop())
 }
 
+/// Deletes an entity.
+///
+/// With versioning enabled the row stays as a delete marker and its history remains, so it can be restored.
+/// Relations and embeddings of a marked entity are removed either way: a restore does not bring them back.
 pub async fn delete(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     id: Uuid,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::entity_entities::Column;
+    use crate::models::_entities::{entity_embeddings, entity_relations};
 
-    let result = Entity::delete_many()
+    let entity = Entity::find_by_id(id)
         .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Id.eq(id))
+        .filter(Column::DeletedAt.is_null())
+        .one(conn)
+        .await
+        .internal()?
+        .ok_or_else(|| YorishiroError::not_found(format!("entity '{id}' was not found")))?;
+    let workspace_versioning =
+        crate::models::workspace_workspaces::versioning(conn, workspace_id).await?;
+
+    match workspace_versioning {
+        WorkspaceVersioning::Enabled => {
+            crate::models::entity_versions::record(
+                conn,
+                workspace_id,
+                entity.id,
+                entity.version,
+                entity.schema_id,
+                entity.schema_version,
+                &entity.data,
+                entity.updated_by.or(entity.created_by),
+            )
+            .await?;
+            let mut active: ActiveModel = entity.into();
+            active.deleted_at = ActiveValue::Set(Some(crate::data::time::now().into()));
+            active.update(conn).await.internal()?;
+        }
+        WorkspaceVersioning::Suspended | WorkspaceVersioning::Disabled => {
+            Entity::delete_many()
+                .filter(Column::WorkspaceId.eq(workspace_id))
+                .filter(Column::Id.eq(id))
+                .exec(conn)
+                .await
+                .internal()?;
+        }
+    }
+
+    entity_relations::Entity::delete_many()
+        .filter(entity_relations::Column::WorkspaceId.eq(workspace_id))
+        .filter(
+            Condition::any()
+                .add(entity_relations::Column::SourceId.eq(id))
+                .add(entity_relations::Column::TargetId.eq(id)),
+        )
         .exec(conn)
         .await
         .internal()?;
-
-    if result.rows_affected > 0 {
-        super::touch_content_revision(conn, workspace_id)
-            .await
-            .internal()?;
-    }
-    if result.rows_affected == 0 {
-        Err(YorishiroError::not_found(format!(
-            "entity '{id}' was not found"
-        )))
-    } else {
-        Ok(())
-    }
+    entity_embeddings::Entity::delete_many()
+        .filter(entity_embeddings::Column::WorkspaceId.eq(workspace_id))
+        .filter(entity_embeddings::Column::EntityId.eq(id))
+        .exec(conn)
+        .await
+        .internal()?;
+    super::touch_content_revision(conn, workspace_id)
+        .await
+        .internal()?;
+    Ok(())
 }
 
 /// Lists workspace entities with optional JSON containment filtering.
@@ -442,7 +553,9 @@ async fn list_workspaces(
 
     use crate::models::_entities::entity_entities::Column;
 
-    let mut select = Entity::find().filter(Column::WorkspaceId.is_in(workspaces.iter().copied()));
+    let mut select = Entity::find()
+        .filter(Column::WorkspaceId.is_in(workspaces.iter().copied()))
+        .filter(Column::DeletedAt.is_null());
     if let Some(tenant_id) = tenant_id {
         select = select.filter(Column::WorkspaceId.in_subquery(
             crate::models::workspace_workspaces::ids_for_tenant(tenant_id),

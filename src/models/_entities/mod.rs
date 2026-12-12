@@ -14,6 +14,7 @@ pub mod entity_embeddings;
 pub mod entity_entities;
 pub mod entity_relations;
 pub mod entity_snapshots;
+pub mod entity_versions;
 pub mod iam_group_memberships;
 pub mod iam_group_policy_attachments;
 pub mod iam_groups;

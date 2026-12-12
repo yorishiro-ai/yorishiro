@@ -1,0 +1,395 @@
+//! Per-entity version history for workspaces with versioning enabled.
+//!
+//! A version row holds one past state of an entity; the live row holds the newest state.
+//! Version numbers never move backwards: a restore writes the chosen state as a new version.
+
+use chrono::{DateTime, Utc};
+use sea_orm::entity::prelude::*;
+use sea_orm::{ActiveValue, ConnectionTrait, QueryOrder};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::error::{OptionExt, ResultExt, YorishiroError};
+use crate::models::_entities::{entity_entities as entities, entity_versions};
+use crate::models::entity_entities::{EntityRecord, resolve_entity_type, validate_data};
+use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
+use crate::models::schema_schemas;
+use crate::models::stamped::stamped_behavior;
+use crate::models::workspace_workspaces::{self, WorkspaceVersioning};
+
+use entity_versions::{ActiveModel, Column, Entity, Model};
+
+stamped_behavior!(id, created);
+
+/// One stored version of an entity.
+#[derive(Debug, Clone, Serialize, Deserialize, sea_orm::FromQueryResult, schemars::JsonSchema)]
+pub struct EntityVersionRecord {
+    pub entity_id: Uuid,
+    pub version: i32,
+    pub schema_id: Uuid,
+    pub schema_version: i32,
+    pub data: Value,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<Model> for EntityVersionRecord {
+    fn from(row: Model) -> Self {
+        Self {
+            entity_id: row.entity_id,
+            version: row.version,
+            schema_id: row.schema_id,
+            schema_version: row.schema_version,
+            data: row.data,
+            created_by: row.created_by,
+            created_at: row.created_at.into(),
+        }
+    }
+}
+
+/// Stores a state under its version number, leaving an existing row alone.
+/// Earlier writes are not overwritten: the number identifies one state for good.
+pub(crate) async fn record(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+    version: i32,
+    schema_id: Uuid,
+    schema_version: i32,
+    data: &Value,
+    created_by: Option<Uuid>,
+) -> Result<(), YorishiroError> {
+    // `Entity::insert(..).on_conflict(..)` skips `before_save`, so the id and timestamp are set here.
+    Entity::insert(ActiveModel {
+        id: ActiveValue::Set(crate::db::new_id()),
+        workspace_id: ActiveValue::Set(workspace_id),
+        entity_id: ActiveValue::Set(entity_id),
+        version: ActiveValue::Set(version),
+        schema_id: ActiveValue::Set(schema_id),
+        schema_version: ActiveValue::Set(schema_version),
+        data: ActiveValue::Set(data.clone()),
+        created_by: ActiveValue::Set(created_by),
+        created_at: ActiveValue::Set(crate::data::time::now().into()),
+    })
+    .on_conflict_do_nothing_on([Column::WorkspaceId, Column::EntityId, Column::Version])
+    .exec(conn)
+    .await
+    .internal()?;
+    Ok(())
+}
+
+/// Writes the live state into its own version row, used while versioning is suspended.
+///
+/// The number stays the same, so the newest row always describes the entity as it is now.
+pub(crate) async fn overwrite_current(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+    version: i32,
+    schema_id: Uuid,
+    schema_version: i32,
+    data: &Value,
+) -> Result<(), YorishiroError> {
+    let updated = Entity::update_many()
+        .set(ActiveModel {
+            schema_id: ActiveValue::Set(schema_id),
+            schema_version: ActiveValue::Set(schema_version),
+            data: ActiveValue::Set(data.clone()),
+            ..Default::default()
+        })
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::EntityId.eq(entity_id))
+        .filter(Column::Version.eq(version))
+        .exec(conn)
+        .await
+        .internal()?;
+    if updated.rows_affected == 0 {
+        record(
+            conn,
+            workspace_id,
+            entity_id,
+            version,
+            schema_id,
+            schema_version,
+            data,
+            None,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn list(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+) -> Result<Vec<EntityVersionRecord>, YorishiroError> {
+    Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::EntityId.eq(entity_id))
+        .order_by_desc(Column::Version)
+        .into_model::<EntityVersionRecord>()
+        .all(conn)
+        .await
+        .internal()
+}
+
+async fn get(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+    version: i32,
+) -> Result<EntityVersionRecord, YorishiroError> {
+    Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::EntityId.eq(entity_id))
+        .filter(Column::Version.eq(version))
+        .into_model::<EntityVersionRecord>()
+        .one(conn)
+        .await
+        .internal()?
+        .ok_or_else(|| {
+            YorishiroError::not_found(format!(
+                "version {version} of entity '{entity_id}' was not found"
+            ))
+        })
+}
+
+pub(crate) async fn list_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    entity_id: Uuid,
+) -> Result<Vec<EntityVersionRecord>, YorishiroError> {
+    let records = WorkspaceSession::read(
+        ctx,
+        actor.clone(),
+        WorkspaceTarget::Entity(entity_id),
+        Action::ListEntityVersions,
+        async |session| list(session.txn(), session.workspace_id()?, entity_id).await,
+    )
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::ListEntityVersions,
+        &serde_json::json!({"entity_id": entity_id}),
+    );
+    Ok(records)
+}
+
+pub(crate) async fn get_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    entity_id: Uuid,
+    version: i32,
+) -> Result<EntityVersionRecord, YorishiroError> {
+    let record = WorkspaceSession::read(
+        ctx,
+        actor.clone(),
+        WorkspaceTarget::Entity(entity_id),
+        Action::GetEntityVersion,
+        async |session| get(session.txn(), session.workspace_id()?, entity_id, version).await,
+    )
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::GetEntityVersion,
+        &serde_json::json!({"entity_id": entity_id, "version": version}),
+    );
+    Ok(record)
+}
+
+/// Lists versions of an entity, including a soft-deleted entity, so its history stays readable.
+async fn find_entity(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+) -> Result<entities::Model, YorishiroError> {
+    entities::Entity::find_by_id(entity_id)
+        .filter(entities::Column::WorkspaceId.eq(workspace_id))
+        .one(conn)
+        .await
+        .internal()?
+        .ok_or_else(|| YorishiroError::not_found(format!("entity '{entity_id}' was not found")))
+}
+
+/// Removes one archived version.
+///
+/// The current state of a live entity is refused, because deleting it would strand the entity on a state
+/// no version row describes. A delete marker's last remaining version removes the entity entirely.
+pub(crate) async fn delete_version(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+    version: i32,
+) -> Result<(), YorishiroError> {
+    let entity = find_entity(conn, workspace_id, entity_id).await?;
+    if entity.deleted_at.is_none() && entity.version == version {
+        return Err(YorishiroError::Conflict {
+            message: format!(
+                "version {version} is the entity's current state; restore another version first"
+            ),
+        });
+    }
+    let result = Entity::delete_many()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::EntityId.eq(entity_id))
+        .filter(Column::Version.eq(version))
+        .exec(conn)
+        .await
+        .internal()?;
+    if result.rows_affected == 0 {
+        return Err(YorishiroError::not_found(format!(
+            "version {version} of entity '{entity_id}' was not found"
+        )));
+    }
+    let remaining = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::EntityId.eq(entity_id))
+        .count(conn)
+        .await
+        .internal()?;
+    if remaining == 0 && entity.deleted_at.is_some() {
+        entities::Entity::delete_many()
+            .filter(entities::Column::WorkspaceId.eq(workspace_id))
+            .filter(entities::Column::Id.eq(entity_id))
+            .exec(conn)
+            .await
+            .internal()?;
+        crate::models::entity_entities::touch_content_revision(conn, workspace_id)
+            .await
+            .internal()?;
+    }
+    Ok(())
+}
+
+/// Writes a chosen version back as the newest state, validated against the workspace's active schema.
+///
+/// The state displaced by the restore is kept as a version too, so a restore is itself reversible.
+pub(crate) async fn restore(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+    version: i32,
+    updated_by: Option<Uuid>,
+) -> Result<EntityRecord, YorishiroError> {
+    let entity = find_entity(conn, workspace_id, entity_id).await?;
+    let selected = get(conn, workspace_id, entity_id, version).await?;
+    let workspace_versioning = workspace_workspaces::versioning(conn, workspace_id).await?;
+    if workspace_versioning == WorkspaceVersioning::Disabled {
+        return Err(YorishiroError::Conflict {
+            message: "workspace versioning is disabled, so this entity has no restorable versions"
+                .into(),
+        });
+    }
+
+    let schema = schema_schemas::get_workspace_schema_locked(conn, workspace_id).await?;
+    let entity_type_def = resolve_entity_type(&schema.definition, &entity.entity_type)?;
+    validate_data(entity_type_def, &selected.data)?;
+
+    let schema_id = schema
+        .schema_body_id
+        .or_internal("schema body is missing")?;
+    let mut active: entities::ActiveModel = entity.clone().into();
+    if workspace_versioning == WorkspaceVersioning::Enabled {
+        // The state being displaced stays readable, including the pre-delete state of a marker.
+        record(
+            conn,
+            workspace_id,
+            entity_id,
+            entity.version,
+            entity.schema_id,
+            entity.schema_version,
+            &entity.data,
+            entity.updated_by.or(entity.created_by),
+        )
+        .await?;
+        active.version = ActiveValue::Set(entity.version + 1);
+    }
+    active.data = ActiveValue::Set(selected.data);
+    active.schema_id = ActiveValue::Set(schema_id);
+    active.schema_version = ActiveValue::Set(schema.version);
+    active.deleted_at = ActiveValue::Set(None);
+    active.updated_by = ActiveValue::Set(updated_by);
+    let saved = active.update(conn).await.internal()?;
+    let saved = EntityRecord::from(saved);
+    match workspace_versioning {
+        WorkspaceVersioning::Enabled => {
+            record(
+                conn,
+                workspace_id,
+                entity_id,
+                saved.version,
+                saved.schema_id,
+                saved.schema_version,
+                &saved.data,
+                updated_by,
+            )
+            .await?;
+        }
+        WorkspaceVersioning::Suspended => {
+            overwrite_current(
+                conn,
+                workspace_id,
+                entity_id,
+                saved.version,
+                saved.schema_id,
+                saved.schema_version,
+                &saved.data,
+            )
+            .await?;
+        }
+        WorkspaceVersioning::Disabled => {}
+    }
+    Ok(saved)
+}
+
+pub(crate) async fn delete_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    entity_id: Uuid,
+    version: i32,
+) -> Result<(), YorishiroError> {
+    WorkspaceSession::run(
+        ctx,
+        actor.clone(),
+        WorkspaceTarget::Entity(entity_id),
+        Some(Action::DeleteEntityVersion),
+        async |session| {
+            delete_version(session.txn(), session.workspace_id()?, entity_id, version).await
+        },
+    )
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::DeleteEntityVersion,
+        &serde_json::json!({"entity_id": entity_id, "version": version}),
+    );
+    Ok(())
+}
+
+pub(crate) async fn restore_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    entity_id: Uuid,
+    version: i32,
+) -> Result<EntityRecord, YorishiroError> {
+    let record = WorkspaceSession::run(
+        ctx,
+        actor.clone(),
+        WorkspaceTarget::Entity(entity_id),
+        Some(Action::RestoreEntityVersion),
+        async |session| {
+            let workspace_id = session.workspace_id()?;
+            let txn = session.txn();
+            let record =
+                restore(txn, workspace_id, entity_id, version, session.ctx.user_id).await?;
+            crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, entity_id, txn)
+                .await?;
+            Ok(record)
+        },
+    )
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::RestoreEntityVersion,
+        &serde_json::json!({"entity_id": entity_id, "version": version}),
+    );
+    Ok(record)
+}

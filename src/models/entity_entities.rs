@@ -68,6 +68,7 @@ pub(crate) async fn workspace_for_actor(
 pub use operations::{count, create, delete, get, list, update};
 pub use snapshots::undo_job;
 pub use snapshots::{delete_snapshot, snapshot};
+pub(crate) use validation::resolve_entity_type;
 pub use validation::validate_data;
 
 /// Reads a single entity with its embedding-sync token.
@@ -92,6 +93,7 @@ pub(crate) async fn workspace_embedding_snapshots(
 ) -> Result<Vec<EmbeddingSnapshot>, DbErr> {
     snapshot_select()
         .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
         .into_model::<EmbeddingSnapshot>()
         .all(db)
         .await
@@ -137,6 +139,7 @@ pub(crate) async fn missing_embeddings(
         .select_only()
         .column(Column::Id)
         .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
         .filter(Expr::col(Column::Id).not_in_subquery(embedded))
         .into_tuple::<Uuid>()
         .all(db)
@@ -225,6 +228,9 @@ pub struct EntityRecord {
     pub schema_id: Uuid,
     pub schema_version: i32,
     pub entity_type: String,
+    /// The state's version number; imports ignore it and start their own history.
+    #[serde(default)]
+    pub version: i32,
     pub data: Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -240,6 +246,7 @@ impl From<Model> for EntityRecord {
             schema_id: row.schema_id,
             schema_version: row.schema_version,
             entity_type: row.entity_type,
+            version: row.version,
             data: row.data,
             created_at: row.created_at.into(),
             updated_at: row.updated_at.into(),

@@ -231,9 +231,9 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
         for (policy, (name, version_id, digest)) in listed.iter().zip([
             ("AdministratorAccess", "6d170518-34d5-472d-9614-a12be1ce70cf", "113496d8f8dd96a266c613bbe29e56385781f6c9323dab4dc33b9b64e27750e8"),
             ("PowerUserAccess", "319f2f39-9ac7-4acd-a8e7-eb3f027bc4a0", "ff8ffa232a2907ffb9632b719a3aa9f97c7de2ae56e75d0a1d34b3086027bd83"),
-            ("ReadOnlyAccess", "546ea7f5-b7ee-4670-8549-f7fe6bfe806e", "2d8fa6b958c357a3903cf9345b45261a26874b6043b0d067b0c57b4df48b9ed2"),
-            ("WorkspaceViewerAccess", "95d8ed2a-9df8-4819-a778-ac70261ff539", "215da753f7737d4f11c7e2ce89173e3c1cea80e8391213dd245bc753a92c675d"),
-            ("WorkspaceContributorAccess", "f0e271a3-f0f8-4852-b44f-21fd0f9381d9", "6dfa38be3140d37b260db879afc1353b1195eb6916cca90242db5e3a3d505c7e"),
+            ("ReadOnlyAccess", "546ea7f5-b7ee-4670-8549-f7fe6bfe806e", "ac270765f2207a73de2e2b105f69b7b2d91f1ca7af50f432ed07b7f75428cf0f"),
+            ("WorkspaceViewerAccess", "95d8ed2a-9df8-4819-a778-ac70261ff539", "63cb2803181ee0b7bdb239cb4b517c9d8ccd6893bd4de9fa46ceaad2ee57d398"),
+            ("WorkspaceContributorAccess", "f0e271a3-f0f8-4852-b44f-21fd0f9381d9", "80f5e99015dc4dc6b04bc49cb2ef1ece359250b8838af97dc9e21ca662f650ad"),
         ]) {
             let mut document = policy["document"].clone();
             document.sort_all_objects();

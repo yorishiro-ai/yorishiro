@@ -10,10 +10,11 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::entities::{
-    CreateEntityRequest, FillDefaultsResponse, ListEntitiesParams, ReindexResponse, UndoResponse,
-    UpdateEntityRequest,
+    CreateEntityRequest, EntityVersionPath, FillDefaultsResponse, ListEntitiesParams,
+    ReindexResponse, UndoResponse, UpdateEntityRequest,
 };
 use crate::models::entity_entities::{self, EntityRecord};
+use crate::models::entity_versions::{self, EntityVersionRecord};
 use crate::workers::reindex;
 
 pub(crate) async fn create_entity(
@@ -75,6 +76,47 @@ async fn list_entities(
 
     let records = entity_entities::list_for_actor(&ctx, &actor, query).await?;
     Ok(Json(records))
+}
+
+async fn list_entity_versions(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
+        crate::dtos::common::EntityIdPath<Uuid>,
+    >,
+) -> Result<Json<Vec<EntityVersionRecord>>, ApiError> {
+    Ok(Json(
+        entity_versions::list_for_actor(&ctx, &actor, entity_id).await?,
+    ))
+}
+
+async fn get_entity_version(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(EntityVersionPath { entity_id, version }): Path<EntityVersionPath>,
+) -> Result<Json<EntityVersionRecord>, ApiError> {
+    Ok(Json(
+        entity_versions::get_for_actor(&ctx, &actor, entity_id, version).await?,
+    ))
+}
+
+async fn delete_entity_version(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(EntityVersionPath { entity_id, version }): Path<EntityVersionPath>,
+) -> Result<axum::response::NoContent, ApiError> {
+    entity_versions::delete_for_actor(&ctx, &actor, entity_id, version).await?;
+    Ok(axum::response::NoContent)
+}
+
+async fn restore_entity_version(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(EntityVersionPath { entity_id, version }): Path<EntityVersionPath>,
+) -> Result<Json<EntityRecord>, ApiError> {
+    Ok(Json(
+        entity_versions::restore_for_actor(&ctx, &actor, entity_id, version).await?,
+    ))
 }
 
 /// Undoing a batch is a migration operation, authorized by its own IAM action rather than an ordinary entity write.
@@ -160,6 +202,26 @@ pub fn routes() -> Routes {
         .add(
             "/{entity_id}",
             aide::axum::routing::delete_with(delete_entity, |op| op.id("DeleteEntity")),
+        )
+        .add(
+            "/{entity_id}/versions",
+            aide::axum::routing::get_with(list_entity_versions, |op| op.id("ListEntityVersions")),
+        )
+        .add(
+            "/{entity_id}/versions/{version}",
+            aide::axum::routing::get_with(get_entity_version, |op| op.id("GetEntityVersion")),
+        )
+        .add(
+            "/{entity_id}/versions/{version}",
+            aide::axum::routing::delete_with(delete_entity_version, |op| {
+                op.id("DeleteEntityVersion")
+            }),
+        )
+        .add(
+            "/{entity_id}/versions/{version}/restore",
+            aide::axum::routing::post_with(restore_entity_version, |op| {
+                op.id("RestoreEntityVersion")
+            }),
         )
 }
 

@@ -148,6 +148,17 @@ async fn deletion_blockers(
     {
         blockers.push("entities");
     }
+    if crate::models::_entities::entity_versions::Entity::find()
+        .filter(
+            crate::models::_entities::entity_versions::Column::SchemaId.eq(schema.schema_body_id),
+        )
+        .filter(crate::models::_entities::entity_versions::Column::SchemaVersion.eq(schema.version))
+        .exists(conn)
+        .await
+        .internal()?
+    {
+        blockers.push("entity versions");
+    }
     if crate::models::_entities::entity_snapshots::Entity::find()
         .filter(
             crate::models::_entities::entity_snapshots::Column::SchemaId.eq(schema.schema_body_id),

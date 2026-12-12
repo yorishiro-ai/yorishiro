@@ -522,6 +522,131 @@ pub(crate) async fn update_as(
     Ok(record)
 }
 
+/// Reads the workspace's versioning state.
+pub(crate) async fn versioning(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<WorkspaceVersioning, YorishiroError> {
+    use crate::models::_entities::workspace_workspaces::Column;
+
+    let raw = Entity::find_by_id(workspace_id)
+        .select_only()
+        .column(Column::Versioning)
+        .into_tuple::<String>()
+        .one(conn)
+        .await
+        .internal()?
+        .ok_or_else(|| YorishiroError::not_found("workspace was not found"))?;
+    WorkspaceVersioning::from_db_str(&raw).ok_or_else(|| {
+        YorishiroError::Internal(format!("unknown workspace versioning: {raw}").into())
+    })
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct WorkspaceVersioningRecord {
+    pub(crate) workspace_id: Uuid,
+    pub(crate) versioning: WorkspaceVersioning,
+}
+
+pub(crate) async fn versioning_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    workspace_id: Uuid,
+) -> Result<WorkspaceVersioningRecord, YorishiroError> {
+    let txn = crate::db::begin_write(&ctx.db).await.internal()?;
+    let workspace = get_workspace_in_tenant(&txn, actor.tenant_id, workspace_id).await?;
+    crate::models::iam::access::require_iam_action(
+        &txn,
+        actor,
+        crate::models::iam::policy::Action::GetWorkspaceVersioning,
+        crate::models::iam::policy::Resource::Workspace {
+            tenant_id: actor.tenant_id,
+            workspace_id,
+        },
+    )
+    .await?;
+    let versioning = WorkspaceVersioning::from_db_str(&workspace.versioning).ok_or_else(|| {
+        YorishiroError::Internal(
+            format!("unknown workspace versioning: {}", workspace.versioning).into(),
+        )
+    })?;
+    txn.commit().await.internal()?;
+    Ok(WorkspaceVersioningRecord {
+        workspace_id,
+        versioning,
+    })
+}
+
+/// Changes the workspace's versioning state.
+///
+/// Enabling is one-way: once enabled, the workspace can only move between `enabled` and `suspended`.
+/// Suspending keeps every version and overwrites the live state; enabling again resumes history.
+pub(crate) async fn put_versioning_as(
+    db: &DatabaseConnection,
+    actor: &crate::models::access_keys::AuthContext,
+    workspace_id: Uuid,
+    requested: WorkspaceVersioning,
+) -> Result<WorkspaceVersioningRecord, YorishiroError> {
+    use sea_orm::ActiveValue::{Set, Unchanged};
+
+    let txn = crate::db::begin_write(db).await.internal()?;
+    let workspace = get_workspace_in_tenant(&txn, actor.tenant_id, workspace_id).await?;
+    crate::models::iam::access::require_iam_action(
+        &txn,
+        actor,
+        crate::models::iam::policy::Action::PutWorkspaceVersioning,
+        crate::models::iam::policy::Resource::Workspace {
+            tenant_id: actor.tenant_id,
+            workspace_id,
+        },
+    )
+    .await?;
+    let current = WorkspaceVersioning::from_db_str(&workspace.versioning).ok_or_else(|| {
+        YorishiroError::Internal(
+            format!("unknown workspace versioning: {}", workspace.versioning).into(),
+        )
+    })?;
+    let allowed = match (current, requested) {
+        (WorkspaceVersioning::Disabled, WorkspaceVersioning::Enabled)
+        | (WorkspaceVersioning::Enabled, WorkspaceVersioning::Suspended)
+        | (WorkspaceVersioning::Suspended, WorkspaceVersioning::Enabled) => true,
+        (current, requested) if current == requested => true,
+        _ => false,
+    };
+    if !allowed {
+        return Err(YorishiroError::Conflict {
+            message: format!(
+                "workspace versioning cannot move from {} to {}; enabling is one-way and suspension only follows enablement",
+                current.as_db_str(),
+                requested.as_db_str()
+            ),
+        });
+    }
+    if current != requested {
+        ActiveModel {
+            id: Unchanged(workspace_id),
+            versioning: Set(requested.as_db_str().to_owned()),
+            ..Default::default()
+        }
+        .update(&txn)
+        .await
+        .internal()?;
+        crate::models::api_events::record(
+            actor,
+            crate::models::iam::policy::Action::PutWorkspaceVersioning,
+            &serde_json::json!({"target": crate::models::iam::policy::Resource::Workspace {
+                tenant_id: actor.tenant_id,
+                workspace_id,
+            }.yrn(), "versioning": requested.as_db_str()}),
+        )?;
+    }
+    txn.commit().await.internal()?;
+    Ok(WorkspaceVersioningRecord {
+        workspace_id,
+        versioning: requested,
+    })
+}
+
 pub(crate) async fn detail_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
@@ -550,6 +675,7 @@ pub(crate) async fn detail_for_actor(
             quotas.entities,
         ),
         schema_id,
+        versioning: record.versioning,
         embedding_model: record.embedding_model,
         embedding_dimensions: record.embedding_dimensions,
         created_at,
@@ -600,6 +726,7 @@ pub(crate) struct WorkspaceRecord {
     pub resource_tags: serde_json::Value,
     pub max_entities: Option<i32>,
     pub status: WorkspaceStatus,
+    pub versioning: WorkspaceVersioning,
     pub embedding_model: Option<String>,
     pub embedding_dimensions: Option<i32>,
     pub schema_id: Option<Uuid>,
@@ -640,6 +767,11 @@ impl TryFrom<Model> for WorkspaceRecord {
             resource_tags: model.resource_tags,
             max_entities: model.max_entities,
             status,
+            versioning: WorkspaceVersioning::from_db_str(&model.versioning).ok_or_else(|| {
+                YorishiroError::Internal(
+                    format!("unknown workspace versioning: {}", model.versioning).into(),
+                )
+            })?,
             embedding_model: model.embedding_model,
             embedding_dimensions: model.embedding_dimensions,
             schema_id: None,
@@ -653,6 +785,15 @@ db_enum! {
     pub(crate) enum WorkspaceStatus {
         SchemaPending = "schema_pending",
         Active = "active",
+    }
+}
+
+db_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum WorkspaceVersioning {
+        Disabled = "disabled",
+        Enabled = "enabled",
+        Suspended = "suspended",
     }
 }
 

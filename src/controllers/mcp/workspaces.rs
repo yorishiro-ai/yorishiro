@@ -15,12 +15,20 @@ use uuid::Uuid;
 
 use super::{YorishiroMcpServer, err_to_tool_result};
 use crate::dtos::workspaces::CreateWorkspaceRequest;
+use crate::models::workspace_workspaces::WorkspaceVersioning;
 use crate::models::{tenancy, workspace_workspaces};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WorkspaceArgs {
     pub workspace_id: Uuid,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PutWorkspaceVersioningArgs {
+    pub workspace_id: Uuid,
+    pub versioning: WorkspaceVersioning,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -68,6 +76,43 @@ impl YorishiroMcpServer {
         render(
             workspace_workspaces::detail_for_actor(self.app_context(), &auth, args.workspace_id)
                 .await,
+        )
+    }
+
+    #[tool(description = "Get a workspace's entity versioning state.")]
+    pub(crate) async fn get_workspace_versioning(
+        &self,
+        Parameters(args): Parameters<WorkspaceArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let auth = verified!(self, parts);
+        render(
+            workspace_workspaces::versioning_for_actor(
+                self.app_context(),
+                &auth,
+                args.workspace_id,
+            )
+            .await,
+        )
+    }
+
+    #[tool(
+        description = "Enable, suspend or resume entity versioning for a workspace. Enabling is one-way; `suspended` keeps history and overwrites the live state."
+    )]
+    pub(crate) async fn put_workspace_versioning(
+        &self,
+        Parameters(args): Parameters<PutWorkspaceVersioningArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let auth = verified!(self, parts);
+        render(
+            workspace_workspaces::put_versioning_as(
+                &self.app_context().db,
+                &auth,
+                args.workspace_id,
+                args.versioning,
+            )
+            .await,
         )
     }
 

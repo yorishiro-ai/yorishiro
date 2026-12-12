@@ -416,6 +416,7 @@ fn neighbor_branch(
         (entity::Column::SchemaId, "entity_schema_id"),
         (entity::Column::SchemaVersion, "entity_schema_version"),
         (entity::Column::EntityType, "entity_entity_type"),
+        (entity::Column::Version, "entity_version"),
         (entity::Column::Data, "entity_data"),
         (entity::Column::CreatedAt, "entity_created_at"),
         (entity::Column::UpdatedAt, "entity_updated_at"),
@@ -453,6 +454,7 @@ fn neighbor_branch(
     select.and_where(
         Expr::col((Entity, relation::Column::Status)).eq(RelationStatus::Active.as_db_str()),
     );
+    select.and_where(Expr::col((entity::Entity, entity::Column::DeletedAt)).is_null());
     select
 }
 

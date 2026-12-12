@@ -10,10 +10,12 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::common::WorkspaceIdPath;
-use crate::dtos::workspaces::{CreateWorkspaceRequest, WorkspaceDetail};
+use crate::dtos::workspaces::{
+    CreateWorkspaceRequest, PutWorkspaceVersioningRequest, WorkspaceDetail,
+};
 use crate::models::tenancy;
 use crate::models::workspace_workspaces;
-use crate::models::workspace_workspaces::WorkspaceRecord;
+use crate::models::workspace_workspaces::{WorkspaceRecord, WorkspaceVersioningRecord};
 
 pub(crate) async fn list_workspaces(
     State(ctx): State<AppContext>,
@@ -63,6 +65,28 @@ async fn update_workspace(
     ))
 }
 
+async fn get_workspace_versioning(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+) -> Result<Json<WorkspaceVersioningRecord>, ApiError> {
+    Ok(Json(
+        workspace_workspaces::versioning_for_actor(&ctx, &actor, workspace_id).await?,
+    ))
+}
+
+async fn put_workspace_versioning(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Json(body): Json<PutWorkspaceVersioningRequest>,
+) -> Result<Json<WorkspaceVersioningRecord>, ApiError> {
+    Ok(Json(
+        workspace_workspaces::put_versioning_as(&ctx.db, &actor, workspace_id, body.versioning)
+            .await?,
+    ))
+}
+
 pub(crate) async fn delete_workspace(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
@@ -95,5 +119,17 @@ pub fn routes() -> Routes {
         .add(
             "/{workspace_id}",
             aide::axum::routing::delete_with(delete_workspace, |op| op.id("DeleteWorkspace")),
+        )
+        .add(
+            "/{workspace_id}/versioning",
+            aide::axum::routing::get_with(get_workspace_versioning, |op| {
+                op.id("GetWorkspaceVersioning")
+            }),
+        )
+        .add(
+            "/{workspace_id}/versioning",
+            aide::axum::routing::put_with(put_workspace_versioning, |op| {
+                op.id("PutWorkspaceVersioning")
+            }),
         )
 }

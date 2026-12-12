@@ -59,6 +59,7 @@ pub mod entity_embeddings;
 pub mod entity_entities;
 pub mod entity_relations;
 pub mod entity_snapshots;
+pub mod entity_versions;
 mod json_containment;
 pub mod query_embedding_requests;
 pub mod recall;

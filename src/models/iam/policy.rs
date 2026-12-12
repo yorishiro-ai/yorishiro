@@ -198,6 +198,8 @@ actions! {
     ListWorkspaceEntityColumns: Workspace, List, Workspace;
     UpdateWorkspaceEntityColumns: Workspace, Write, Workspace;
     DeleteWorkspaceEntityColumns: Workspace, Write, Workspace;
+    GetWorkspaceVersioning: Workspace, Read, Workspace;
+    PutWorkspaceVersioning: Workspace, Write, Workspace;
     ListSchemas: Schema, List, Workspace;
     GetSchema: Schema, Read, Workspace;
     GetActiveSchema: Schema, Read, Workspace;
@@ -220,6 +222,10 @@ actions! {
     UpdateEntity: Entity, Write, Workspace;
     DeleteEntity: Entity, Write, Workspace;
     GetEntityDrift: Entity, Read, Workspace;
+    ListEntityVersions: Entity, List, Workspace;
+    GetEntityVersion: Entity, Read, Workspace;
+    DeleteEntityVersion: Entity, Write, Workspace;
+    RestoreEntityVersion: Entity, Write, Workspace;
     ListRelations: Entity, List, Workspace;
     GetRelation: Entity, Read, Workspace;
     CreateRelation: Entity, Write, Workspace;
