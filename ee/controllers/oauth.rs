@@ -111,11 +111,7 @@ async fn callback(
         oauth::handle_callback(&config, &code, &request_state, csrf_cookie_value.as_deref())
             .await?;
 
-    let max_tenants = ctx
-        .shared_store
-        .get::<crate::data::tenant_policy::TenantCap>()
-        .ok_or_else(|| ApiError(YorishiroError::Internal("tenant cap policy missing".into())))?
-        .resolve();
+    let max_tenants = crate::data::tenant_policy::TenantCap::resolve(&ctx)?;
 
     let txn = crate::db::begin_write(&ctx.db).await.internal()?;
     let user_id = crate::edition::ee::models::user_users::find_or_create(
