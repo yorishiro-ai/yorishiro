@@ -5,7 +5,7 @@
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::tenant_memberships;
 use crate::models::{tenancy, tenant_tenants};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
 use super::{CreateOauthUserError, create_oauth_user, find_by_oauth_identity};
@@ -20,6 +20,20 @@ use super::{CreateOauthUserError, create_oauth_user, find_by_oauth_identity};
 /// The configured tenant limit is enforced here too, so auto-provisioning through SSO cannot bypass a deployment's tenant cap.
 /// New tenants use the base model's backend constraints and tenant-count lock as well as this identity lock.
 pub async fn find_or_create(
+    db: &DatabaseConnection,
+    provider: &str,
+    subject_id: &str,
+    email: Option<&str>,
+    display_name: Option<&str>,
+    max_tenants: Option<i32>,
+) -> Result<Uuid, YorishiroError> {
+    let txn = crate::db::begin_write(db).await.internal()?;
+    let user_id = provision(&txn, provider, subject_id, email, display_name, max_tenants).await?;
+    txn.commit().await.internal()?;
+    Ok(user_id)
+}
+
+async fn provision(
     conn: &DatabaseTransaction,
     provider: &str,
     subject_id: &str,

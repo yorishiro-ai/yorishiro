@@ -13,7 +13,6 @@ pub mod state_token;
 use crate::YorishiroError;
 use crate::controllers::ApiError;
 use crate::controllers::openapi::Routes;
-use crate::error::ResultExt;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -113,9 +112,8 @@ async fn callback(
 
     let max_tenants = crate::data::tenant_policy::TenantCap::resolve(&ctx)?;
 
-    let txn = crate::db::begin_write(&ctx.db).await.internal()?;
     let user_id = crate::edition::ee::models::user_users::find_or_create(
-        &txn,
+        &ctx.db,
         "oidc",
         &identity.subject_id,
         identity.email.as_deref(),
@@ -123,7 +121,6 @@ async fn callback(
         max_tenants,
     )
     .await?;
-    txn.commit().await.internal()?;
 
     let (created, _) =
         crate::models::tenancy::issue_login_key(&ctx.db, user_id, None, None).await?;
