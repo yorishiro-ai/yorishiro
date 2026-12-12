@@ -55,5 +55,8 @@ fn tool_names_match_the_policy_action_catalog() {
         assert!(expected.insert(tool), "duplicate tool name for {action:?}");
     }
     expected.insert("get_caller_identity".to_owned());
+    // Exact-version selectors authorize as GetSchema and ListSchemas.
+    expected.insert("get_schema_version".to_owned());
+    expected.insert("list_schema_versions".to_owned());
     assert_eq!(names, expected);
 }
