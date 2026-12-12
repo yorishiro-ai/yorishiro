@@ -354,15 +354,6 @@ impl Entity {
     ///
     /// # Errors
     /// Returns an error if the attempt is no longer running or the database write fails.
-    pub async fn release_admission(
-        txn: &DatabaseTransaction,
-        id: Uuid,
-        attempt: i32,
-        error: &str,
-    ) -> Result<(), DbErr> {
-        Self::release_admission_after(txn, id, attempt, error, std::time::Duration::ZERO).await
-    }
-
     pub(crate) async fn release_admission_after(
         txn: &DatabaseTransaction,
         id: Uuid,
