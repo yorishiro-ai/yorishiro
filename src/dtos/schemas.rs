@@ -6,6 +6,12 @@ use crate::error::YorishiroError;
 use crate::models::schema_schemas::SchemaRecord;
 use crate::models::schema_schemas::metaschema::{MetaSchemaDefinition, VersioningDiff};
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct SchemaVersionPath {
+    pub(crate) schema_id: Uuid,
+    pub(crate) version: i32,
+}
+
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct CreateSchemaResponse {
     pub(crate) schema: SchemaRecord,

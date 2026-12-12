@@ -35,9 +35,12 @@ async fn export_uses_one_postgres_snapshot_across_schema_and_entity_reads() {
                     .await.unwrap().map(|_| ())
             }).await;
             // Direct write (c): the concurrent write must land while the export holds its snapshot, at the point the table lock pauses it, which no request can time.
+            yorishiro::models::_entities::schema_bodies::Entity::insert(yorishiro::models::_entities::schema_bodies::ActiveModel {
+                id: Set(schema_id), workspace_id: Set(tenant.workspace_id), ..Default::default()
+            }).exec(&writer).await.unwrap();
             schema_schemas::Entity::insert(schema_schemas::ActiveModel {
                 id: Set(schema_id), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
-                schema_body_id: Set(Some(schema_id)),
+                schema_body_id: Set(schema_id),
                 name: Set("new-note".into()), version: Set(1), status: Set("active".into()),
                 origin_status: Set("detached".into()),
                 definition: Set(json!({"name":"new-note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})),
@@ -75,13 +78,17 @@ async fn export_orders_schema_history_by_version_across_pages_despite_renames() 
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let mut ids: Vec<_> = (0..67).map(|_| Uuid::now_v7()).collect();
         ids.sort_by(|a, b| b.cmp(a));
+        let body_id = ids[0];
         let expected: Vec<_> = (1..=67)
             .map(|version| (if version < 65 { "z-before" } else { "a-after" }, version))
             .collect();
         // Direct write (a): the test chooses the IDs, which no operation allows, to reverse UUID order against version order.
+        yorishiro::models::_entities::schema_bodies::Entity::insert(yorishiro::models::_entities::schema_bodies::ActiveModel {
+            id: Set(body_id), workspace_id: Set(tenant.workspace_id), ..Default::default()
+        }).exec(&ctx.db).await.unwrap();
         schema_schemas::Entity::insert_many(expected.iter().zip(ids).map(|(&(name, version), id)| {
             schema_schemas::ActiveModel {
-                id: Set(id), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
+                id: Set(id), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id), schema_body_id: Set(body_id),
                 name: Set(name.into()), version: Set(version), status: Set("archived".into()),
                 origin_status: Set("detached".into()),
                 definition: Set(json!({"name":name,"entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})),

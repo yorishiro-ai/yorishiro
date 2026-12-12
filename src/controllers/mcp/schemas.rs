@@ -24,6 +24,26 @@ pub(crate) struct GetSchemaByIdArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub(crate) struct SchemaVersionMutationArgs {
+    pub schema_id: Uuid,
+    /// Version number when `schema_id` names the schema body.
+    pub version: Option<i32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct SchemaVersionArgs {
+    pub schema_id: Uuid,
+    pub version: i32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct ListSchemaVersionsArgs {
+    pub schema_id: Uuid,
+    #[serde(flatten)]
+    pub page: ListSchemasArgs,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub(crate) struct GetEntityTypeJsonSchemaArgs {
     #[expect(clippy::doc_markdown, reason = "MCP exposes this description verbatim")]
     /// entity_type name within the workspace's schema.
@@ -59,23 +79,37 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn archive_schema(
         &self,
-        Parameters(args): Parameters<GetSchemaByIdArgs>,
+        Parameters(args): Parameters<SchemaVersionMutationArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        render(schema_schemas::archive_for_actor(self.app_context(), actor, args.schema_id).await)
+        render(
+            schema_schemas::archive_for_actor(
+                self.app_context(),
+                actor,
+                args.schema_id,
+                args.version,
+            )
+            .await,
+        )
     }
     #[tool(
         description = "Delete an archived schema version that nothing references. The error names any remaining references."
     )]
     pub(crate) async fn delete_schema(
         &self,
-        Parameters(args): Parameters<GetSchemaByIdArgs>,
+        Parameters(args): Parameters<SchemaVersionMutationArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
         try_tool!(
-            schema_schemas::delete_for_actor(self.app_context(), actor, args.schema_id).await
+            schema_schemas::delete_for_actor(
+                self.app_context(),
+                actor,
+                args.schema_id,
+                args.version
+            )
+            .await
         );
         ok_json(serde_json::json!({ "deleted": true }))
     }
@@ -103,14 +137,52 @@ impl YorishiroMcpServer {
         render(schema_schemas::get_active_for_actor(self.app_context(), actor).await)
     }
 
-    #[tool(description = "Get a schema version by ID.")]
+    #[tool(
+        description = "Get a schema body by UUID, including its active version number and resource tags."
+    )]
     pub(crate) async fn get_schema(
         &self,
         Parameters(args): Parameters<GetSchemaByIdArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
-        render(schema_schemas::get_by_id_for_actor(self.app_context(), actor, args.schema_id).await)
+        render(schema_schemas::get_body_for_actor(self.app_context(), actor, args.schema_id).await)
+    }
+
+    #[tool(description = "Get one schema version by body UUID and version number.")]
+    pub(crate) async fn get_schema_version(
+        &self,
+        Parameters(args): Parameters<SchemaVersionArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let actor = verified!(self, parts);
+        render(
+            schema_schemas::get_version_for_actor(
+                self.app_context(),
+                actor,
+                args.schema_id,
+                args.version,
+            )
+            .await,
+        )
+    }
+
+    #[tool(description = "List versions of a schema by body UUID, including archived versions.")]
+    pub(crate) async fn list_schema_versions(
+        &self,
+        Parameters(args): Parameters<ListSchemaVersionsArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let actor = verified!(self, parts);
+        render(
+            schema_schemas::list_versions_for_actor(
+                self.app_context(),
+                actor,
+                args.schema_id,
+                (&args.page).into(),
+            )
+            .await,
+        )
     }
 
     #[tool(

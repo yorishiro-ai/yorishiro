@@ -724,7 +724,6 @@ async fn verify_schema_reference_backfill(uri: &str) {
         "{error}"
     );
     for (table, id, body_column, version_column, expected_body, version) in [
-        ("schema_bodies", active, "id", "active_version", active, 2),
         (
             "entity_entities",
             entity,
@@ -780,6 +779,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
         assert_eq!(row.try_get::<i32>("", version_column).unwrap(), version);
     }
     for (table, column) in [
+        ("schema_bodies", "active_version"),
         ("workspace_workspaces", "schema_id"),
         ("workspace_workspaces", "schema_body_id"),
         ("workspace_workspaces", "schema_version"),
@@ -795,6 +795,58 @@ async fn verify_schema_reference_backfill(uri: &str) {
             "{table}.{column}"
         );
     }
+    let active_conflict = db
+        .execute(
+            &Query::update()
+                .table(Alias::new("schema_schemas"))
+                .value(Alias::new("status"), "active")
+                .and_where(Expr::col(Alias::new("id")).eq(archived))
+                .to_owned(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        active_conflict
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("unique"),
+        "{active_conflict}"
+    );
+    let missing_body = db
+        .execute(&insert(
+            "schema_schemas",
+            &[
+                "id",
+                "tenant_id",
+                "workspace_id",
+                "schema_body_id",
+                "name",
+                "version",
+                "status",
+                "definition",
+                "created_at",
+            ],
+            vec![
+                Uuid::new_v4().into(),
+                tenant.into(),
+                workspace.into(),
+                fork_schema.into(),
+                "wrong-body".into(),
+                99.into(),
+                "archived".into(),
+                definition("wrong-body").into(),
+                now.into(),
+            ],
+        ))
+        .await
+        .unwrap_err();
+    assert!(
+        missing_body
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("foreign key"),
+        "{missing_body}"
+    );
     for (column, invalid) in [
         ("source_schema_version", Value::from(99)),
         ("fork_schema_version", Value::from(99)),

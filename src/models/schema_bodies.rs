@@ -1,12 +1,29 @@
 //! Stable identity for a workspace's schema across versions.
 
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue, QuerySelect, sea_query::Expr};
+use sea_orm::{ActiveValue, QuerySelect};
 
-use crate::error::{ResultExt, YorishiroError};
-use crate::models::_entities::schema_bodies::{ActiveModel, Column, Entity};
+use crate::error::{OptionExt, ResultExt, YorishiroError};
+use crate::models::_entities::schema_bodies::{ActiveModel, Column, Entity, Model};
 
 impl ActiveModelBehavior for ActiveModel {}
+
+pub(super) async fn get(conn: &impl ConnectionTrait, id: Uuid) -> Result<Model, YorishiroError> {
+    Entity::find_by_id(id)
+        .one(conn)
+        .await
+        .internal()?
+        .or_not_found("schema body was not found")
+}
+
+pub(crate) async fn workspace_for_actor(
+    conn: &impl ConnectionTrait,
+    actor: &crate::models::access_keys::AuthContext,
+    id: Uuid,
+) -> Result<Uuid, YorishiroError> {
+    let body = get(conn, id).await?;
+    crate::models::iam::access::check_workspace_target(conn, actor, body.workspace_id).await
+}
 
 pub(super) async fn workspace_schema_id(
     conn: &impl ConnectionTrait,
@@ -20,20 +37,6 @@ pub(super) async fn workspace_schema_id(
         .one(conn)
         .await
         .internal()
-}
-
-pub(super) async fn set_active_version(
-    conn: &impl ConnectionTrait,
-    body_id: Uuid,
-    version: i32,
-) -> Result<(), YorishiroError> {
-    Entity::update_many()
-        .col_expr(Column::ActiveVersion, Expr::val(version))
-        .filter(Column::Id.eq(body_id))
-        .exec(conn)
-        .await
-        .internal()?;
-    Ok(())
 }
 
 /// Finds or creates the body under the workspace's schema version lock.

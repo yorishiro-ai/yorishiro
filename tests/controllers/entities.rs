@@ -57,13 +57,12 @@ async fn entity_update_uses_its_exact_schema_version_after_a_new_version_is_crea
             .await
             .unwrap()
             .unwrap();
-        let body = yorishiro::models::_entities::schema_bodies::Entity::find_by_id(row.schema_id)
-            .one(&ctx.db)
+        let active = schema_schemas::get_workspace_schema(&ctx.db, tenant.workspace_id)
             .await
-            .unwrap()
             .unwrap();
         assert_eq!(row.schema_version, 1);
-        assert_eq!(body.active_version, Some(2));
+        assert_eq!(active.schema_body_id, Some(row.schema_id));
+        assert_eq!(active.version, 2);
         assert_eq!(row.data["value"], "after");
     })
     .await;

@@ -46,7 +46,7 @@ async fn archived_schema_deletion_names_every_history_reference() {
                 .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
             response.assert_status(StatusCode::CONFLICT);
             assert!(response.text().contains(blocker), "missing {blocker}: {}", response.text());
-            request.get(&format!("/api/schemas/{}", versions[version]))
+            request.get(&format!("/api/schemas/{}/versions/{}", versions[0], version + 1))
                 .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::OK);
         }
     }).await;

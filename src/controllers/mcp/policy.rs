@@ -42,6 +42,7 @@ pub(crate) fn workspace_selection_tool(name: &str) -> bool {
             | "get_policy_version"
             | "get_relation"
             | "get_schema"
+            | "get_schema_version"
             | "get_import_job"
             | "create_import_job"
             | "list_attached_group_policies"
@@ -54,6 +55,7 @@ pub(crate) fn workspace_selection_tool(name: &str) -> bool {
             | "list_policy_versions"
             | "list_relations"
             | "list_schemas"
+            | "list_schema_versions"
             | "preview_migration"
             | "get_migration_job"
             | "recall_entity_context"
@@ -170,5 +172,9 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
             })
             .collect()
     });
-    ACTIONS.get(name).copied()
+    match name {
+        "get_schema_version" => Some(Action::GetSchema),
+        "list_schema_versions" => Some(Action::ListSchemas),
+        _ => ACTIONS.get(name).copied(),
+    }
 }

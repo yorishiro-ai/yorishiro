@@ -83,18 +83,7 @@ pub(crate) async fn archive(
         .exec(conn)
         .await
         .internal()?;
-    let row = get_by_id(conn, workspace_id, schema_id).await?;
-    if let Some(body_id) = row.schema_body_id {
-        use crate::models::_entities::schema_bodies;
-        schema_bodies::Entity::update_many()
-            .col_expr(schema_bodies::Column::ActiveVersion, Expr::val(None::<i32>))
-            .filter(schema_bodies::Column::Id.eq(body_id))
-            .filter(schema_bodies::Column::ActiveVersion.eq(row.version))
-            .exec(conn)
-            .await
-            .internal()?;
-    }
-    Ok(row)
+    get_by_id(conn, workspace_id, schema_id).await
 }
 
 /// Deletes one archived schema version that nothing references.
@@ -262,7 +251,7 @@ impl TryFrom<Model> for SchemaRecord {
     fn try_from(row: Model) -> Result<Self, Self::Error> {
         Ok(Self {
             id: row.id,
-            schema_body_id: row.schema_body_id,
+            schema_body_id: row.schema_body_id.into(),
             tenant_id: row.tenant_id,
             workspace_id: row.workspace_id,
             name: row.name,
@@ -411,6 +400,7 @@ pub struct MergeDiffSummary {
 pub(crate) struct SchemaSummary {
     #[serde(rename = "schema_id")]
     pub id: Uuid,
+    pub schema_body_id: Uuid,
     pub workspace_id: Uuid,
     pub name: String,
     pub version: i32,
@@ -422,6 +412,7 @@ impl From<Model> for SchemaSummary {
     fn from(model: Model) -> Self {
         Self {
             id: model.id,
+            schema_body_id: model.schema_body_id,
             workspace_id: model.workspace_id,
             name: model.name,
             version: model.version,
@@ -655,7 +646,7 @@ pub(crate) async fn create_schema_with_status(
         id: ActiveValue::Set(id),
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
-        schema_body_id: ActiveValue::Set(Some(body_id)),
+        schema_body_id: ActiveValue::Set(body_id),
         name: ActiveValue::Set(name.clone()),
         version: ActiveValue::Set(next_version),
         definition: ActiveValue::Set(definition_json),
@@ -673,9 +664,6 @@ pub(crate) async fn create_schema_with_status(
         )
     })?;
 
-    if status == SchemaStatus::Active {
-        super::schema_bodies::set_active_version(conn, body_id, row.version).await?;
-    }
     crate::models::workspace_workspaces::mark_active(conn, workspace_id).await?;
 
     Ok((row.try_into()?, diff))
@@ -686,13 +674,18 @@ pub(crate) async fn archive_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
     schema_id: Uuid,
+    version: Option<i32>,
 ) -> Result<SchemaRecord, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
-        crate::models::iam::access::WorkspaceTarget::Schema(schema_id),
+        schema_target(schema_id, version),
         Some(crate::models::iam::policy::Action::ArchiveSchema),
-        async |session| archive(session.txn(), session.workspace_id()?, schema_id).await,
+        async |session| {
+            let workspace_id = session.workspace_id()?;
+            let id = version_row_id(session.txn(), workspace_id, schema_id, version).await?;
+            archive(session.txn(), workspace_id, id).await
+        },
     )
     .await
 }
@@ -702,15 +695,47 @@ pub(crate) async fn delete_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
     schema_id: Uuid,
+    version: Option<i32>,
 ) -> Result<(), YorishiroError> {
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
-        crate::models::iam::access::WorkspaceTarget::Schema(schema_id),
+        schema_target(schema_id, version),
         Some(crate::models::iam::policy::Action::DeleteSchema),
-        async |session| delete(session.txn(), session.workspace_id()?, schema_id).await,
+        async |session| {
+            let workspace_id = session.workspace_id()?;
+            let id = version_row_id(session.txn(), workspace_id, schema_id, version).await?;
+            delete(session.txn(), workspace_id, id).await
+        },
     )
     .await
+}
+
+const fn schema_target(
+    schema_id: Uuid,
+    version: Option<i32>,
+) -> crate::models::iam::access::WorkspaceTarget {
+    use crate::models::iam::access::WorkspaceTarget;
+
+    if version.is_some() {
+        WorkspaceTarget::SchemaBody(schema_id)
+    } else {
+        WorkspaceTarget::Schema(schema_id)
+    }
+}
+
+async fn version_row_id(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    schema_id: Uuid,
+    version: Option<i32>,
+) -> Result<Uuid, YorishiroError> {
+    match version {
+        Some(version) => Ok(get_exact_version(conn, workspace_id, schema_id, version)
+            .await?
+            .id),
+        None => Ok(schema_id),
+    }
 }
 
 /// Creates a schema version from a definition or a template.
@@ -787,18 +812,105 @@ async fn active_for_action(
     .await
 }
 
-/// Reads one schema version by ID.
-pub(crate) async fn get_by_id_for_actor(
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct SchemaBodyRecord {
+    schema_id: Uuid,
+    workspace_id: Uuid,
+    active_version: Option<i32>,
+    resource_tags: serde_json::Value,
+}
+
+pub(crate) async fn get_body_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
     schema_id: Uuid,
-) -> Result<SchemaRecord, YorishiroError> {
-    crate::models::iam::session::WorkspaceSession::read(
+) -> Result<SchemaBodyRecord, YorishiroError> {
+    use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
+
+    WorkspaceSession::read(
         ctx,
         actor,
-        crate::models::iam::access::WorkspaceTarget::Schema(schema_id),
-        crate::models::iam::policy::Action::GetSchema,
-        async |session| get_by_id(session.txn(), session.workspace_id()?, schema_id).await,
+        WorkspaceTarget::SchemaBody(schema_id),
+        Action::GetSchema,
+        async |session| {
+            use crate::models::_entities::schema_schemas::Column;
+
+            let body = super::schema_bodies::get(session.txn(), schema_id).await?;
+            if body.workspace_id != session.workspace_id()? {
+                return Err(YorishiroError::not_found("schema body was not found"));
+            }
+            let active_version = Entity::find()
+                .select_only()
+                .column(Column::Version)
+                .filter(Column::WorkspaceId.eq(body.workspace_id))
+                .filter(Column::SchemaBodyId.eq(body.id))
+                .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
+                .into_tuple::<i32>()
+                .one(session.txn())
+                .await
+                .internal()?;
+            Ok(SchemaBodyRecord {
+                schema_id,
+                workspace_id: body.workspace_id,
+                active_version,
+                resource_tags: body.resource_tags,
+            })
+        },
+    )
+    .await
+}
+
+pub(crate) async fn get_version_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: crate::models::access_keys::AuthContext,
+    schema_id: Uuid,
+    version: i32,
+) -> Result<SchemaRecord, YorishiroError> {
+    use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
+
+    WorkspaceSession::read(
+        ctx,
+        actor,
+        WorkspaceTarget::SchemaBody(schema_id),
+        Action::GetSchema,
+        async |session| {
+            get_exact_version(session.txn(), session.workspace_id()?, schema_id, version).await
+        },
+    )
+    .await
+}
+
+pub(crate) async fn list_versions_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: crate::models::access_keys::AuthContext,
+    schema_id: Uuid,
+    page: crate::models::pagination::ListParams,
+) -> Result<Vec<SchemaSummary>, YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+    use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
+
+    WorkspaceSession::read(
+        ctx,
+        actor,
+        WorkspaceTarget::SchemaBody(schema_id),
+        Action::ListSchemas,
+        async |session| {
+            let workspace_id = session.workspace_id()?;
+            let body = super::schema_bodies::get(session.txn(), schema_id).await?;
+            if body.workspace_id != workspace_id {
+                return Err(YorishiroError::not_found("schema body was not found"));
+            }
+            let rows = Entity::find()
+                .filter(Column::WorkspaceId.eq(workspace_id))
+                .filter(Column::SchemaBodyId.eq(schema_id))
+                .order_by_asc(Column::Version)
+                .limit(page.limit())
+                .offset(page.offset())
+                .all(session.txn())
+                .await
+                .internal()?;
+            Ok(rows.into_iter().map(SchemaSummary::from).collect())
+        },
     )
     .await
 }

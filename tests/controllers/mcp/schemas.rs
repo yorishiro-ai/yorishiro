@@ -9,6 +9,60 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let mut body = Value::Null;
+        for name in ["first", "second"] {
+            let created = request.post("/api/schemas").add_header("Authorization", &auth)
+                .json(&json!({"name":name,"entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            let id = created.json::<Value>()["schema"]["schema_body_id"].clone();
+            assert!(id.is_string());
+            if body.is_null() {
+                body = id;
+            } else {
+                assert_eq!(body, id);
+            }
+        }
+        let path = format!("/api/schemas/{}", body.as_str().unwrap());
+        let session = initialize(&request).await;
+        let rest_body = request.get(&path).add_header("Authorization", &auth).await;
+        rest_body.assert_status_ok();
+        let record = rest_body.json::<Value>();
+        assert_eq!(record["schema_id"], body);
+        assert_eq!(record["active_version"], 2);
+        let mcp_body = call_tool(&request, &session, &tenant.api_key, "get_schema", json!({"schema_id":body})).await;
+        assert_eq!(mcp_body["result"]["structuredContent"], record);
+
+        let listed = request.get(&format!("{path}/versions")).add_header("Authorization", &auth).await;
+        listed.assert_status_ok();
+        let versions = listed.json::<Value>();
+        assert_eq!(versions.as_array().unwrap().len(), 2);
+        let mcp_versions = call_tool(&request, &session, &tenant.api_key, "list_schema_versions", json!({"schema_id":body})).await;
+        let versions_json = mcp_versions["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(versions_json).unwrap(), versions);
+        let exact = request.get(&format!("{path}/versions/1")).add_header("Authorization", &auth).await;
+        exact.assert_status_ok();
+        let version = exact.json::<Value>();
+        assert_eq!(version["name"], "first");
+        assert_eq!(version["status"], "archived");
+        let mcp = call_tool(&request, &session, &tenant.api_key, "get_schema_version", json!({"schema_id":body,"version":1})).await;
+        assert_eq!(mcp["result"]["structuredContent"], version);
+        request.get(&format!("{path}/versions/99")).add_header("Authorization", &auth)
+            .await.assert_status(StatusCode::NOT_FOUND);
+        request.delete(&format!("{path}/versions/2")).add_header("Authorization", &auth)
+            .await.assert_status(StatusCode::CONFLICT);
+        let deleted = call_tool(&request, &session, &tenant.api_key, "delete_schema", json!({"schema_id":body,"version":1})).await;
+        assert_eq!(deleted["result"]["structuredContent"]["deleted"], true);
+        request.get(&format!("{path}/versions/1")).add_header("Authorization", &auth)
+            .await.assert_status(StatusCode::NOT_FOUND);
+    }).await;
+}
+
+#[tokio::test]
 async fn rest_and_mcp_reject_a_definition_with_a_template() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

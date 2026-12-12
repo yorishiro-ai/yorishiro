@@ -294,7 +294,7 @@ async fn insert_fork_head<C: ConnectionTrait>(
         }),
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
-        schema_body_id: ActiveValue::Set(Some(body_id)),
+        schema_body_id: ActiveValue::Set(body_id),
         name: ActiveValue::Set(name),
         version: ActiveValue::Set(version),
         definition: ActiveValue::Set(serde_json::to_value(definition).internal()?),
@@ -326,7 +326,7 @@ async fn to_record<C: ConnectionTrait>(conn: &C, row: Model) -> Result<ForkRecor
     let source_active = latest_source_by_name(conn, row.tenant_id, row.source_workspace_id).await?;
     let upstream_version = source_active
         .filter(|source| {
-            source.schema_body_id == Some(row.source_schema_body_id)
+            source.schema_body_id == row.source_schema_body_id
                 && source.version > row.source_schema_version
         })
         .map(|source| source.version);
@@ -448,14 +448,10 @@ pub async fn create<C: ConnectionTrait>(
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
         source_workspace_id: ActiveValue::Set(input.source_workspace_id),
-        source_schema_body_id: ActiveValue::Set(
-            source.schema_body_id.or_internal("missing schema body")?,
-        ),
+        source_schema_body_id: ActiveValue::Set(source.schema_body_id),
         source_schema_version: ActiveValue::Set(source.version),
         source_schema_name: ActiveValue::Set(source.name),
-        fork_schema_body_id: ActiveValue::Set(
-            head.schema_body_id.or_internal("missing schema body")?,
-        ),
+        fork_schema_body_id: ActiveValue::Set(head.schema_body_id),
         fork_schema_version: ActiveValue::Set(head.version),
         customized: ActiveValue::Set(false),
         ..Default::default()
@@ -530,7 +526,7 @@ pub async fn update<C: ConnectionTrait>(
             });
         }
         let source = latest_source(conn, tenant_id, fork.source_workspace_id).await?;
-        if source.schema_body_id != Some(fork.source_schema_body_id) {
+        if source.schema_body_id != fork.source_schema_body_id {
             return Err(YorishiroError::Conflict {
                 message: "the source workspace has a different schema body".into(),
             });
@@ -546,7 +542,7 @@ pub async fn update<C: ConnectionTrait>(
     };
     let previous_head = (fork.fork_schema_body_id, fork.fork_schema_version);
     let head = insert_fork_head(conn, tenant_id, workspace_id, &definition).await?;
-    let head_body_id = head.schema_body_id.or_internal("missing schema body")?;
+    let head_body_id = head.schema_body_id;
     let mut active: ActiveModel = fork.into();
     active.fork_schema_body_id = ActiveValue::Set(head_body_id);
     active.fork_schema_version = ActiveValue::Set(head.version);

@@ -21,7 +21,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub origin_status: String,
     #[sea_orm(unique_key = "schema_schemas_workspace_id_tenant_id_schema_body_id_versio_key")]
-    pub schema_body_id: Option<Uuid>,
+    pub schema_body_id: Uuid,
     #[sea_orm(unique_key = "schema_schemas_workspace_id_tenant_id_schema_body_id_versio_key")]
     pub workspace_id: Uuid,
     #[sea_orm(unique_key = "schema_schemas_workspace_id_tenant_id_schema_body_id_versio_key")]
@@ -39,6 +39,14 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::entity_entities::Entity")]
     EntityEntities,
+    #[sea_orm(
+        belongs_to = "super::schema_bodies::Entity",
+        from = "(Column::WorkspaceId, Column::SchemaBodyId)",
+        to = "(super::schema_bodies::Column::WorkspaceId, super::schema_bodies::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "Cascade"
+    )]
+    SchemaBodies,
     #[sea_orm(
         belongs_to = "super::template_templates::Entity",
         from = "Column::OriginTemplateId",
@@ -70,6 +78,12 @@ pub enum Relation {
 impl Related<super::entity_entities::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EntityEntities.def()
+    }
+}
+
+impl Related<super::schema_bodies::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SchemaBodies.def()
     }
 }
 

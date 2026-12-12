@@ -26,7 +26,7 @@ async fn insert_reference(
         .unwrap();
     entity_entities::ActiveModel {
         workspace_id: ActiveValue::Set(workspace_id),
-        schema_id: ActiveValue::Set(schema.schema_body_id.unwrap()),
+        schema_id: ActiveValue::Set(schema.schema_body_id),
         schema_version: ActiveValue::Set(schema_version),
         entity_type: ActiveValue::Set("task".into()),
         data: ActiveValue::Set(serde_json::json!({"title": "reference"})),
@@ -376,9 +376,14 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
                 .unwrap(),
             0
         );
-        for head_id in [original_head_id, current_head_id] {
+        for (head_id, version) in [
+            (original_head_id, original_head_version),
+            (current_head_id, current_head_version),
+        ] {
             let preserved = request
-                .get(&format!("/api/schemas/{head_id}"))
+                .get(&format!(
+                    "/api/schemas/{original_head_id}/versions/{version}"
+                ))
                 .add_header("Authorization", format!("Bearer {target_key}"))
                 .add_header("x-workspace-id", target.id.to_string())
                 .await;
