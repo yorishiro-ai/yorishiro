@@ -25,19 +25,11 @@ mod m20261207_000021_delete_path_indexes;
 mod m20261207_000022_drop_prefix_indexes;
 mod m20261209_000023_fork_source_latest;
 mod m20261210_000024_drop_inference;
-mod m20261211_000025_resource_tags;
+mod m20261211_000025_names_and_tags;
 mod m20261211_000026_embedding_results;
-mod m20261211_000027_policy_name_key;
-mod m20261211_000028_drop_name_columns;
-mod m20261212_000029_template_titles;
-mod m20261212_000030_schema_bodies;
-mod m20261212_000031_schema_fork_references;
-mod m20261212_000032_schema_version_integrity;
-mod m20261212_000033_schema_version_counter;
-mod m20261212_000034_entity_versioning;
-mod m20261212_000035_workspace_fixed_names;
-mod m20261212_000036_schema_fixed_names;
-mod m20261212_000037_marketplace_schema_sources;
+mod m20261212_000027_schema_identity;
+mod m20261212_000028_entity_versioning;
+mod m20261212_000029_marketplace_schema_sources;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -114,19 +106,11 @@ impl MigratorTrait for Migrations {
             Box::new(m20261207_000022_drop_prefix_indexes::Migration),
             Box::new(m20261209_000023_fork_source_latest::Migration),
             Box::new(m20261210_000024_drop_inference::Migration),
-            Box::new(m20261211_000025_resource_tags::Migration),
+            Box::new(m20261211_000025_names_and_tags::Migration),
             Box::new(m20261211_000026_embedding_results::Migration),
-            Box::new(m20261211_000027_policy_name_key::Migration),
-            Box::new(m20261211_000028_drop_name_columns::Migration),
-            Box::new(m20261212_000029_template_titles::Migration),
-            Box::new(m20261212_000030_schema_bodies::Migration),
-            Box::new(m20261212_000031_schema_fork_references::Migration),
-            Box::new(m20261212_000032_schema_version_integrity::Migration),
-            Box::new(m20261212_000033_schema_version_counter::Migration),
-            Box::new(m20261212_000034_entity_versioning::Migration),
-            Box::new(m20261212_000035_workspace_fixed_names::Migration),
-            Box::new(m20261212_000036_schema_fixed_names::Migration),
-            Box::new(m20261212_000037_marketplace_schema_sources::Migration),
+            Box::new(m20261212_000027_schema_identity::Migration),
+            Box::new(m20261212_000028_entity_versioning::Migration),
+            Box::new(m20261212_000029_marketplace_schema_sources::Migration),
             // inject-above (do not remove this comment)
         ]
     }

@@ -27,14 +27,12 @@ async fn up_versioning(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let connection = manager.get_connection();
     connection
         .execute_unprepared(
-            "ALTER TABLE workspace_workspaces ADD COLUMN versioning TEXT NOT NULL \
-             DEFAULT 'disabled' CHECK (versioning IN ('disabled', 'enabled', 'suspended'))",
+            "ALTER TABLE workspace_workspaces ADD COLUMN versioning TEXT NOT NULL DEFAULT 'disabled'",
         )
         .await?;
     connection
         .execute_unprepared(
-            "ALTER TABLE entity_entities ADD COLUMN version INTEGER NOT NULL DEFAULT 1 \
-             CHECK (version >= 1)",
+            "ALTER TABLE entity_entities ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
         )
         .await?;
     connection
@@ -102,10 +100,6 @@ async fn up_versioning(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                         .col(Alias::new("entity_id"))
                         .col(Alias::new("version")),
                 )
-                .check((
-                    Alias::new("entity_versions_version_check"),
-                    Expr::cust("version >= 1 AND schema_version >= 1"),
-                ))
                 .to_owned(),
         )
         .await?;

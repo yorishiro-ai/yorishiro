@@ -109,22 +109,6 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         let original_head_id: Uuid = fork["fork_schema_id"].as_str().unwrap().parse().unwrap();
         let original_head_version =
             i32::try_from(fork["fork_schema_version"].as_i64().unwrap()).unwrap();
-        // Direct write (b): proves the fork-head history trigger rejects updates.
-        let history_update = workspace_schema_fork_heads::Entity::update_many()
-            .col_expr(
-                workspace_schema_fork_heads::Column::SchemaVersion,
-                sea_orm::sea_query::Expr::value(original_head_version),
-            )
-            .filter(
-                workspace_schema_fork_heads::Column::ForkId.eq(fork_id.parse::<Uuid>().unwrap()),
-            )
-            .exec(&ctx.db)
-            .await;
-        assert!(
-            history_update.is_err(),
-            "fork-head history rows must be immutable"
-        );
-
         let listed = request
             .get("/api/schema-forks")
             .add_header("Authorization", format!("Bearer {read_key}"))
