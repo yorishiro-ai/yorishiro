@@ -121,6 +121,8 @@ async fn up_versioning(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     .await?;
 
     helpers::grant(manager, "SELECT, INSERT, UPDATE, DELETE", "entity_versions").await?;
+    // A delete marker keeps its entity row, so its vectors are removed explicitly instead of by cascade.
+    helpers::grant(manager, "DELETE", "entity_embeddings").await?;
     Ok(())
 }
 

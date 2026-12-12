@@ -52,23 +52,18 @@ impl From<Model> for EntityVersionRecord {
 /// Earlier writes are not overwritten: the number identifies one state for good.
 pub(crate) async fn record(
     conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    entity_id: Uuid,
-    version: i32,
-    schema_id: Uuid,
-    schema_version: i32,
-    data: &Value,
+    entity: &EntityRecord,
     created_by: Option<Uuid>,
 ) -> Result<(), YorishiroError> {
     // `Entity::insert(..).on_conflict(..)` skips `before_save`, so the id and timestamp are set here.
     Entity::insert(ActiveModel {
         id: ActiveValue::Set(crate::db::new_id()),
-        workspace_id: ActiveValue::Set(workspace_id),
-        entity_id: ActiveValue::Set(entity_id),
-        version: ActiveValue::Set(version),
-        schema_id: ActiveValue::Set(schema_id),
-        schema_version: ActiveValue::Set(schema_version),
-        data: ActiveValue::Set(data.clone()),
+        workspace_id: ActiveValue::Set(entity.workspace_id),
+        entity_id: ActiveValue::Set(entity.id),
+        version: ActiveValue::Set(entity.version),
+        schema_id: ActiveValue::Set(entity.schema_id),
+        schema_version: ActiveValue::Set(entity.schema_version),
+        data: ActiveValue::Set(entity.data.clone()),
         created_by: ActiveValue::Set(created_by),
         created_at: ActiveValue::Set(crate::data::time::now().into()),
     })
@@ -84,38 +79,23 @@ pub(crate) async fn record(
 /// The number stays the same, so the newest row always describes the entity as it is now.
 pub(crate) async fn overwrite_current(
     conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    entity_id: Uuid,
-    version: i32,
-    schema_id: Uuid,
-    schema_version: i32,
-    data: &Value,
+    entity: &EntityRecord,
 ) -> Result<(), YorishiroError> {
     let updated = Entity::update_many()
         .set(ActiveModel {
-            schema_id: ActiveValue::Set(schema_id),
-            schema_version: ActiveValue::Set(schema_version),
-            data: ActiveValue::Set(data.clone()),
+            schema_id: ActiveValue::Set(entity.schema_id),
+            schema_version: ActiveValue::Set(entity.schema_version),
+            data: ActiveValue::Set(entity.data.clone()),
             ..Default::default()
         })
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::EntityId.eq(entity_id))
-        .filter(Column::Version.eq(version))
+        .filter(Column::WorkspaceId.eq(entity.workspace_id))
+        .filter(Column::EntityId.eq(entity.id))
+        .filter(Column::Version.eq(entity.version))
         .exec(conn)
         .await
         .internal()?;
     if updated.rows_affected == 0 {
-        record(
-            conn,
-            workspace_id,
-            entity_id,
-            version,
-            schema_id,
-            schema_version,
-            data,
-            None,
-        )
-        .await?;
+        record(conn, entity, None).await?;
     }
     Ok(())
 }
@@ -293,12 +273,7 @@ pub(crate) async fn restore(
         // The state being displaced stays readable, including the pre-delete state of a marker.
         record(
             conn,
-            workspace_id,
-            entity_id,
-            entity.version,
-            entity.schema_id,
-            entity.schema_version,
-            &entity.data,
+            &EntityRecord::from(entity.clone()),
             entity.updated_by.or(entity.created_by),
         )
         .await?;
@@ -312,31 +287,8 @@ pub(crate) async fn restore(
     let saved = active.update(conn).await.internal()?;
     let saved = EntityRecord::from(saved);
     match workspace_versioning {
-        WorkspaceVersioning::Enabled => {
-            record(
-                conn,
-                workspace_id,
-                entity_id,
-                saved.version,
-                saved.schema_id,
-                saved.schema_version,
-                &saved.data,
-                updated_by,
-            )
-            .await?;
-        }
-        WorkspaceVersioning::Suspended => {
-            overwrite_current(
-                conn,
-                workspace_id,
-                entity_id,
-                saved.version,
-                saved.schema_id,
-                saved.schema_version,
-                &saved.data,
-            )
-            .await?;
-        }
+        WorkspaceVersioning::Enabled => record(conn, &saved, updated_by).await?,
+        WorkspaceVersioning::Suspended => overwrite_current(conn, &saved).await?,
         WorkspaceVersioning::Disabled => {}
     }
     Ok(saved)

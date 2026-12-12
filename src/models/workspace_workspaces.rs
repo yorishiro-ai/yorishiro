@@ -607,9 +607,11 @@ pub(crate) async fn put_versioning_as(
         )
     })?;
     let allowed = match (current, requested) {
-        (WorkspaceVersioning::Disabled, WorkspaceVersioning::Enabled)
-        | (WorkspaceVersioning::Enabled, WorkspaceVersioning::Suspended)
-        | (WorkspaceVersioning::Suspended, WorkspaceVersioning::Enabled) => true,
+        (
+            WorkspaceVersioning::Disabled | WorkspaceVersioning::Suspended,
+            WorkspaceVersioning::Enabled,
+        )
+        | (WorkspaceVersioning::Enabled, WorkspaceVersioning::Suspended) => true,
         (current, requested) if current == requested => true,
         _ => false,
     };

@@ -175,23 +175,13 @@ async fn insert_entity(
         ..Default::default()
     };
 
-    let saved = active.insert(conn).await.internal()?;
+    let saved = EntityRecord::from(active.insert(conn).await.internal()?);
     if crate::models::workspace_workspaces::versioning(conn, workspace_id).await?
         == WorkspaceVersioning::Enabled
     {
-        crate::models::entity_versions::record(
-            conn,
-            workspace_id,
-            saved.id,
-            saved.version,
-            saved.schema_id,
-            saved.schema_version,
-            &saved.data,
-            saved.created_by,
-        )
-        .await?;
+        crate::models::entity_versions::record(conn, &saved, saved.created_by).await?;
     }
-    Ok(EntityRecord::from(saved))
+    Ok(saved)
 }
 
 pub async fn get(
@@ -257,12 +247,7 @@ pub async fn update(
     if workspace_versioning == WorkspaceVersioning::Enabled {
         crate::models::entity_versions::record(
             conn,
-            workspace_id,
-            existing.id,
-            existing.version,
-            existing.schema_id,
-            existing.schema_version,
-            &existing.data,
+            &existing,
             existing.updated_by.or(existing.created_by),
         )
         .await?;
@@ -293,35 +278,30 @@ pub async fn update(
             .map_err(|error| YorishiroError::not_found_on_missing(error, "entity was not found"))
             .map(EntityRecord::from)?
     };
-    match workspace_versioning {
+    record_saved(conn, workspace_versioning, &saved).await?;
+    Ok(saved)
+}
+
+/// Records the state a write just saved: a new version while enabled, an in-place overwrite while suspended.
+async fn record_saved(
+    conn: &impl ConnectionTrait,
+    versioning: WorkspaceVersioning,
+    saved: &EntityRecord,
+) -> Result<(), YorishiroError> {
+    match versioning {
         WorkspaceVersioning::Enabled => {
             crate::models::entity_versions::record(
                 conn,
-                workspace_id,
-                saved.id,
-                saved.version,
-                saved.schema_id,
-                saved.schema_version,
-                &saved.data,
+                saved,
                 saved.updated_by.or(saved.created_by),
             )
-            .await?;
+            .await
         }
         WorkspaceVersioning::Suspended => {
-            crate::models::entity_versions::overwrite_current(
-                conn,
-                workspace_id,
-                saved.id,
-                saved.version,
-                saved.schema_id,
-                saved.schema_version,
-                &saved.data,
-            )
-            .await?;
+            crate::models::entity_versions::overwrite_current(conn, saved).await
         }
-        WorkspaceVersioning::Disabled => {}
+        WorkspaceVersioning::Disabled => Ok(()),
     }
-    Ok(saved)
 }
 
 /// A conditional write also uses the model hooks for timestamps and embedding invalidation.
@@ -373,12 +353,7 @@ pub async fn delete(
         WorkspaceVersioning::Enabled => {
             crate::models::entity_versions::record(
                 conn,
-                workspace_id,
-                entity.id,
-                entity.version,
-                entity.schema_id,
-                entity.schema_version,
-                &entity.data,
+                &EntityRecord::from(entity.clone()),
                 entity.updated_by.or(entity.created_by),
             )
             .await?;
