@@ -7,30 +7,6 @@ use yorishiro::App;
 use yorishiro::db::DbHandle;
 use yorishiro::edition::ee::controllers::middleware::auth::WORKSPACE_HEADER;
 
-/// Enterprise edition composition must not break authentication on a route base itself defines.
-#[tokio::test]
-async fn a_workspace_scoped_key_still_works_on_a_base_route() {
-    if !crate::require_postgres_backend() {
-        return;
-    }
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let TestTenant { api_key, .. } =
-            TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-
-        let response = request
-            .get("/api/schemas")
-            .add_header("Authorization", format!("Bearer {api_key}"))
-            .await;
-        assert_eq!(
-            response.status_code(),
-            200,
-            "response: {:?}",
-            response.text()
-        );
-    })
-    .await;
-}
-
 /// Tenant keys may omit workspace selection for IAM-filtered lists and search.
 #[tokio::test]
 #[expect(

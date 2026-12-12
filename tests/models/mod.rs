@@ -6,6 +6,7 @@ mod iam;
 #[cfg(feature = "enterprise")]
 mod search;
 mod system_maintenance;
+#[cfg(feature = "enterprise")]
 mod template_templates;
 mod tenancy;
 

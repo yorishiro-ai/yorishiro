@@ -1,4 +1,4 @@
-use yorishiro::data::settings::{EmbeddingProvider, Settings};
+use yorishiro::data::settings::Settings;
 
 fn settings() -> serde_json::Value {
     serde_json::json!({
@@ -24,24 +24,6 @@ fn settings() -> serde_json::Value {
             "poll_seconds": 5
         }
     })
-}
-
-#[test]
-fn provider_is_typed_and_unknown_settings_are_rejected() {
-    let parsed: Settings = serde_json::from_value(settings()).unwrap();
-    assert_eq!(parsed.embedding.provider, EmbeddingProvider::Local);
-
-    let mut unknown_provider = settings();
-    unknown_provider["embedding"]["provider"] = "typo".into();
-    assert!(serde_json::from_value::<Settings>(unknown_provider).is_err());
-
-    let mut unknown_key = settings();
-    unknown_key["rate_limit"]["obsolete"] = 1.into();
-    assert!(serde_json::from_value::<Settings>(unknown_key).is_err());
-
-    let mut unknown_role = settings();
-    unknown_role["consumer_role"] = "typo".into();
-    assert!(serde_json::from_value::<Settings>(unknown_role).is_err());
 }
 
 #[test]

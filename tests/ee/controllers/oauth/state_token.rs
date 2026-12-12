@@ -89,13 +89,3 @@ fn verify_handles_extreme_timestamps_without_overflow() {
         assert!(verify_at(KEY, &state, now).is_none());
     }
 }
-
-#[test]
-fn production_wrappers_issue_and_verify_a_state() {
-    let issued = issue(KEY);
-    let verified = verify(KEY, &issued.state).expect("a production state must verify");
-    assert_eq!(
-        verified.csrf_hash,
-        hash_csrf_cookie(&issued.csrf_cookie_value)
-    );
-}

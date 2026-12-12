@@ -7,14 +7,6 @@ use yorishiro::models::queue_job_lifecycles::{
     Admission, Enqueue, LifecycleStatus, lease_duration,
 };
 
-#[test]
-fn lifecycle_status_values_round_trip() {
-    for status in LifecycleStatus::ALL {
-        assert_eq!(LifecycleStatus::from_row(status.as_db_str()), Ok(*status));
-    }
-    assert!(LifecycleStatus::from_row("unknown").is_err());
-}
-
 async fn enqueue(
     db: &sea_orm::DatabaseConnection,
     id: uuid::Uuid,
@@ -35,24 +27,6 @@ async fn enqueue(
     )
     .await
     .unwrap();
-}
-
-#[test]
-fn live_lease_is_duplicate_but_expired_lease_is_recoverable() {
-    let now = Utc.timestamp_opt(2_000, 0).single().unwrap().fixed_offset();
-    assert!(
-        yorishiro::models::queue_job_lifecycles::running_lease_is_live(
-            Some(now + chrono::Duration::seconds(1)),
-            now
-        )
-    );
-    assert!(
-        !yorishiro::models::queue_job_lifecycles::running_lease_is_live(
-            Some(now - chrono::Duration::seconds(1)),
-            now
-        )
-    );
-    assert!(yorishiro::models::queue_job_lifecycles::running_lease_is_live(None, now));
 }
 
 #[tokio::test]

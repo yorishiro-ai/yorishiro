@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::http::header;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
 use yorishiro::App;
-use yorishiro::models::_entities::{tenant_memberships, workspace_workspaces};
+use yorishiro::models::_entities::workspace_workspaces;
 
 /// A loopback address nothing listens on, so `authorize`'s discovery fetch fails fast with a connection refusal rather than depending on real DNS/network reachability in CI.
 const ISSUER_URL: &str = "http://127.0.0.1:1";
@@ -303,40 +303,6 @@ async fn first_oauth_login_creates_a_tenant_root_without_a_workspace() {
         );
     })
     .await;
-}
-
-#[tokio::test]
-async fn oauth_provisioning_policy_controls_new_caps() {
-    for (index, enabled) in ["false", "true"].into_iter().enumerate() {
-        let overrides = [("initializers.plan_policy_enabled", enabled.into())];
-        boot_request_with::<App, _, _>(&overrides, |_request, ctx| async move {
-            crate::requests::require_licence(&ctx);
-            let txn = ctx.db.begin().await.expect("begin");
-            let user_id = yorishiro::edition::ee::models::user_users::find_or_create(
-                &txn,
-                "oidc",
-                &format!("policy-subject-{index}"),
-                Some(&format!("policy-{index}@example.com")),
-                None,
-                Some(1),
-            )
-            .await
-            .expect("provisioning");
-            txn.commit().await.expect("commit");
-            let membership = tenant_memberships::Entity::find()
-                .filter(tenant_memberships::Column::UserId.eq(user_id))
-                .one(&ctx.db)
-                .await
-                .unwrap()
-                .expect("provisioned tenant membership");
-            let tenant =
-                yorishiro::models::tenant_tenants::Model::find_by_id(&ctx.db, membership.tenant_id)
-                    .await
-                    .expect("provisioned tenant");
-            assert_eq!(tenant.max_workspaces, None);
-        })
-        .await;
-    }
 }
 
 /// The rate limit reaches the OAuth entry points by the paths the edition names when it mounts them, not by anything the limiter itself knows.

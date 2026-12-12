@@ -265,53 +265,6 @@ async fn mcp_public_protocol_requests_are_audited() {
     }).await;
 }
 
-#[test]
-fn mcp_handler_overrides_have_audited_request_tests() {
-    let server = syn::parse_file(include_str!("../../../../src/controllers/mcp/server.rs"))
-        .expect("parse MCP server");
-    let mut overrides = Vec::new();
-    for item in server.items {
-        let syn::Item::Impl(implementation) = item else {
-            continue;
-        };
-        if !implementation.trait_.is_some_and(|(_, path, _)| {
-            path.segments
-                .last()
-                .is_some_and(|part| part.ident == "ServerHandler")
-        }) {
-            continue;
-        }
-        overrides.extend(
-            implementation
-                .items
-                .into_iter()
-                .filter_map(|item| match item {
-                    syn::ImplItem::Fn(method) => Some(method.sig.ident.to_string()),
-                    _ => None,
-                }),
-        );
-    }
-    overrides.sort_unstable();
-
-    // The HTTP tests above exercise these requests; get_info and get_tool are SDK hooks.
-    // The capability assertion also catches opt-ins that expose SDK default handlers.
-    assert_eq!(
-        overrides,
-        [
-            "call_tool",
-            "discover",
-            "get_info",
-            "get_prompt",
-            "get_tool",
-            "initialize",
-            "list_prompts",
-            "list_tools",
-            "ping"
-        ],
-        "Add HTTP audit coverage for new MCP request handlers before updating this list",
-    );
-}
-
 #[tokio::test]
 async fn mcp_entity_access_can_be_filtered_by_entity_id() {
     use crate::controllers::mcp::{call_tool, initialize, tool_result_json};

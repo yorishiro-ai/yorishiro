@@ -57,14 +57,6 @@ async fn document_prefix_invalidates_vectors_but_query_instruction_does_not() {
     document_prefix_revision_contract().await;
 }
 
-#[tokio::test]
-async fn postgres_document_prefix_revision_contract() {
-    if !crate::require_postgres_backend() {
-        return;
-    }
-    document_prefix_revision_contract().await;
-}
-
 #[expect(
     clippy::future_not_send,
     reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"

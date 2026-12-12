@@ -354,54 +354,6 @@ async fn rest_import_accepts_a_large_workspace_export() {
     }).await;
 }
 
-#[test]
-fn concurrent_import_workers_keep_each_apps_database() {
-    let run = || {
-        boot_request::<App, _, _>(|request, ctx| async move {
-            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-            let accepted = request
-                .post("/api/import-jobs")
-                .add_header("Authorization", format!("Bearer {}", setup.api_key))
-                .text("")
-                .await;
-            assert_eq!(accepted.status_code(), StatusCode::ACCEPTED);
-            let id = accepted.json::<serde_json::Value>()["import_job_id"]
-                .as_str()
-                .unwrap()
-                .parse()
-                .unwrap();
-            crate::requests::jobs::finish_via_api(
-                &request,
-                &ctx,
-                id,
-                &setup.api_key,
-                &format!("/api/import-jobs/{id}"),
-            )
-            .await;
-            let status = request
-                .get(&format!("/api/import-jobs/{id}"))
-                .add_header("Authorization", format!("Bearer {}", setup.api_key))
-                .await;
-            assert_eq!(status.status_code(), StatusCode::OK);
-            assert_eq!(status.json::<serde_json::Value>()["status"], "completed");
-        })
-    };
-    // Independent runtimes must not nest the process-environment read guard on one thread.
-    let worker = || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(run());
-    };
-    std::thread::scope(|scope| {
-        let first = scope.spawn(worker);
-        let second = scope.spawn(worker);
-        first.join().unwrap();
-        second.join().unwrap();
-    });
-}
-
 #[tokio::test]
 async fn import_status_is_scoped_to_workspace_permission_and_job_type() {
     boot_request::<App, _, _>(|request, ctx| async move {

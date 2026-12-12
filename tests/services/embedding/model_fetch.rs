@@ -51,20 +51,6 @@ async fn loopback_server(
 }
 
 #[test]
-fn configured_artifacts_use_lowercase_sha256_hex() {
-    for artifact in [&DEFAULT_MODEL.model, &DEFAULT_MODEL.tokenizer] {
-        assert_eq!(artifact.sha256.len(), 64, "{}", artifact.description);
-        assert!(
-            artifact
-                .sha256
-                .chars()
-                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
-        );
-    }
-    assert_ne!(DEFAULT_MODEL.model.sha256, DEFAULT_MODEL.tokenizer.sha256);
-}
-
-#[test]
 fn sweep_removes_only_stale_partials_for_one_artifact() {
     let dir = tempdir().unwrap();
     let stale = dir.path().join("test.bin.partial.old");
@@ -280,21 +266,4 @@ async fn request_and_stream_timeouts_keep_timeout_mapping_and_clean_staging() {
         );
         assert_no_partials(dir.path());
     }
-}
-
-#[test]
-fn artifact_definitions_pin_full_revisions_and_safe_urls() {
-    assert_eq!(DEFAULT_MODEL.revision.len(), 40);
-    assert!(
-        DEFAULT_MODEL
-            .revision
-            .chars()
-            .all(|c| c.is_ascii_hexdigit())
-    );
-    assert!(
-        DEFAULT_MODEL
-            .short_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-    );
 }

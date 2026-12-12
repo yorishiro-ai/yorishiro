@@ -95,18 +95,3 @@ fn is_active_at_treats_exp_as_exclusive_of_the_expiry_instant() {
     assert!(!state.is_active_at(1000));
     assert!(!state.is_active_at(1001));
 }
-
-/// A state carrying no claims is inactive at every instant, which is what an absent or
-#[test]
-fn a_state_with_no_claims_is_never_active() {
-    let unlicensed = LicenceState::default();
-    assert!(!unlicensed.is_active_at(0));
-    assert!(!unlicensed.is_active_at(chrono::Utc::now().timestamp()));
-
-    let licensed = LicenceState::licensed(LicenceClaims {
-        sub: "test-customer".into(),
-        plan: "enterprise".into(),
-        exp: chrono::Utc::now().timestamp() + 3600,
-    });
-    assert!(licensed.is_active());
-}

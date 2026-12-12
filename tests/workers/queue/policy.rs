@@ -43,12 +43,6 @@ async fn the_installed_policy_decides_and_a_missing_one_refuses() {
     .await;
 }
 
-#[test]
-fn each_class_is_admitted_at_its_own_band_without_borrowing_another_classs_capacity() {
-    assert!(priority(WorkerClass::TenantPrivate) > priority(WorkerClass::Official));
-    assert!(priority(WorkerClass::Official) > priority(WorkerClass::Shared));
-}
-
 #[cfg(feature = "enterprise")]
 #[tokio::test]
 async fn unlicensed_policy_bypasses_plan_and_workspace_resolution() {

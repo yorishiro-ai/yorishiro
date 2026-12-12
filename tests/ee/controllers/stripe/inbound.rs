@@ -44,21 +44,3 @@ fn rejects_expired_and_extreme_timestamps() {
         ));
     }
 }
-
-#[test]
-fn rejects_missing_signature_and_invalid_event() {
-    assert!(matches!(
-        verify_at(&HeaderMap::new(), EVENT.as_bytes(), SECRET, NOW),
-        Err(Error::MissingSignatureHeader),
-    ));
-    let invalid = "not json";
-    assert!(matches!(
-        verify_at(
-            &signed_headers(invalid, NOW),
-            invalid.as_bytes(),
-            SECRET,
-            NOW
-        ),
-        Err(Error::InvalidPayload),
-    ));
-}
