@@ -73,7 +73,7 @@ async fn verify_user_tag_backfill(uri: &str) {
     let db = Database::connect(uri).await.unwrap();
     let old_versions = Migrator::migrations()
         .iter()
-        .position(|migration| migration.name() == "m20261211_000025_resource_tags")
+        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
         .unwrap();
     Migrator::up(&db, Some(u32::try_from(old_versions).unwrap()))
         .await
@@ -122,7 +122,7 @@ async fn verify_resource_name_backfill(uri: &str) {
     let db = Database::connect(uri).await.unwrap();
     let before = Migrator::migrations()
         .iter()
-        .position(|migration| migration.name() == "m20261211_000028_drop_name_columns")
+        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
         .unwrap();
     Migrator::up(&db, Some(u32::try_from(before).unwrap()))
         .await
@@ -132,23 +132,17 @@ async fn verify_resource_name_backfill(uri: &str) {
     for (table, columns, values) in [
         (
             "tenant_tenants",
-            vec!["id", "name", "created_at", "resource_tags"],
-            vec![
-                tenant.into(),
-                "old tenant".into(),
-                now.into(),
-                json!({"Name":"custom","team":"ops"}).into(),
-            ],
+            vec!["id", "name", "created_at"],
+            vec![tenant.into(), "old tenant".into(), now.into()],
         ),
         (
             "workspace_workspaces",
-            vec!["id", "tenant_id", "name", "created_at", "resource_tags"],
+            vec!["id", "tenant_id", "name", "created_at"],
             vec![
                 workspace.into(),
                 tenant.into(),
                 "old workspace".into(),
                 now.into(),
-                json!({"team":"ops"}).into(),
             ],
         ),
         (
@@ -194,11 +188,8 @@ async fn verify_resource_name_backfill(uri: &str) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(tenant.resource_tags, json!({"Name":"custom","team":"ops"}));
-    assert_eq!(
-        workspace.resource_tags,
-        json!({"Name":"old workspace","team":"ops"})
-    );
+    assert_eq!(tenant.resource_tags, json!({"Name":"old tenant"}));
+    assert_eq!(workspace.resource_tags, json!({"Name":"old workspace"}));
     assert_eq!(
         workspace.name,
         format!("workspace-{}", workspace.id.simple())
@@ -221,7 +212,7 @@ async fn verify_template_references(uri: &str) {
     let db = Database::connect(uri).await.unwrap();
     let before = Migrator::migrations()
         .iter()
-        .position(|migration| migration.name() == "m20261212_000029_template_titles")
+        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
         .unwrap();
     Migrator::up(&db, Some(u32::try_from(before).unwrap()))
         .await
@@ -242,8 +233,8 @@ async fn verify_template_references(uri: &str) {
     for id in [official, tenant] {
         db.execute(&insert(
             "tenant_tenants",
-            &["id", "created_at"],
-            vec![id.into(), now.into()],
+            &["id", "name", "created_at"],
+            vec![id.into(), "legacy tenant".into(), now.into()],
         ))
         .await
         .unwrap();
@@ -328,8 +319,13 @@ async fn verify_template_references(uri: &str) {
             "workspace_workspaces",
             insert(
                 "workspace_workspaces",
-                &["id", "tenant_id", "created_at"],
-                vec![workspace.into(), tenant.into(), now.into()],
+                &["id", "tenant_id", "name", "created_at"],
+                vec![
+                    workspace.into(),
+                    tenant.into(),
+                    "legacy workspace".into(),
+                    now.into(),
+                ],
             ),
         ),
         (
@@ -445,7 +441,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
     let db = Database::connect(uri).await.unwrap();
     let before = Migrator::migrations()
         .iter()
-        .position(|migration| migration.name() == "m20261212_000030_schema_bodies")
+        .position(|migration| migration.name() == "m20261212_000027_schema_identity")
         .unwrap();
     Migrator::up(&db, Some(u32::try_from(before).unwrap()))
         .await
@@ -957,17 +953,6 @@ async fn verify_schema_reference_backfill(uri: &str) {
             definition(&name)
         );
     }
-    let error = db
-        .execute(
-            &Query::update()
-                .table(Alias::new("workspace_schema_fork_heads"))
-                .value(Alias::new("schema_version"), 2)
-                .and_where(Expr::col(Alias::new("id")).eq(fork_head))
-                .to_owned(),
-        )
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("rows are immutable"), "{error}");
     db.close().await.unwrap();
 }
 

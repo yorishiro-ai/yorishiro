@@ -1,4 +1,4 @@
-//! Separates template listing content from resource tags and replaces legacy official IDs.
+//! Moves display names into the `Name` resource tag, makes policy names unique ignoring case, and separates template listing content from tags.
 
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
@@ -32,31 +32,158 @@ impl MigrationTrait for Migration {
     }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        let db = manager.get_connection();
-        if manager.get_database_backend() == DbBackend::Sqlite {
-            rebuild_sqlite(manager).await?;
-        } else {
-            for sql in [
-                "ALTER TABLE template_templates DROP CONSTRAINT template_templates_tenant_id_name_key",
-                "ALTER TABLE template_templates RENAME COLUMN name TO title",
-                "ALTER TABLE template_templates RENAME COLUMN tags TO categories",
-                "ALTER TABLE template_templates ADD COLUMN resource_tags JSONB NOT NULL DEFAULT '{}'",
-            ] {
-                db.execute_unprepared(sql).await?;
-            }
-        }
-        for &(slug, id) in LEGACY_OFFICIAL_IDS {
-            let id = Uuid::parse_str(id).map_err(|err| DbErr::Migration(err.to_string()))?;
-            replace_official_id(manager, slug, id).await?;
-        }
-        Ok(())
+        move_names_into_tags(manager).await?;
+        key_policy_names(manager).await?;
+        retitle_templates(manager).await
     }
 
     async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
         Err(DbErr::Migration(
-            "template titles may repeat and legacy official IDs are no longer stored".into(),
+            "names moved into tags, case-insensitive policy names and template titles cannot be restored".into(),
         ))
     }
+}
+
+const TAGGED: [&str; 6] = [
+    "user_users",
+    "iam_groups",
+    "tenant_tenants",
+    "workspace_workspaces",
+    "iam_policies",
+    "access_keys",
+];
+
+async fn move_names_into_tags(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for table in TAGGED {
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new(table))
+                    .add_column(
+                        helpers::json_col(manager, Alias::new("resource_tags"))
+                            .not_null()
+                            .default("{}"),
+                    )
+                    .to_owned(),
+            )
+            .await?;
+    }
+    // The two backends use different JSON constructors for the one-time backfill.
+    let tag = helpers::by_backend(
+        manager,
+        "jsonb_build_object('Name', {})",
+        "json_object('Name', {})",
+    );
+    let sources = [
+        ("user_users", "display_name"),
+        ("tenant_tenants", "name"),
+        ("workspace_workspaces", "name"),
+        ("access_keys", "name"),
+    ];
+    for (table, column) in sources {
+        manager
+            .exec_stmt(
+                Query::update()
+                    .table(Alias::new(table))
+                    .value(
+                        Alias::new("resource_tags"),
+                        Expr::cust(tag.replace("{}", column)),
+                    )
+                    .and_where(Expr::col(Alias::new(column)).is_not_null())
+                    .to_owned(),
+            )
+            .await?;
+    }
+    manager
+        .drop_index(
+            Index::drop()
+                .name("workspace_workspaces_tenant_id_name_key")
+                .table(Alias::new("workspace_workspaces"))
+                .to_owned(),
+        )
+        .await?;
+    for (table, column) in sources {
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new(table))
+                    .drop_column(Alias::new(column))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+async fn key_policy_names(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let table = Alias::new("iam_policies");
+    // SQLite cannot add a NOT NULL column without a default; the application always writes the key.
+    manager
+        .alter_table(
+            Table::alter()
+                .table(table.clone())
+                .add_column(
+                    ColumnDef::new(Alias::new("name_key"))
+                        .text()
+                        .not_null()
+                        .default(""),
+                )
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .exec_stmt(
+            Query::update()
+                .table(table.clone())
+                .value(Alias::new("name_key"), Expr::cust("lower(name)"))
+                .to_owned(),
+        )
+        .await?;
+    helpers::pg_only(
+        manager,
+        "ALTER TABLE iam_policies ALTER COLUMN name_key DROP DEFAULT",
+    )
+    .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("uq_iam_policies_tenant_id_name_key")
+                .table(table.clone())
+                .col(Alias::new("tenant_id"))
+                .col(Alias::new("name_key"))
+                .unique()
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .drop_index(
+            Index::drop()
+                .name("uq_iam_policies_tenant_id_name")
+                .table(table)
+                .to_owned(),
+        )
+        .await
+}
+
+async fn retitle_templates(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    if manager.get_database_backend() == DbBackend::Sqlite {
+        rebuild_sqlite(manager).await?;
+    } else {
+        for sql in [
+            "ALTER TABLE template_templates DROP CONSTRAINT template_templates_tenant_id_name_key",
+            "ALTER TABLE template_templates RENAME COLUMN name TO title",
+            "ALTER TABLE template_templates RENAME COLUMN tags TO categories",
+            "ALTER TABLE template_templates ADD COLUMN resource_tags JSONB NOT NULL DEFAULT '{}'",
+        ] {
+            db.execute_unprepared(sql).await?;
+        }
+    }
+    for &(slug, id) in LEGACY_OFFICIAL_IDS {
+        let id = Uuid::parse_str(id).map_err(|err| DbErr::Migration(err.to_string()))?;
+        replace_official_id(manager, slug, id).await?;
+    }
+    Ok(())
 }
 
 async fn rebuild_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

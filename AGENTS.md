@@ -105,7 +105,7 @@ Each tool authenticates, parses its arguments, calls a model operation, and rend
 ### Database-owned behaviour
 
 PostgreSQL owns RLS policies, per-table grants, `authenticate_access_key`, partitions, and fork read functions.
-Both backends enforce fork integrity with triggers.
+Both backends enforce fork integrity with composite foreign keys.
 
 ### Migration helpers (`migration/src/helpers.rs`)
 
