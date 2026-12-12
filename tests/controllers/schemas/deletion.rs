@@ -25,20 +25,23 @@ async fn archived_schema_deletion_names_every_history_reference() {
         // Direct writes below (a): snapshots and forks need a job or the enterprise fork operation, and each must reference a chosen archived version.
         entity_snapshots::ActiveModel {
             id: Set(Uuid::now_v7()), job_id: Set(Uuid::now_v7()), workspace_id: Set(tenant.workspace_id),
-            entity_id: Set(Uuid::now_v7()), schema_id: Set(versions[1]), schema_version: Set(2), data: Set(json!({"title":"retained"})),
+            entity_id: Set(Uuid::now_v7()), schema_id: Set(Some(versions[0])), schema_version: Set(2), data: Set(json!({"title":"retained"})),
             ..Default::default()
         }.insert(&ctx.db).await.unwrap();
         let fork = workspace_schema_forks::ActiveModel {
             id: Set(Uuid::now_v7()), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
-            source_workspace_id: Set(tenant.workspace_id), source_schema_id: Set(versions[3]),
+            source_workspace_id: Set(tenant.workspace_id), source_schema_body_id: Set(versions[0]),
             source_schema_version: Set(4), source_schema_name: Set("history-blockers".into()),
-            fork_schema_id: Set(versions[4]), customized: Set(false), ..Default::default()
+            fork_schema_body_id: Set(versions[0]), fork_schema_version: Set(5), customized: Set(false), ..Default::default()
         }.insert(&ctx.db).await.unwrap();
         workspace_schema_fork_heads::ActiveModel {
             id: Set(Uuid::now_v7()), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
-            fork_id: Set(fork.id), schema_id: Set(versions[5]), ..Default::default()
+            fork_id: Set(fork.id), schema_body_id: Set(versions[0]), schema_version: Set(6), ..Default::default()
         }.insert(&ctx.db).await.unwrap();
-        for (version, blocker) in [(0,"workspaces"), (1,"entity snapshots"), (3,"schema forks"), (4,"schema forks"), (5,"schema fork heads")] {
+        request.delete(&format!("/api/schemas/{}", versions[0]))
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await
+            .assert_status(StatusCode::NO_CONTENT);
+        for (version, blocker) in [(1,"entity snapshots"), (3,"schema forks"), (4,"schema forks"), (5,"schema fork heads")] {
             let response = request.delete(&format!("/api/schemas/{}", versions[version]))
                 .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
             response.assert_status(StatusCode::CONFLICT);
@@ -57,7 +60,7 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let definition = json!({"name":"incoming-fork", "entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
-        create_schema_version(&request, &tenant.api_key, &definition).await;
+        let source_body = create_schema_version(&request, &tenant.api_key, &definition).await.parse().unwrap();
         let source: Uuid = create_schema_version(&request, &tenant.api_key, &definition).await.parse().unwrap();
         create_schema_version(&request, &tenant.api_key, &definition).await;
         let txn = ctx.db.begin().await.unwrap();
@@ -68,9 +71,9 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
         // Direct write (a): the fork operation is enterprise-only and creates its own head schema, while this community test needs a fork pointing at `target`.
         workspace_schema_forks::ActiveModel {
             id: Set(Uuid::now_v7()), tenant_id: Set(tenant.tenant_id), workspace_id: Set(destination.id),
-            source_workspace_id: Set(tenant.workspace_id), source_schema_id: Set(source),
+            source_workspace_id: Set(tenant.workspace_id), source_schema_body_id: Set(source_body),
             source_schema_version: Set(2), source_schema_name: Set("incoming-fork".into()),
-            fork_schema_id: Set(target.0.id), customized: Set(false), ..Default::default()
+            fork_schema_body_id: Set(target.0.schema_body_id.unwrap()), fork_schema_version: Set(target.0.version), customized: Set(false), ..Default::default()
         }.insert(&txn).await.unwrap();
         txn.commit().await.unwrap();
         let response = request.delete(&format!("/api/schemas/{source}"))

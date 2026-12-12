@@ -8,25 +8,25 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    #[serde(skip_serializing)]
-    pub embedding_sync_token: String,
-    pub workspace_id: Uuid,
-    pub schema_id: Uuid,
-    pub schema_version: i32,
-    #[sea_orm(column_type = "Text")]
-    pub entity_type: String,
+    pub updated_by: Option<Uuid>,
     #[sea_orm(column_type = "JsonBinary")]
     pub data: Json,
+    pub workspace_id: Uuid,
+    pub embedding_result_failed: Option<bool>,
     pub created_by: Option<Uuid>,
-    pub updated_by: Option<Uuid>,
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text")]
+    pub entity_type: String,
+    pub embedding_result_revision: Option<i64>,
+    pub schema_version: i32,
+    pub schema_id: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub embedding_result_token: Option<String>,
-    pub embedding_result_revision: Option<i64>,
-    pub embedding_result_failed: Option<bool>,
+    pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text")]
+    #[serde(skip_serializing)]
+    pub embedding_sync_token: String,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -37,8 +37,8 @@ pub enum Relation {
     EntityEmbeddings,
     #[sea_orm(
         belongs_to = "super::schema_schemas::Entity",
-        from = "Column::SchemaId",
-        to = "super::schema_schemas::Column::Id",
+        from = "(Column::WorkspaceId, Column::SchemaId, Column::SchemaVersion)",
+        to = "(super::schema_schemas::Column::WorkspaceId, super::schema_schemas::Column::SchemaBodyId, super::schema_schemas::Column::Version)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

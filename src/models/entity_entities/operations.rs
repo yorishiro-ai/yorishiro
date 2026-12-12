@@ -10,7 +10,7 @@ use super::validation::{resolve_entity_type, validate_data};
 use super::{
     ActiveModel, CreateEntityInput, Entity, EntityRecord, ListEntitiesQuery, UpdateEntityInput,
 };
-use crate::error::{ResultExt, YorishiroError};
+use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 use crate::models::schema_schemas;
 
@@ -100,7 +100,7 @@ async fn create_with_quota(
 pub(crate) async fn create_at_schema_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    schema_id: Uuid,
+    schema: (Uuid, i32),
     entity_type: String,
     data: serde_json::Value,
     created_by: Option<Uuid>,
@@ -109,7 +109,7 @@ pub(crate) async fn create_at_schema_version(
     insert_entity(
         conn,
         workspace_id,
-        SchemaVersion::Exact(schema_id),
+        SchemaVersion::Exact(schema),
         entity_type,
         data,
         created_by,
@@ -120,7 +120,7 @@ pub(crate) async fn create_at_schema_version(
 
 enum SchemaVersion {
     Active,
-    Exact(Uuid),
+    Exact((Uuid, i32)),
 }
 
 async fn insert_entity(
@@ -152,14 +152,20 @@ async fn insert_entity(
         SchemaVersion::Active => {
             schema_schemas::get_workspace_schema_locked(conn, workspace_id).await?
         }
-        SchemaVersion::Exact(id) => schema_schemas::get_by_id(conn, workspace_id, id).await?,
+        SchemaVersion::Exact((id, version)) => {
+            schema_schemas::get_exact_version(conn, workspace_id, id, version).await?
+        }
     };
     let entity_type_def = resolve_entity_type(&schema.definition, &entity_type)?;
     validate_data(entity_type_def, &data)?;
 
     let active = ActiveModel {
         workspace_id: ActiveValue::Set(workspace_id),
-        schema_id: ActiveValue::Set(schema.id),
+        schema_id: ActiveValue::Set(
+            schema
+                .schema_body_id
+                .or_internal("schema body is missing")?,
+        ),
         schema_version: ActiveValue::Set(schema.version),
         entity_type: ActiveValue::Set(entity_type),
         data: ActiveValue::Set(data),
@@ -189,7 +195,7 @@ pub async fn get(
 
 /// Fully replaces an existing entity's `data`.
 ///
-/// Validation runs against the schema version the entity was created with (the row's `schema_id`), even if the active version has moved on.
+/// Validation uses the entity's stored schema version even if the active version has moved on.
 /// `updated_by` is the acting user's ID, or `None` for an unattributed service/automation access key.
 pub async fn update(
     conn: &impl ConnectionTrait,
@@ -216,7 +222,13 @@ pub async fn update(
             ),
         });
     }
-    let schema = schema_schemas::get_by_id(conn, workspace_id, existing.schema_id).await?;
+    let schema = schema_schemas::get_exact_version(
+        conn,
+        workspace_id,
+        existing.schema_id,
+        existing.schema_version,
+    )
+    .await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
     validate_data(entity_type_def, &input.data)?;
 

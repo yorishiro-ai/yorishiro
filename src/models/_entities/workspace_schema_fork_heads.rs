@@ -6,31 +6,33 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "workspace_schema_fork_heads")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
-    pub id: Uuid,
     pub tenant_id: Uuid,
-    pub workspace_id: Uuid,
+    #[sea_orm(unique_key = "workspace_schema_fork_heads_fork_schema_key")]
+    pub schema_version: i32,
+    pub created_at: DateTimeWithTimeZone,
     #[sea_orm(unique_key = "workspace_schema_fork_heads_fork_schema_key")]
     pub fork_id: Uuid,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    pub workspace_id: Uuid,
     #[sea_orm(unique_key = "workspace_schema_fork_heads_fork_schema_key")]
-    pub schema_id: Uuid,
-    pub created_at: DateTimeWithTimeZone,
+    pub schema_body_id: Uuid,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::schema_schemas::Entity",
-        from = "Column::SchemaId",
-        to = "super::schema_schemas::Column::Id",
+        from = "(Column::WorkspaceId, Column::TenantId, Column::SchemaBodyId, Column::SchemaVersion)",
+        to = "(super::schema_schemas::Column::WorkspaceId, super::schema_schemas::Column::TenantId, super::schema_schemas::Column::SchemaBodyId, super::schema_schemas::Column::Version)",
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
     SchemaSchemas,
     #[sea_orm(
         belongs_to = "super::workspace_schema_forks::Entity",
-        from = "Column::ForkId",
-        to = "super::workspace_schema_forks::Column::Id",
+        from = "(Column::ForkId, Column::WorkspaceId, Column::TenantId)",
+        to = "(super::workspace_schema_forks::Column::Id, super::workspace_schema_forks::Column::WorkspaceId, super::workspace_schema_forks::Column::TenantId)",
         on_update = "NoAction",
         on_delete = "Cascade"
     )]

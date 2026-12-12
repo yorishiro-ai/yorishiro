@@ -6,24 +6,28 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "workspace_workspaces")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "workspace_workspaces_id_tenant_id_key"
+    )]
     pub id: Uuid,
-    pub tenant_id: Uuid,
     pub max_entities: Option<i32>,
-    #[sea_orm(column_type = "Text")]
-    pub status: String,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub embedding_model: Option<String>,
     pub embedding_dimensions: Option<i32>,
-    #[sea_orm(column_type = "Text")]
-    pub embedding_document_prefix: String,
     pub embedding_content_revision: i64,
-    pub embedding_revision: i64,
-    pub schema_id: Option<Uuid>,
-    pub created_at: DateTimeWithTimeZone,
-    pub embedding_reindexing: bool,
     #[sea_orm(column_type = "JsonBinary")]
     pub resource_tags: Json,
+    #[sea_orm(column_type = "Text")]
+    pub embedding_document_prefix: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub embedding_model: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub status: String,
+    pub embedding_reindexing: bool,
+    #[sea_orm(unique_key = "workspace_workspaces_id_tenant_id_key")]
+    pub tenant_id: Uuid,
+    pub embedding_revision: i64,
+    pub created_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -46,13 +50,9 @@ pub enum Relation {
     JobResults,
     #[sea_orm(has_many = "super::query_embedding_requests::Entity")]
     QueryEmbeddingRequests,
-    #[sea_orm(
-        belongs_to = "super::schema_schemas::Entity",
-        from = "Column::SchemaId",
-        to = "super::schema_schemas::Column::Id",
-        on_update = "NoAction",
-        on_delete = "NoAction"
-    )]
+    #[sea_orm(has_one = "super::schema_bodies::Entity")]
+    SchemaBodies,
+    #[sea_orm(has_many = "super::schema_schemas::Entity")]
     SchemaSchemas,
     #[sea_orm(
         belongs_to = "super::tenant_tenants::Entity",
@@ -119,6 +119,12 @@ impl Related<super::job_results::Entity> for Entity {
 impl Related<super::query_embedding_requests::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::QueryEmbeddingRequests.def()
+    }
+}
+
+impl Related<super::schema_bodies::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SchemaBodies.def()
     }
 }
 

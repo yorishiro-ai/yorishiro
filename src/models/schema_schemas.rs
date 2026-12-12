@@ -83,7 +83,18 @@ pub(crate) async fn archive(
         .exec(conn)
         .await
         .internal()?;
-    get_by_id(conn, workspace_id, schema_id).await
+    let row = get_by_id(conn, workspace_id, schema_id).await?;
+    if let Some(body_id) = row.schema_body_id {
+        use crate::models::_entities::schema_bodies;
+        schema_bodies::Entity::update_many()
+            .col_expr(schema_bodies::Column::ActiveVersion, Expr::val(None::<i32>))
+            .filter(schema_bodies::Column::Id.eq(body_id))
+            .filter(schema_bodies::Column::ActiveVersion.eq(row.version))
+            .exec(conn)
+            .await
+            .internal()?;
+    }
+    Ok(row)
 }
 
 /// Deletes one archived schema version that nothing references.
@@ -117,7 +128,7 @@ pub(crate) async fn delete(
         });
     }
     // References are retained history, so deletion refuses and names them instead of cascading.
-    let blockers = deletion_blockers(conn, schema_id).await?;
+    let blockers = deletion_blockers(conn, &schema).await?;
     if !blockers.is_empty() {
         return Err(YorishiroError::Conflict {
             message: format!(
@@ -142,13 +153,17 @@ pub(crate) async fn delete(
 
 async fn deletion_blockers(
     conn: &impl ConnectionTrait,
-    schema_id: Uuid,
+    schema: &SchemaRecord,
 ) -> Result<Vec<&'static str>, YorishiroError> {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let schema_id = schema.id;
 
     let mut blockers: Vec<&str> = Vec::new();
     if crate::models::_entities::entity_entities::Entity::find()
-        .filter(crate::models::_entities::entity_entities::Column::SchemaId.eq(schema_id))
+        .filter(
+            crate::models::_entities::entity_entities::Column::SchemaId.eq(schema.schema_body_id),
+        )
+        .filter(crate::models::_entities::entity_entities::Column::SchemaVersion.eq(schema.version))
         .exists(conn)
         .await
         .internal()?
@@ -156,22 +171,17 @@ async fn deletion_blockers(
         blockers.push("entities");
     }
     if crate::models::_entities::entity_snapshots::Entity::find()
-        .filter(crate::models::_entities::entity_snapshots::Column::SchemaId.eq(schema_id))
-        .exists(conn)
-        .await
-        .internal()?
-    {
-        blockers.push("entity snapshots");
-    }
-    if crate::models::_entities::workspace_workspaces::Entity::find()
         .filter(
-            crate::models::_entities::workspace_workspaces::Column::SchemaId.eq(Some(schema_id)),
+            crate::models::_entities::entity_snapshots::Column::SchemaId.eq(schema.schema_body_id),
+        )
+        .filter(
+            crate::models::_entities::entity_snapshots::Column::SchemaVersion.eq(schema.version),
         )
         .exists(conn)
         .await
         .internal()?
     {
-        blockers.push("workspaces");
+        blockers.push("entity snapshots");
     }
     let (forks, fork_heads) = if crate::db::is_postgres(conn) {
         // Incoming forks can live outside the selected workspace, so a scoped query misses them.
@@ -198,15 +208,19 @@ async fn deletion_blockers(
 
         let forks = workspace_schema_forks::Entity::find()
             .filter(
-                workspace_schema_forks::Column::SourceSchemaId
-                    .eq(schema_id)
-                    .or(workspace_schema_forks::Column::ForkSchemaId.eq(schema_id)),
+                workspace_schema_forks::Column::SourceSchemaBodyId
+                    .eq(schema.schema_body_id)
+                    .and(workspace_schema_forks::Column::SourceSchemaVersion.eq(schema.version))
+                    .or(workspace_schema_forks::Column::ForkSchemaBodyId
+                        .eq(schema.schema_body_id)
+                        .and(workspace_schema_forks::Column::ForkSchemaVersion.eq(schema.version))),
             )
             .exists(conn)
             .await
             .internal()?;
         let fork_heads = workspace_schema_fork_heads::Entity::find()
-            .filter(workspace_schema_fork_heads::Column::SchemaId.eq(schema_id))
+            .filter(workspace_schema_fork_heads::Column::SchemaBodyId.eq(schema.schema_body_id))
+            .filter(workspace_schema_fork_heads::Column::SchemaVersion.eq(schema.version))
             .exists(conn)
             .await
             .internal()?;
@@ -226,6 +240,7 @@ async fn deletion_blockers(
 pub struct SchemaRecord {
     #[serde(rename = "schema_id", alias = "id")]
     pub id: Uuid,
+    pub schema_body_id: Option<Uuid>,
     pub tenant_id: Uuid,
     pub workspace_id: Uuid,
     pub name: String,
@@ -247,6 +262,7 @@ impl TryFrom<Model> for SchemaRecord {
     fn try_from(row: Model) -> Result<Self, Self::Error> {
         Ok(Self {
             id: row.id,
+            schema_body_id: row.schema_body_id,
             tenant_id: row.tenant_id,
             workspace_id: row.workspace_id,
             name: row.name,
@@ -335,6 +351,27 @@ pub(crate) async fn get_by_id(
         .internal()?;
 
     row.or_not_found(format!("schema '{schema_id}' was not found"))?
+        .try_into()
+}
+
+pub(crate) async fn get_exact_version(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    schema_body_id: Uuid,
+    version: i32,
+) -> Result<SchemaRecord, YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+
+    Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::SchemaBodyId.eq(schema_body_id))
+        .filter(Column::Version.eq(version))
+        .one(conn)
+        .await
+        .internal()?
+        .or_not_found(format!(
+            "schema '{schema_body_id}' version {version} was not found"
+        ))?
         .try_into()
 }
 
@@ -608,9 +645,17 @@ pub(crate) async fn create_schema_with_status(
         SchemaOriginStatus::Detached.as_db_str()
     };
 
+    let body_id = super::schema_bodies::ensure(conn, workspace_id).await?;
+    let id = if next_version == 1 {
+        body_id
+    } else {
+        crate::db::new_id()
+    };
     let active = ActiveModel {
+        id: ActiveValue::Set(id),
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
+        schema_body_id: ActiveValue::Set(Some(body_id)),
         name: ActiveValue::Set(name.clone()),
         version: ActiveValue::Set(next_version),
         definition: ActiveValue::Set(definition_json),
@@ -628,8 +673,10 @@ pub(crate) async fn create_schema_with_status(
         )
     })?;
 
-    // Inside the transaction, so a rolled-back insert leaves the workspace unchanged.
-    crate::models::workspace_workspaces::mark_active(conn, workspace_id, row.id).await?;
+    if status == SchemaStatus::Active {
+        super::schema_bodies::set_active_version(conn, body_id, row.version).await?;
+    }
+    crate::models::workspace_workspaces::mark_active(conn, workspace_id).await?;
 
     Ok((row.try_into()?, diff))
 }

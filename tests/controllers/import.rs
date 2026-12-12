@@ -304,7 +304,7 @@ async fn assert_import_preserves_schema_versions(required: bool, archive_head: b
             .collect();
         assert_eq!(schemas.len(), 2);
         for (schema, entity) in schemas.iter().zip(rows.iter()) {
-            assert_eq!(schema["schema_id"], entity["schema_id"]);
+            assert_eq!(schema["schema_body_id"], entity["schema_id"]);
         }
         assert_eq!(schemas[0]["status"], "archived");
         assert_eq!(

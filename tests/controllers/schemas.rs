@@ -98,17 +98,12 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .await
             .assert_status(StatusCode::CONFLICT);
 
-        // v1 is archived but the workspace still binds it, so it is refused with the blocker named.
-        let bound = request
+        // The workspace no longer pins its first version.
+        request
             .delete(&format!("/api/schemas/{v1_id}"))
             .add_header("Authorization", format!("Bearer {key}"))
-            .await;
-        bound.assert_status(StatusCode::CONFLICT);
-        assert!(
-            bound.text().contains("workspaces"),
-            "response: {:?}",
-            bound.text()
-        );
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
 
         let barrier = tokio::sync::Barrier::new(2);
         let delete = async || {

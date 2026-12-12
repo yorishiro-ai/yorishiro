@@ -101,6 +101,7 @@ fn snapshot_select() -> Select<Entity> {
     Entity::find().select_only().columns([
         Column::Id,
         Column::SchemaId,
+        Column::SchemaVersion,
         Column::EntityType,
         Column::Data,
         Column::EmbeddingSyncToken,
@@ -115,6 +116,7 @@ fn snapshot_select() -> Select<Entity> {
 pub(crate) struct EmbeddingSnapshot {
     pub(crate) id: Uuid,
     pub(crate) schema_id: Uuid,
+    pub(crate) schema_version: i32,
     pub(crate) entity_type: String,
     pub(crate) data: Value,
     pub(crate) embedding_sync_token: String,
@@ -158,6 +160,7 @@ impl ActiveModelBehavior for ActiveModel {
         let content_changed = insert
             || this.data.is_set()
             || this.schema_id.is_set()
+            || this.schema_version.is_set()
             || this.entity_type.is_set()
             || this.workspace_id.is_set();
         if content_changed {
@@ -344,7 +347,7 @@ pub(crate) struct EntitySnapshot {
     /// Groups the snapshots taken by one operation, so a batch is undone as a batch.
     pub job_id: Uuid,
     pub entity_id: Uuid,
-    pub schema_id: Uuid,
+    pub schema_id: Option<Uuid>,
     pub schema_version: i32,
     pub data: Value,
     pub created_at: DateTime<Utc>,

@@ -25,12 +25,12 @@ pub(crate) async fn export_jsonl(
     let mut output = ExportBuffer::default();
     let mut schema_pages = schema_schemas::Entity::find()
         .filter(schemas::Column::WorkspaceId.eq(workspace_id))
-        .cursor_by((schemas::Column::Name, schemas::Column::Version));
+        .cursor_by((schemas::Column::Version, schemas::Column::Id));
     schema_pages.first(PAGE_SIZE);
     loop {
         let rows = schema_pages.all(conn).await.internal()?;
         let Some(last) = rows.last() else { break };
-        let next = (last.name.clone(), last.version);
+        let next = (last.version, last.id);
         for row in rows {
             output.append(&ExportRecord::Schema(row.try_into()?))?;
         }

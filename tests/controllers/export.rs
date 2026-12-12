@@ -37,6 +37,7 @@ async fn export_uses_one_postgres_snapshot_across_schema_and_entity_reads() {
             // Direct write (c): the concurrent write must land while the export holds its snapshot, at the point the table lock pauses it, which no request can time.
             schema_schemas::Entity::insert(schema_schemas::ActiveModel {
                 id: Set(schema_id), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
+                schema_body_id: Set(Some(schema_id)),
                 name: Set("new-note".into()), version: Set(1), status: Set("active".into()),
                 origin_status: Set("detached".into()),
                 definition: Set(json!({"name":"new-note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})),
@@ -59,21 +60,23 @@ async fn export_uses_one_postgres_snapshot_across_schema_and_entity_reads() {
 
         let next = request.get("/api/export").add_header("Authorization", &auth).await;
         next.assert_status_ok();
-        assert_eq!(next.text().matches(&schema_id.to_string()).count(), 2);
+        assert_eq!(
+            next.text().lines().filter(|line| line.contains(&schema_id.to_string())).count(),
+            2
+        );
     }).await;
 }
 
 #[tokio::test]
-async fn export_orders_schema_history_by_name_and_version_across_pages() {
+async fn export_orders_schema_history_by_version_across_pages_despite_renames() {
     use yorishiro::models::schema_schemas;
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let mut ids: Vec<_> = (0..67).map(|_| Uuid::now_v7()).collect();
         ids.sort_by(|a, b| b.cmp(a));
-        let expected: Vec<_> = std::iter::once(("a-first", 1))
-            .chain((1..=65).map(|version| ("history", version)))
-            .chain(std::iter::once(("z-last", 1)))
+        let expected: Vec<_> = (1..=67)
+            .map(|version| (if version < 65 { "z-before" } else { "a-after" }, version))
             .collect();
         // Direct write (a): the test chooses the IDs, which no operation allows, to reverse UUID order against version order.
         schema_schemas::Entity::insert_many(expected.iter().zip(ids).map(|(&(name, version), id)| {

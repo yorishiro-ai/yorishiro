@@ -373,6 +373,7 @@ pub(crate) async fn list_for_actor(
     conn: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
 ) -> Result<Vec<WorkspaceRecord>, YorishiroError> {
+    use crate::models::_entities::schema_bodies as bodies;
     use crate::models::iam::policy::{Action, Resource};
     let txn = crate::db::begin_write(conn).await.internal()?;
     let evaluation = crate::models::iam::access::IamEvaluation::load(&txn, actor).await?;
@@ -388,11 +389,12 @@ pub(crate) async fn list_for_actor(
         .filter(
             crate::models::_entities::workspace_workspaces::Column::TenantId.eq(actor.tenant_id),
         )
+        .find_also_related(bodies::Entity)
         .all(&txn)
         .await
         .internal()?;
     let mut records = Vec::new();
-    for workspace in candidates {
+    for (workspace, body) in candidates {
         match evaluation
             .require(
                 Action::GetWorkspace,
@@ -403,7 +405,11 @@ pub(crate) async fn list_for_actor(
             )
             .await
         {
-            Ok(()) => records.push(WorkspaceRecord::try_from(workspace)?),
+            Ok(()) => {
+                let mut record = WorkspaceRecord::try_from(workspace)?;
+                record.schema_id = body.map(|row| row.id);
+                records.push(record);
+            }
             Err(YorishiroError::AccessDenied { .. }) => {}
             Err(error) => return Err(error),
         }
@@ -510,8 +516,10 @@ pub(crate) async fn update_as(
             workspace_id: id,
         }.yrn()}),
     )?;
+    let mut record = WorkspaceRecord::try_from(saved)?;
+    record.schema_id = super::schema_bodies::workspace_schema_id(&txn, id).await?;
     txn.commit().await.internal()?;
-    WorkspaceRecord::try_from(saved)
+    Ok(record)
 }
 
 pub(crate) async fn detail_for_actor(
@@ -525,6 +533,7 @@ pub(crate) async fn detail_for_actor(
     let entity_count = crate::models::entity_entities::count(&txn, id).await?;
     let relation_count = crate::models::entity_relations::count(&txn, id).await?;
     let schema_count = crate::models::schema_schemas::count_active(&txn, id).await?;
+    let schema_id = super::schema_bodies::workspace_schema_id(&txn, id).await?;
     let quotas = crate::data::quotas::for_tenant(ctx, workspace.tenant_id).await?;
     txn.commit().await.internal()?;
     authorization.commit().await.internal()?;
@@ -540,7 +549,7 @@ pub(crate) async fn detail_for_actor(
             record.max_entities,
             quotas.entities,
         ),
-        schema_id: record.schema_id,
+        schema_id,
         embedding_model: record.embedding_model,
         embedding_dimensions: record.embedding_dimensions,
         created_at,
@@ -633,7 +642,7 @@ impl TryFrom<Model> for WorkspaceRecord {
             status,
             embedding_model: model.embedding_model,
             embedding_dimensions: model.embedding_dimensions,
-            schema_id: model.schema_id,
+            schema_id: None,
             created_at: model.created_at,
         })
     }
@@ -661,25 +670,16 @@ pub(crate) async fn is_schema_pending(
     Ok(status.is_some_and(|s| s == WorkspaceStatus::SchemaPending.as_db_str()))
 }
 
-/// Marks a workspace active and records its first schema, idempotently.
-///
-/// One statement (`COALESCE(schema_id, $new)`), not a read-then-write: two concurrent schema creations must not both see `schema_id` as `NULL` and overwrite each other.
-/// It touches only the two columns `yorishiro_app`'s column-level UPDATE grant allows.
+/// Marks a workspace active after its schema is created.
 pub(crate) async fn mark_active(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    schema_id: Uuid,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::workspace_workspaces::Column;
     Entity::update_many()
         .col_expr(
             Column::Status,
             Expr::value(WorkspaceStatus::Active.as_db_str()),
-        )
-        .col_expr(
-            Column::SchemaId,
-            sea_orm::sea_query::Func::coalesce([Expr::col(Column::SchemaId), Expr::val(schema_id)])
-                .into(),
         )
         .filter(Column::Id.eq(workspace_id))
         .exec(conn)
