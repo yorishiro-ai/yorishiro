@@ -426,7 +426,7 @@ async fn create_workspace_with_quota(
 
     let id = crate::db::new_id();
     let name = name.unwrap_or_else(|| format!("workspace-{}", id.simple()));
-    names::validate_name("workspace", &name, 128)?;
+    names::validate_name("workspace", &name, names::MAX_WORKSPACE_NAME_CHARS)?;
     let active = workspace_workspaces::ActiveModel {
         id: ActiveValue::Set(id),
         tenant_id: ActiveValue::Set(tenant_id),

@@ -363,6 +363,26 @@ pub enum Resource {
 }
 
 impl Resource {
+    /// Returns the lookup key for a named workspace selector accepted only when saving a policy.
+    pub(crate) fn workspace_name_key(
+        yrn: &str,
+        tenant_id: Uuid,
+    ) -> Result<Option<String>, YorishiroError> {
+        let Some((tenant, name)) = yrn
+            .strip_prefix("yrn:workspace:")
+            .and_then(|rest| rest.split_once(":name/"))
+        else {
+            return Ok(None);
+        };
+        let tenant =
+            Uuid::parse_str(tenant).map_err(|_| invalid("resource YRN needs a tenant id"))?;
+        if tenant != tenant_id {
+            return Err(invalid("resource belongs to another tenant"));
+        }
+        super::names::validate_name("workspace", name, super::names::MAX_WORKSPACE_NAME_CHARS)?;
+        Ok(Some(super::names::name_key(name)))
+    }
+
     pub(crate) const fn tenant_id(self) -> Uuid {
         match self {
             Self::Tenant { tenant_id }

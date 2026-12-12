@@ -3,6 +3,8 @@
 //! A policy holds at most five versions.
 //! A managed policy exposes one virtual version whose ID depends on its generated document.
 
+use std::collections::HashMap;
+
 use crate::error::OptionExt;
 pub use crate::models::_entities::iam_policy_versions::{ActiveModel, Column, Entity, Model};
 use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, entity::prelude::*};
@@ -10,7 +12,7 @@ use serde::Serialize;
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::workspace_workspaces;
-use crate::models::iam::policy::{Action, Policy};
+use crate::models::iam::policy::{Action, Policy, Resource};
 use crate::models::iam_policies;
 
 pub(crate) const MAX_VERSIONS: u64 = 5;
@@ -41,24 +43,69 @@ impl From<Model> for PolicyVersion {
     }
 }
 
-/// Checks a document against the policy language, including that every workspace it names belongs to the tenant.
+pub(crate) struct ValidatedDocument(serde_json::Value);
+
+/// Checks the policy and binds named workspace selectors to UUIDs before storage.
 pub(crate) async fn validate_document(
     txn: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
-    document: &serde_json::Value,
-) -> Result<(), YorishiroError> {
-    let json = serde_json::to_string(document).internal()?;
-    let ids = Policy::workspace_ids(&json)?;
+    mut document: serde_json::Value,
+) -> Result<ValidatedDocument, YorishiroError> {
+    use sea_orm::sea_query::Condition;
+    use workspace_workspaces::Column as WorkspaceColumn;
+
+    let ids = Policy::workspace_ids(&document.to_string())?;
+    let mut named = Vec::new();
+    for statement in one_or_many_mut(&mut document["Statement"]) {
+        for selector in one_or_many_mut(&mut statement["Resource"]) {
+            let yrn = selector
+                .as_str()
+                .or_internal("validated resource is not a string")?;
+            if let Some(key) = Resource::workspace_name_key(yrn, tenant_id)? {
+                named.push((selector, key));
+            }
+        }
+    }
     let owned = workspace_workspaces::Entity::find()
         .filter(workspace_workspaces::Column::TenantId.eq(tenant_id))
-        .filter(workspace_workspaces::Column::Id.is_in(ids))
+        .filter(
+            Condition::any()
+                .add(WorkspaceColumn::Id.is_in(ids))
+                .add(WorkspaceColumn::NameKey.is_in(named.iter().map(|(_, key)| key.as_str()))),
+        )
         .all(txn)
         .await
         .internal()?;
-    Policy::parse(&json, tenant_id, |tenant, workspace| {
+    let ids_by_name: HashMap<_, _> = owned
+        .iter()
+        .map(|row| (row.name_key.as_str(), row.id))
+        .collect();
+    for (selector, key) in named {
+        let workspace_id = ids_by_name.get(key.as_str()).copied().ok_or_else(|| {
+            YorishiroError::ValidationFailed {
+                message: "resource workspace name was not found in this tenant".into(),
+                details: vec![],
+                hint: "Use the workspace's fixed name".into(),
+            }
+        })?;
+        *selector = Resource::Workspace {
+            tenant_id,
+            workspace_id,
+        }
+        .yrn()
+        .into();
+    }
+    Policy::parse(&document.to_string(), tenant_id, |tenant, workspace| {
         tenant == tenant_id && owned.iter().any(|w| w.id == workspace)
     })?;
-    Ok(())
+    Ok(ValidatedDocument(document))
+}
+
+fn one_or_many_mut(value: &mut serde_json::Value) -> &mut [serde_json::Value] {
+    match value {
+        serde_json::Value::Array(items) => items,
+        item => std::slice::from_mut(item),
+    }
 }
 
 impl Model {
@@ -95,10 +142,9 @@ impl Model {
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         policy_id: Uuid,
-        document: serde_json::Value,
+        document: ValidatedDocument,
         make_default: bool,
     ) -> Result<Self, YorishiroError> {
-        validate_document(txn, tenant_id, &document).await?;
         if Self::count(txn, tenant_id, policy_id).await? >= MAX_VERSIONS {
             return Err(YorishiroError::Conflict {
                 message: format!(
@@ -121,7 +167,7 @@ impl Model {
             tenant_id: Set(tenant_id),
             policy_id: Set(policy_id),
             version_number: Set(latest + 1),
-            document: Set(document),
+            document: Set(document.0),
             is_default: Set(make_default),
             ..Default::default()
         }
@@ -182,6 +228,7 @@ impl Model {
                 if Policy::grants_everything(&document) {
                     crate::models::iam::access::require_administrator(txn, actor).await?;
                 }
+                let document = validate_document(txn, actor.tenant_id, document).await?;
                 let version =
                     Self::add(txn, actor.tenant_id, policy_id, document, set_as_default).await?;
                 crate::models::api_events::record(

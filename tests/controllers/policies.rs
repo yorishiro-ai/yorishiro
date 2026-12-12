@@ -10,6 +10,76 @@ fn allow(action: &str) -> Value {
 }
 
 #[tokio::test]
+async fn named_workspace_policy_resources_bind_at_save_time() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        use crate::controllers::mcp::{initialize, mcp_call, tool_result_json};
+
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let auth = format!("Bearer {key}");
+        let create_workspace = async || {
+            let created = request
+                .post("/api/workspaces")
+                .add_header("Authorization", &auth)
+                .json(&json!({"name":"Research","resource_tags":{"Name":"DisplayOnly"}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            created.json::<Value>()
+        };
+        let original = create_workspace().await;
+        let original_path = format!("/api/workspaces/{}", original["workspace_id"].as_str().unwrap());
+        let document = |name: &str| json!({
+            "Version":"2012-10-17",
+            "Statement":{
+                "Effect":"Allow",
+                "Action":"workspace:GetWorkspace",
+                "Resource":format!("yrn:workspace:{}:name/{name}", tenant.tenant_id)
+            }
+        });
+        request.post("/api/policies").add_header("Authorization", &auth)
+            .json(&json!({"name":"research-reader","document":document("DisplayOnly")}))
+            .await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let created = request.post("/api/policies").add_header("Authorization", &auth)
+            .json(&json!({"name":"research-reader","document":document("rESEARCH")}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let policy = created.json::<Value>();
+        let policy_id = policy["policy_id"].as_str().unwrap();
+        assert_eq!(policy["document"]["Statement"]["Resource"], original["yrn"]);
+
+        let user = request.post("/api/users").add_header("Authorization", &auth)
+            .json(&json!({"user_name":"researcher","password":"tenant-user-password"}))
+            .await.json::<Value>();
+        let user_id = user["user_id"].as_str().unwrap();
+        request.put(&format!("/api/users/{user_id}/policies/{policy_id}"))
+            .add_header("Authorization", &auth).await.assert_status(StatusCode::NO_CONTENT);
+        let member_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, user_id.parse().unwrap()).await;
+        let member = format!("Bearer {member_key}");
+        request.get(&original_path).add_header("Authorization", &member).await.assert_status_ok();
+        request.delete(&original_path).add_header("Authorization", &auth)
+            .await.assert_status(StatusCode::NO_CONTENT);
+
+        let replacement = create_workspace().await;
+        assert_ne!(original["workspace_id"], replacement["workspace_id"]);
+        let replacement_path = format!("/api/workspaces/{}", replacement["workspace_id"].as_str().unwrap());
+        request.get(&replacement_path).add_header("Authorization", &member)
+            .await.assert_status(StatusCode::NOT_FOUND);
+
+        let session = initialize(&request).await;
+        let result = mcp_call(&request, &session, &key, 2, "tools/call", json!({
+            "name":"create_policy_version",
+            "arguments":{
+                "policy_id":policy_id,
+                "document":fixtures::policy_document("Allow", &["workspace:GetWorkspace"], &[document("Research")["Statement"]["Resource"].as_str().unwrap().to_owned()]),
+                "set_as_default":true
+            }
+        })).await;
+        assert_eq!(tool_result_json(&result)["document"]["Statement"][0]["Resource"], json!([replacement["yrn"]]));
+        request.get(&replacement_path).add_header("Authorization", &member).await.assert_status_ok();
+    }).await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one policy is versioned and evaluated through its whole life"
