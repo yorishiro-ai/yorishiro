@@ -2,7 +2,8 @@
 
 use crate::requests::boot_request;
 use loco_rs::app::Hooks;
-use sea_orm::{ActiveModelTrait, ActiveValue};
+use sea_orm::sea_query::Expr;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use yorishiro::App;
 use yorishiro::edition::ee::models::template_templates::{
     self as official_templates, OFFICIAL_TENANT_ID,
@@ -12,7 +13,7 @@ use yorishiro::models::pagination::ListParams;
 
 #[tokio::test]
 async fn sqlite_seed_rejects_publication_without_writing() {
-    use sea_orm::{EntityTrait, PaginatorTrait};
+    use sea_orm::PaginatorTrait;
     use yorishiro::YorishiroError;
     use yorishiro::models::_entities::{template_templates, tenant_tenants};
 
@@ -121,12 +122,14 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
                 );
             }
             // Simulate a version published by an older binary; the current publisher only ships current definitions.
-            let active = template_versions::ActiveModel {
-                id: ActiveValue::Set(latest.id),
-                definition: ActiveValue::Set(previous),
-                ..Default::default()
-            };
-            active.update(&ctx.db).await.unwrap();
+            let updated = template_versions::Entity::update_many()
+                .col_expr(template_versions::Column::Definition, Expr::value(previous))
+                .filter(template_versions::Column::TemplateId.eq(template.id))
+                .filter(template_versions::Column::Version.eq(latest.version))
+                .exec(&ctx.db)
+                .await
+                .unwrap();
+            assert_eq!(updated.rows_affected, 1);
         }
         let changed = official_templates::seed_official_templates(&ctx)
             .await
