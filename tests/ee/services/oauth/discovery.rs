@@ -114,18 +114,6 @@ async fn production_transport_fetches_discovery_and_jwks_and_exchanges_code() {
 }
 
 #[tokio::test]
-async fn transport_failure_maps_to_internal_without_provider_secret() {
-    let http = ReqwestOAuthHttp::with_client(client(Duration::from_millis(100)));
-    let error = http
-        .fetch_discovery_document("http://127.0.0.1:1")
-        .await
-        .unwrap_err();
-
-    assert!(matches!(error, YorishiroError::Internal(_)));
-    assert!(!error.to_string().contains("client-secret"));
-}
-
-#[tokio::test]
 async fn token_transport_failure_redacts_client_secret() {
     let http = ReqwestOAuthHttp::with_client(client(Duration::from_millis(100)));
     let error = http

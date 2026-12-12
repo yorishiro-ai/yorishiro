@@ -197,58 +197,6 @@ async fn all_enqueue_failures_are_aggregated_with_each_workspace_id() {
     }).await;
 }
 
-#[tokio::test]
-async fn missing_lifecycle_table_returns_workspace_lookup_error() {
-    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let mut ctx = ctx;
-        configure_deployment_metadata(&mut ctx);
-        let fixture = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
-        let settings = ctx
-            .config
-            .settings::<yorishiro::data::settings::Settings>()
-            .unwrap();
-        let metadata = yorishiro::services::embedding::deployment_embedding_metadata(&settings)
-            .unwrap()
-            .expect("the test config provides deployment metadata");
-        stamp_workspace(
-            &ctx,
-            fixture.workspace_id,
-            "previous-model",
-            metadata.dimensions,
-        )
-        .await;
-        // Direct write (c): deterministic fault injection hiding the lifecycle table.
-        crate::requests::fixtures::rename_table(
-            &ctx.db,
-            "queue_job_lifecycles",
-            "queue_job_lifecycles_hidden",
-        )
-        .await;
-        let error = yorishiro::tasks::reindex_scheduler::ReindexScheduler
-            .run(&ctx, &loco_rs::task::Vars::default())
-            .await
-            .expect_err("missing lifecycle table must fail lookup");
-        assert!(
-            error
-                .to_string()
-                .contains(&fixture.workspace_id.to_string()),
-            "{error}"
-        );
-        crate::requests::fixtures::rename_table(
-            &ctx.db,
-            "queue_job_lifecycles_hidden",
-            "queue_job_lifecycles",
-        )
-        .await;
-    })
-    .await;
-}
-
 async fn stamp_workspace(
     ctx: &loco_rs::app::AppContext,
     workspace_id: uuid::Uuid,

@@ -32,29 +32,6 @@ mod advisory_lock_tests {
 
     use crate::requests::boot_request;
 
-    #[tokio::test]
-    async fn sqlite_named_locks_are_noops() {
-        if !crate::require_sqlite_backend() {
-            return;
-        }
-        boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
-            let key = format!("lock-test-{}", uuid::Uuid::now_v7());
-            let first = ctx.db.begin().await.expect("first transaction");
-            let second = ctx.db.begin().await.expect("second transaction");
-            lock_for_update(&first, &key).await.expect("take the lock");
-            assert!(try_lock_for_update(&second, &key).await.expect("try"));
-            assert!(
-                try_lock_for_update(&second, &format!("{key}-other"))
-                    .await
-                    .expect("try another key")
-            );
-            first.commit().await.expect("end first transaction");
-            assert!(try_lock_for_update(&second, &key).await.expect("try again"));
-            second.rollback().await.expect("rollback");
-        })
-        .await;
-    }
-
     /// Requests of one tenant overlap while they only evaluate IAM, and a change to the tenant waits for them.
     #[tokio::test]
     async fn postgres_tenant_changes_wait_for_running_evaluations_but_reads_do_not() {

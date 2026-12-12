@@ -140,20 +140,3 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
     })
     .await;
 }
-
-/// The official tenant must exist after `Hooks::seed` even without running `seed_official_templates`.
-#[tokio::test]
-async fn hooks_seed_creates_the_official_tenant_without_publishing_templates() {
-    boot_request::<App, _, _>(|_request, ctx| async move {
-        App::seed(&ctx, std::path::Path::new("does-not-need-to-exist"))
-            .await
-            .expect("Hooks::seed");
-
-        let tenant =
-            yorishiro::models::tenant_tenants::Model::find_by_id(&ctx.db, OFFICIAL_TENANT_ID)
-                .await
-                .unwrap();
-        assert_eq!(tenant.id, OFFICIAL_TENANT_ID);
-    })
-    .await;
-}

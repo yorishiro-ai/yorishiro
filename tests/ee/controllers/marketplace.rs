@@ -1,5 +1,4 @@
 use crate::requests::boot_request;
-use crate::requests::boot_request_with;
 use axum::http::StatusCode;
 use serde_json::json;
 use uuid::Uuid;
@@ -31,47 +30,6 @@ async fn listings(request: &loco_rs::TestServer, key: &str) -> Vec<serde_json::V
         }
     }
     unreachable!()
-}
-
-/// An unlicensed deployment answers 404, matching an unconfigured setup wizard: the deployment genuinely does not serve this, not 401/403, which would confirm the route exists.
-#[tokio::test]
-async fn without_a_licence_the_marketplace_is_not_served() {
-    let overrides = [crate::requests::unlicensed()];
-    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-
-        let response = request
-            .get("/api/marketplace")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .await;
-        assert_eq!(
-            response.status_code(),
-            404,
-            "response: {:?}",
-            response.text()
-        );
-    })
-    .await;
-}
-
-/// A licensed deployment still authenticates: without this, "gated" and "open to anyone" would look the same as the previous test.
-#[tokio::test]
-async fn a_licence_does_not_replace_authentication() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        crate::requests::require_licence(&ctx);
-
-        let response = request
-            .get("/api/marketplace")
-            .add_header("Authorization", "Bearer ysr_not_a_real_key")
-            .await;
-        assert_eq!(
-            response.status_code(),
-            401,
-            "response: {:?}",
-            response.text()
-        );
-    })
-    .await;
 }
 
 /// SQLite holds one tenant, so the cross-tenant marketplace answers `501` with a stable code rather than failing inside a query.

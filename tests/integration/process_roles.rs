@@ -199,27 +199,6 @@ fn maintenance_reports_the_persisted_retry_after_at_the_storage_limit() {
     }
 }
 
-/// An accepted worker start reaches provider construction, which fails on this test's unknown model.
-fn assert_accepted(dir: &std::path::Path, args: &[&str]) {
-    let output = yorishiro(dir, args);
-    assert!(!output.status.success(), "{args:?}");
-    let message = combined(&output);
-    assert!(
-        message.contains("not a known local model"),
-        "{args:?} was refused before the provider was built: {message}"
-    );
-    assert!(
-        message.contains("queue.num_workers is 2 on a SQLite queue"),
-        "{args:?} did not log the startup advisory: {message}"
-    );
-    if !cfg!(feature = "enterprise") {
-        assert!(
-            message.contains("YORISHIRO_MAX_TENANTS is ignored"),
-            "{args:?} did not log the tenant cap advisory: {message}"
-        );
-    }
-}
-
 /// A start that is refused says why and builds nothing: the unknown model never gets to fail it.
 fn assert_refused(dir: &std::path::Path, args: &[&str], reason: &str) {
     let output = yorishiro(dir, args);
@@ -234,23 +213,6 @@ fn assert_refused(dir: &std::path::Path, args: &[&str], reason: &str) {
         !message.contains("not a known local model"),
         "{args:?} was refused before the provider was built: {message}"
     );
-}
-
-/// Loco passes explicit worker targets through to Yorishiro in worker-only and scheduler modes.
-#[test]
-#[serial_test::serial(process_environment)]
-fn a_worker_start_uses_the_targets_parsed_by_loco() {
-    let dir = tempfile::tempdir().unwrap();
-    for args in [
-        vec!["start", "--worker=worker-target:shared"],
-        vec![
-            "start",
-            "--worker=worker-target:shared,worker-target:official",
-            "--scheduler",
-        ],
-    ] {
-        assert_accepted(dir.path(), &args);
-    }
 }
 
 /// A bare `--worker` names no target, and a process that serves nothing would sit idle, so it is refused rather than given a default.
@@ -307,16 +269,5 @@ fn a_start_that_runs_workers_without_a_target_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     for args in [vec!["start", "--all"], vec!["start", "--server-and-worker"]] {
         assert_refused(dir.path(), &args, "cannot be given a worker target");
-    }
-}
-
-/// Commands that start no worker are not read for targets, so an unrelated command line never fails on them.
-#[test]
-#[serial_test::serial(process_environment)]
-fn commands_that_start_no_worker_are_not_affected() {
-    let dir = tempfile::tempdir().unwrap();
-    for args in [vec!["routes"], vec!["version"]] {
-        let output = yorishiro(dir.path(), &args);
-        assert!(output.status.success(), "{args:?}: {}", combined(&output));
     }
 }

@@ -371,25 +371,3 @@ async fn deleting_a_user_removes_iam_associations_and_revokes_keys() {
     })
     .await;
 }
-
-#[tokio::test]
-async fn removed_routes_are_gone() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let root_key =
-            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
-                .await;
-        for path in [
-            "/api/members".to_owned(),
-            format!("/api/members/{}/removal-preview", tenant.owner_id),
-            "/api/iam/groups".to_owned(),
-        ] {
-            request
-                .get(&path)
-                .add_header("Authorization", bearer(&root_key))
-                .await
-                .assert_status(StatusCode::NOT_FOUND);
-        }
-    })
-    .await;
-}

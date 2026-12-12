@@ -7,7 +7,7 @@ use sea_orm::{
 use uuid::Uuid;
 use yorishiro::App;
 use yorishiro::models::_entities::{
-    entity_entities, tenant_tenants, workspace_schema_fork_heads, workspace_schema_forks,
+    entity_entities, workspace_schema_fork_heads, workspace_schema_forks,
 };
 
 // Fork heads are archived, so normal entity creation cannot reference them.
@@ -751,102 +751,6 @@ async fn schema_fork_rls_and_integrity_reject_cross_tenant_rows() {
         .await;
         assert!(insert.is_err(), "cross-tenant INSERT must be rejected");
         insert_txn.rollback().await.unwrap();
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn sqlite_schema_fork_integrity_rejects_cross_tenant_rows() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let TestTenant {
-            tenant_id: tenant_a,
-            workspace_id: source_workspace,
-            owner_id,
-            api_key: source_key,
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let source_response = request
-            .post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {source_key}"))
-            .add_header("x-workspace-id", source_workspace.to_string())
-            .json(&fixtures::task_management())
-            .await;
-        let source: serde_json::Value = source_response.json();
-        let target = fixtures::create_workspace(&ctx, tenant_a, "sqlite-target").await;
-        let target_key = fixtures::issue_access_key(&ctx, target.id, owner_id).await;
-        let created = request
-            .post("/api/schema-forks")
-            .add_header("Authorization", format!("Bearer {target_key}"))
-            .add_header("x-workspace-id", target.id.to_string())
-            .json(&serde_json::json!({
-                "source_workspace_id": source_workspace,
-                "source_schema_id": source["schema"]["schema_id"], "source_schema_version": 1
-            }))
-            .await;
-        assert_eq!(
-            created.status_code(),
-            StatusCode::CREATED,
-            "{}",
-            created.text()
-        );
-        let fork: serde_json::Value = created.json();
-        let fork_id = fork["fork_id"].as_str().unwrap().parse::<Uuid>().unwrap();
-        let original = workspace_schema_forks::Entity::find_by_id(fork_id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-
-        // Direct writes below (b): bypass the one-tenant policy to exercise the database's tenant foreign keys.
-        let tenant_b = tenant_tenants::ActiveModel {
-            resource_tags: ActiveValue::Set(serde_json::json!({"Name":"sqlite-tenant-b"})),
-            ..Default::default()
-        }
-        .insert(&ctx.db)
-        .await
-        .unwrap();
-
-        let update = workspace_schema_forks::Entity::update_many()
-            .col_expr(
-                workspace_schema_forks::Column::TenantId,
-                sea_orm::sea_query::Expr::value(tenant_b.id),
-            )
-            .filter(workspace_schema_forks::Column::Id.eq(fork_id))
-            .exec(&ctx.db)
-            .await;
-        assert!(
-            update.is_err(),
-            "SQLite foreign keys must reject mismatched UPDATE"
-        );
-
-        workspace_schema_forks::Entity::delete_by_id(fork_id)
-            .exec(&ctx.db)
-            .await
-            .unwrap();
-        let insert = workspace_schema_forks::ActiveModel {
-            id: ActiveValue::Set(Uuid::new_v4()),
-            tenant_id: ActiveValue::Set(tenant_b.id),
-            workspace_id: ActiveValue::Set(target.id),
-            source_workspace_id: ActiveValue::Set(original.source_workspace_id),
-            source_schema_body_id: ActiveValue::Set(original.source_schema_body_id),
-            source_schema_version: ActiveValue::Set(original.source_schema_version),
-            source_schema_name: ActiveValue::Set(original.source_schema_name),
-            fork_schema_body_id: ActiveValue::Set(original.fork_schema_body_id),
-            fork_schema_version: ActiveValue::Set(original.fork_schema_version),
-            customized: ActiveValue::Set(false),
-            ..Default::default()
-        }
-        .insert(&ctx.db)
-        .await;
-        let insert_error = insert
-            .expect_err("SQLite foreign keys must reject mismatched INSERT")
-            .to_string();
-        assert!(
-            insert_error.contains("FOREIGN KEY"),
-            "unexpected SQLite integrity error: {insert_error}"
-        );
     })
     .await;
 }

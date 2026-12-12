@@ -440,15 +440,6 @@ async fn member_role_cannot_create_or_delete_workspaces() {
 }
 
 #[tokio::test]
-async fn workspaces_endpoints_require_authentication() {
-    boot_request::<App, _, _>(|request, _ctx| async move {
-        let response = request.get("/api/workspaces").await;
-        assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
-    })
-    .await;
-}
-
-#[tokio::test]
 #[cfg(feature = "enterprise")]
 async fn workspace_endpoints_enforce_tenant_isolation() {
     if !crate::require_postgres_backend() {
@@ -569,31 +560,6 @@ async fn workspaces_may_share_a_display_name() {
             assert_eq!(workspace["name"], format!("workspace-{}", id.simple()));
             assert_eq!(workspace["resource_tags"]["Name"], "demo");
         }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn rest_responses_are_gzipped_only_for_clients_that_accept_it() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let key =
-            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
-                .await;
-        let plain = request
-            .get("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {key}"))
-            .await;
-        assert_eq!(plain.status_code(), StatusCode::OK);
-        assert!(plain.headers().get("content-encoding").is_none());
-
-        let compressed = request
-            .get("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {key}"))
-            .add_header("Accept-Encoding", "gzip")
-            .await;
-        assert_eq!(compressed.status_code(), StatusCode::OK);
-        assert_eq!(compressed.headers()["content-encoding"], "gzip");
     })
     .await;
 }

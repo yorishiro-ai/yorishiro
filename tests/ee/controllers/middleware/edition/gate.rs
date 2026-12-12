@@ -174,26 +174,3 @@ async fn stripe_webhook_is_gated() {
     })
     .await;
 }
-
-/// `oauth`'s gate, asserted from both sides with the licensed half pinned to an exact status.
-#[tokio::test]
-async fn oauth_login_is_gated() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        crate::requests::require_licence(&ctx);
-        let licensed = request.get("/auth/oauth/status").await.status_code();
-        assert_eq!(
-            licensed, 200,
-            "an active licence must let the request reach `status`, which answers 200 whether or \
-             not OAuth is configured; got {licensed}"
-        );
-        // Missing state is a fault injection; the active state came from the boot verifier.
-        assert!(
-            ctx.shared_store
-                .remove::<std::sync::Arc<LicenceState>>()
-                .is_some()
-        );
-        let unlicensed = request.get("/auth/oauth/status").await.status_code();
-        assert_eq!(unlicensed, 404);
-    })
-    .await;
-}

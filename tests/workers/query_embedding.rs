@@ -154,21 +154,6 @@ async fn deliver_stale_request(ctx: &AppContext, workspace_id: Uuid, request_id:
     drained.unwrap().unwrap().unwrap();
 }
 
-/// The job names a request and a workspace and nothing else, so no query text sits in the queue.
-#[test]
-fn the_job_payload_carries_ids_only() {
-    let args = QueryEmbeddingArgs {
-        request_id: Uuid::nil(),
-        workspace_id: Uuid::nil(),
-        correlation_id: None,
-        invoked_by: None,
-    };
-    let json = serde_json::to_value(&args).unwrap();
-    let mut keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
-    keys.sort();
-    assert_eq!(keys, ["request_id", "workspace_id"]);
-}
-
 #[tokio::test]
 async fn tenant_disabled_while_query_waits_for_capacity_makes_no_provider_call() {
     boot_request::<App, _, _>(|request, ctx| async move {

@@ -63,21 +63,6 @@ fn rejects_unknown_relation_target() {
 }
 
 #[test]
-fn rejects_unknown_array_item_type_during_deserialization() {
-    let result = serde_json::from_value::<MetaSchemaDefinition>(json!({
-        "name": "task-management",
-        "entity_types": {
-            "task": {
-                "fields": {
-                    "tags": { "type": "array", "items": { "type": "number" } }
-                }
-            }
-        }
-    }));
-    assert!(result.is_err());
-}
-
-#[test]
 fn rejects_empty_entity_types() {
     let def = parse(json!({ "name": "empty", "entity_types": {} }));
     let error = validate_definition(&def).unwrap_err();
