@@ -70,7 +70,7 @@ pub(crate) struct ListSchemasArgs {
 pub(crate) struct CreateSchemaArgs {
     #[expect(clippy::doc_markdown, reason = "MCP exposes this description verbatim")]
     /// JSON object conforming to `MetaSchemaDefinition` (name/description/entity_types/relation_types).
-    /// If a schema with the same name already exists, whether the change is breaking or non-breaking is detected automatically and it is registered as a new version.
+    /// If the workspace already has a schema, the definition becomes its next version.
     /// Mutually exclusive with `template_id`; exactly one of the two must be set.
     #[schemars(with = "Option<MetaSchemaDefinition>")]
     pub definition: Option<Value>,
@@ -78,6 +78,8 @@ pub(crate) struct CreateSchemaArgs {
     /// The UUID of a template library item (see `list_template_library_items`); fork a marketplace template into the library first.
     /// Mutually exclusive with `definition`; exactly one of the two must be set.
     pub template_id: Option<Uuid>,
+    /// Fixed name of the schema body, set when the body is first created.
+    pub schema_name: Option<String>,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_schemas)]
@@ -221,7 +223,8 @@ impl YorishiroMcpServer {
         let actor = verified!(self, parts);
         let source = try_tool!(CreateSchemaSource::from_parts(
             args.definition,
-            args.template_id
+            args.template_id,
+            args.schema_name
         ));
         render(schema_schemas::create_for_actor(self.app_context(), actor, source).await)
     }

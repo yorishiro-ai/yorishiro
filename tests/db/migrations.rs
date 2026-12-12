@@ -654,6 +654,22 @@ async fn verify_schema_reference_backfill(uri: &str) {
     .await
     .unwrap();
     Migrator::up(&db, None).await.unwrap();
+    for body in [active, fork_schema] {
+        let row = db
+            .query_one(
+                Query::select()
+                    .columns(["tenant_id", "name", "name_key"].map(Alias::new))
+                    .from(Alias::new("schema_bodies"))
+                    .and_where(Expr::col(Alias::new("id")).eq(body)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let expected = format!("schema-{}", body.simple());
+        assert_eq!(row.try_get::<Uuid>("", "tenant_id").unwrap(), tenant);
+        assert_eq!(row.try_get::<String>("", "name").unwrap(), expected);
+        assert_eq!(row.try_get::<String>("", "name_key").unwrap(), expected);
+    }
     let orphan_row = db
         .query_one(
             Query::select()

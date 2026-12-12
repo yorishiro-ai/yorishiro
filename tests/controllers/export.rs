@@ -36,7 +36,8 @@ async fn export_uses_one_postgres_snapshot_across_schema_and_entity_reads() {
             }).await;
             // Direct write (c): the concurrent write must land while the export holds its snapshot, at the point the table lock pauses it, which no request can time.
             yorishiro::models::_entities::schema_bodies::Entity::insert(yorishiro::models::_entities::schema_bodies::ActiveModel {
-                id: Set(schema_id), workspace_id: Set(tenant.workspace_id), ..Default::default()
+                id: Set(schema_id), workspace_id: Set(tenant.workspace_id), tenant_id: Set(tenant.tenant_id),
+                name: Set("snapshot-schema".into()), name_key: Set("snapshot-schema".into()), ..Default::default()
             }).exec(&writer).await.unwrap();
             schema_schemas::Entity::insert(schema_schemas::ActiveModel {
                 id: Set(schema_id), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
@@ -84,7 +85,8 @@ async fn export_orders_schema_history_by_version_across_pages_despite_renames() 
             .collect();
         // Direct write (a): the test chooses the IDs, which no operation allows, to reverse UUID order against version order.
         yorishiro::models::_entities::schema_bodies::Entity::insert(yorishiro::models::_entities::schema_bodies::ActiveModel {
-            id: Set(body_id), workspace_id: Set(tenant.workspace_id), ..Default::default()
+            id: Set(body_id), workspace_id: Set(tenant.workspace_id), tenant_id: Set(tenant.tenant_id),
+            name: Set("history-schema".into()), name_key: Set("history-schema".into()), ..Default::default()
         }).exec(&ctx.db).await.unwrap();
         schema_schemas::Entity::insert_many(expected.iter().zip(ids).map(|(&(name, version), id)| {
             schema_schemas::ActiveModel {

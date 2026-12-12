@@ -7,6 +7,56 @@ use crate::requests::fixtures::{TenantArgs, TestTenant};
 mod deletion;
 
 #[tokio::test]
+async fn schema_fixed_names_are_immutable_and_unique_in_the_tenant() {
+    use serde_json::{Value, json};
+
+    use crate::requests::fixtures::{issue_access_key, issue_tenant_key, rest_create_workspace};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let mut definition = json!({
+            "schema_name": "Inventory",
+            "name": "definition-v1",
+            "entity_types": {"item": {"fields": {"label": {"type": "string"}}}}
+        });
+        let id = create_schema_version(&request, &tenant.api_key, &definition).await;
+        definition["schema_name"] = json!("Renamed");
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&definition)
+            .await
+            .assert_status(StatusCode::CONFLICT);
+        definition.as_object_mut().unwrap().remove("schema_name");
+        definition["name"] = json!("definition-v2");
+        assert_eq!(
+            create_schema_version(&request, &tenant.api_key, &definition).await,
+            id
+        );
+        let body = request
+            .get(&format!("/api/schemas/{id}"))
+            .add_header("Authorization", auth)
+            .await;
+        body.assert_status_ok();
+        assert_eq!(body.json::<Value>()["name"], "Inventory");
+        assert_eq!(body.json::<Value>()["active_version"], 2);
+
+        let tenant_key = issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let second = rest_create_workspace(&request, &tenant_key).await;
+        let second_key = issue_access_key(&ctx, second, tenant.owner_id).await;
+        definition["schema_name"] = json!("iNVENTORY");
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {second_key}"))
+            .json(&definition)
+            .await
+            .assert_status(StatusCode::CONFLICT);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn introducing_an_enum_is_reported_as_breaking() {
     use serde_json::{Value, json};
 

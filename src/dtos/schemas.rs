@@ -36,6 +36,7 @@ pub(crate) struct CreateSchemaResponse {
 #[schemars(with = "CreateSchemaSource")]
 pub(crate) struct CreateSchemaRequest {
     template_id: Option<Uuid>,
+    schema_name: Option<String>,
     #[serde(flatten)]
     definition: Map<String, Value>,
 }
@@ -52,35 +53,53 @@ impl TryFrom<CreateSchemaRequest> for CreateSchemaSource {
                 .any(|field| request.definition.contains_key(*field))
         };
         let definition = has_definition.then_some(Value::Object(request.definition));
-        Self::from_parts(definition, request.template_id)
+        Self::from_parts(definition, request.template_id, request.schema_name)
     }
 }
 
 #[derive(schemars::JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum CreateSchemaSource {
-    Definition(MetaSchemaDefinition),
-    Template { template_id: Uuid },
+    Definition {
+        #[serde(flatten)]
+        definition: MetaSchemaDefinition,
+        /// Fixed name of the schema body, set when the body is first created.
+        schema_name: Option<String>,
+    },
+    Template {
+        template_id: Uuid,
+        /// Fixed name of the schema body, set when the body is first created.
+        schema_name: Option<String>,
+    },
 }
 
 impl CreateSchemaSource {
     pub(crate) fn from_parts(
         definition: Option<Value>,
         template_id: Option<Uuid>,
+        schema_name: Option<String>,
     ) -> Result<Self, YorishiroError> {
         let message = match (definition, template_id) {
             (Some(_), Some(_)) => "definition and template_id are mutually exclusive",
             (None, None) => "one of definition or template_id is required",
             (Some(definition), None) => {
                 return serde_json::from_value(definition)
-                    .map(Self::Definition)
+                    .map(|definition| Self::Definition {
+                        definition,
+                        schema_name,
+                    })
                     .map_err(|err| YorishiroError::ValidationFailed {
                         message: format!("invalid schema definition: {err}"),
                         details: vec![],
                         hint: "Check the structure of MetaSchemaDefinition (name/description/entity_types/relation_types)".into(),
                     });
             }
-            (None, Some(template_id)) => return Ok(Self::Template { template_id }),
+            (None, Some(template_id)) => {
+                return Ok(Self::Template {
+                    template_id,
+                    schema_name,
+                });
+            }
         };
         Err(YorishiroError::ValidationFailed {
             message: message.into(),

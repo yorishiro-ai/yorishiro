@@ -97,6 +97,7 @@ pub(crate) async fn import_with_quota(
                     schema.definition,
                     schema_schemas::SchemaOrigin::Inherit,
                     schema.status,
+                    None,
                 )
                 .await
                 .map_err(|err| annotate_line(line_no, err))?;

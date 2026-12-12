@@ -331,7 +331,9 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         // Direct write (a): the copied entities need a schema version inside the copied workspace.
         let neighbor_body = uuid::Uuid::now_v7();
         yorishiro::models::_entities::schema_bodies::ActiveModel {
-            id: Set(neighbor_body), workspace_id: Set(neighbor), last_issued_version: Set(original.schema_version), ..Default::default()
+            id: Set(neighbor_body), workspace_id: Set(neighbor), tenant_id: Set(fixture.tenant_id),
+            name: Set("neighbor-schema".into()), name_key: Set("neighbor-schema".into()),
+            last_issued_version: Set(original.schema_version), ..Default::default()
         }.insert(&ctx.db).await.unwrap();
         let mut neighbor_schema = schema_schemas::Entity::find()
             .filter(yorishiro::models::_entities::schema_schemas::Column::SchemaBodyId.eq(original.schema_id))

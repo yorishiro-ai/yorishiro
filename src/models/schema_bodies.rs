@@ -5,6 +5,9 @@ use sea_orm::{ActiveValue, QuerySelect};
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::schema_bodies::{ActiveModel, Column, Entity, Model};
+use crate::models::iam::names::{name_key, validate_name};
+
+const MAX_SCHEMA_NAME_CHARS: usize = 128;
 
 impl ActiveModelBehavior for ActiveModel {}
 
@@ -56,12 +59,14 @@ pub(super) async fn workspace_schema_id(
 /// Call under the workspace's schema version lock.
 pub(crate) async fn issue_version(
     conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
     workspace_id: Uuid,
+    schema_name: Option<&str>,
 ) -> Result<(Uuid, i32), YorishiroError> {
     use sea_orm::ExprTrait;
     use sea_orm::sea_query::Expr;
 
-    let body_id = ensure(conn, workspace_id).await?;
+    let body_id = ensure(conn, tenant_id, workspace_id, schema_name).await?;
     Entity::update_many()
         .col_expr(
             Column::LastIssuedVersion,
@@ -83,21 +88,42 @@ pub(crate) async fn issue_version(
 }
 
 /// Finds or creates the body under the workspace's schema version lock.
-pub(crate) async fn ensure(
+async fn ensure(
     conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
     workspace_id: Uuid,
+    schema_name: Option<&str>,
 ) -> Result<Uuid, YorishiroError> {
     if let Some(id) = workspace_schema_id(conn, workspace_id).await? {
+        if let Some(name) = schema_name
+            && get_in_workspace(conn, workspace_id, id).await?.name != name
+        {
+            return Err(YorishiroError::Conflict {
+                message: "the schema name is immutable".into(),
+            });
+        }
         return Ok(id);
     }
     let id = crate::db::new_id();
+    let name = match schema_name {
+        Some(name) => {
+            validate_name("schema", name, MAX_SCHEMA_NAME_CHARS)?;
+            name.to_owned()
+        }
+        None => format!("schema-{}", id.simple()),
+    };
     ActiveModel {
         id: ActiveValue::Set(id),
+        tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
+        name_key: ActiveValue::Set(name_key(&name)),
+        name: ActiveValue::Set(name),
         ..Default::default()
     }
     .insert(conn)
     .await
-    .internal()?;
+    .map_err(|error| {
+        YorishiroError::conflict_on_unique(error, "a schema with this name already exists")
+    })?;
     Ok(id)
 }

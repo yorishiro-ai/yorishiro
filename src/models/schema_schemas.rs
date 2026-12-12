@@ -549,6 +549,7 @@ pub async fn create_schema(
         definition,
         origin,
         SchemaStatus::Active,
+        None,
     )
     .await
 }
@@ -560,11 +561,12 @@ pub(crate) async fn create_schema_with_status(
     definition: MetaSchemaDefinition,
     origin: SchemaOrigin,
     status: SchemaStatus,
+    schema_name: Option<&str>,
 ) -> Result<(SchemaRecord, VersioningDiff), YorishiroError> {
     use crate::models::_entities::schema_schemas::Column;
 
     validate_definition(&definition)?;
-    // A workspace has one schema, identified by its ids: each version carries the name its definition gives, and versions number across the workspace.
+    // A workspace has one schema body with a fixed name. Each version carries the name from its definition.
     let name = definition.name.clone();
 
     lock_version(conn, workspace_id).await?;
@@ -594,7 +596,8 @@ pub(crate) async fn create_schema_with_status(
         }
     };
 
-    let (body_id, next_version) = super::schema_bodies::issue_version(conn, workspace_id).await?;
+    let (body_id, next_version) =
+        super::schema_bodies::issue_version(conn, tenant_id, workspace_id, schema_name).await?;
     let diff = previous.as_ref().map_or_else(
         || VersioningDiff {
             is_breaking: false,
@@ -767,9 +770,15 @@ pub(crate) async fn create_for_actor(
         Some(crate::models::iam::policy::Action::CreateSchema),
         async |session| {
             let tenant_id = session.ctx.tenant_id;
-            let (definition, origin) = match source {
-                CreateSchemaSource::Definition(definition) => (definition, SchemaOrigin::Inherit),
-                CreateSchemaSource::Template { template_id } => {
+            let (definition, origin, schema_name) = match source {
+                CreateSchemaSource::Definition {
+                    definition,
+                    schema_name,
+                } => (definition, SchemaOrigin::Inherit, schema_name),
+                CreateSchemaSource::Template {
+                    template_id,
+                    schema_name,
+                } => {
                     let (definition, origin) =
                         crate::models::template_templates::resolve_template_definition(
                             &ctx.db,
@@ -781,15 +790,17 @@ pub(crate) async fn create_for_actor(
                         id: origin,
                         snapshot: definition.clone(),
                     };
-                    (definition, origin)
+                    (definition, origin, schema_name)
                 }
             };
-            let (schema, diff) = create_schema(
+            let (schema, diff) = create_schema_with_status(
                 session.txn(),
                 tenant_id,
                 session.workspace_id()?,
                 definition,
                 origin,
+                SchemaStatus::Active,
+                schema_name.as_deref(),
             )
             .await?;
             Ok(crate::dtos::schemas::CreateSchemaResponse { schema, diff })
@@ -830,6 +841,7 @@ async fn active_for_action(
 pub(crate) struct SchemaBodyRecord {
     schema_id: Uuid,
     workspace_id: Uuid,
+    name: String,
     active_version: Option<i32>,
     resource_tags: serde_json::Value,
 }
@@ -878,6 +890,7 @@ async fn body_record(
     Ok(SchemaBodyRecord {
         schema_id: body.id,
         workspace_id: body.workspace_id,
+        name: body.name,
         active_version,
         resource_tags: body.resource_tags,
     })

@@ -36,6 +36,7 @@ mod m20261212_000032_schema_version_integrity;
 mod m20261212_000033_schema_version_counter;
 mod m20261212_000034_entity_versioning;
 mod m20261212_000035_workspace_fixed_names;
+mod m20261212_000036_schema_fixed_names;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -123,6 +124,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261212_000033_schema_version_counter::Migration),
             Box::new(m20261212_000034_entity_versioning::Migration),
             Box::new(m20261212_000035_workspace_fixed_names::Migration),
+            Box::new(m20261212_000036_schema_fixed_names::Migration),
             // inject-above (do not remove this comment)
         ]
     }
