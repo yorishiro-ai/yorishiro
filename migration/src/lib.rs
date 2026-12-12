@@ -30,6 +30,7 @@ mod m20261211_000029_embedding_results;
 mod m20261211_000030_policy_name_key;
 mod m20261211_000031_drop_name_columns;
 mod m20261212_000032_template_titles;
+mod m20261212_000033_schema_bodies;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -111,6 +112,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261211_000030_policy_name_key::Migration),
             Box::new(m20261211_000031_drop_name_columns::Migration),
             Box::new(m20261212_000032_template_titles::Migration),
+            Box::new(m20261212_000033_schema_bodies::Migration),
             // inject-above (do not remove this comment)
         ]
     }
