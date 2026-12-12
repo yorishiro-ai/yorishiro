@@ -397,6 +397,28 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
                 head_id.to_string()
             );
         }
+        request
+            .delete(&format!(
+                "/api/schemas/{current_head_id}/versions/{current_head_version}"
+            ))
+            .add_header("Authorization", format!("Bearer {target_key}"))
+            .add_header("x-workspace-id", target.id.to_string())
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let recreated = request
+            .post("/api/schema-forks")
+            .add_header("Authorization", format!("Bearer {target_key}"))
+            .add_header("x-workspace-id", target.id.to_string())
+            .json(&serde_json::json!({
+                "source_workspace_id": source_workspace_id,
+                "source_schema_id": source_v2_id,
+                "source_schema_version": source_v2["schema"]["version"]
+            }))
+            .await;
+        recreated.assert_status(StatusCode::CREATED);
+        let recreated: serde_json::Value = recreated.json();
+        assert_eq!(recreated["fork_schema_id"], current_head_id.to_string());
+        assert_eq!(recreated["fork_schema_version"], current_head_version + 1);
     })
     .await;
 }

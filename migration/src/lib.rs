@@ -33,6 +33,7 @@ mod m20261212_000029_template_titles;
 mod m20261212_000030_schema_bodies;
 mod m20261212_000031_schema_fork_references;
 mod m20261212_000032_schema_version_integrity;
+mod m20261212_000033_schema_version_counter;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -117,6 +118,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261212_000030_schema_bodies::Migration),
             Box::new(m20261212_000031_schema_fork_references::Migration),
             Box::new(m20261212_000032_schema_version_integrity::Migration),
+            Box::new(m20261212_000033_schema_version_counter::Migration),
             // inject-above (do not remove this comment)
         ]
     }

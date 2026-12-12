@@ -276,20 +276,6 @@ async fn get_fork<C: ConnectionTrait>(
         .or_not_found(format!("schema fork '{fork_id}' was not found"))
 }
 
-async fn next_version<C: ConnectionTrait>(
-    conn: &C,
-    workspace_id: Uuid,
-) -> Result<i32, YorishiroError> {
-    let max = schema_schemas::Entity::find()
-        .filter(SchemaColumn::WorkspaceId.eq(workspace_id))
-        .order_by_desc(SchemaColumn::Version)
-        .one(conn)
-        .await
-        .internal()?
-        .map_or(0, |row| row.version);
-    Ok(max + 1)
-}
-
 async fn insert_fork_head<C: ConnectionTrait>(
     conn: &C,
     tenant_id: Uuid,
@@ -299,8 +285,8 @@ async fn insert_fork_head<C: ConnectionTrait>(
     validate_definition(definition)?;
     let name = definition.name.clone();
     schema_schemas::lock_version(conn, workspace_id).await?;
-    let version = next_version(conn, workspace_id).await?;
-    let body_id = crate::models::schema_bodies::ensure(conn, workspace_id).await?;
+    let (body_id, version) =
+        crate::models::schema_bodies::issue_version(conn, workspace_id).await?;
     schema_schemas::ActiveModel {
         id: ActiveValue::Set(if version == 1 {
             body_id

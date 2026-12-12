@@ -52,6 +52,36 @@ pub(super) async fn workspace_schema_id(
         .internal()
 }
 
+/// Issues the next version number from the body's counter, so a deleted version's number is never reused.
+/// Call under the workspace's schema version lock.
+pub(crate) async fn issue_version(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<(Uuid, i32), YorishiroError> {
+    use sea_orm::ExprTrait;
+    use sea_orm::sea_query::Expr;
+
+    let body_id = ensure(conn, workspace_id).await?;
+    Entity::update_many()
+        .col_expr(
+            Column::LastIssuedVersion,
+            Expr::col(Column::LastIssuedVersion).add(1),
+        )
+        .filter(Column::Id.eq(body_id))
+        .exec(conn)
+        .await
+        .internal()?;
+    let version = Entity::find_by_id(body_id)
+        .select_only()
+        .column(Column::LastIssuedVersion)
+        .into_tuple::<i32>()
+        .one(conn)
+        .await
+        .internal()?
+        .or_not_found("schema body was not found")?;
+    Ok((body_id, version))
+}
+
 /// Finds or creates the body under the workspace's schema version lock.
 pub(crate) async fn ensure(
     conn: &impl ConnectionTrait,

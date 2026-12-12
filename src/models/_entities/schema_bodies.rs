@@ -16,6 +16,7 @@ pub struct Model {
     pub id: Uuid,
     #[sea_orm(unique)]
     pub workspace_id: Uuid,
+    pub last_issued_version: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

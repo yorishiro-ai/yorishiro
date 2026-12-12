@@ -14,6 +14,50 @@ use crate::requests::{
 };
 
 #[tokio::test]
+async fn deleting_the_latest_archived_schema_version_does_not_reuse_its_number() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let definition =
+            json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
+        let create = async || {
+            let response = request
+                .post("/api/schemas")
+                .add_header("Authorization", &auth)
+                .json(&definition)
+                .await;
+            response.assert_status(StatusCode::CREATED);
+            response.json::<serde_json::Value>()["schema"].clone()
+        };
+        let first = create().await;
+        let schema_id = first["schema_id"].as_str().unwrap();
+        let path = format!("/api/schemas/{schema_id}/versions");
+        assert_eq!(first["version"], 1);
+        assert_eq!(create().await["version"], 2);
+
+        request
+            .post(&format!("{path}/2/archive"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::OK);
+        request
+            .delete(&format!("{path}/2"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let third = create().await;
+        assert_eq!(third["version"], 3);
+        assert_eq!(third["schema_id"], schema_id);
+        request
+            .get(&format!("{path}/2"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn archived_schema_deletion_names_every_history_reference() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

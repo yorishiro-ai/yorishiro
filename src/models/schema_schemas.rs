@@ -583,15 +583,7 @@ pub(crate) async fn create_schema_with_status(
         }
     };
 
-    let latest_version = Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .order_by_desc(Column::Version)
-        .one(conn)
-        .await
-        .internal()?
-        .map_or(0, |row| row.version);
-
-    let next_version = latest_version + 1;
+    let (body_id, next_version) = super::schema_bodies::issue_version(conn, workspace_id).await?;
     let diff = previous.as_ref().map_or_else(
         || VersioningDiff {
             is_breaking: false,
@@ -626,7 +618,6 @@ pub(crate) async fn create_schema_with_status(
         SchemaOriginStatus::Detached.as_db_str()
     };
 
-    let body_id = super::schema_bodies::ensure(conn, workspace_id).await?;
     let id = if next_version == 1 {
         body_id
     } else {

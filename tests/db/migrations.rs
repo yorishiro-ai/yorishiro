@@ -725,6 +725,22 @@ async fn verify_schema_reference_backfill(uri: &str) {
     );
     for (table, id, body_column, version_column, expected_body, version) in [
         (
+            "schema_bodies",
+            active,
+            "id",
+            "last_issued_version",
+            active,
+            2,
+        ),
+        (
+            "schema_bodies",
+            fork_schema,
+            "id",
+            "last_issued_version",
+            fork_schema,
+            1,
+        ),
+        (
             "entity_entities",
             entity,
             "schema_id",
