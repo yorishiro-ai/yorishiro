@@ -70,7 +70,8 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
 
         // A draft is visible only to its owning tenant, which has no members, so the seed publishes stable.
         let request = crate::edition::ee::models::marketplace::PublishVersionRequest {
-            definition: definition_json,
+            definition: Some(definition_json),
+            source_schema_name: None,
             changelog: Some(format!("Official template '{name}'")),
             status: crate::edition::ee::models::marketplace::TemplateVersionStatus::Stable,
         };
@@ -78,6 +79,7 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
             &txn,
             template_id,
             &request,
+            None,
             None,
         )
         .await?;

@@ -746,3 +746,161 @@ async fn a_rating_outside_the_range_is_rejected() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn published_source_identity_survives_schema_deletion_and_name_reuse() {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+    use serde_json::Value;
+    use yorishiro::models::_entities::template_versions::{Column, Entity};
+
+    use crate::controllers::mcp::{initialize, mcp_call, tool_result_json};
+    use crate::requests::fixtures::issue_tenant_key;
+
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let owner = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = issue_tenant_key(&ctx, owner.tenant_id, owner.owner_id).await;
+        let auth = format!("Bearer {key}");
+        let mut definition = note_definition();
+        definition["schema_name"] = json!("Inventory");
+        let original_id = create_source_schema(&request, &auth, &definition).await;
+
+        let listing = request
+            .post("/api/template-library")
+            .add_header("Authorization", &auth)
+            .json(&json!({"title":"Inventory", "definition":note_definition()}))
+            .await;
+        listing.assert_status(StatusCode::CREATED);
+        let template_id: Uuid =
+            serde_json::from_value(listing.json::<Value>()["template_id"].clone()).unwrap();
+        let versions = format!("/api/marketplace/{template_id}/versions");
+        assert_source_requires_read_permission(&request, &ctx, &owner, &auth, &versions).await;
+        request
+            .post(&versions)
+            .add_header("Authorization", &auth)
+            .json(&json!({"source_schema_name":"inventory", "definition":note_definition()}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let published = request
+            .post(&versions)
+            .add_header("Authorization", &auth)
+            .json(&json!({"source_schema_name":"inventory", "status":"stable"}))
+            .await;
+        published.assert_status(StatusCode::CREATED);
+        let first: Value = published.json();
+        assert_eq!(
+            first["source"],
+            json!({"tenant_id":owner.tenant_id,"schema_name":"Inventory"})
+        );
+        assert_eq!(first["definition"]["name"], "crm-starter");
+
+        request
+            .delete(&format!("/api/schemas/{original_id}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        definition["name"] = json!("replacement");
+        let replacement_id = create_source_schema(&request, &auth, &definition).await;
+        assert_ne!(original_id, replacement_id);
+
+        let session = initialize(&request).await;
+        let second = mcp_call(
+            &request,
+            &session,
+            &key,
+            2,
+            "tools/call",
+            json!({
+                "name":"publish_marketplace_version", "arguments":{
+                    "template_id":template_id, "source_schema_name":"Inventory", "status":"stable"
+                }
+            }),
+        )
+        .await;
+        let second = tool_result_json(&second);
+        assert_eq!(second["source"], first["source"]);
+        assert_eq!(second["definition"]["name"], "replacement");
+        let reread = request
+            .get(&format!("{versions}/1"))
+            .add_header("Authorization", &auth)
+            .await;
+        reread.assert_status_ok();
+        assert_eq!(reread.json::<Value>(), first);
+        let stored = Entity::find()
+            .filter(Column::TemplateId.eq(template_id))
+            .order_by_asc(Column::Version)
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(
+            stored
+                .into_iter()
+                .map(|row| row.source_schema_id)
+                .collect::<Vec<_>>(),
+            vec![Some(original_id), Some(replacement_id)]
+        );
+    })
+    .await;
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn create_source_schema(
+    request: &loco_rs::TestServer,
+    auth: &str,
+    definition: &serde_json::Value,
+) -> Uuid {
+    let created = request
+        .post("/api/schemas")
+        .add_header("Authorization", auth)
+        .json(definition)
+        .await;
+    created.assert_status(StatusCode::CREATED);
+    serde_json::from_value(created.json::<serde_json::Value>()["schema_id"].clone()).unwrap()
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn assert_source_requires_read_permission(
+    request: &loco_rs::TestServer,
+    ctx: &loco_rs::app::AppContext,
+    owner: &TestTenant,
+    auth: &str,
+    versions: &str,
+) {
+    use crate::requests::fixtures::{
+        create_member, create_policy, issue_tenant_key, policy_document, tenant_yrn,
+    };
+
+    let publisher = create_member(request, ctx, owner.tenant_id, "publisher").await;
+    let policy_id = create_policy(
+        request,
+        auth,
+        "PublishOnly",
+        &policy_document(
+            "Allow",
+            &["marketplace:PublishMarketplaceVersion"],
+            &[tenant_yrn(owner.tenant_id)],
+        ),
+    )
+    .await;
+    request
+        .put(&format!("/api/users/{}/policies/{policy_id}", publisher.id))
+        .add_header("Authorization", auth)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let key = issue_tenant_key(ctx, owner.tenant_id, publisher.id).await;
+    request
+        .post(versions)
+        .add_header("Authorization", format!("Bearer {key}"))
+        .json(&json!({"source_schema_name":"Inventory"}))
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+}

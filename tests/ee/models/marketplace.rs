@@ -22,6 +22,9 @@ fn persisted_version_status_maps_to_the_record() {
             status: wire.to_string(),
             created_by: None,
             created_at: Utc::now().fixed_offset(),
+            source_schema_id: None,
+            source_tenant_id: None,
+            source_schema_name: None,
         })
         .unwrap();
         assert_eq!(record.status, status);

@@ -5,6 +5,7 @@
 //! Record shapes, input DTOs and reads live here.
 //! Write decisions live in the private `write` module.
 
+mod source;
 mod write;
 
 pub(crate) use write::{fork_template, publish_version, set_visibility, submit_review};
@@ -152,6 +153,13 @@ pub struct TemplateVersionRecord {
     pub changelog: Option<String>,
     pub status: TemplateVersionStatus,
     pub created_at: DateTime<Utc>,
+    pub source: Option<TemplateVersionSource>,
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct TemplateVersionSource {
+    pub tenant_id: Uuid,
+    pub schema_name: String,
 }
 
 crate::models::db_enum::db_enum! {
@@ -207,6 +215,8 @@ struct TemplateVersionDbRecord {
     changelog: Option<String>,
     status: String,
     created_at: DateTime<Utc>,
+    source_tenant_id: Option<Uuid>,
+    source_schema_name: Option<String>,
 }
 
 #[derive(FromQueryResult)]
@@ -220,6 +230,8 @@ struct AuthorizedTemplateVersionDbRecord {
     status: String,
     created_at: DateTime<Utc>,
     template_visibility: String,
+    source_tenant_id: Option<Uuid>,
+    source_schema_name: Option<String>,
 }
 
 impl TryFrom<AuthorizedTemplateVersionDbRecord> for TemplateVersionRecord {
@@ -234,6 +246,8 @@ impl TryFrom<AuthorizedTemplateVersionDbRecord> for TemplateVersionRecord {
             changelog: row.changelog,
             status: row.status,
             created_at: row.created_at,
+            source_tenant_id: row.source_tenant_id,
+            source_schema_name: row.source_schema_name,
         }
         .try_into()
     }
@@ -244,6 +258,18 @@ impl TryFrom<TemplateVersionDbRecord> for TemplateVersionRecord {
 
     fn try_from(row: TemplateVersionDbRecord) -> Result<Self, Self::Error> {
         let status = TemplateVersionStatus::from_stored(&row.status)?;
+        let source = match (row.source_tenant_id, row.source_schema_name) {
+            (None, None) => None,
+            (Some(tenant_id), Some(schema_name)) => Some(TemplateVersionSource {
+                tenant_id,
+                schema_name,
+            }),
+            _ => {
+                return Err(YorishiroError::Internal(
+                    "incomplete marketplace schema source".into(),
+                ));
+            }
+        };
         Ok(Self {
             template_id: row.template_id,
             version: row.version,
@@ -251,6 +277,7 @@ impl TryFrom<TemplateVersionDbRecord> for TemplateVersionRecord {
             changelog: row.changelog,
             status,
             created_at: row.created_at,
+            source,
         })
     }
 }
@@ -268,6 +295,8 @@ impl TryFrom<crate::models::_entities::template_versions::Model> for TemplateVer
             changelog: row.changelog,
             status: row.status,
             created_at: row.created_at.into(),
+            source_tenant_id: row.source_tenant_id,
+            source_schema_name: row.source_schema_name,
         }
         .try_into()
     }
@@ -330,7 +359,8 @@ impl TryFrom<AuthorizedTemplateReviewDbRecord> for TemplateReviewRecord {
 
 #[derive(Deserialize)]
 pub struct PublishVersionRequest {
-    pub definition: Value,
+    pub definition: Option<Value>,
+    pub source_schema_name: Option<String>,
     pub changelog: Option<String>,
     /// `draft` (default), `pre`, or `stable`.
     #[serde(default = "default_status")]
@@ -555,6 +585,8 @@ async fn visible_versions(
         .column(Column::Changelog)
         .column(Column::Status)
         .column(Column::CreatedAt)
+        .column(Column::SourceTenantId)
+        .column(Column::SourceSchemaName)
         .column_as(TemplateColumn::Visibility, "template_visibility")
         .filter(Column::TemplateId.eq(template_id))
         .apply_if(version, |query, number| {
@@ -598,20 +630,28 @@ pub(crate) async fn insert_next_version(
     template_id: Uuid,
     request: &PublishVersionRequest,
     user_id: Option<Uuid>,
+    source: Option<&source::ResolvedSchemaSource>,
 ) -> Result<TemplateVersionRecord, YorishiroError> {
     use crate::models::_entities::template_versions::{Column, Entity};
 
     require_postgres(conn, "publishing a template version")?;
-    validate_version_definition(&request.definition)?;
+    let definition = source
+        .map(|source| &source.definition)
+        .or(request.definition.as_ref())
+        .or_internal("marketplace publication is missing a definition")?;
+    validate_version_definition(definition)?;
     let select = Query::select()
         .expr(Expr::val(crate::db::new_id()))
         .expr(Expr::val(template_id))
         .expr(Expr::col(Column::Version).max().if_null(0).add(1))
-        .expr(Expr::val(request.definition.clone()))
+        .expr(Expr::val(definition.clone()))
         .expr(Expr::val(request.changelog.clone()))
         .expr(Expr::val(request.status.as_db_str()))
         .expr(Expr::val(user_id))
         .expr(Expr::val(crate::data::time::now()))
+        .expr(Expr::val(source.map(|source| source.schema_id)))
+        .expr(Expr::val(source.map(|source| source.tenant_id)))
+        .expr(Expr::val(source.map(|source| source.name.clone())))
         .from(Entity)
         .and_where(Expr::col(Column::TemplateId).eq(template_id))
         .to_owned();
@@ -626,6 +666,9 @@ pub(crate) async fn insert_next_version(
             Column::Status,
             Column::CreatedBy,
             Column::CreatedAt,
+            Column::SourceSchemaId,
+            Column::SourceTenantId,
+            Column::SourceSchemaName,
         ])
         .select_from(select)
         .internal()?
@@ -636,6 +679,8 @@ pub(crate) async fn insert_next_version(
             Column::Changelog,
             Column::Status,
             Column::CreatedAt,
+            Column::SourceTenantId,
+            Column::SourceSchemaName,
         ]))
         .to_owned();
     TemplateVersionDbRecord::find_by_statement(conn.get_database_backend().build(&statement))

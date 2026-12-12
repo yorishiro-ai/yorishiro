@@ -78,6 +78,7 @@ async fn publish_version(
 ) -> Result<Created<TemplateVersionRecord>, ApiError> {
     let request = PublishVersionRequest {
         definition: body.definition,
+        source_schema_name: body.source_schema_name,
         changelog: body.changelog,
         status: TemplateVersionStatus::parse_publish(&body.status)?,
     };
