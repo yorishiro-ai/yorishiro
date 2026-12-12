@@ -28,21 +28,6 @@ fn rejects_a_pattern_the_entity_validator_cannot_compile() {
 }
 
 #[test]
-fn accepts_well_formed_definition() {
-    let def = parse(json!({
-        "name": "task-management",
-        "entity_types": {
-            "project": { "fields": { "title": { "type": "string", "required": true } } },
-            "task": { "fields": { "title": { "type": "string", "required": true } } }
-        },
-        "relation_types": {
-            "belongs_to": { "source": "task", "target": "project" }
-        }
-    }));
-    assert!(validate_definition(&def).is_ok());
-}
-
-#[test]
 fn rejects_unknown_relation_target() {
     let def = parse(json!({
         "name": "task-management",
@@ -87,106 +72,57 @@ fn rejects_format_on_non_string_field() {
 }
 
 #[test]
-fn rejects_minimum_on_boolean_field() {
-    let def = parse(json!({
-        "name": "task-management",
-        "entity_types": {
-            "task": { "fields": { "done": { "type": "boolean", "minimum": 0 } } }
-        }
-    }));
-    assert!(validate_definition(&def).is_err());
-}
-
-#[test]
-fn rejects_minimum_greater_than_maximum() {
-    let def = parse(json!({
-        "name": "task-management",
-        "entity_types": {
-            "task": { "fields": { "score": { "type": "integer", "minimum": 10, "maximum": 1 } } }
-        }
-    }));
-    assert!(validate_definition(&def).is_err());
-}
-
-#[test]
-fn rejects_object_field_without_properties() {
-    let def = parse(json!({
-        "name": "task-management",
-        "entity_types": {
-            "task": { "fields": { "address": { "type": "object" } } }
-        }
-    }));
-    assert!(validate_definition(&def).is_err());
-}
-
-#[test]
-fn accepts_valid_object_nesting() {
-    let def = parse(json!({
-        "name": "task-management",
-        "entity_types": {
-            "task": {
-                "fields": {
-                    "address": {
-                        "type": "object",
-                        "properties": {
-                            "street": { "type": "string", "required": true },
-                            "geo": {
-                                "type": "object",
-                                "properties": {
-                                    "lat": { "type": "number" }
-                                }
-                            }
-                        }
-                    }
+fn accepts_well_formed_definitions() {
+    let accepted = [
+        json!({
+            "name": "task-management",
+            "entity_types": {
+                "project": { "fields": { "title": { "type": "string", "required": true } } },
+                "task": { "fields": { "title": { "type": "string", "required": true } } }
+            },
+            "relation_types": { "belongs_to": { "source": "task", "target": "project" } }
+        }),
+        json!({
+            "name": "task-management",
+            "entity_types": { "task": { "fields": { "address": {
+                "type": "object",
+                "properties": {
+                    "street": { "type": "string", "required": true },
+                    "geo": { "type": "object", "properties": { "lat": { "type": "number" } } }
                 }
-            }
-        }
-    }));
-    assert!(
-        validate_definition(&def).is_ok(),
-        "{:?}",
-        validate_definition(&def)
-    );
+            } } } }
+        }),
+        json!({
+            "name": "task-management",
+            "entity_types": { "task": { "fields": { "contacts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": { "name": { "type": "string", "required": true } }
+                }
+            } } } }
+        }),
+    ];
+    for definition in accepted {
+        let def = parse(definition.clone());
+        assert!(validate_definition(&def).is_ok(), "{definition}");
+    }
 }
 
 #[test]
-fn rejects_array_items_object_without_properties() {
-    let def = parse(json!({
-        "name": "task-management",
-        "entity_types": {
-            "task": {
-                "fields": {
-                    "contacts": { "type": "array", "items": { "type": "object" } }
-                }
-            }
-        }
-    }));
-    assert!(validate_definition(&def).is_err());
-}
-
-#[test]
-fn accepts_array_items_object_with_properties() {
-    let def = parse(json!({
-        "name": "task-management",
-        "entity_types": {
-            "task": {
-                "fields": {
-                    "contacts": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": { "name": { "type": "string", "required": true } }
-                        }
-                    }
-                }
-            }
-        }
-    }));
-    assert!(
-        validate_definition(&def).is_ok(),
-        "{:?}",
-        validate_definition(&def)
-    );
+fn rejects_malformed_fields() {
+    for field in [
+        json!({ "type": "boolean", "minimum": 0 }),
+        json!({ "type": "integer", "minimum": 10, "maximum": 1 }),
+        json!({ "type": "object" }),
+        json!({ "type": "array", "items": { "type": "object" } }),
+    ] {
+        let def = parse(json!({
+            "name": "task-management",
+            "entity_types": { "task": { "fields": { "value": field } } }
+        }));
+        assert!(validate_definition(&def).is_err(), "{field}");
+    }
 }
 
 fn short_string() -> impl Strategy<Value = String> {
