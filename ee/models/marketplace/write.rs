@@ -36,7 +36,20 @@ pub(crate) async fn publish_version(
         .await
         .internal()?;
 
-    let record = marketplace::insert_next_version(&txn, template_id, &request, user_id).await?;
+    let source = match (&request.definition, request.source_schema_name.as_deref()) {
+        (Some(_), None) => None,
+        (None, Some(name)) => Some(super::source::resolve(&txn, actor, name).await?),
+        _ => {
+            return Err(YorishiroError::ValidationFailed {
+                message: "provide exactly one version definition or source schema name".into(),
+                details: Vec::new(),
+                hint: "use either definition or source_schema_name".into(),
+            });
+        }
+    };
+    let record =
+        marketplace::insert_next_version(&txn, template_id, &request, user_id, source.as_ref())
+            .await?;
 
     txn.commit().await.internal()?;
 

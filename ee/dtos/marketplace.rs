@@ -12,8 +12,9 @@ pub(crate) struct MarketplaceVersionPath {
 /// which a serde rejection would replace with a plain-text body.
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct PublishVersionRequest {
-    #[schemars(with = "serde_json::Value")]
-    pub(crate) definition: serde_json::Value,
+    pub(crate) definition: Option<serde_json::Value>,
+    /// Fixed name of a schema in the caller's tenant, instead of an inline definition.
+    pub(crate) source_schema_name: Option<String>,
     pub(crate) changelog: Option<String>,
     #[serde(default = "default_publish_status")]
     #[schemars(with = "crate::edition::ee::models::marketplace::TemplateVersionStatus")]

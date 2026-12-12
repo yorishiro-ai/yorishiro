@@ -46,7 +46,9 @@ pub(crate) struct MarketplaceVersionArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PublishArgs {
     template_id: Uuid,
-    definition: serde_json::Value,
+    definition: Option<serde_json::Value>,
+    /// Fixed name of a schema in the caller's tenant, instead of an inline definition.
+    source_schema_name: Option<String>,
     changelog: Option<String>,
     /// One of draft, pre or stable. Defaults to draft.
     #[schemars(with = "Option<marketplace::TemplateVersionStatus>")]
@@ -159,6 +161,7 @@ impl YorishiroMcpServer {
                 input.template_id,
                 marketplace::PublishVersionRequest {
                     definition: input.definition,
+                    source_schema_name: input.source_schema_name,
                     changelog: input.changelog,
                     status,
                 },

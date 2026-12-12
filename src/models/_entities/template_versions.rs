@@ -20,6 +20,10 @@ pub struct Model {
     pub status: String,
     pub created_by: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
+    pub source_schema_id: Option<Uuid>,
+    pub source_tenant_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub source_schema_name: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
