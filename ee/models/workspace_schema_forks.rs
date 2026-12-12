@@ -286,7 +286,7 @@ async fn insert_fork_head<C: ConnectionTrait>(
     let name = definition.name.clone();
     schema_schemas::lock_version(conn, workspace_id).await?;
     let (body_id, version) =
-        crate::models::schema_bodies::issue_version(conn, workspace_id).await?;
+        crate::models::schema_bodies::issue_version(conn, tenant_id, workspace_id, None).await?;
     schema_schemas::ActiveModel {
         id: ActiveValue::Set(if version == 1 {
             body_id

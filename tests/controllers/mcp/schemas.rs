@@ -65,6 +65,13 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
             tool_result_json(&patched)["resource_tags"],
             json!({"Owner":"Me","Stage":"Dev"})
         );
+        assert_eq!(
+            tool_result_json(&patched)["name"],
+            format!(
+                "schema-{}",
+                body.as_str().unwrap().parse::<Uuid>().unwrap().simple()
+            )
+        );
         request
             .patch(&path)
             .add_header("Authorization", &auth)
@@ -119,7 +126,15 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
             .add_header("Authorization", &auth)
             .await
             .assert_status(StatusCode::NOT_FOUND);
-        let recreated = create().await;
+        let recreated = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "create_schema",
+            json!({"definition":definition,"schema_name":"Notes"}),
+        )
+        .await;
+        let recreated = &tool_result_json(&recreated)["schema"];
         assert_ne!(recreated["schema_id"], *body);
         assert_eq!(recreated["version"], 1);
         let new_path = format!("/api/schemas/{}", recreated["schema_id"].as_str().unwrap());
@@ -129,6 +144,7 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
             .await;
         record.assert_status_ok();
         assert_eq!(record.json::<Value>()["resource_tags"], json!({}));
+        assert_eq!(record.json::<Value>()["name"], "Notes");
         request
             .delete(&new_path)
             .add_header("Authorization", &auth)

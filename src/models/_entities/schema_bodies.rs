@@ -17,6 +17,15 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary")]
     pub resource_tags: Json,
     pub last_issued_version: i32,
+    #[sea_orm(unique_key = "uq_schema_bodies_tenant_id_name_key")]
+    pub tenant_id: Uuid,
+    #[sea_orm(column_type = "Text")]
+    pub name: String,
+    #[sea_orm(
+        column_type = "Text",
+        unique_key = "uq_schema_bodies_tenant_id_name_key"
+    )]
+    pub name_key: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
