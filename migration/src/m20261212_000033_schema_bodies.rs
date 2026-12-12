@@ -1,6 +1,7 @@
 //! Gives each workspace's schema a stable identity across its versions.
 
 use sea_orm_migration::prelude::*;
+use sea_orm_migration::sea_orm::DbBackend;
 
 use super::helpers;
 
@@ -58,6 +59,7 @@ impl MigrationTrait for Migration {
 
         backfill_schema_references(manager).await?;
         backfill_fork_references(manager).await?;
+        constrain_entity_schema_reference(manager).await?;
 
         helpers::enable_rls_with_policy(
             manager,
@@ -82,6 +84,76 @@ impl MigrationTrait for Migration {
             "dropping schema bodies would lose resource tags".into(),
         ))
     }
+}
+
+async fn constrain_entity_schema_reference(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    // Include the workspace so a valid version from another workspace cannot be substituted.
+    let db = manager.get_connection();
+    db.execute_unprepared(
+        "CREATE UNIQUE INDEX schema_schemas_workspace_body_version_key
+         ON schema_schemas (workspace_id, schema_body_id, version);",
+    )
+    .await?;
+    if manager.get_database_backend() == DbBackend::Postgres {
+        return helpers::pg_only(
+            manager,
+            "ALTER TABLE entity_entities ADD CONSTRAINT fk_entity_entities_schema_body_version
+             FOREIGN KEY (workspace_id, schema_body_id, schema_version)
+             REFERENCES schema_schemas (workspace_id, schema_body_id, version);",
+        )
+        .await;
+    }
+
+    // SQLite cannot add a composite foreign key with ALTER TABLE.
+    // Keep the dependent rows that DROP TABLE would cascade before restoring them under their original constraints.
+    db.execute_unprepared(
+        "CREATE TEMP TABLE saved_schema_entity_relations AS SELECT * FROM entity_relations;
+         CREATE TEMP TABLE saved_schema_entity_embeddings AS SELECT * FROM entity_embeddings;
+         CREATE TEMP TABLE saved_schema_compute_results AS SELECT * FROM compute_chunk_results;
+         CREATE TABLE entity_entities_rebuilt (
+             id BLOB NOT NULL PRIMARY KEY,
+             embedding_sync_token TEXT NOT NULL,
+             workspace_id BLOB NOT NULL REFERENCES workspace_workspaces(id) ON DELETE CASCADE,
+             schema_id BLOB NOT NULL REFERENCES schema_schemas(id),
+             schema_version INTEGER NOT NULL,
+             entity_type TEXT NOT NULL,
+             data TEXT NOT NULL,
+             created_by BLOB REFERENCES user_users(id) ON DELETE SET NULL,
+             updated_by BLOB REFERENCES user_users(id) ON DELETE SET NULL,
+             created_at TEXT NOT NULL,
+             updated_at TEXT NOT NULL,
+             embedding_result_token TEXT,
+             embedding_result_revision INTEGER,
+             embedding_result_failed BOOLEAN,
+             schema_body_id BLOB,
+             FOREIGN KEY (workspace_id, schema_body_id, schema_version)
+                 REFERENCES schema_schemas (workspace_id, schema_body_id, version)
+         );
+         INSERT INTO entity_entities_rebuilt (
+             id, embedding_sync_token, workspace_id, schema_id, schema_version, entity_type, data,
+             created_by, updated_by, created_at, updated_at, embedding_result_token,
+             embedding_result_revision, embedding_result_failed, schema_body_id
+         )
+         SELECT id, embedding_sync_token, workspace_id, schema_id, schema_version, entity_type, data,
+                created_by, updated_by, created_at, updated_at, embedding_result_token,
+                embedding_result_revision, embedding_result_failed, schema_body_id
+         FROM entity_entities;
+         DROP TABLE entity_entities;
+         ALTER TABLE entity_entities_rebuilt RENAME TO entity_entities;
+         CREATE INDEX entity_entities_workspace_type_idx
+             ON entity_entities (workspace_id, entity_type, created_at);
+         CREATE INDEX entity_entities_embedding_failures_idx
+             ON entity_entities (workspace_id, embedding_result_revision)
+             WHERE embedding_result_failed = TRUE;
+         INSERT INTO entity_relations SELECT * FROM saved_schema_entity_relations;
+         INSERT INTO entity_embeddings SELECT * FROM saved_schema_entity_embeddings;
+         INSERT INTO compute_chunk_results SELECT * FROM saved_schema_compute_results;
+         DROP TABLE saved_schema_entity_relations;
+         DROP TABLE saved_schema_entity_embeddings;
+         DROP TABLE saved_schema_compute_results;",
+    )
+    .await?;
+    Ok(())
 }
 
 async fn backfill_schema_references(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

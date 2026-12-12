@@ -448,7 +448,8 @@ async fn verify_schema_reference_backfill(uri: &str) {
 
     let [tenant, workspace, archived, active, entity, snapshot, job] =
         std::array::from_fn(|_| Uuid::new_v4());
-    let [fork_workspace, fork_schema, fork, fork_head] = std::array::from_fn(|_| Uuid::new_v4());
+    let [fork_workspace, fork_schema, fork, fork_head, relation] =
+        std::array::from_fn(|_| Uuid::new_v4());
     let now = chrono::Utc::now().fixed_offset();
     let insert = |table: &str, columns: &[&str], values: Vec<Value>| {
         Query::insert()
@@ -622,7 +623,60 @@ async fn verify_schema_reference_backfill(uri: &str) {
     .await
     .unwrap();
 
+    db.execute(&insert(
+        "entity_relations",
+        &[
+            "id",
+            "workspace_id",
+            "source_id",
+            "target_id",
+            "relation_type",
+            "created_at",
+        ],
+        vec![
+            relation.into(),
+            workspace.into(),
+            entity.into(),
+            entity.into(),
+            "related".into(),
+            now.into(),
+        ],
+    ))
+    .await
+    .unwrap();
     Migrator::up(&db, None).await.unwrap();
+    let row = db
+        .query_one(
+            Query::select()
+                .columns(["source_id", "target_id"].map(Alias::new))
+                .from(Alias::new("entity_relations"))
+                .and_where(Expr::col(Alias::new("id")).eq(relation)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<Uuid>("", "source_id").unwrap(), entity);
+    assert_eq!(row.try_get::<Uuid>("", "target_id").unwrap(), entity);
+    for (body, version) in [(active, 99), (fork_schema, 1)] {
+        let error = db
+            .execute(
+                &Query::update()
+                    .table(Alias::new("entity_entities"))
+                    .value(Alias::new("schema_body_id"), body)
+                    .value(Alias::new("schema_version"), version)
+                    .and_where(Expr::col(Alias::new("id")).eq(entity))
+                    .to_owned(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.sql_err(),
+                Some(sea_orm::SqlErr::ForeignKeyConstraintViolation(_))
+            ),
+            "{error}"
+        );
+    }
     for (table, id, body_column, version_column, expected_body, version) in [
         ("schema_bodies", active, "id", "active_version", active, 2),
         (
