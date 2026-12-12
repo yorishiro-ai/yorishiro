@@ -861,7 +861,8 @@ async fn create_source_schema(
         .json(definition)
         .await;
     created.assert_status(StatusCode::CREATED);
-    serde_json::from_value(created.json::<serde_json::Value>()["schema_id"].clone()).unwrap()
+    serde_json::from_value(created.json::<serde_json::Value>()["schema"]["schema_id"].clone())
+        .unwrap()
 }
 
 #[expect(
