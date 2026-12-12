@@ -433,7 +433,7 @@ async fn template_migration_preserves_references_to_official_templates() {
 )]
 async fn verify_schema_reference_backfill(uri: &str) {
     use sea_orm::ConnectionTrait;
-    use sea_orm::sea_query::{Alias, Query, Value};
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, Value};
     use serde_json::json;
     use uuid::Uuid;
 
@@ -448,6 +448,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
 
     let [tenant, workspace, archived, active, entity, snapshot, job] =
         std::array::from_fn(|_| Uuid::new_v4());
+    let [fork_workspace, fork_schema, fork, fork_head] = std::array::from_fn(|_| Uuid::new_v4());
     let now = chrono::Utc::now().fixed_offset();
     let insert = |table: &str, columns: &[&str], values: Vec<Value>| {
         Query::insert()
@@ -463,21 +464,24 @@ async fn verify_schema_reference_backfill(uri: &str) {
     ))
     .await
     .unwrap();
-    db.execute(&insert(
-        "workspace_workspaces",
-        &["id", "tenant_id", "created_at"],
-        vec![workspace.into(), tenant.into(), now.into()],
-    ))
-    .await
-    .unwrap();
+    for id in [workspace, fork_workspace] {
+        db.execute(&insert(
+            "workspace_workspaces",
+            &["id", "tenant_id", "created_at"],
+            vec![id.into(), tenant.into(), now.into()],
+        ))
+        .await
+        .unwrap();
+    }
     let definition = |name: &str| {
         json!({"name":name,"entity_types":{"Note":{
             "fields":{"tags":{"type":"array","items":{"type":"string"}}}
         }}})
     };
-    for (id, version, name, status) in [
-        (archived, 1, "original", "archived"),
-        (active, 2, "revised", "active"),
+    for (workspace, id, version, name, status) in [
+        (workspace, archived, 1, "original", "archived"),
+        (workspace, active, 2, "revised", "active"),
+        (fork_workspace, fork_schema, 1, "original", "active"),
     ] {
         db.execute(&insert(
             "schema_schemas",
@@ -509,6 +513,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
         &Query::update()
             .table(Alias::new("workspace_workspaces"))
             .value(Alias::new("schema_id"), archived)
+            .and_where(Expr::col(Alias::new("id")).eq(workspace))
             .to_owned(),
     )
     .await
@@ -566,35 +571,128 @@ async fn verify_schema_reference_backfill(uri: &str) {
     .await
     .unwrap();
 
+    db.execute(&insert(
+        "workspace_schema_forks",
+        &[
+            "id",
+            "tenant_id",
+            "workspace_id",
+            "source_workspace_id",
+            "source_schema_id",
+            "source_schema_version",
+            "source_schema_name",
+            "fork_schema_id",
+            "created_at",
+            "updated_at",
+        ],
+        vec![
+            fork.into(),
+            tenant.into(),
+            fork_workspace.into(),
+            workspace.into(),
+            archived.into(),
+            1.into(),
+            "original".into(),
+            fork_schema.into(),
+            now.into(),
+            now.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+    db.execute(&insert(
+        "workspace_schema_fork_heads",
+        &[
+            "id",
+            "tenant_id",
+            "workspace_id",
+            "fork_id",
+            "schema_id",
+            "created_at",
+        ],
+        vec![
+            fork_head.into(),
+            tenant.into(),
+            fork_workspace.into(),
+            fork.into(),
+            fork_schema.into(),
+            now.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+
     Migrator::up(&db, None).await.unwrap();
-    for (table, version_column, version) in [
-        ("schema_bodies", "active_version", 2),
-        ("workspace_workspaces", "schema_version", 1),
-        ("entity_entities", "schema_version", 2),
-        ("entity_snapshots", "schema_version", 1),
+    for (table, id, body_column, version_column, expected_body, version) in [
+        ("schema_bodies", active, "id", "active_version", active, 2),
+        (
+            "workspace_workspaces",
+            workspace,
+            "schema_body_id",
+            "schema_version",
+            active,
+            1,
+        ),
+        (
+            "entity_entities",
+            entity,
+            "schema_body_id",
+            "schema_version",
+            active,
+            2,
+        ),
+        (
+            "entity_snapshots",
+            snapshot,
+            "schema_body_id",
+            "schema_version",
+            active,
+            1,
+        ),
+        (
+            "workspace_schema_forks",
+            fork,
+            "source_schema_body_id",
+            "source_schema_version",
+            active,
+            1,
+        ),
+        (
+            "workspace_schema_forks",
+            fork,
+            "fork_schema_body_id",
+            "fork_schema_version",
+            fork_schema,
+            1,
+        ),
+        (
+            "workspace_schema_fork_heads",
+            fork_head,
+            "schema_body_id",
+            "schema_version",
+            fork_schema,
+            1,
+        ),
     ] {
-        let body_column = if table == "schema_bodies" {
-            "id"
-        } else {
-            "schema_body_id"
-        };
         let row = db
             .query_one(
                 Query::select()
                     .columns([body_column, version_column].map(Alias::new))
-                    .from(Alias::new(table)),
+                    .from(Alias::new(table))
+                    .and_where(Expr::col(Alias::new("id")).eq(id)),
             )
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(row.try_get::<Uuid>("", body_column).unwrap(), active);
+        assert_eq!(row.try_get::<Uuid>("", body_column).unwrap(), expected_body);
         assert_eq!(row.try_get::<i32>("", version_column).unwrap(), version);
     }
     let versions = db
         .query_all(
             Query::select()
                 .columns(["schema_body_id", "name", "definition"].map(Alias::new))
-                .from(Alias::new("schema_schemas")),
+                .from(Alias::new("schema_schemas"))
+                .and_where(Expr::col(Alias::new("workspace_id")).eq(workspace)),
         )
         .await
         .unwrap();
@@ -607,6 +705,17 @@ async fn verify_schema_reference_backfill(uri: &str) {
             definition(&name)
         );
     }
+    let error = db
+        .execute(
+            &Query::update()
+                .table(Alias::new("workspace_schema_fork_heads"))
+                .value(Alias::new("schema_version"), 2)
+                .and_where(Expr::col(Alias::new("id")).eq(fork_head))
+                .to_owned(),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("rows are immutable"), "{error}");
     db.close().await.unwrap();
 }
 

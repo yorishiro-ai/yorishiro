@@ -57,6 +57,7 @@ impl MigrationTrait for Migration {
         ).await?;
 
         backfill_schema_references(manager).await?;
+        backfill_fork_references(manager).await?;
 
         helpers::enable_rls_with_policy(
             manager,
@@ -145,4 +146,80 @@ async fn backfill_schema_references(manager: &SchemaManager<'_>) -> Result<(), D
                 .to_owned(),
         )
         .await
+}
+
+async fn backfill_fork_references(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for (table, body_id, missing_version) in [
+        ("workspace_schema_forks", "source_schema_body_id", None),
+        (
+            "workspace_schema_forks",
+            "fork_schema_body_id",
+            Some("fork_schema_version"),
+        ),
+        (
+            "workspace_schema_fork_heads",
+            "schema_body_id",
+            Some("schema_version"),
+        ),
+    ] {
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new(table))
+                    .add_column(helpers::uuid_col(manager, Alias::new(body_id)))
+                    .to_owned(),
+            )
+            .await?;
+        if let Some(version) = missing_version {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new(table))
+                        .add_column(ColumnDef::new(Alias::new(version)).integer())
+                        .to_owned(),
+                )
+                .await?;
+        }
+    }
+
+    // Fork heads are immutable during ordinary use. Only this transaction can populate the new columns.
+    helpers::pg_only(
+        manager,
+        "ALTER TABLE workspace_schema_fork_heads DISABLE TRIGGER workspace_schema_fork_heads_integrity;",
+    )
+    .await?;
+    helpers::sqlite_only(
+        manager,
+        "DROP TRIGGER workspace_schema_fork_heads_integrity_update;",
+    )
+    .await?;
+    manager
+        .get_connection()
+        .execute_unprepared(
+            "UPDATE workspace_schema_forks AS fork
+         SET source_schema_body_id = source.schema_body_id,
+             fork_schema_body_id = destination.schema_body_id,
+             fork_schema_version = destination.version
+         FROM schema_schemas AS source, schema_schemas AS destination
+         WHERE source.id = fork.source_schema_id AND destination.id = fork.fork_schema_id;
+         UPDATE workspace_schema_fork_heads AS head
+         SET schema_body_id = version.schema_body_id, schema_version = version.version
+         FROM schema_schemas AS version
+         WHERE version.id = head.schema_id;",
+        )
+        .await?;
+    helpers::pg_only(
+        manager,
+        "ALTER TABLE workspace_schema_fork_heads ENABLE TRIGGER workspace_schema_fork_heads_integrity;",
+    )
+    .await?;
+    helpers::sqlite_only(
+        manager,
+        "CREATE TRIGGER workspace_schema_fork_heads_integrity_update
+         BEFORE UPDATE ON workspace_schema_fork_heads
+         BEGIN
+           SELECT RAISE(ABORT, 'workspace_schema_fork_heads rows are immutable');
+         END;",
+    )
+    .await
 }
