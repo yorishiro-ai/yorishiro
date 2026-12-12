@@ -6,26 +6,18 @@
 //! An unlimited cap disables the wizard; the source default is one tenant.
 
 use crate::controllers::Created;
-use crate::error::OptionExt;
 use axum::Json;
 use axum::extract::State;
 use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
 use crate::controllers::openapi::Routes;
+use crate::data::tenant_policy::TenantCap;
 use crate::dtos::setup::{SetupRequest, SetupResponse, SetupStatusResponse};
-use crate::error::YorishiroError;
 use crate::models::{tenancy, tenant_tenants};
 
-fn max_tenants(ctx: &AppContext) -> Result<Option<i32>, YorishiroError> {
-    ctx.shared_store
-        .get::<crate::data::tenant_policy::TenantCap>()
-        .map(|cap| cap.resolve())
-        .or_internal("tenant cap policy missing")
-}
-
 async fn status(State(ctx): State<AppContext>) -> Result<Json<SetupStatusResponse>, ApiError> {
-    let setup_required = if max_tenants(&ctx)?.is_some() {
+    let setup_required = if TenantCap::resolve(&ctx)?.is_some() {
         tenant_tenants::count_tenants(&ctx.db).await? == 0
     } else {
         false
@@ -39,7 +31,7 @@ async fn setup(
 ) -> Result<Created<SetupResponse>, ApiError> {
     let account = tenancy::setup_first_account(
         &ctx.db,
-        max_tenants(&ctx)?,
+        TenantCap::resolve(&ctx)?,
         &body.email,
         &body.password,
         body.resource_tags,

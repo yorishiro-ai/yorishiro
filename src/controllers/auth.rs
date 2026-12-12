@@ -3,7 +3,6 @@
 //! Both run on `ctx.db` (Loco's own connection, migration role, no RLS scope), same as the admin CLI tasks: no tenant/workspace context exists yet for RLS to scope by.
 
 use crate::controllers::Created;
-use crate::error::OptionExt;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{
@@ -14,6 +13,7 @@ use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
 use crate::controllers::openapi::Routes;
+use crate::data::tenant_policy::TenantCap;
 use crate::dtos::auth::{
     LoginResponse, RootLoginRequest, SignupRequest, SignupResponse, TenantLoginRequest,
 };
@@ -34,11 +34,7 @@ async fn signup(
     State(ctx): State<AppContext>,
     Json(body): Json<SignupRequest>,
 ) -> Result<Created<SignupResponse>, ApiError> {
-    let max_tenants = ctx
-        .shared_store
-        .get::<crate::data::tenant_policy::TenantCap>()
-        .or_internal("tenant cap policy missing")?
-        .resolve();
+    let max_tenants = TenantCap::resolve(&ctx)?;
     let (user, tenant_id) = tenancy::signup_account(
         &ctx.db,
         max_tenants,

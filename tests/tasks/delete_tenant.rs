@@ -39,6 +39,36 @@ async fn assert_disabled_creation_rejected(ctx: &loco_rs::app::AppContext, tenan
     );
 }
 
+async fn assert_retired(ctx: &loco_rs::app::AppContext, target: &TestTenant) {
+    assert!(
+        tenant_tenants::Entity::find_by_id(target.tenant_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        user_users::Entity::find_by_id(target.owner_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let events = tenant_retirement_events::Entity::find()
+        .filter(Column::TenantId.eq(target.tenant_id))
+        .all(&ctx.db)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.action == "deleted")
+            .count(),
+        1
+    );
+}
+
 #[tokio::test]
 #[cfg(feature = "enterprise")]
 async fn delete_task_requires_confirmation_and_disablement_and_supports_retry() {
@@ -88,33 +118,7 @@ async fn delete_task_requires_confirmation_and_disablement_and_supports_retry() 
         assert_disabled_creation_rejected(&ctx, target.tenant_id).await;
         run(&ctx, args.clone()).await.unwrap();
         run(&ctx, args).await.unwrap();
-        assert!(
-            tenant_tenants::Entity::find_by_id(target.tenant_id)
-                .one(&ctx.db)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            user_users::Entity::find_by_id(target.owner_id)
-                .one(&ctx.db)
-                .await
-                .unwrap()
-                .is_some()
-        );
-        let events = tenant_retirement_events::Entity::find()
-            .filter(Column::TenantId.eq(target.tenant_id))
-            .all(&ctx.db)
-            .await
-            .unwrap();
-        assert_eq!(events.len(), 2);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.action == "deleted")
-                .count(),
-            1
-        );
+        assert_retired(&ctx, &target).await;
         request
             .get("/api/caller-identity")
             .add_header("Authorization", format!("Bearer {}", other.api_key))
@@ -155,33 +159,7 @@ async fn sqlite_retirement_retains_quota_until_deletion_and_preserves_identities
         txn.rollback().await.unwrap();
         run(&ctx, args.clone()).await.unwrap();
         run(&ctx, args).await.unwrap();
-        assert!(
-            tenant_tenants::Entity::find_by_id(target.tenant_id)
-                .one(&ctx.db)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            user_users::Entity::find_by_id(target.owner_id)
-                .one(&ctx.db)
-                .await
-                .unwrap()
-                .is_some()
-        );
-        let events = tenant_retirement_events::Entity::find()
-            .filter(Column::TenantId.eq(target.tenant_id))
-            .all(&ctx.db)
-            .await
-            .unwrap();
-        assert_eq!(events.len(), 2);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.action == "deleted")
-                .count(),
-            1
-        );
+        assert_retired(&ctx, &target).await;
         let txn = ctx.db.begin().await.unwrap();
         let replacement =
             tenant_tenants::create_tenant(&txn, "replacement after deletion", Some(1000))
