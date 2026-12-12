@@ -244,16 +244,6 @@ async fn a_workspace_stamped_with_another_model_is_queued_for_reindex() {
 }
 
 #[tokio::test]
-async fn a_workspace_already_on_the_configured_model_is_left_alone() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (worker, _server, workspace) = scenario(&request, &ctx, "startup-test-model").await;
-        startup_reindex::run(&worker).await;
-        assert!(!queued(&ctx, workspace).await);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn dimensions_only_mismatch_is_queued_and_matching_stamp_is_not() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

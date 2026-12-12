@@ -42,24 +42,11 @@ pub(crate) async fn dispatch_reindex(
 }
 
 /// Re-enqueues durable dispatch records left queued after a process or provider failure.
-pub async fn recover_pending(ctx: &AppContext) {
-    recover_pending_while(ctx, || true).await;
-}
-
-pub(crate) async fn recover_pending_once(ctx: &AppContext) -> loco_rs::Result<()> {
-    recover_pending_on_while(ctx, || true).await
+pub async fn recover_pending(ctx: &AppContext) -> loco_rs::Result<()> {
+    recover_pending_while(ctx, || true).await
 }
 
 pub(crate) async fn recover_pending_while(
-    ctx: &AppContext,
-    keep_running: impl Fn() -> bool + Send + Sync,
-) {
-    if let Err(error) = recover_pending_on_while(ctx, keep_running).await {
-        tracing::error!(%error, "dispatch outbox: recovery scan failed");
-    }
-}
-
-async fn recover_pending_on_while(
     ctx: &AppContext,
     keep_running: impl Fn() -> bool + Send + Sync,
 ) -> loco_rs::Result<()> {

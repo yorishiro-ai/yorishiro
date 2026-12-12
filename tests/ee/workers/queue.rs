@@ -110,10 +110,6 @@ fn args_for(class: WorkerClass, workspace_id: Uuid) -> EmbeddingSyncArgs {
     }
 }
 
-async fn run_dispatch_relay(ctx: &AppContext) {
-    yorishiro::workers::dispatch::recover_pending(ctx).await;
-}
-
 #[tokio::test]
 async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() {
     if !crate::require_sqlite_backend() {
@@ -140,7 +136,9 @@ async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() 
                 .is_empty(),
             "the producer does not publish directly"
         );
-        run_dispatch_relay(&ctx).await;
+        yorishiro::workers::dispatch::recover_pending(&ctx)
+            .await
+            .expect("recover pending dispatches");
 
         let jobs = sqlt::get_jobs(&pool, None, None).await.expect("read queue");
         assert_eq!(jobs.len(), 1, "provider accepted one queue message");

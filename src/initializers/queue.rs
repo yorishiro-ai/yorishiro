@@ -25,8 +25,14 @@ pub(crate) fn start_relay(ctx: &AppContext) -> loco_rs::Result<()> {
             if *stopped.borrow() {
                 break;
             }
-            crate::workers::dispatch::recover_pending_while(&ctx_for_task, || !*stopped.borrow())
-                .await;
+            if let Err(error) =
+                crate::workers::dispatch::recover_pending_while(&ctx_for_task, || {
+                    !*stopped.borrow()
+                })
+                .await
+            {
+                tracing::error!(%error, "dispatch outbox: recovery scan failed");
+            }
             tokio::select! {
                 _ = stopped.changed() => break,
                 () = tokio::time::sleep(poll_interval) => {}
