@@ -29,14 +29,14 @@ impl TenantLimit {
         }
     }
 
-    pub(crate) fn exhausted(&self) -> crate::error::YorishiroError {
+    pub(crate) fn exhausted(&self) -> YorishiroError {
         let remedy = match self {
             Self::SingleTenant => {
                 "this backend has no database-enforced tenant isolation; use PostgreSQL for more than one tenant"
             }
             _ => "raise YORISHIRO_MAX_TENANTS or delete an existing tenant",
         };
-        crate::error::YorishiroError::Conflict {
+        YorishiroError::Conflict {
             message: format!(
                 "this deployment has reached its tenant limit ({}); {remedy}",
                 self.maximum().unwrap_or_default()
