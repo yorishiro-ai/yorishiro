@@ -3,7 +3,6 @@ mod queue_job_lifecycles;
 
 mod iam;
 #[cfg(feature = "enterprise")]
-#[cfg(feature = "enterprise")]
 mod search;
 mod system_maintenance;
 #[cfg(feature = "enterprise")]
