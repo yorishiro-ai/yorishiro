@@ -13,56 +13,45 @@ fn tenant(id: &str) -> WorkerTarget {
 }
 
 #[test]
-fn job_targets_are_separate_and_preserve_tenant_validation() {
-    for target in [
-        WorkerTarget::Shared,
-        WorkerTarget::Official,
-        tenant(TENANT_A),
+fn worker_targets_round_trip_with_distinct_job_tags() {
+    for (target, name, class, concurrency_key) in [
+        (
+            WorkerTarget::Shared,
+            "shared".to_owned(),
+            WorkerClass::Shared,
+            "shared:shared".to_owned(),
+        ),
+        (
+            WorkerTarget::Official,
+            "official".to_owned(),
+            WorkerClass::Official,
+            "official:official".to_owned(),
+        ),
+        (
+            tenant(TENANT_A),
+            format!("tenant:{TENANT_A}"),
+            WorkerClass::TenantPrivate,
+            format!("tenant_private:tenant:{TENANT_A}"),
+        ),
     ] {
-        assert_ne!(target.tag(), target.job_tag());
-        assert_eq!(WorkerTarget::parse_job_tag(&target.job_tag()), Ok(target));
-        assert!(WorkerTarget::parse_tag(&target.job_tag()).is_err());
-        assert!(WorkerTarget::parse_job_tag(&target.tag()).is_err());
+        let tag = target.tag();
+        let job_tag = target.job_tag();
+        assert_eq!(tag, format!("worker-target:{name}"));
+        assert_eq!(target.class(), class);
+        assert_eq!(target.concurrency_key(), concurrency_key);
+        assert_eq!(target.queue(), tag);
+        assert_eq!(WorkerTarget::parse_tag(&tag), Ok(target));
+        assert_eq!(WorkerTarget::parse_job_tag(&job_tag), Ok(target));
+        assert!(WorkerTarget::parse_tag(&job_tag).is_err());
+        assert!(WorkerTarget::parse_job_tag(&tag).is_err());
     }
+    let target = WorkerTarget::Tenant(Uuid::now_v7());
+    assert_eq!(WorkerTarget::parse_tag(&target.tag()), Ok(target));
+    assert_eq!(target.queue(), target.tag());
     assert!(
         WorkerTarget::parse_job_tag("job-target:tenant:0198F3A0-0000-7000-8000-00000000000A")
             .is_err()
     );
-}
-
-#[test]
-fn each_target_has_one_tag_class_and_concurrency_key() {
-    assert_eq!(WorkerTarget::Shared.tag(), "worker-target:shared");
-    assert_eq!(WorkerTarget::Shared.class(), WorkerClass::Shared);
-    assert_eq!(WorkerTarget::Shared.concurrency_key(), "shared:shared");
-
-    assert_eq!(WorkerTarget::Official.tag(), "worker-target:official");
-    assert_eq!(WorkerTarget::Official.class(), WorkerClass::Official);
-    assert_eq!(
-        WorkerTarget::Official.concurrency_key(),
-        "official:official"
-    );
-
-    let target = tenant(TENANT_A);
-    assert_eq!(target.tag(), format!("worker-target:tenant:{TENANT_A}"));
-    assert_eq!(target.class(), WorkerClass::TenantPrivate);
-    assert_eq!(
-        target.concurrency_key(),
-        format!("tenant_private:tenant:{TENANT_A}")
-    );
-}
-
-#[test]
-fn a_tag_reads_back_into_the_target_that_wrote_it() {
-    for target in [
-        WorkerTarget::Shared,
-        WorkerTarget::Official,
-        tenant(TENANT_A),
-        WorkerTarget::Tenant(Uuid::now_v7()),
-    ] {
-        assert_eq!(WorkerTarget::parse_tag(&target.tag()), Ok(target));
-        assert_eq!(target.queue(), target.tag());
-    }
 }
 
 /// SQLite matches a tag with `LIKE`, which ignores case and treats `_` and `%` as wildcards.
