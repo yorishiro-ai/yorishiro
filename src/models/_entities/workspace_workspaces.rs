@@ -12,7 +12,7 @@ pub struct Model {
         unique_key = "workspace_workspaces_id_tenant_id_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "workspace_workspaces_id_tenant_id_key")]
+    #[sea_orm(unique_key = "uq_workspace_workspaces_tenant_id_name_key")]
     pub tenant_id: Uuid,
     pub max_entities: Option<i32>,
     #[sea_orm(column_type = "Text")]
@@ -30,6 +30,13 @@ pub struct Model {
     pub resource_tags: Json,
     #[sea_orm(column_type = "Text")]
     pub versioning: String,
+    #[sea_orm(column_type = "Text")]
+    pub name: String,
+    #[sea_orm(
+        column_type = "Text",
+        unique_key = "uq_workspace_workspaces_tenant_id_name_key"
+    )]
+    pub name_key: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

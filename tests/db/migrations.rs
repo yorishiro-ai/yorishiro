@@ -199,6 +199,11 @@ async fn verify_resource_name_backfill(uri: &str) {
         workspace.resource_tags,
         json!({"Name":"old workspace","team":"ops"})
     );
+    assert_eq!(
+        workspace.name,
+        format!("workspace-{}", workspace.id.simple())
+    );
+    assert_eq!(workspace.name_key, workspace.name);
     assert_eq!(key.resource_tags, json!({"Name":"old key"}));
     db.close().await.unwrap();
 }
