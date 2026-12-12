@@ -427,6 +427,212 @@ async fn template_migration_preserves_references_to_official_templates() {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "seed legacy versions and their references before applying the migration"
+)]
+async fn verify_schema_reference_backfill(uri: &str) {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query, Value};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let db = Database::connect(uri).await.unwrap();
+    let before = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name() == "m20261212_000033_schema_bodies")
+        .unwrap();
+    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
+        .await
+        .unwrap();
+
+    let [tenant, workspace, archived, active, entity, snapshot, job] =
+        std::array::from_fn(|_| Uuid::new_v4());
+    let now = chrono::Utc::now().fixed_offset();
+    let insert = |table: &str, columns: &[&str], values: Vec<Value>| {
+        Query::insert()
+            .into_table(Alias::new(table))
+            .columns(columns.iter().map(|column| Alias::new(*column)))
+            .values_panic(values.into_iter().map(Into::into))
+            .to_owned()
+    };
+    db.execute(&insert(
+        "tenant_tenants",
+        &["id", "created_at"],
+        vec![tenant.into(), now.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute(&insert(
+        "workspace_workspaces",
+        &["id", "tenant_id", "created_at"],
+        vec![workspace.into(), tenant.into(), now.into()],
+    ))
+    .await
+    .unwrap();
+    let definition = |name: &str| {
+        json!({"name":name,"entity_types":{"Note":{
+            "fields":{"tags":{"type":"array","items":{"type":"string"}}}
+        }}})
+    };
+    for (id, version, name, status) in [
+        (archived, 1, "original", "archived"),
+        (active, 2, "revised", "active"),
+    ] {
+        db.execute(&insert(
+            "schema_schemas",
+            &[
+                "id",
+                "tenant_id",
+                "workspace_id",
+                "name",
+                "version",
+                "status",
+                "definition",
+                "created_at",
+            ],
+            vec![
+                id.into(),
+                tenant.into(),
+                workspace.into(),
+                name.into(),
+                version.into(),
+                status.into(),
+                definition(name).into(),
+                now.into(),
+            ],
+        ))
+        .await
+        .unwrap();
+    }
+    db.execute(
+        &Query::update()
+            .table(Alias::new("workspace_workspaces"))
+            .value(Alias::new("schema_id"), archived)
+            .to_owned(),
+    )
+    .await
+    .unwrap();
+    db.execute(&insert(
+        "entity_entities",
+        &[
+            "id",
+            "workspace_id",
+            "schema_id",
+            "schema_version",
+            "entity_type",
+            "data",
+            "embedding_sync_token",
+            "created_at",
+            "updated_at",
+        ],
+        vec![
+            entity.into(),
+            workspace.into(),
+            active.into(),
+            2.into(),
+            "Note".into(),
+            json!({"tags":["live"]}).into(),
+            "token".into(),
+            now.into(),
+            now.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+    db.execute(&insert(
+        "entity_snapshots",
+        &[
+            "id",
+            "workspace_id",
+            "schema_id",
+            "schema_version",
+            "entity_id",
+            "job_id",
+            "data",
+            "created_at",
+        ],
+        vec![
+            snapshot.into(),
+            workspace.into(),
+            archived.into(),
+            1.into(),
+            entity.into(),
+            job.into(),
+            json!({"tags":["before"]}).into(),
+            now.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+
+    Migrator::up(&db, None).await.unwrap();
+    for (table, version_column, version) in [
+        ("schema_bodies", "active_version", 2),
+        ("workspace_workspaces", "schema_version", 1),
+        ("entity_entities", "schema_version", 2),
+        ("entity_snapshots", "schema_version", 1),
+    ] {
+        let body_column = if table == "schema_bodies" {
+            "id"
+        } else {
+            "schema_body_id"
+        };
+        let row = db
+            .query_one(
+                Query::select()
+                    .columns([body_column, version_column].map(Alias::new))
+                    .from(Alias::new(table)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<Uuid>("", body_column).unwrap(), active);
+        assert_eq!(row.try_get::<i32>("", version_column).unwrap(), version);
+    }
+    let versions = db
+        .query_all(
+            Query::select()
+                .columns(["schema_body_id", "name", "definition"].map(Alias::new))
+                .from(Alias::new("schema_schemas")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(versions.len(), 2);
+    for row in versions {
+        assert_eq!(row.try_get::<Uuid>("", "schema_body_id").unwrap(), active);
+        let name = row.try_get::<String>("", "name").unwrap();
+        assert_eq!(
+            row.try_get::<serde_json::Value>("", "definition").unwrap(),
+            definition(&name)
+        );
+    }
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn schema_migration_backfills_body_and_exact_version_references() {
+    let _environment = crate::EnvironmentRead::enter();
+    if crate::require_sqlite_backend() {
+        yorishiro::db::register_sqlite_extensions();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("schemas.sqlite");
+        verify_schema_reference_backfill(&format!("sqlite://{}?mode=rwc", path.display())).await;
+    } else {
+        let config = App::load_config(&loco_rs::environment::Environment::Test)
+            .await
+            .unwrap();
+        let uri = crate::requests::postgres::create(&config.database.uri).await;
+        let outcome = std::panic::AssertUnwindSafe(verify_schema_reference_backfill(&uri))
+            .catch_unwind()
+            .await;
+        crate::requests::postgres::drop(&uri).await;
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
 #[tokio::test]
 async fn user_display_names_migrate_to_name_tags() {
     let _environment = crate::EnvironmentRead::enter();
