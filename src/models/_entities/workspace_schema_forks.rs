@@ -6,29 +6,29 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "workspace_schema_forks")]
 pub struct Model {
-    pub updated_at: DateTimeWithTimeZone,
-    #[sea_orm(unique_key = "workspace_schema_forks_id_workspace_id_tenant_id_key")]
-    pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
-    pub source_schema_body_id: Uuid,
-    pub created_at: DateTimeWithTimeZone,
-    pub fork_schema_body_id: Uuid,
-    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
-    pub source_schema_version: i32,
-    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
-    pub source_workspace_id: Uuid,
     #[sea_orm(
         primary_key,
         auto_increment = false,
         unique_key = "workspace_schema_forks_id_workspace_id_tenant_id_key"
     )]
     pub id: Uuid,
-    pub fork_schema_version: i32,
+    #[sea_orm(unique_key = "workspace_schema_forks_id_workspace_id_tenant_id_key")]
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
     pub workspace_id: Uuid,
+    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
+    pub source_workspace_id: Uuid,
+    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
+    pub source_schema_version: i32,
     #[sea_orm(column_type = "Text")]
     pub source_schema_name: String,
     pub customized: bool,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(unique_key = "workspace_schema_forks_workspace_source_version_key")]
+    pub source_schema_body_id: Uuid,
+    pub fork_schema_body_id: Uuid,
+    pub fork_schema_version: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

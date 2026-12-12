@@ -12,22 +12,22 @@ pub struct Model {
         unique_key = "workspace_workspaces_id_tenant_id_key"
     )]
     pub id: Uuid,
-    pub max_entities: Option<i32>,
-    pub embedding_dimensions: Option<i32>,
-    pub embedding_content_revision: i64,
-    #[sea_orm(column_type = "JsonBinary")]
-    pub resource_tags: Json,
-    #[sea_orm(column_type = "Text")]
-    pub embedding_document_prefix: String,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub embedding_model: Option<String>,
-    #[sea_orm(column_type = "Text")]
-    pub status: String,
-    pub embedding_reindexing: bool,
     #[sea_orm(unique_key = "workspace_workspaces_id_tenant_id_key")]
     pub tenant_id: Uuid,
+    pub max_entities: Option<i32>,
+    #[sea_orm(column_type = "Text")]
+    pub status: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub embedding_model: Option<String>,
+    pub embedding_dimensions: Option<i32>,
+    #[sea_orm(column_type = "Text")]
+    pub embedding_document_prefix: String,
+    pub embedding_content_revision: i64,
     pub embedding_revision: i64,
     pub created_at: DateTimeWithTimeZone,
+    pub embedding_reindexing: bool,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub resource_tags: Json,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

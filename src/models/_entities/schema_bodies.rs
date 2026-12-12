@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "schema_bodies")]
 pub struct Model {
-    #[sea_orm(column_type = "JsonBinary")]
-    pub resource_tags: Json,
     #[sea_orm(
         primary_key,
         auto_increment = false,
@@ -16,6 +14,8 @@ pub struct Model {
     pub id: Uuid,
     #[sea_orm(unique)]
     pub workspace_id: Uuid,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub resource_tags: Json,
     pub last_issued_version: i32,
 }
 
