@@ -7,6 +7,7 @@ use crate::YorishiroError;
 pub(crate) const MAX_USER_NAME_CHARS: usize = 64;
 pub(crate) const MAX_GROUP_NAME_CHARS: usize = 128;
 pub(crate) const MAX_POLICY_NAME_CHARS: usize = 128;
+pub(crate) const MAX_WORKSPACE_NAME_CHARS: usize = 128;
 
 const NAME_CHARSET: &str = "letters, digits and + = , . @ _ -";
 

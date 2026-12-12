@@ -391,7 +391,7 @@ impl Model {
         crate::db::lock_tenant_membership(txn, tenant_id)
             .await
             .internal()?;
-        iam_policy_versions::validate_document(txn, tenant_id, &document).await?;
+        let document = iam_policy_versions::validate_document(txn, tenant_id, document).await?;
         let policy = ActiveModel {
             tenant_id: Set(tenant_id),
             name_key: Set(name.to_lowercase()),
