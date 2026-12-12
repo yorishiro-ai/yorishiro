@@ -4,7 +4,7 @@ use uuid::Uuid;
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct MarketplaceVersionPath {
     pub(crate) template_id: Uuid,
-    pub(crate) version_id: Uuid,
+    pub(crate) version: i32,
 }
 
 /// `status` and `visibility` stay strings on the wire so an unknown value reaches the model's

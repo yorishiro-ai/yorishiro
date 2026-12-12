@@ -464,12 +464,18 @@ async fn publish_list_fork_and_review_round_trip() {
                 .collect::<Vec<_>>(),
             vec![Some("stable"), Some("pre"), Some("stable"), Some("draft")]
         );
+        assert!(versions.iter().all(|version| version.get("version_id").is_none()));
         for (index, (name, path, arguments)) in [
             ("list_marketplace_templates", "/api/marketplace".to_owned(), json!({})),
             (
                 "list_marketplace_versions",
                 format!("/api/marketplace/{template_id}/versions"),
                 json!({"template_id":template_id}),
+            ),
+            (
+                "get_marketplace_version",
+                format!("/api/marketplace/{template_id}/versions/2"),
+                json!({"template_id":template_id,"version":2}),
             ),
             (
                 "list_marketplace_reviews",
@@ -512,13 +518,11 @@ async fn publish_list_fork_and_review_round_trip() {
             .add_header("Authorization", &foreign_auth).await;
         shared.assert_status_ok();
         assert_eq!(shared.json::<serde_json::Value>()["resource_tags"], json!({}));
-        let published_id = versions[0]["version_id"].as_str().unwrap();
-        let published = request.get(&format!("{listing_path}/versions/{published_id}"))
+        let published = request.get(&format!("{listing_path}/versions/4"))
             .add_header("Authorization", &foreign_auth).await;
         published.assert_status_ok();
         assert_eq!(published.json::<serde_json::Value>(), versions[0]);
-        let draft_id = versions[3]["version_id"].as_str().unwrap();
-        request.get(&format!("{listing_path}/versions/{draft_id}"))
+        request.get(&format!("{listing_path}/versions/1"))
             .add_header("Authorization", &foreign_auth).await.assert_status(StatusCode::NOT_FOUND);
 
         let fork = request
