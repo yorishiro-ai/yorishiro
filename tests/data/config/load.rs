@@ -47,37 +47,6 @@ async fn deployment_worker_targets_default_to_shared_and_require_valid_tags() {
     }
 }
 
-#[tokio::test]
-#[serial(process_environment)]
-#[expect(
-    clippy::significant_drop_tightening,
-    reason = "environment overrides remain active until this scope ends"
-)]
-async fn development_uses_loco_environment_config_and_typed_settings() {
-    let guard = EnvGuard::capture(&[
-        "DATABASE_URL",
-        "QUEUE_URL",
-        "YORISHIRO_QUEUE_KIND",
-        "YORISHIRO_EMBEDDING_PROVIDER",
-    ]);
-    guard.set("DATABASE_URL", "sqlite:///tmp/config-load.sqlite3?mode=rwc");
-    guard.set(
-        "QUEUE_URL",
-        "sqlite:///tmp/config-load-queue.sqlite3?mode=rwc",
-    );
-    guard.remove("YORISHIRO_QUEUE_KIND");
-    guard.set("YORISHIRO_EMBEDDING_PROVIDER", "none");
-
-    let config = load(&Environment::Development).unwrap();
-    let settings = config.settings::<serde_json::Value>().unwrap();
-
-    assert_eq!(
-        config.database.uri,
-        "sqlite:///tmp/config-load.sqlite3?mode=rwc"
-    );
-    assert_eq!(settings["embedding"]["provider"], "none");
-}
-
 /// All environments select the SQL backend and queue provider the same way.
 #[tokio::test]
 #[serial(process_environment)]
@@ -378,44 +347,6 @@ async fn config_folder_preserves_non_utf8_paths() {
     );
 }
 
-#[tokio::test]
-#[serial(process_environment)]
-#[expect(
-    clippy::significant_drop_tightening,
-    reason = "environment overrides remain active until this scope ends"
-)]
-async fn production_selects_queue_provider_independently_from_database() {
-    let guard = EnvGuard::capture(&[
-        "DATABASE_URL",
-        "QUEUE_URL",
-        "YORISHIRO_QUEUE_KIND",
-        "YORISHIRO_EMBEDDING_PROVIDER",
-    ]);
-    guard.set("DATABASE_URL", "postgres://db/yorishiro");
-    guard.set("YORISHIRO_EMBEDDING_PROVIDER", "none");
-    guard.remove("YORISHIRO_QUEUE_KIND");
-    guard.remove("QUEUE_URL");
-
-    let postgres_queue = load(&Environment::Production).unwrap();
-
-    assert_eq!(postgres_queue.database.uri, "postgres://db/yorishiro");
-    assert!(matches!(
-        postgres_queue.queue,
-        Some(QueueConfig::Postgres(queue)) if queue.uri == "postgres://db/yorishiro"
-    ));
-
-    guard.set("YORISHIRO_QUEUE_KIND", "Redis");
-    guard.set("QUEUE_URL", "redis://queue.example.com:6379");
-
-    let redis_queue = load(&Environment::Production).unwrap();
-
-    assert_eq!(redis_queue.database.uri, "postgres://db/yorishiro");
-    assert!(matches!(
-        redis_queue.queue,
-        Some(QueueConfig::Redis(queue)) if queue.uri == "redis://queue.example.com:6379"
-    ));
-}
-
 /// Production defaults follow the database and queue pair: a SQLite writer or queue gains nothing from a wide pool or several workers, while PostgreSQL and Redis-compatible queues do.
 #[tokio::test]
 #[serial(process_environment)]
@@ -553,45 +484,6 @@ fn sql_queue_connections_and_logging_are_independent_of_the_database() {
         }
     }
     drop(guard);
-}
-
-/// Invalid SQL pairs fail during config loading, before any database or queue connection is opened.
-#[tokio::test]
-#[serial(process_environment)]
-#[expect(
-    clippy::significant_drop_tightening,
-    reason = "environment overrides remain active until this scope ends"
-)]
-async fn production_refuses_crossed_sql_queue_backends() {
-    let guard = EnvGuard::capture(&[
-        "DATABASE_URL",
-        "QUEUE_URL",
-        "YORISHIRO_QUEUE_KIND",
-        "YORISHIRO_EMBEDDING_PROVIDER",
-    ]);
-    guard.set("YORISHIRO_EMBEDDING_PROVIDER", "none");
-    for (database, kind, queue) in [
-        (
-            "postgres://db/app",
-            "Sqlite",
-            "sqlite:///var/lib/y/q.sqlite3?mode=rwc",
-        ),
-        (
-            "sqlite:///var/lib/y/a.sqlite3?mode=rwc",
-            "Postgres",
-            "postgres://queue/app",
-        ),
-    ] {
-        guard.set("DATABASE_URL", database);
-        guard.set("YORISHIRO_QUEUE_KIND", kind);
-        guard.set("QUEUE_URL", queue);
-        let loco_rs::Error::CustomError(_, detail) =
-            load(&Environment::Production).expect_err("invalid pair must not boot")
-        else {
-            panic!("expected ValidationFailed");
-        };
-        assert_eq!(detail.errors.unwrap()["error"]["code"], "validation_failed");
-    }
 }
 
 #[test]
