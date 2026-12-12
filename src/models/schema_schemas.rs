@@ -17,19 +17,6 @@ use crate::models::db_enum::db_enum;
 
 pub mod metaschema;
 
-pub(crate) async fn workspace_for_actor(
-    db: &impl ConnectionTrait,
-    actor: &crate::models::access_keys::AuthContext,
-    id: Uuid,
-) -> Result<Uuid, YorishiroError> {
-    let record = Entity::find_by_id(id)
-        .one(db)
-        .await
-        .internal()?
-        .or_not_found("schema was not found")?;
-    crate::models::iam::access::check_workspace_target(db, actor, record.workspace_id).await
-}
-
 use metaschema::{MetaSchemaDefinition, VersioningDiff, validate_definition};
 
 crate::models::stamped::stamped_behavior!(id, created, updated_optional);
@@ -229,8 +216,12 @@ async fn deletion_blockers(
 /// One version of a workspace's schema.
 #[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SchemaRecord {
-    #[serde(rename = "schema_id", alias = "id")]
+    // Imports also accept legacy exports whose schema_id held the version row's UUID.
+    #[serde(skip_serializing, rename(deserialize = "schema_id"), alias = "id")]
+    #[schemars(skip)]
     pub id: Uuid,
+    #[serde(rename(serialize = "schema_id"))]
+    #[schemars(rename = "schema_id")]
     pub schema_body_id: Option<Uuid>,
     pub tenant_id: Uuid,
     pub workspace_id: Uuid,
@@ -400,9 +391,7 @@ pub struct MergeDiffSummary {
 /// A lightweight summary that omits the `definition` body.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub(crate) struct SchemaSummary {
-    #[serde(rename = "schema_id")]
-    pub id: Uuid,
-    pub schema_body_id: Uuid,
+    pub schema_id: Uuid,
     pub workspace_id: Uuid,
     pub name: String,
     pub version: i32,
@@ -413,8 +402,7 @@ pub(crate) struct SchemaSummary {
 impl From<Model> for SchemaSummary {
     fn from(model: Model) -> Self {
         Self {
-            id: model.id,
-            schema_body_id: model.schema_body_id,
+            schema_id: model.schema_body_id,
             workspace_id: model.workspace_id,
             name: model.name,
             version: model.version,
@@ -676,16 +664,18 @@ pub(crate) async fn archive_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
     schema_id: Uuid,
-    version: Option<i32>,
+    version: i32,
 ) -> Result<SchemaRecord, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
-        schema_target(schema_id, version),
+        crate::models::iam::access::WorkspaceTarget::SchemaBody(schema_id),
         Some(crate::models::iam::policy::Action::ArchiveSchema),
         async |session| {
             let workspace_id = session.workspace_id()?;
-            let id = version_row_id(session.txn(), workspace_id, schema_id, version).await?;
+            let id = get_exact_version(session.txn(), workspace_id, schema_id, version)
+                .await?
+                .id;
             archive(session.txn(), workspace_id, id).await
         },
     )
@@ -758,33 +748,6 @@ async fn delete_body(
         .await
         .map_err(|error| YorishiroError::conflict_on_fk(error, "the schema is still referenced"))?;
     set_schema_status(conn, workspace_id, WorkspaceStatus::SchemaPending).await
-}
-
-const fn schema_target(
-    schema_id: Uuid,
-    version: Option<i32>,
-) -> crate::models::iam::access::WorkspaceTarget {
-    use crate::models::iam::access::WorkspaceTarget;
-
-    if version.is_some() {
-        WorkspaceTarget::SchemaBody(schema_id)
-    } else {
-        WorkspaceTarget::Schema(schema_id)
-    }
-}
-
-async fn version_row_id(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    schema_id: Uuid,
-    version: Option<i32>,
-) -> Result<Uuid, YorishiroError> {
-    match version {
-        Some(version) => Ok(get_exact_version(conn, workspace_id, schema_id, version)
-            .await?
-            .id),
-        None => Ok(schema_id),
-    }
 }
 
 /// Creates a schema version from a definition or a template.

@@ -87,7 +87,7 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn archive_schema(
         &self,
-        Parameters(args): Parameters<SchemaVersionMutationArgs>,
+        Parameters(args): Parameters<SchemaVersionArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);

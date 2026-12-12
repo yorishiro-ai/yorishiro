@@ -15,19 +15,6 @@ use crate::dtos::schemas::{
 };
 use crate::models::schema_schemas::{self, SchemaBodyRecord, SchemaRecord, SchemaSummary};
 
-pub(crate) async fn archive_schema(
-    State(ctx): State<AppContext>,
-    AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
-        crate::dtos::common::SchemaIdPath<String>,
-    >,
-) -> Result<Json<SchemaRecord>, ApiError> {
-    let schema_id = super::action_resource_id(&schema_id, ":archive")?;
-    Ok(Json(
-        schema_schemas::archive_for_actor(&ctx, actor, schema_id, None).await?,
-    ))
-}
-
 pub(crate) async fn delete_schema(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -54,7 +41,7 @@ async fn archive_schema_version(
     Path(SchemaVersionPath { schema_id, version }): Path<SchemaVersionPath>,
 ) -> Result<Json<SchemaRecord>, ApiError> {
     Ok(Json(
-        schema_schemas::archive_for_actor(&ctx, actor, schema_id, Some(version)).await?,
+        schema_schemas::archive_for_actor(&ctx, actor, schema_id, version).await?,
     ))
 }
 
@@ -193,11 +180,6 @@ pub fn routes() -> Routes {
         .add(
             "/{schema_id}",
             aide::axum::routing::delete_with(delete_schema, |op| op.id("DeleteSchema")),
-        )
-        .add_action(
-            "/{schema_id}",
-            ":archive",
-            aide::axum::routing::post_with(archive_schema, |op| op.id("ArchiveSchema")),
         )
         .add(
             "/active/entity-types/{entity_type}/json-schema",

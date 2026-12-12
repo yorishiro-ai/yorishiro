@@ -27,8 +27,8 @@ pub(crate) struct UpdateForkArgs {
     pub action: Option<String>,
     #[serde(default)]
     pub force: bool,
-    pub expected_fork_schema_id: Option<Uuid>,
-    pub expected_source_schema_id: Option<Uuid>,
+    pub expected_fork_schema_version: Option<i32>,
+    pub expected_source_schema_version: Option<i32>,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_schema_forks)]
@@ -90,8 +90,8 @@ impl YorishiroMcpServer {
             definition,
             action: args.action,
             force: args.force,
-            expected_fork_schema_id: args.expected_fork_schema_id,
-            expected_source_schema_id: args.expected_source_schema_id,
+            expected_fork_schema_version: args.expected_fork_schema_version,
+            expected_source_schema_version: args.expected_source_schema_version,
         };
         render(model::update_for_actor(self.app_context(), actor, args.fork_id, input).await)
     }

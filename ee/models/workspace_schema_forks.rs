@@ -84,9 +84,14 @@ pub struct ForkRecord {
 #[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "CreateForkRequest")]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the request groups the three source selectors"
+)]
 pub struct CreateInput {
     pub source_workspace_id: Uuid,
     pub source_schema_id: Uuid,
+    pub source_schema_version: i32,
 }
 
 #[derive(Clone, Deserialize, schemars::JsonSchema)]
@@ -97,8 +102,8 @@ pub struct UpdateInput {
     pub action: Option<String>,
     #[serde(default)]
     pub force: bool,
-    pub expected_fork_schema_id: Option<Uuid>,
-    pub expected_source_schema_id: Option<Uuid>,
+    pub expected_fork_schema_version: Option<i32>,
+    pub expected_source_schema_version: Option<i32>,
 }
 
 #[derive(FromQueryResult)]
@@ -110,21 +115,23 @@ fn parse_definition(value: Json) -> Result<MetaSchemaDefinition, YorishiroError>
     serde_json::from_value(value).internal()
 }
 
-async fn source_by_id<C: ConnectionTrait>(
+async fn source_by_version<C: ConnectionTrait>(
     conn: &C,
     tenant_id: Uuid,
     source_workspace_id: Uuid,
     source_schema_id: Uuid,
+    version: i32,
 ) -> Result<Option<schema_schemas::Model>, YorishiroError> {
     // PostgreSQL uses the scoped SECURITY DEFINER function so fork source reads can cross workspace RLS; SQLite is single-tenant.
     if crate::db::is_postgres(conn) {
         let query = Query::select()
             .column(Asterisk)
             .from_function(
-                Func::cust(Alias::new("workspace_schema_fork_source_by_id")).args([
+                Func::cust(Alias::new("workspace_schema_fork_source_version")).args([
                     Expr::val(tenant_id),
                     Expr::val(source_workspace_id),
                     Expr::val(source_schema_id),
+                    Expr::val(version),
                 ]),
                 Alias::new("source"),
             )
@@ -136,7 +143,8 @@ async fn source_by_id<C: ConnectionTrait>(
     }
 
     schema_schemas::Entity::find()
-        .filter(SchemaColumn::Id.eq(source_schema_id))
+        .filter(SchemaColumn::SchemaBodyId.eq(source_schema_id))
+        .filter(SchemaColumn::Version.eq(version))
         .filter(SchemaColumn::TenantId.eq(tenant_id))
         .filter(SchemaColumn::WorkspaceId.eq(source_workspace_id))
         .one(conn)
@@ -221,13 +229,20 @@ async fn current_source<C: ConnectionTrait>(
     tenant_id: Uuid,
     source_workspace_id: Uuid,
     source_schema_id: Uuid,
+    version: i32,
 ) -> Result<schema_schemas::Model, YorishiroError> {
-    let source = source_by_id(conn, tenant_id, source_workspace_id, source_schema_id)
-        .await?
-        .or_not_found("source schema was not found")?;
+    let source = source_by_version(
+        conn,
+        tenant_id,
+        source_workspace_id,
+        source_schema_id,
+        version,
+    )
+    .await?
+    .or_not_found("source schema was not found")?;
     if source.status != schema_schemas::SchemaStatus::Active.as_db_str() {
         return Err(YorishiroError::ValidationFailed {
-            message: "source_schema_id must name the active source schema".into(),
+            message: "the source schema version must be active".into(),
             details: vec![],
             hint: "use the current active schema version".into(),
         });
@@ -322,7 +337,6 @@ async fn to_record<C: ConnectionTrait>(conn: &C, row: Model) -> Result<ForkRecor
         row.fork_schema_version,
     )
     .await?;
-    let source_id = fork_source_version_id(conn, &row).await?;
     let source_active = latest_source_by_name(conn, row.tenant_id, row.source_workspace_id).await?;
     let upstream_version = source_active
         .filter(|source| {
@@ -335,10 +349,10 @@ async fn to_record<C: ConnectionTrait>(conn: &C, row: Model) -> Result<ForkRecor
         tenant_id: row.tenant_id,
         workspace_id: row.workspace_id,
         source_workspace_id: row.source_workspace_id,
-        source_schema_id: source_id,
+        source_schema_id: row.source_schema_body_id,
         source_schema_version: row.source_schema_version,
         source_schema_name: row.source_schema_name,
-        fork_schema_id: head.id,
+        fork_schema_id: row.fork_schema_body_id,
         fork_schema_version: head.version,
         customized: row.customized,
         upstream_version,
@@ -346,40 +360,6 @@ async fn to_record<C: ConnectionTrait>(conn: &C, row: Model) -> Result<ForkRecor
         created_at: row.created_at.into(),
         updated_at: row.updated_at.into(),
     })
-}
-
-async fn fork_source_version_id(
-    conn: &impl ConnectionTrait,
-    fork: &Model,
-) -> Result<Uuid, YorishiroError> {
-    if !crate::db::is_postgres(conn) {
-        return Ok(schema_schemas::get_exact_version(
-            conn,
-            fork.source_workspace_id,
-            fork.source_schema_body_id,
-            fork.source_schema_version,
-        )
-        .await?
-        .id);
-    }
-    let query = Query::select()
-        .column(Alias::new("id"))
-        .from_function(
-            Func::cust(Alias::new("workspace_schema_fork_source_version")).args([
-                Expr::val(fork.tenant_id),
-                Expr::val(fork.source_workspace_id),
-                Expr::val(fork.source_schema_body_id),
-                Expr::val(fork.source_schema_version),
-            ]),
-            Alias::new("source"),
-        )
-        .to_owned();
-    conn.query_one_raw(conn.get_database_backend().build(&query))
-        .await
-        .internal()?
-        .or_internal("fork source version is missing")?
-        .try_get("", "id")
-        .internal()
 }
 
 pub async fn get<C: ConnectionTrait>(
@@ -422,6 +402,7 @@ pub async fn create<C: ConnectionTrait>(
         tenant_id,
         input.source_workspace_id,
         input.source_schema_id,
+        input.source_schema_version,
     )
     .await?;
     let mut pending = vec![input.source_workspace_id];
@@ -494,16 +475,8 @@ pub async fn update<C: ConnectionTrait>(
         .await
         .internal()?;
     let fork = get_fork(conn, tenant_id, workspace_id, fork_id).await?;
-    if let Some(expected) = input.expected_fork_schema_id
-        && expected
-            != schema_schemas::get_exact_version(
-                conn,
-                workspace_id,
-                fork.fork_schema_body_id,
-                fork.fork_schema_version,
-            )
-            .await?
-            .id
+    if let Some(expected) = input.expected_fork_schema_version
+        && expected != fork.fork_schema_version
     {
         return Err(YorishiroError::Conflict {
             message: "the schema fork changed since it was read".into(),
@@ -531,8 +504,8 @@ pub async fn update<C: ConnectionTrait>(
                 message: "the source workspace has a different schema body".into(),
             });
         }
-        if let Some(expected) = input.expected_source_schema_id
-            && expected != source.id
+        if let Some(expected) = input.expected_source_schema_version
+            && expected != source.version
         {
             return Err(YorishiroError::Conflict {
                 message: "the source schema changed since it was read".into(),

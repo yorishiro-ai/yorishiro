@@ -24,15 +24,10 @@ pub(crate) struct ListUpstreamChangesArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct MergePreviewArgs {
-    /// ID of the schema to preview a merge for.
+pub(crate) struct MergeVersionArgs {
+    /// Schema body UUID.
     pub(crate) schema_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct MergeApplyArgs {
-    /// ID of the schema to merge.
-    pub(crate) schema_id: Uuid,
+    pub(crate) version: i32,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_origin)]
@@ -63,7 +58,7 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn preview_schema_merge(
         &self,
-        Parameters(args): Parameters<MergePreviewArgs>,
+        Parameters(args): Parameters<MergeVersionArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -72,6 +67,7 @@ impl YorishiroMcpServer {
                 self.app_context(),
                 actor,
                 args.schema_id,
+                args.version,
             )
             .await,
         )
@@ -82,7 +78,7 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn apply_schema_merge(
         &self,
-        Parameters(args): Parameters<MergeApplyArgs>,
+        Parameters(args): Parameters<MergeVersionArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -91,6 +87,7 @@ impl YorishiroMcpServer {
                 self.app_context(),
                 actor,
                 args.schema_id,
+                args.version,
             )
             .await,
         )

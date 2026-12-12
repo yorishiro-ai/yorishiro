@@ -48,8 +48,8 @@ async fn update(
         definition: Some(input.definition),
         action: None,
         force: false,
-        expected_fork_schema_id: input.expected_fork_schema_id,
-        expected_source_schema_id: None,
+        expected_fork_schema_version: input.expected_fork_schema_version,
+        expected_source_schema_version: None,
     };
     Ok(Json(
         model::update_for_actor(&ctx, actor, fork_id, input).await?,
@@ -66,8 +66,8 @@ async fn follow(
         definition: None,
         action: Some("follow".into()),
         force: input.force,
-        expected_fork_schema_id: input.expected_fork_schema_id,
-        expected_source_schema_id: input.expected_source_schema_id,
+        expected_fork_schema_version: input.expected_fork_schema_version,
+        expected_source_schema_version: input.expected_source_schema_version,
     };
     Ok(Json(
         model::update_for_actor(&ctx, actor, fork_id, input).await?,
