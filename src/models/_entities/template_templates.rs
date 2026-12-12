@@ -9,14 +9,10 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     #[sea_orm(column_type = "JsonBinary")]
-    pub tags: Json,
-    #[sea_orm(unique_key = "template_templates_tenant_id_name_key")]
+    pub categories: Json,
     pub tenant_id: Uuid,
-    #[sea_orm(
-        column_type = "Text",
-        unique_key = "template_templates_tenant_id_name_key"
-    )]
-    pub name: String,
+    #[sea_orm(column_type = "Text")]
+    pub title: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub description: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]
@@ -31,6 +27,8 @@ pub struct Model {
     pub created_by: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub resource_tags: Json,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

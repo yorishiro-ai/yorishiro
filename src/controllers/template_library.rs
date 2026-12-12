@@ -67,7 +67,7 @@ async fn fork_template(
     Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
     Json(body): Json<ForkTemplateRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
-    let template = template_templates::fork_as(&ctx.db, &auth, template_id, body.name).await?;
+    let template = template_templates::fork_as(&ctx.db, &auth, template_id, body.title).await?;
     Ok(Created(template))
 }
 

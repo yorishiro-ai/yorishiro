@@ -150,9 +150,11 @@ async fn publish_list_fork_and_review_round_trip() {
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
             .json(&json!({
-                "name": "crm-starter",
+                "title": "crm-starter",
                 "definition": note_definition(),
                 "locale": "ja",
+                "categories": ["crm"],
+                "resource_tags": {"team": "internal"},
             }))
             .await;
         assert_eq!(
@@ -505,6 +507,11 @@ async fn publish_list_fork_and_review_round_trip() {
         let detail = request.get(&listing_path).add_header("Authorization", &foreign_auth).await;
         detail.assert_status_ok();
         assert_eq!(&detail.json::<serde_json::Value>(), listed);
+        assert!(listed.get("resource_tags").is_none());
+        let shared = request.get(&format!("/api/template-library/{template_id}"))
+            .add_header("Authorization", &foreign_auth).await;
+        shared.assert_status_ok();
+        assert_eq!(shared.json::<serde_json::Value>()["resource_tags"], json!({}));
         let published_id = versions[0]["version_id"].as_str().unwrap();
         let published = request.get(&format!("{listing_path}/versions/{published_id}"))
             .add_header("Authorization", &foreign_auth).await;
@@ -538,7 +545,10 @@ async fn publish_list_fork_and_review_round_trip() {
             .add_header("Authorization", &foreign_auth)
             .await;
         library_item.assert_status_ok();
-        assert_eq!(library_item.json::<serde_json::Value>()["locale"], "ja");
+        let library_item = library_item.json::<serde_json::Value>();
+        assert_eq!(library_item["locale"], "ja");
+        assert_eq!(library_item["categories"], json!(["crm"]));
+        assert_eq!(library_item["resource_tags"], json!({}));
 
         let listing_after_fork_body = listings(&request, &owner.api_key).await;
         assert!(
@@ -643,7 +653,7 @@ async fn another_tenant_cannot_manage_a_template_it_does_not_own() {
         let create_template = request
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
-            .json(&json!({"name": "private-one", "definition": note_definition()}))
+            .json(&json!({"title": "private-one", "definition": note_definition()}))
             .await;
         let template_id: Uuid = create_template.json::<serde_json::Value>()["template_id"]
             .as_str()
@@ -700,7 +710,7 @@ async fn a_rating_outside_the_range_is_rejected() {
         let create_template = request
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
-            .json(&json!({"name": "reviewable", "definition": note_definition()}))
+            .json(&json!({"title": "reviewable", "definition": note_definition()}))
             .await;
         let template_id: Uuid = create_template.json::<serde_json::Value>()["template_id"]
             .as_str()

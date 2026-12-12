@@ -98,11 +98,11 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
                 .next()
                 .unwrap();
             assert_eq!(latest.status.as_db_str(), "stable");
-            if !matches!(template.name.as_str(), "task-management" | "worldbuilding") {
+            if !matches!(template.title.as_str(), "task-management" | "worldbuilding") {
                 continue;
             }
             let mut previous = latest.definition;
-            if template.name == "task-management" {
+            if template.title == "task-management" {
                 for entity in ["client", "milestone", "assignee", "work_session", "handoff"] {
                     previous["entity_types"].as_object_mut().unwrap().remove(entity);
                 }

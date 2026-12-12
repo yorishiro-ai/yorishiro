@@ -127,9 +127,9 @@ pub(super) fn require_postgres(
 #[derive(Serialize, FromQueryResult, schemars::JsonSchema)]
 pub struct MarketplaceListing {
     pub template_id: Uuid,
-    pub name: String,
+    pub title: String,
     pub description: Option<String>,
-    pub tags: Vec<String>,
+    pub categories: Vec<String>,
     pub author: Option<String>,
     /// The tenant that publishes it.
     /// Present so a browser can tell two same-named templates apart, not for display of anything tenant-private.
@@ -190,9 +190,9 @@ fn stored_visibility(value: &str) -> Result<TemplateVisibility, YorishiroError> 
 #[derive(FromQueryResult)]
 struct MarketplaceListingDbRecord {
     template_id: Uuid,
-    name: String,
+    title: String,
     description: Option<String>,
-    tags: Value,
+    categories: Value,
     author: Option<String>,
     tenant_id: Uuid,
     latest_stable_version: Option<i32>,
@@ -356,18 +356,18 @@ pub struct SubmitReviewRequest {
 
 /// The template columns a fork copies across, minus the definition (which comes from the chosen version rather than the template row).
 pub(crate) struct ForkSource {
-    pub(crate) name: String,
+    pub(crate) title: String,
     pub(crate) description: Option<String>,
-    pub(crate) tags: Vec<String>,
+    pub(crate) categories: Vec<String>,
     pub(crate) author: Option<String>,
     pub(crate) locale: Option<String>,
 }
 
 #[derive(FromQueryResult)]
 struct ForkSourceDbRecord {
-    name: String,
+    title: String,
     description: Option<String>,
-    tags: Value,
+    categories: Value,
     author: Option<String>,
     locale: Option<String>,
     template_visibility: String,
@@ -379,16 +379,16 @@ impl TryFrom<ForkSourceDbRecord> for ForkSource {
     fn try_from(row: ForkSourceDbRecord) -> Result<Self, Self::Error> {
         stored_visibility(&row.template_visibility)?;
         Ok(Self {
-            name: row.name,
+            title: row.title,
             description: row.description,
-            tags: crate::models::template_templates::tags_from_json(row.tags)?,
+            categories: crate::models::template_templates::categories_from_json(row.categories)?,
             author: row.author,
             locale: row.locale,
         })
     }
 }
 
-/// Lists community-visible templates across every tenant, ordered by name then id, one page at a time.
+/// Lists community-visible templates across every tenant, ordered by title then id, one page at a time.
 ///
 /// A template appears only once it has a non-draft version, because with nothing published there is nothing to install.
 ///
@@ -415,7 +415,7 @@ fn published_version_query() -> sea_orm::sea_query::SelectStatement {
         .to_owned()
 }
 
-/// Counts the templates that name the listed one as `fork_of`: the copies made into tenant libraries.
+/// Counts the templates that reference the listed one as `fork_of`: the copies made into tenant libraries.
 fn copy_count_query() -> sea_orm::sea_query::SelectStatement {
     use crate::models::_entities::template_templates as template;
     use sea_orm::sea_query::Alias;
@@ -475,9 +475,9 @@ async fn marketplace_listings(
         .select_only()
         .column_as(template::Column::Id, "template_id")
         .columns([
-            template::Column::Name,
+            template::Column::Title,
             template::Column::Description,
-            template::Column::Tags,
+            template::Column::Categories,
             template::Column::Author,
             template::Column::TenantId,
         ])
@@ -502,7 +502,7 @@ async fn marketplace_listings(
         .apply_if(template_id, |query, id| {
             query.filter(template::Column::Id.eq(id))
         })
-        .order_by_asc(template::Column::Name)
+        .order_by_asc(template::Column::Title)
         .order_by_asc(template::Column::Id)
         .limit(page.limit())
         .offset(page.offset())
@@ -514,9 +514,9 @@ async fn marketplace_listings(
         .map(|row| {
             Ok(MarketplaceListing {
                 template_id: row.template_id,
-                name: row.name,
+                title: row.title,
                 description: row.description,
-                tags: serde_json::from_value(row.tags).internal()?,
+                categories: serde_json::from_value(row.categories).internal()?,
                 author: row.author,
                 tenant_id: row.tenant_id,
                 latest_stable_version: row.latest_stable_version,
@@ -772,9 +772,9 @@ pub(crate) async fn find_fork_source(
 
     Entity::find()
         .select_only()
-        .column(Column::Name)
+        .column(Column::Title)
         .column(Column::Description)
-        .column(Column::Tags)
+        .column(Column::Categories)
         .column(Column::Author)
         .column(Column::Locale)
         .column_as(Column::Visibility, "template_visibility")
@@ -839,12 +839,6 @@ pub(crate) async fn find_forkable_definition(
     Ok((version.is_none() || status != TemplateVersionStatus::Draft).then_some(row.definition))
 }
 
-/// Outcome of [`insert_fork`]: either the new template's id, or the name it collided on.
-pub(crate) enum InsertForkOutcome {
-    Created(Uuid),
-    NameTaken,
-}
-
 fn validate_version_definition(definition: &Value) -> Result<(), YorishiroError> {
     use crate::models::schema_schemas::metaschema::{MetaSchemaDefinition, validate_definition};
 
@@ -867,18 +861,18 @@ pub(crate) async fn insert_fork(
     definition: &Value,
     fork_of: Uuid,
     user_id: Option<Uuid>,
-) -> Result<InsertForkOutcome, YorishiroError> {
+) -> Result<Uuid, YorishiroError> {
     use crate::models::_entities::template_templates::ActiveModel;
 
     validate_version_definition(definition)?;
     let active = ActiveModel {
         tenant_id: sea_orm::ActiveValue::Set(tenant_id),
-        name: sea_orm::ActiveValue::Set(source.name.clone()),
+        title: sea_orm::ActiveValue::Set(source.title.clone()),
         description: sea_orm::ActiveValue::Set(source.description.clone()),
         definition: sea_orm::ActiveValue::Set(definition.clone()),
-        tags: sea_orm::ActiveValue::Set(crate::models::template_templates::tags_to_json(
-            &source.tags,
-        )),
+        categories: sea_orm::ActiveValue::Set(
+            crate::models::template_templates::categories_to_json(&source.categories),
+        ),
         author: sea_orm::ActiveValue::Set(source.author.clone()),
         locale: sea_orm::ActiveValue::Set(source.locale.clone()),
         visibility: sea_orm::ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),
@@ -887,16 +881,7 @@ pub(crate) async fn insert_fork(
         ..Default::default()
     };
 
-    match active.insert(conn).await {
-        Err(sea_orm::DbErr::Query(sea_orm::RuntimeErr::SqlxError(err)))
-            if err
-                .as_database_error()
-                .is_some_and(sea_orm::sqlx::error::DatabaseError::is_unique_violation) =>
-        {
-            Ok(InsertForkOutcome::NameTaken)
-        }
-        other => Ok(InsertForkOutcome::Created(other.internal()?.id)),
-    }
+    Ok(active.insert(conn).await.internal()?.id)
 }
 
 pub(crate) async fn is_owned_by(

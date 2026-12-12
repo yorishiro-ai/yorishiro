@@ -3,6 +3,8 @@
 //! These are tenant-scoped, DB-backed templates.
 //! They run on `ctx.db`, and `template_templates` has no RLS, so every function takes a `tenant_id` and checks visibility explicitly.
 
+use std::collections::BTreeMap;
+
 use crate::error::OptionExt;
 pub use crate::models::_entities::template_templates::{ActiveModel, Column, Entity, Model};
 use sea_orm::entity::prelude::*;
@@ -22,11 +24,12 @@ pub struct TemplateRecord {
     #[serde(rename = "template_id")]
     pub id: Uuid,
     pub tenant_id: Uuid,
-    pub name: String,
+    pub title: String,
     pub description: Option<String>,
     #[schemars(with = "serde_json::Value")]
     pub definition: MetaSchemaDefinition,
-    pub tags: Vec<String>,
+    pub categories: Vec<String>,
+    pub resource_tags: serde_json::Value,
     pub locale: Option<String>,
     pub visibility: TemplateVisibility,
     pub author: Option<String>,
@@ -36,18 +39,21 @@ pub struct TemplateRecord {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// A template's tags as the JSON array the `tags` column holds on both backends.
-pub(crate) fn tags_to_json(tags: &[String]) -> serde_json::Value {
+/// A template's categories as the JSON array the `categories` column holds on both backends.
+pub(crate) fn categories_to_json(categories: &[String]) -> serde_json::Value {
     serde_json::Value::Array(
-        tags.iter()
+        categories
+            .iter()
             .cloned()
             .map(serde_json::Value::String)
             .collect(),
     )
 }
 
-/// The tag list a `tags` column value holds.
-pub(crate) fn tags_from_json(value: serde_json::Value) -> Result<Vec<String>, YorishiroError> {
+/// The category list a `categories` column value holds.
+pub(crate) fn categories_from_json(
+    value: serde_json::Value,
+) -> Result<Vec<String>, YorishiroError> {
     serde_json::from_value(value).internal()
 }
 
@@ -63,10 +69,11 @@ impl TryFrom<Model> for TemplateRecord {
         Ok(Self {
             id: model.id,
             tenant_id: model.tenant_id,
-            name: model.name,
+            title: model.title,
             description: model.description,
             definition: serde_json::from_value(model.definition).internal()?,
-            tags: tags_from_json(model.tags)?,
+            categories: categories_from_json(model.categories)?,
+            resource_tags: model.resource_tags,
             locale: model.locale,
             visibility,
             author: model.author,
@@ -134,7 +141,9 @@ pub async fn list_templates(
         .await
         .internal()?;
 
-    rows.into_iter().map(TemplateRecord::try_from).collect()
+    rows.into_iter()
+        .map(|row| visible_record(row, tenant_id))
+        .collect()
 }
 
 /// Fetches a single template, allowed when it belongs to `tenant_id` or is community-visible.
@@ -150,8 +159,17 @@ pub async fn get_template(
         .await
         .internal()?;
 
-    row.or_not_found(format!("template '{template_id}' was not found"))?
-        .try_into()
+    visible_record(
+        row.or_not_found(format!("template '{template_id}' was not found"))?,
+        tenant_id,
+    )
+}
+
+fn visible_record(mut row: Model, tenant_id: Uuid) -> Result<TemplateRecord, YorishiroError> {
+    if row.tenant_id != tenant_id {
+        row.resource_tags = serde_json::json!({});
+    }
+    row.try_into()
 }
 
 /// The tenant that owns the official templates.
@@ -164,10 +182,10 @@ pub(crate) const OFFICIAL_AUTHOR: &str = "Yorishiro";
 
 const OFFICIAL_TENANT_NAME: &str = "Yorishiro Official";
 
-/// An official template as stored: its library row id, name and definition.
+/// An official template as stored: its library row id, title and definition.
 pub struct OfficialTemplate {
     pub id: Uuid,
-    pub name: String,
+    pub title: String,
     pub definition: serde_json::Value,
 }
 
@@ -185,14 +203,15 @@ pub async fn seed_official_library(
             serde_json::to_value(crate::data::templates::get_template(&summary.id)?).internal()?;
         let id = upsert_official(
             conn,
-            &summary.id,
+            Uuid::new_v5(&OFFICIAL_TENANT_ID, summary.id.as_bytes()),
+            &summary.name,
             summary.description.as_deref(),
             &definition,
         )
         .await?;
         seeded.push(OfficialTemplate {
             id,
-            name: summary.id,
+            title: summary.name,
             definition,
         });
     }
@@ -228,18 +247,20 @@ async fn ensure_official_tenant(conn: &impl ConnectionTrait) -> Result<(), Yoris
 }
 
 /// Creates the template row, or refreshes the description and definition of the existing one.
-/// `template_templates` is unique on `(tenant_id, name)`, which is what makes this idempotent.
+/// `template_templates` is keyed by a UUID v5 derived from the embedded template ID.
 async fn upsert_official(
     conn: &impl ConnectionTrait,
-    name: &str,
+    id: Uuid,
+    title: &str,
     description: Option<&str>,
     definition: &serde_json::Value,
 ) -> Result<Uuid, YorishiroError> {
     use sea_orm::sea_query::OnConflict;
 
     let active = ActiveModel {
+        id: ActiveValue::Set(id),
         tenant_id: ActiveValue::Set(OFFICIAL_TENANT_ID),
-        name: ActiveValue::Set(name.to_string()),
+        title: ActiveValue::Set(title.to_string()),
         description: ActiveValue::Set(description.map(str::to_string)),
         definition: ActiveValue::Set(definition.clone()),
         visibility: ActiveValue::Set(TemplateVisibility::Community.as_db_str().to_string()),
@@ -252,8 +273,9 @@ async fn upsert_official(
         .internal()?;
     let row = Entity::insert(active)
         .on_conflict(
-            OnConflict::columns([Column::TenantId, Column::Name])
+            OnConflict::column(Column::Id)
                 .update_columns([
+                    Column::Title,
                     Column::Description,
                     Column::Definition,
                     Column::Visibility,
@@ -282,11 +304,12 @@ pub(crate) async fn resolve_template_definition(
 /// `visibility` is not settable here: every template starts as tenant-private.
 #[derive(Clone, serde::Deserialize)]
 pub(crate) struct CreateTemplateInput {
-    pub name: String,
+    pub title: String,
     pub description: Option<String>,
     pub definition: MetaSchemaDefinition,
     #[serde(default)]
-    pub tags: Vec<String>,
+    pub categories: Vec<String>,
+    pub resource_tags: BTreeMap<String, String>,
     pub locale: Option<String>,
     pub author: Option<String>,
 }
@@ -295,11 +318,12 @@ pub(crate) struct CreateTemplateInput {
 /// Omitted fields leave the existing value unchanged.
 #[derive(Clone, serde::Deserialize)]
 pub struct UpdateTemplateInput {
-    pub name: Option<String>,
+    pub title: Option<String>,
     #[serde(default)]
     pub description: crate::dtos::common::NullableUpdate<String>,
     pub definition: Option<MetaSchemaDefinition>,
-    pub tags: Option<Vec<String>>,
+    pub categories: Option<Vec<String>>,
+    pub resource_tags: BTreeMap<String, Option<String>>,
     #[serde(default)]
     pub locale: crate::dtos::common::NullableUpdate<String>,
 }
@@ -311,15 +335,18 @@ pub(crate) async fn create_template(
     input: CreateTemplateInput,
 ) -> Result<TemplateRecord, YorishiroError> {
     schema_schemas::metaschema::validate_definition(&input.definition)?;
-    let name = input.name.clone();
     let definition = serde_json::to_value(&input.definition).internal()?;
 
     let active = ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
-        name: ActiveValue::Set(input.name),
+        title: ActiveValue::Set(input.title),
         description: ActiveValue::Set(input.description),
         definition: ActiveValue::Set(definition),
-        tags: ActiveValue::Set(tags_to_json(&input.tags)),
+        categories: ActiveValue::Set(categories_to_json(&input.categories)),
+        resource_tags: ActiveValue::Set(crate::models::resource_tags::from_map(
+            input.resource_tags,
+            crate::models::resource_tags::Keys::Exact,
+        )?),
         locale: ActiveValue::Set(input.locale),
         author: ActiveValue::Set(input.author),
         visibility: ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),
@@ -327,12 +354,7 @@ pub(crate) async fn create_template(
         ..Default::default()
     };
 
-    let row = active.insert(conn).await.map_err(|err| {
-        YorishiroError::conflict_on_unique(
-            err,
-            format!("a template named '{name}' already exists for this tenant"),
-        )
-    })?;
+    let row = active.insert(conn).await.internal()?;
 
     row.try_into()
 }
@@ -419,7 +441,7 @@ pub(crate) async fn fork_as(
     db: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
     source_template_id: Uuid,
-    name: String,
+    title: String,
 ) -> Result<TemplateRecord, YorishiroError> {
     let txn = crate::models::iam::access::begin_tenant(
         db,
@@ -432,7 +454,7 @@ pub(crate) async fn fork_as(
         actor.tenant_id,
         actor.user_id,
         source_template_id,
-        name,
+        title,
     )
     .await?;
     txn.commit().await.internal()?;
@@ -455,16 +477,17 @@ pub async fn update_template(
         schema_schemas::metaschema::validate_definition(definition)?;
     }
 
-    if input.name.is_none()
+    if input.title.is_none()
         && input.description.is_keep()
         && input.definition.is_none()
-        && input.tags.is_none()
+        && input.categories.is_none()
+        && input.resource_tags.is_empty()
         && input.locale.is_keep()
     {
         return get_template(conn, tenant_id, template_id).await;
     }
 
-    let existing = Entity::find()
+    let mut existing = Entity::find()
         .filter(Column::Id.eq(template_id))
         .filter(Column::TenantId.eq(tenant_id))
         .one(conn)
@@ -474,7 +497,6 @@ pub async fn update_template(
             YorishiroError::not_found(format!("template '{template_id}' was not found"))
         })?;
 
-    let name = input.name.as_ref().unwrap_or(&existing.name).clone();
     let definition = input
         .definition
         .map(serde_json::to_value)
@@ -483,9 +505,22 @@ pub async fn update_template(
     let changed_definition = definition.filter(|value| *value != existing.definition);
     let definition_changed = changed_definition.is_some();
 
+    let tags = if input.resource_tags.is_empty() {
+        None
+    } else {
+        crate::models::resource_tags::apply_changes(
+            &mut existing.resource_tags,
+            input.resource_tags,
+            crate::models::resource_tags::Keys::Exact,
+        )?;
+        Some(std::mem::take(&mut existing.resource_tags))
+    };
     let mut active: ActiveModel = existing.into();
-    if let Some(name) = input.name {
-        active.name = ActiveValue::Set(name);
+    if let Some(tags) = tags {
+        active.resource_tags = ActiveValue::Set(tags);
+    }
+    if let Some(title) = input.title {
+        active.title = ActiveValue::Set(title);
     }
     if let crate::dtos::common::NullableUpdate::Replace(description) = input.description {
         active.description = ActiveValue::Set(description);
@@ -493,8 +528,8 @@ pub async fn update_template(
     if let Some(definition) = changed_definition {
         active.definition = ActiveValue::Set(definition);
     }
-    if let Some(tags) = input.tags {
-        active.tags = ActiveValue::Set(tags_to_json(&tags));
+    if let Some(categories) = input.categories {
+        active.categories = ActiveValue::Set(categories_to_json(&categories));
     }
     if let crate::dtos::common::NullableUpdate::Replace(locale) = input.locale {
         active.locale = ActiveValue::Set(locale);
@@ -507,10 +542,7 @@ pub async fn update_template(
             DbErr::RecordNotFound(_) | DbErr::RecordNotUpdated => {
                 YorishiroError::not_found("template was not found")
             }
-            error => YorishiroError::conflict_on_unique(
-                error,
-                format!("a template named '{name}' already exists for this tenant"),
-            ),
+            error => YorishiroError::Internal(error.into()),
         })?
         .try_into()?;
 
@@ -565,18 +597,18 @@ pub(crate) async fn fork_template(
     tenant_id: Uuid,
     created_by: Option<Uuid>,
     source_template_id: Uuid,
-    new_name: String,
+    new_title: String,
 ) -> Result<TemplateRecord, YorishiroError> {
     let source = get_template(conn, tenant_id, source_template_id).await?;
-    let name = new_name.clone();
     let definition = serde_json::to_value(&source.definition).internal()?;
 
     let active = ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
-        name: ActiveValue::Set(new_name),
+        title: ActiveValue::Set(new_title),
         description: ActiveValue::Set(source.description),
         definition: ActiveValue::Set(definition),
-        tags: ActiveValue::Set(tags_to_json(&source.tags)),
+        categories: ActiveValue::Set(categories_to_json(&source.categories)),
+        resource_tags: ActiveValue::Set(serde_json::json!({})),
         locale: ActiveValue::Set(source.locale),
         author: ActiveValue::Set(source.author),
         visibility: ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),
@@ -585,12 +617,7 @@ pub(crate) async fn fork_template(
         ..Default::default()
     };
 
-    let row = active.insert(conn).await.map_err(|err| {
-        YorishiroError::conflict_on_unique(
-            err,
-            format!("a template named '{name}' already exists for this tenant"),
-        )
-    })?;
+    let row = active.insert(conn).await.internal()?;
 
     row.try_into()
 }

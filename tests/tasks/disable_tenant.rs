@@ -31,7 +31,7 @@ async fn populated_tenant_cleanup_removes_schema_forks_entities_and_templates() 
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, target.tenant_id, target.owner_id).await;
         let created = request.post("/api/template-library")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .json(&json!({"name":"retirement-notes", "definition":crate::requests::fixtures::general_notes()})).await;
+            .json(&json!({"title":"retirement-notes", "definition":crate::requests::fixtures::general_notes()})).await;
         assert_eq!(created.status_code(), StatusCode::CREATED, "{}", created.text());
         let template_id: uuid::Uuid = created.json::<Value>()["template_id"].as_str().unwrap().parse().unwrap();
         let mut schemas = Vec::new();

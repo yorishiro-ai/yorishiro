@@ -102,7 +102,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
         let template = request
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {library_key}"))
-            .json(&json!({ "name": "library-note", "definition": original }))
+            .json(&json!({ "title": "library-note", "definition": original }))
             .await;
         assert_eq!(
             template.status_code(),
@@ -270,7 +270,7 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
                 .post("/api/template-library")
                 .add_header("Authorization", format!("Bearer {library_key}"))
                 .json(&json!({
-                    "name": name,
+                    "title": name,
                     "definition": crate::requests::fixtures::note_schema(&name, false),
                 }))
                 .await;

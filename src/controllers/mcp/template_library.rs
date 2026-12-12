@@ -103,7 +103,7 @@ impl YorishiroMcpServer {
                 &self.app_context().db,
                 &auth,
                 args.template_id,
-                args.body.name,
+                args.body.title,
             )
             .await,
         )

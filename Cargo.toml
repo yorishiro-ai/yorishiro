@@ -117,7 +117,7 @@ sea-orm = { version = "2.0.4", features = [
   "postgres-vector",
   "with-bigdecimal",
 ] }
-uuid = { version = "1.29.0", features = ["v4", "v7", "serde"] }
+uuid = { version = "1.29.0", features = ["v4", "v5", "v7", "serde"] }
 redis = { version = "1.8.4", features = ["aio", "tokio-comp"] }
 
 [dependencies]

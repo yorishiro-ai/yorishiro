@@ -1,4 +1,4 @@
-//! Marketplace writes: ownership checks, rating validation, version numbering under lock and fork name collisions.
+//! Marketplace writes: ownership checks, rating validation, version numbering under lock and forks.
 //! The inserts and updates themselves live in the parent module.
 
 use crate::db;
@@ -11,8 +11,7 @@ use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
 use super::{
-    InsertForkOutcome, PublishVersionRequest, SubmitReviewRequest, TemplateReviewRecord,
-    TemplateVersionRecord,
+    PublishVersionRequest, SubmitReviewRequest, TemplateReviewRecord, TemplateVersionRecord,
 };
 use crate::models::template_templates::TemplateVisibility;
 
@@ -107,17 +106,8 @@ pub(crate) async fn fork_template(
         ));
     };
 
-    let name = source.name.clone();
-    let result =
-        match marketplace::insert_fork(&txn, tenant_id, &source, &definition, template_id, user_id)
-            .await?
-        {
-            InsertForkOutcome::Created(id) => Ok(id),
-            InsertForkOutcome::NameTaken => Err(YorishiroError::Conflict {
-                message: format!("this tenant already has a template named '{name}'"),
-            }),
-        };
-    let id = result?;
+    let id = marketplace::insert_fork(&txn, tenant_id, &source, &definition, template_id, user_id)
+        .await?;
     txn.commit().await.internal()?;
     Ok(id)
 }

@@ -361,7 +361,7 @@ pub struct UpstreamChange {
     /// The version of the schema currently in use here.
     pub version: i32,
     pub template_id: Uuid,
-    pub(crate) template_name: String,
+    pub(crate) template_title: String,
     /// When the template was last edited.
     pub(crate) changed_at: DateTime<Utc>,
     /// Whether a push notification has been sent for this schema's upstream change.

@@ -3086,6 +3086,7 @@ dependencies = [
  "sea-orm",
  "sea-orm-migration",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5885,6 +5886,7 @@ dependencies = [
  "js-sys",
  "rand 0.10.4",
  "serde_core",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 
