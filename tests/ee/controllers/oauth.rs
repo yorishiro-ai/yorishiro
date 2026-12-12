@@ -4,8 +4,10 @@ use crate::requests::boot_request;
 use crate::requests::boot_request_with;
 use axum::http::StatusCode;
 use axum::http::header;
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use yorishiro::App;
+use yorishiro::edition::ee::models::user_users::find_or_create;
+use yorishiro::models::_entities::user_users;
 use yorishiro::models::_entities::workspace_workspaces;
 
 /// A loopback address nothing listens on, so `authorize`'s discovery fetch fails fast with a connection refusal rather than depending on real DNS/network reachability in CI.
@@ -222,8 +224,7 @@ async fn callback_rejects_an_expired_state() {
     .await;
 }
 
-/// `find_or_create` must not be a backdoor around `YORISHIRO_MAX_TENANTS`: with the cap already met, a brand-new identity (one `find_by_oauth_identity` finds nothing for) is refused rather than silently given a fresh tenant.
-/// Fresh generation with the lockfile-pinned CLI omits this partial index entirely; no application/test path uses `Schema::create_table_from_entity` or other entity-based schema creation, so the migration is its only owner.
+/// A new identity at the tenant cap is refused without leaving a user row behind.
 #[tokio::test]
 async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -234,14 +235,12 @@ async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
         )
         .await;
 
-        // `find_or_create` takes a transaction because the advisory locks it and `create_workspace` rely on are transaction-scoped, which is also how `controllers::oauth` calls it.
         for max_tenants in [Some(1), None] {
             if max_tenants.is_none() && crate::require_postgres_backend() {
                 continue;
             }
-            let txn = ctx.db.begin().await.expect("begin");
-            let result = yorishiro::edition::ee::models::user_users::find_or_create(
-                &txn,
+            let result = find_or_create(
+                &ctx.db,
                 "oidc",
                 "a-brand-new-subject",
                 Some("newcomer@example.com"),
@@ -249,7 +248,6 @@ async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
                 max_tenants,
             )
             .await;
-            txn.rollback().await.expect("rollback refused provisioning");
             match result {
                 Err(yorishiro::YorishiroError::Conflict { message }) => {
                     assert!(
@@ -262,6 +260,14 @@ async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
                  tenant limit"
                 ),
             }
+            assert!(
+                user_users::Entity::find()
+                    .filter(user_users::Column::Email.eq("newcomer@example.com"))
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
         }
     })
     .await;
@@ -270,9 +276,8 @@ async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
 #[tokio::test]
 async fn first_oauth_login_creates_a_tenant_root_without_a_workspace() {
     boot_request::<App, _, _>(|_request, ctx| async move {
-        let txn = ctx.db.begin().await.expect("begin");
-        let user_id = yorishiro::edition::ee::models::user_users::find_or_create(
-            &txn,
+        let user_id = find_or_create(
+            &ctx.db,
             "oidc",
             "a-first-login-subject",
             Some("firstlogin@example.com"),
@@ -281,7 +286,18 @@ async fn first_oauth_login_creates_a_tenant_root_without_a_workspace() {
         )
         .await
         .expect("first login provisioning");
-        txn.commit().await.expect("commit provisioning");
+
+        let returning_user_id = find_or_create(
+            &ctx.db,
+            "oidc",
+            "a-first-login-subject",
+            None,
+            None,
+            Some(1),
+        )
+        .await
+        .expect("returning login at the tenant cap");
+        assert_eq!(returning_user_id, user_id);
 
         let (_, tenant_id) =
             yorishiro::models::tenancy::issue_login_key(&ctx.db, user_id, None, None)
