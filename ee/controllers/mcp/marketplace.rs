@@ -39,7 +39,7 @@ pub(crate) struct MarketplaceTemplateArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct MarketplaceVersionArgs {
     template_id: Uuid,
-    version_id: Uuid,
+    version: i32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -90,7 +90,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Read one visible marketplace template version")]
+    #[tool(description = "Read a visible marketplace template version by its version number")]
     pub(crate) async fn get_marketplace_version(
         &self,
         Parameters(input): Parameters<MarketplaceVersionArgs>,
@@ -102,7 +102,7 @@ impl YorishiroMcpServer {
                 &self.app_context().db,
                 &actor,
                 input.template_id,
-                input.version_id,
+                input.version,
             )
             .await,
         )

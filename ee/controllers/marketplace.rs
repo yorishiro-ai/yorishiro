@@ -50,11 +50,11 @@ async fn get_marketplace_version(
     AuthContext(actor): AuthContext,
     Path(MarketplaceVersionPath {
         template_id,
-        version_id,
+        version,
     }): Path<MarketplaceVersionPath>,
 ) -> Result<Json<TemplateVersionRecord>, ApiError> {
     Ok(Json(
-        marketplace::get_version_as(&ctx.db, &actor, template_id, version_id).await?,
+        marketplace::get_version_as(&ctx.db, &actor, template_id, version).await?,
     ))
 }
 
@@ -145,7 +145,7 @@ pub fn routes() -> Routes {
             }),
         )
         .add(
-            "/{template_id}/versions/{version_id}",
+            "/{template_id}/versions/{version}",
             aide::axum::routing::get_with(get_marketplace_version, |op| {
                 op.id("GetMarketplaceVersion")
             }),

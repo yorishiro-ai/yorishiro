@@ -73,7 +73,7 @@ pub(crate) async fn get_version_as(
     db: &sea_orm::DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
     template_id: Uuid,
-    version_id: Uuid,
+    version: i32,
 ) -> Result<TemplateVersionRecord, YorishiroError> {
     let txn = crate::models::iam::access::begin_tenant(
         db,
@@ -86,7 +86,7 @@ pub(crate) async fn get_version_as(
         &txn,
         actor.tenant_id,
         template_id,
-        Some(version_id),
+        Some(version),
         ListParams::default(),
     )
     .await?
@@ -145,8 +145,6 @@ pub struct MarketplaceListing {
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct TemplateVersionRecord {
-    #[serde(rename = "version_id")]
-    pub id: Uuid,
     pub template_id: Uuid,
     pub version: i32,
     #[schemars(with = "serde_json::Value")]
@@ -203,7 +201,6 @@ struct MarketplaceListingDbRecord {
 
 #[derive(FromQueryResult)]
 struct TemplateVersionDbRecord {
-    id: Uuid,
     template_id: Uuid,
     version: i32,
     definition: Value,
@@ -216,7 +213,6 @@ struct TemplateVersionDbRecord {
 struct AuthorizedTemplateVersionDbRecord {
     // Visibility is projected only after the query's authorization predicate.
     // An inaccessible corrupt row must remain indistinguishable from a missing row.
-    id: Uuid,
     template_id: Uuid,
     version: i32,
     definition: Value,
@@ -232,7 +228,6 @@ impl TryFrom<AuthorizedTemplateVersionDbRecord> for TemplateVersionRecord {
     fn try_from(row: AuthorizedTemplateVersionDbRecord) -> Result<Self, Self::Error> {
         stored_visibility(&row.template_visibility)?;
         TemplateVersionDbRecord {
-            id: row.id,
             template_id: row.template_id,
             version: row.version,
             definition: row.definition,
@@ -250,7 +245,6 @@ impl TryFrom<TemplateVersionDbRecord> for TemplateVersionRecord {
     fn try_from(row: TemplateVersionDbRecord) -> Result<Self, Self::Error> {
         let status = TemplateVersionStatus::from_stored(&row.status)?;
         Ok(Self {
-            id: row.id,
             template_id: row.template_id,
             version: row.version,
             definition: row.definition,
@@ -268,7 +262,6 @@ impl TryFrom<crate::models::_entities::template_versions::Model> for TemplateVer
         row: crate::models::_entities::template_versions::Model,
     ) -> Result<Self, Self::Error> {
         TemplateVersionDbRecord {
-            id: row.id,
             template_id: row.template_id,
             version: row.version,
             definition: row.definition,
@@ -545,7 +538,7 @@ async fn visible_versions(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
     template_id: Uuid,
-    version_id: Option<Uuid>,
+    version: Option<i32>,
     page: ListParams,
 ) -> Result<Vec<TemplateVersionRecord>, YorishiroError> {
     use crate::models::_entities::template_templates::Column as TemplateColumn;
@@ -556,7 +549,6 @@ async fn visible_versions(
 
     let rows = Entity::find()
         .select_only()
-        .column(Column::Id)
         .column(Column::TemplateId)
         .column(Column::Version)
         .column(Column::Definition)
@@ -565,7 +557,9 @@ async fn visible_versions(
         .column(Column::CreatedAt)
         .column_as(TemplateColumn::Visibility, "template_visibility")
         .filter(Column::TemplateId.eq(template_id))
-        .apply_if(version_id, |query, id| query.filter(Column::Id.eq(id)))
+        .apply_if(version, |query, number| {
+            query.filter(Column::Version.eq(number))
+        })
         .join(
             sea_orm::JoinType::InnerJoin,
             Relation::TemplateTemplates.def(),
@@ -636,7 +630,6 @@ pub(crate) async fn insert_next_version(
         .select_from(select)
         .internal()?
         .returning(Query::returning().columns([
-            Column::Id,
             Column::TemplateId,
             Column::Version,
             Column::Definition,
