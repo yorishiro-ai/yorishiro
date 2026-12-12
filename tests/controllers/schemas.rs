@@ -10,7 +10,7 @@ mod deletion;
 async fn schema_fixed_names_are_immutable_and_unique_in_the_tenant() {
     use serde_json::{Value, json};
 
-    use crate::requests::fixtures::{issue_access_key, issue_tenant_key, rest_create_workspace};
+    use crate::requests::fixtures::{issue_tenant_key, rest_create_workspace};
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -44,11 +44,11 @@ async fn schema_fixed_names_are_immutable_and_unique_in_the_tenant() {
 
         let tenant_key = issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let second = rest_create_workspace(&request, &tenant_key).await;
-        let second_key = issue_access_key(&ctx, second, tenant.owner_id).await;
         definition["schema_name"] = json!("iNVENTORY");
         request
             .post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {second_key}"))
+            .add_header("Authorization", format!("Bearer {tenant_key}"))
+            .add_header("x-workspace-id", second.to_string())
             .json(&definition)
             .await
             .assert_status(StatusCode::CONFLICT);
