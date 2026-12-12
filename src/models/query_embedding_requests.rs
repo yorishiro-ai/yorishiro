@@ -59,7 +59,7 @@ impl Entity {
         retention_seconds: u64,
         deadline_at: DateTimeWithTimeZone,
     ) -> Result<Uuid, DbErr> {
-        let id = Uuid::now_v7();
+        let id = crate::db::new_id();
         ActiveModel {
             id: Set(id),
             workspace_id: Set(workspace_id),

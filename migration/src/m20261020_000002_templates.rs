@@ -29,7 +29,7 @@ async fn up_templates(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("template_templates"))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(
                     helpers::json_col(manager, Alias::new("tags"))
                         .not_null()
@@ -117,7 +117,7 @@ async fn up_template_catalog(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("template_versions"))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("template_id")).not_null())
                 .col(ColumnDef::new(Alias::new("version")).integer().not_null())
                 .col(helpers::json_col(manager, Alias::new("definition")).not_null())
@@ -171,7 +171,7 @@ async fn up_template_catalog(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("template_reviews"))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("template_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
                 .col(

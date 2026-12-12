@@ -14,7 +14,7 @@ pub(super) async fn insert_snapshot(
 ) -> Result<u64, DbErr> {
     use crate::models::_entities::{entity_entities, entity_snapshots};
     let source = Query::select()
-        .expr(Expr::val(Uuid::now_v7()))
+        .expr(Expr::val(crate::db::ordered_id()))
         .expr(Expr::val(job_id))
         .columns([
             entity_entities::Column::WorkspaceId,

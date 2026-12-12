@@ -47,7 +47,7 @@ impl MigrationTrait for Migration {
             let mut create = Table::create();
             create
                 .table(Alias::new(table))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null());
             for name in names {
                 create.col(ColumnDef::new(Alias::new(*name)).text().not_null());
@@ -81,7 +81,7 @@ impl MigrationTrait for Migration {
             .create_table(
                 Table::create()
                     .table(Alias::new("iam_policy_versions"))
-                    .col(helpers::uuidv7_pk(manager))
+                    .col(helpers::uuid_pk(manager))
                     .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
                     .col(helpers::uuid_col(manager, Alias::new("policy_id")).not_null())
                     .col(
@@ -154,7 +154,7 @@ impl MigrationTrait for Migration {
             let mut create = Table::create();
             create
                 .table(Alias::new(table))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new(left.0)).not_null())
                 .col(helpers::uuid_col(manager, Alias::new(right.0)).not_null())

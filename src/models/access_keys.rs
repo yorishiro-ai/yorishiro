@@ -352,7 +352,7 @@ impl ActiveModelBehavior for ActiveModel {
         C: ConnectionTrait,
     {
         let mut this = self;
-        this.id = crate::db::generated_id(this.id);
+        crate::models::stamped::stamp!(this, insert, id);
         this.created_at = crate::db::stamped_created_at(insert, this.created_at);
         if insert && this.kind.is_not_set() {
             this.kind = ActiveValue::Set(CredentialKind::Legacy.as_db_str().into());

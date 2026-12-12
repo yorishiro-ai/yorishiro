@@ -4,13 +4,23 @@
 
 macro_rules! stamp {
     ($this:ident, $insert:ident, id) => {
-        $this.id = crate::db::generated_id($this.id);
+        if $this.id.is_not_set() {
+            $this.id = sea_orm::ActiveValue::Set(crate::db::new_id());
+        }
+    };
+    ($this:ident, $insert:ident, ordered_id) => {
+        if $this.id.is_not_set() {
+            $this.id = sea_orm::ActiveValue::Set(crate::db::ordered_id());
+        }
     };
     ($this:ident, $insert:ident, created) => {
         $this.created_at = crate::db::stamped_created_at($insert, $this.created_at);
     };
     ($this:ident, $insert:ident, updated) => {
         $this.updated_at = crate::db::stamped_updated_at($this.updated_at);
+    };
+    ($this:ident, $insert:ident, updated_optional) => {
+        $this.updated_at = crate::db::stamped_updated_at_optional($this.updated_at);
     };
 }
 

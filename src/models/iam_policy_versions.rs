@@ -340,11 +340,10 @@ impl Model {
 
 /// The single version a managed policy exposes, or `None` for a tenant-owned policy.
 pub(crate) fn virtual_version(policy: &iam_policies::Model) -> Option<PolicyVersion> {
-    let mut document = crate::models::iam::builtin::managed_policy_name(policy.id)
-        .and_then(crate::models::iam::builtin::managed_document)?;
-    document.sort_all_objects();
+    let (name, version_id) = crate::models::iam::builtin::managed_policy_version(policy.id)?;
+    let document = crate::models::iam::builtin::managed_document(name)?;
     Some(PolicyVersion {
-        id: Uuid::new_v5(&policy.id, document.to_string().as_bytes()),
+        id: version_id,
         policy_id: policy.id,
         version_number: 1,
         is_default: true,

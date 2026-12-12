@@ -55,7 +55,7 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
         return;
     }
     boot_request::<App, _, _>(|_request, ctx| async move {
-        let built_in_count = yorishiro::data::templates::list_templates().len();
+        let built_in_count = 8;
 
         // A starting process publishes the official templates itself, so a fresh deployment's marketplace is not empty.
         App::before_run(&ctx).await.expect("Hooks::before_run");
@@ -86,6 +86,9 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
         let templates = templates.into_iter().filter(|template| template.tenant_id == OFFICIAL_TENANT_ID).collect::<Vec<_>>();
         assert_eq!(templates.len(), built_in_count);
         for template in templates {
+            yorishiro::models::schema_schemas::metaschema::validate_definition(&template.definition)
+                .unwrap_or_else(|error| panic!("{}: {error}", template.title));
+            assert_eq!(template.id.get_version_num(), 4);
             let latest = yorishiro::edition::ee::models::marketplace::list_versions(
                 &ctx.db,
                 OFFICIAL_TENANT_ID,
@@ -150,14 +153,4 @@ async fn hooks_seed_creates_the_official_tenant_without_publishing_templates() {
         assert_eq!(tenant.id, OFFICIAL_TENANT_ID);
     })
     .await;
-}
-
-/// Every official template is a valid schema definition, so a tenant that forks one can create a schema from it.
-#[test]
-fn every_official_template_is_a_valid_definition() {
-    use yorishiro::data::templates::{TEMPLATES, parse};
-    for template in TEMPLATES {
-        yorishiro::models::schema_schemas::metaschema::validate_definition(&parse(template))
-            .unwrap_or_else(|error| panic!("{}: {error}", template.id));
-    }
 }

@@ -198,20 +198,19 @@ pub async fn seed_official_library(
 ) -> Result<Vec<OfficialTemplate>, YorishiroError> {
     ensure_official_tenant(conn).await?;
     let mut seeded = Vec::new();
-    for summary in crate::data::templates::list_templates() {
-        let definition =
-            serde_json::to_value(crate::data::templates::get_template(&summary.id)?).internal()?;
+    for template in crate::data::templates::templates() {
+        let definition = serde_json::to_value(&template.definition).internal()?;
         let id = upsert_official(
             conn,
-            Uuid::new_v5(&OFFICIAL_TENANT_ID, summary.id.as_bytes()),
-            &summary.name,
-            summary.description.as_deref(),
+            template.id,
+            &template.definition.name,
+            template.definition.description.as_deref(),
             &definition,
         )
         .await?;
         seeded.push(OfficialTemplate {
             id,
-            title: summary.name,
+            title: template.definition.name,
             definition,
         });
     }
@@ -247,7 +246,7 @@ async fn ensure_official_tenant(conn: &impl ConnectionTrait) -> Result<(), Yoris
 }
 
 /// Creates the template row, or refreshes the description and definition of the existing one.
-/// `template_templates` is keyed by a UUID v5 derived from the embedded template ID.
+/// `template_templates` is keyed by a fixed UUID in the embedded template.
 async fn upsert_official(
     conn: &impl ConnectionTrait,
     id: Uuid,

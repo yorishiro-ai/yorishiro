@@ -32,6 +32,7 @@ async fn policies_are_named_and_versioned_and_evaluate_their_default_version() {
         );
         assert_eq!(policy["managed"], false);
         let policy_id = policy["policy_id"].as_str().unwrap().to_owned();
+        assert_eq!(policy_id.parse::<uuid::Uuid>().unwrap().get_version_num(), 4);
         let first_version = policy["default_version_id"].as_str().unwrap().to_owned();
 
         for (name, document, status) in [
@@ -226,10 +227,20 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
         assert_eq!(versions.len(), 1);
         assert_eq!(versions[0]["version_id"], administrator["default_version_id"]);
         assert_eq!(versions[0]["version_number"], 1);
-        let mut document = administrator["document"].clone();
-        document.sort_all_objects();
-        let expected = uuid::Uuid::new_v5(&policy_id.parse().unwrap(), document.to_string().as_bytes());
-        assert_eq!(versions[0]["version_id"], expected.to_string());
+        // Keep each document digest paired with its published version ID.
+        for (policy, (name, version_id, digest)) in listed.iter().zip([
+            ("AdministratorAccess", "6d170518-34d5-472d-9614-a12be1ce70cf", "113496d8f8dd96a266c613bbe29e56385781f6c9323dab4dc33b9b64e27750e8"),
+            ("PowerUserAccess", "319f2f39-9ac7-4acd-a8e7-eb3f027bc4a0", "ff8ffa232a2907ffb9632b719a3aa9f97c7de2ae56e75d0a1d34b3086027bd83"),
+            ("ReadOnlyAccess", "546ea7f5-b7ee-4670-8549-f7fe6bfe806e", "2d8fa6b958c357a3903cf9345b45261a26874b6043b0d067b0c57b4df48b9ed2"),
+            ("WorkspaceViewerAccess", "95d8ed2a-9df8-4819-a778-ac70261ff539", "215da753f7737d4f11c7e2ce89173e3c1cea80e8391213dd245bc753a92c675d"),
+            ("WorkspaceContributorAccess", "191ec75f-063b-4d56-9779-2c3dcf92606f", "34000597b71174e700e50b01f007e48dc38ec89189d524bad83451f059762cc4"),
+        ]) {
+            let mut document = policy["document"].clone();
+            document.sort_all_objects();
+            let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, document.to_string().as_bytes());
+            assert_eq!(policy["name"], name);
+            assert_eq!((policy["default_version_id"].as_str().unwrap(), hex::encode(hash.as_ref())), (version_id, digest.to_owned()), "{name}: version ID and document digest must change together");
+        }
         request
             .get(&format!("/api/policies/{policy_id}/versions/{policy_id}"))
             .add_header("Authorization", &auth)

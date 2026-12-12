@@ -32,7 +32,7 @@ impl MigrationTrait for Migration {
 async fn up_entity_relations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let mut table = Table::create()
         .table(Alias::new("entity_relations"))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
         .col(helpers::uuid_col(manager, Alias::new("source_id")).not_null())
         .col(helpers::uuid_col(manager, Alias::new("target_id")).not_null())
@@ -156,7 +156,7 @@ async fn up_entity_snapshots(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .create_table(
             Table::create()
                 .table(Alias::new("entity_snapshots"))
-                .col(helpers::uuidv7_pk(manager))
+                .col(helpers::uuid_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("job_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new("entity_id")).not_null())
@@ -248,7 +248,7 @@ async fn up_entity_column_preferences(manager: &SchemaManager<'_>) -> Result<(),
 
     let table = Table::create()
         .table(Alias::new("entity_column_preferences"))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
         .col(ColumnDef::new(Alias::new("entity_type")).text().not_null())
         .col(columns_col)

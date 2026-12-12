@@ -24,27 +24,33 @@ pub(crate) const MANAGED_POLICY_NAMES: [&str; 5] = [
     WORKSPACE_CONTRIBUTOR_ACCESS,
 ];
 
-/// The fixed id of each managed policy, the same in every tenant.
-const MANAGED_POLICY_IDS: [(&str, Uuid); 5] = [
+/// Fixed policy and version IDs shared by every tenant.
+/// Assign a new version ID when a document changes.
+const MANAGED_POLICY_IDS: [(&str, Uuid, Uuid); 5] = [
     (
         ADMINISTRATOR_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0001),
+        uuid::uuid!("6d170518-34d5-472d-9614-a12be1ce70cf"),
     ),
     (
         POWER_USER_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0002),
+        uuid::uuid!("319f2f39-9ac7-4acd-a8e7-eb3f027bc4a0"),
     ),
     (
         READ_ONLY_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0003),
+        uuid::uuid!("546ea7f5-b7ee-4670-8549-f7fe6bfe806e"),
     ),
     (
         WORKSPACE_VIEWER_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0004),
+        uuid::uuid!("95d8ed2a-9df8-4819-a778-ac70261ff539"),
     ),
     (
         WORKSPACE_CONTRIBUTOR_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0005),
+        uuid::uuid!("191ec75f-063b-4d56-9779-2c3dcf92606f"),
     ),
 ];
 
@@ -53,8 +59,8 @@ const MANAGED_POLICY_IDS: [(&str, Uuid); 5] = [
 pub fn managed_policy_id(name: &str) -> Option<Uuid> {
     MANAGED_POLICY_IDS
         .iter()
-        .find(|(managed, _)| *managed == name)
-        .map(|(_, id)| *id)
+        .find(|(managed, _, _)| *managed == name)
+        .map(|(_, id, _)| *id)
 }
 
 /// The id of the managed `AdministratorAccess`.
@@ -63,10 +69,14 @@ pub(crate) const fn administrator_access_id() -> Uuid {
 }
 
 pub(crate) fn managed_policy_name(id: Uuid) -> Option<&'static str> {
+    managed_policy_version(id).map(|(name, _)| name)
+}
+
+pub(crate) fn managed_policy_version(id: Uuid) -> Option<(&'static str, Uuid)> {
     MANAGED_POLICY_IDS
         .iter()
-        .find(|(_, managed)| *managed == id)
-        .map(|(name, _)| *name)
+        .find(|(_, managed, _)| *managed == id)
+        .map(|(name, _, version)| (*name, *version))
 }
 
 /// The services that act on the data of a workspace.

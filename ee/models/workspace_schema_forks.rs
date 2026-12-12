@@ -398,7 +398,6 @@ pub async fn create<C: ConnectionTrait>(
     )
     .await?;
     let row = ActiveModel {
-        id: crate::db::generated_id(ActiveValue::NotSet),
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
         source_workspace_id: ActiveValue::Set(input.source_workspace_id),
@@ -416,7 +415,6 @@ pub async fn create<C: ConnectionTrait>(
         )
     })?;
     fork_heads::ActiveModel {
-        id: crate::db::generated_id(ActiveValue::NotSet),
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
         fork_id: ActiveValue::Set(row.id),
@@ -512,7 +510,6 @@ pub async fn update<C: ConnectionTrait>(
         });
     }
     fork_heads::ActiveModel {
-        id: crate::db::generated_id(ActiveValue::NotSet),
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
         fork_id: ActiveValue::Set(fork_id),

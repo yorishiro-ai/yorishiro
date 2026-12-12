@@ -3,4 +3,4 @@
 
 pub use crate::models::_entities::entity_snapshots::{ActiveModel, Entity, Model};
 
-crate::models::stamped::stamped_behavior!(id, created);
+crate::models::stamped::stamped_behavior!(ordered_id, created);

@@ -15,7 +15,7 @@ use sea_orm::{
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::access_keys::AuthContext;
 
-crate::models::stamped::stamped_behavior!(id, created);
+crate::models::stamped::stamped_behavior!(ordered_id, created);
 
 use crate::models::db_enum::db_enum;
 
@@ -413,7 +413,7 @@ pub(crate) async fn record_task(
         .map(|(key, value)| (key.as_str(), serde_json::Value::String(value.clone())))
         .collect::<Vec<_>>();
     let request_parameters = identifiers(values.iter().map(|(key, value)| (*key, value)));
-    let request_id = Uuid::now_v7().to_string();
+    let request_id = crate::db::new_id().to_string();
     let caller = if identity == TrailIdentity::Operator {
         format!("yrn:yorishiro:operator/{}", crate::data::env::operator())
     } else {

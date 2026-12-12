@@ -15,9 +15,9 @@ pub(super) const fn use_transaction() -> Option<bool> {
     Some(true)
 }
 
-/// The application supplies every id (see `crate::db::generated_id`), so there is no database default.
+/// The application supplies every ID, so there is no database default.
 /// `SeaORM` binds `Uuid` as a 16-byte BLOB, so the SQLite column is BLOB too.
-pub(super) fn uuidv7_pk(manager: &SchemaManager<'_>) -> ColumnDef {
+pub(super) fn uuid_pk(manager: &SchemaManager<'_>) -> ColumnDef {
     uuid_col(manager, Alias::new("id"))
         .not_null()
         .primary_key()

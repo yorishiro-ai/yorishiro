@@ -20,7 +20,7 @@ impl MigrationTrait for Migration {
             .create_table(
                 Table::create()
                     .table(Alias::new("api_events"))
-                    .col(helpers::uuidv7_pk(manager))
+                    .col(helpers::uuid_pk(manager))
                     .col(ColumnDef::new(Alias::new("request_id")).text().not_null())
                     .col(ColumnDef::new(Alias::new("phase")).text().not_null())
                     .col(helpers::uuid_col(manager, Alias::new("tenant_id")))

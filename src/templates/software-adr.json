@@ -1,5 +1,5 @@
 {
-  "id": "software-adr",
+  "id": "d523488c-1c14-4e4e-a03b-a7881e3752ff",
   "name": "software-adr",
   "description": "Architecture Decision Records, service catalog, and tech stack documentation for software projects",
   "entity_types": {

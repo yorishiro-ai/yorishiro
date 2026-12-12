@@ -29,7 +29,7 @@ impl MigrationTrait for Migration {
 async fn up_workspaces(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let mut table = Table::create()
         .table(Alias::new("workspace_workspaces"))
-        .col(helpers::uuidv7_pk(manager))
+        .col(helpers::uuid_pk(manager))
         .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
         .col(ColumnDef::new(Alias::new("name")).text().not_null())
         .col(ColumnDef::new(Alias::new("max_entities")).integer())

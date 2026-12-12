@@ -78,7 +78,7 @@ async fn recover_pending_on_while(
         if !keep_running() {
             return;
         }
-        let claim = Uuid::now_v7();
+        let claim = crate::db::new_id();
         let row = match crate::models::queue_job_dispatch_outbox::claim_dispatch(
             db,
             id,
@@ -175,7 +175,7 @@ pub(crate) async fn dispatch_job(
     spec: JobSpec,
     caller_txn: Option<&sea_orm::DatabaseTransaction>,
 ) -> loco_rs::Result<String> {
-    let lifecycle_id = Uuid::now_v7();
+    let lifecycle_id = crate::db::new_id();
     let class = spec.class.as_db_str();
 
     let target = match WorkerTarget::for_job(&ctx.db, spec.class, spec.workspace_id).await {
