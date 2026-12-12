@@ -28,6 +28,8 @@ pub struct Model {
     pub embedding_reindexing: bool,
     #[sea_orm(column_type = "JsonBinary")]
     pub resource_tags: Json,
+    #[sea_orm(column_type = "Text")]
+    pub versioning: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -44,6 +46,8 @@ pub enum Relation {
     EntityRelations,
     #[sea_orm(has_many = "super::entity_snapshots::Entity")]
     EntitySnapshots,
+    #[sea_orm(has_many = "super::entity_versions::Entity")]
+    EntityVersions,
     #[sea_orm(has_many = "super::import_staging::Entity")]
     ImportStaging,
     #[sea_orm(has_many = "super::job_results::Entity")]
@@ -101,6 +105,12 @@ impl Related<super::entity_relations::Entity> for Entity {
 impl Related<super::entity_snapshots::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EntitySnapshots.def()
+    }
+}
+
+impl Related<super::entity_versions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EntityVersions.def()
     }
 }
 

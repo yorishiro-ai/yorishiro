@@ -6,8 +6,8 @@ use aws_lc_rs::digest::{Context, SHA256};
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait};
 use sea_orm::{
-    AccessMode, DatabaseConnection, EntityTrait, FromQueryResult, IsolationLevel, QuerySelect,
-    TransactionTrait,
+    AccessMode, ColumnTrait, DatabaseConnection, EntityTrait, FromQueryResult, IsolationLevel,
+    QueryFilter, QuerySelect, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -84,6 +84,7 @@ impl EntityManifest {
                 Column::UpdatedBy,
             ])
             .column_as(Expr::col(Column::Data).cast_as(Alias::new("text")), "data")
+            .filter(Column::DeletedAt.is_null())
             .cursor_by(Column::Id)
             .into_model::<EntityAttributes>();
         pages.first(PAGE_SIZE);

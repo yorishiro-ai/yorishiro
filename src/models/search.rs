@@ -242,6 +242,7 @@ fn scoped_search(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
                 Column::SchemaId,
                 Column::SchemaVersion,
                 Column::EntityType,
+                Column::Version,
                 Column::Data,
                 Column::CreatedAt,
                 Column::UpdatedAt,
@@ -251,7 +252,8 @@ fn scoped_search(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
             .map(|column| (Alias::new("e"), column)),
         )
         .from_as(Entity, Alias::new("e"))
-        .and_where(Expr::col((Alias::new("e"), Column::WorkspaceId)).eq(workspace_id));
+        .and_where(Expr::col((Alias::new("e"), Column::WorkspaceId)).eq(workspace_id))
+        .and_where(Expr::col((Alias::new("e"), Column::DeletedAt)).is_null());
     if let Some(entity_type) = &query.entity_type {
         select.and_where(Expr::col((Alias::new("e"), Column::EntityType)).eq(entity_type));
     }

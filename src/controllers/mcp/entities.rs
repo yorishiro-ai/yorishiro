@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::{YorishiroMcpServer, ok_json};
 use crate::dtos::entities::CreateEntityRequest;
 use crate::models::entity_entities;
+use crate::models::entity_versions;
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct GetEntityArgs {
@@ -37,6 +38,12 @@ pub(crate) struct UpdateEntityArgs {
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct DeleteEntityArgs {
     pub entity_id: Uuid,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct EntityVersionArgs {
+    pub entity_id: Uuid,
+    pub version: i32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -132,6 +139,77 @@ impl YorishiroMcpServer {
             entity_entities::delete_for_actor(self.app_context(), &actor, args.entity_id).await
         );
         ok_json(serde_json::json!({ "deleted": true }))
+    }
+
+    #[tool(description = "List an entity's stored versions, newest first.")]
+    pub(crate) async fn list_entity_versions(
+        &self,
+        Parameters(args): Parameters<GetEntityArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let actor = verified!(self, parts);
+        ok_json(try_tool!(
+            entity_versions::list_for_actor(self.app_context(), &actor, args.entity_id).await
+        ))
+    }
+
+    #[tool(description = "Get one stored version of an entity.")]
+    pub(crate) async fn get_entity_version(
+        &self,
+        Parameters(args): Parameters<EntityVersionArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let actor = verified!(self, parts);
+        ok_json(try_tool!(
+            entity_versions::get_for_actor(
+                self.app_context(),
+                &actor,
+                args.entity_id,
+                args.version
+            )
+            .await
+        ))
+    }
+
+    #[tool(
+        description = "Permanently delete one stored version of an entity. A live entity's current version cannot be deleted."
+    )]
+    pub(crate) async fn delete_entity_version(
+        &self,
+        Parameters(args): Parameters<EntityVersionArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let actor = verified!(self, parts);
+        try_tool!(
+            entity_versions::delete_for_actor(
+                self.app_context(),
+                &actor,
+                args.entity_id,
+                args.version
+            )
+            .await
+        );
+        ok_json(serde_json::json!({ "deleted": true }))
+    }
+
+    #[tool(
+        description = "Write a stored version back as the entity's newest state, validated against the workspace's active schema."
+    )]
+    pub(crate) async fn restore_entity_version(
+        &self,
+        Parameters(args): Parameters<EntityVersionArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let actor = verified!(self, parts);
+        ok_json(try_tool!(
+            entity_versions::restore_for_actor(
+                self.app_context(),
+                &actor,
+                args.entity_id,
+                args.version
+            )
+            .await
+        ))
     }
 
     #[tool(description = "List entities.")]

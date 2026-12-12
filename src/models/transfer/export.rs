@@ -38,6 +38,7 @@ pub(crate) async fn export_jsonl(
     }
     let mut entity_pages = entity_entities::Entity::find()
         .filter(entities::Column::WorkspaceId.eq(workspace_id))
+        .filter(entities::Column::DeletedAt.is_null())
         .cursor_by(entities::Column::Id)
         .into_model::<EntityRecord>();
     entity_pages.first(PAGE_SIZE);

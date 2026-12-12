@@ -85,7 +85,7 @@ pub fn validate_data(
     }
 }
 
-pub(super) fn resolve_entity_type<'a>(
+pub(crate) fn resolve_entity_type<'a>(
     definition: &'a metaschema::MetaSchemaDefinition,
     entity_type: &str,
 ) -> Result<&'a metaschema::EntityTypeDef, YorishiroError> {

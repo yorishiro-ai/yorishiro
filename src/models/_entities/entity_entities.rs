@@ -27,6 +27,8 @@ pub struct Model {
     pub embedding_result_revision: Option<i64>,
     pub embedding_result_failed: Option<bool>,
     pub schema_id: Uuid,
+    pub version: i32,
+    pub deleted_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -35,6 +37,8 @@ pub enum Relation {
     ComputeChunkResults,
     #[sea_orm(has_many = "super::entity_embeddings::Entity")]
     EntityEmbeddings,
+    #[sea_orm(has_many = "super::entity_versions::Entity")]
+    EntityVersions,
     #[sea_orm(
         belongs_to = "super::schema_schemas::Entity",
         from = "(Column::WorkspaceId, Column::SchemaId, Column::SchemaVersion)",
@@ -78,6 +82,12 @@ impl Related<super::compute_chunk_results::Entity> for Entity {
 impl Related<super::entity_embeddings::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EntityEmbeddings.def()
+    }
+}
+
+impl Related<super::entity_versions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EntityVersions.def()
     }
 }
 

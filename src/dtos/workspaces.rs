@@ -28,6 +28,7 @@ pub(crate) struct WorkspaceDetail {
     pub(crate) max_entities: Option<i32>,
     pub(crate) effective_max_entities: Option<i32>,
     pub(crate) schema_id: Option<Uuid>,
+    pub(crate) versioning: crate::models::workspace_workspaces::WorkspaceVersioning,
     /// The embedding the workspace uses: its stamp, else its own provider, else the deployment default.
     pub(crate) embedding_model: Option<String>,
     pub(crate) embedding_dimensions: Option<i32>,
@@ -47,4 +48,12 @@ pub(crate) struct UpdateWorkspaceRequest {
     /// Case-sensitive tag changes. `Name` is the display name; omission keeps a key and null removes it.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PutWorkspaceVersioningRequest {
+    /// `enabled` starts versioning; `suspended` pauses it without discarding history.
+    /// Once enabled, the workspace cannot return to `disabled`.
+    pub(crate) versioning: crate::models::workspace_workspaces::WorkspaceVersioning,
 }

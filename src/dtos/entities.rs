@@ -73,3 +73,9 @@ pub(crate) struct ReindexResponse {
     /// The job ID assigned by the queue provider.
     pub(crate) migration_job_id: String,
 }
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct EntityVersionPath {
+    pub(crate) entity_id: Uuid,
+    pub(crate) version: i32,
+}

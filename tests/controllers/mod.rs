@@ -1,6 +1,7 @@
 mod access_keys;
 mod auth;
 mod entities;
+mod entity_versions;
 mod export;
 mod groups;
 pub(crate) mod iam;

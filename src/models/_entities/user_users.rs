@@ -32,6 +32,8 @@ pub enum Relation {
     AccessKeys,
     #[sea_orm(has_many = "super::compute_nodes::Entity")]
     ComputeNodes,
+    #[sea_orm(has_many = "super::entity_versions::Entity")]
+    EntityVersions,
     #[sea_orm(has_many = "super::job_results::Entity")]
     JobResults,
     #[sea_orm(has_many = "super::template_reviews::Entity")]
@@ -61,6 +63,12 @@ impl Related<super::access_keys::Entity> for Entity {
 impl Related<super::compute_nodes::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::ComputeNodes.def()
+    }
+}
+
+impl Related<super::entity_versions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EntityVersions.def()
     }
 }
 

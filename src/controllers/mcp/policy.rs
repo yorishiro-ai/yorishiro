@@ -66,6 +66,10 @@ pub(crate) fn workspace_selection_tool(name: &str) -> bool {
             | "undo_migration_job"
             | "update_entity"
             | "get_caller_identity"
+            | "list_entity_versions"
+            | "get_entity_version"
+            | "delete_entity_version"
+            | "restore_entity_version"
     )
 }
 
