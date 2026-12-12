@@ -204,6 +204,7 @@ actions! {
     GetEntityTypeJsonSchema: Schema, Read, Workspace;
     CreateSchema: Schema, Write, Workspace;
     ArchiveSchema: Schema, Write, Workspace;
+    UpdateSchema: Schema, Write, Workspace;
     DeleteSchema: Schema, Write, Workspace;
     ListSchemaForks: Schema, List, Workspace;
     GetSchemaFork: Schema, Read, Workspace;

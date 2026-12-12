@@ -10,7 +10,9 @@ use uuid::Uuid;
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
-use crate::dtos::schemas::{CreateSchemaRequest, CreateSchemaResponse, SchemaVersionPath};
+use crate::dtos::schemas::{
+    CreateSchemaRequest, CreateSchemaResponse, SchemaVersionPath, UpdateSchemaRequest,
+};
 use crate::models::schema_schemas::{self, SchemaBodyRecord, SchemaRecord, SchemaSummary};
 
 pub(crate) async fn archive_schema(
@@ -96,6 +98,19 @@ async fn get_schema_body(
     ))
 }
 
+async fn update_schema(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
+        crate::dtos::common::SchemaIdPath<Uuid>,
+    >,
+    Json(body): Json<UpdateSchemaRequest>,
+) -> Result<Json<SchemaBodyRecord>, ApiError> {
+    Ok(Json(
+        schema_schemas::update_body_for_actor(&ctx, actor, schema_id, body.resource_tags).await?,
+    ))
+}
+
 async fn get_schema_version(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -150,6 +165,10 @@ pub fn routes() -> Routes {
         .add(
             "/{schema_id}",
             aide::axum::routing::get_with(get_schema_body, |op| op.id("GetSchema")),
+        )
+        .add(
+            "/{schema_id}",
+            aide::axum::routing::patch_with(update_schema, |op| op.id("UpdateSchema")),
         )
         .add(
             "/{schema_id}/versions",

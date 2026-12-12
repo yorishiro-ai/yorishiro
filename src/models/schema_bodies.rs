@@ -16,6 +16,19 @@ pub(super) async fn get(conn: &impl ConnectionTrait, id: Uuid) -> Result<Model, 
         .or_not_found("schema body was not found")
 }
 
+pub(super) async fn get_in_workspace(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<Model, YorishiroError> {
+    Entity::find_by_id(id)
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .one(conn)
+        .await
+        .internal()?
+        .or_not_found("schema body was not found")
+}
+
 pub(crate) async fn workspace_for_actor(
     conn: &impl ConnectionTrait,
     actor: &crate::models::access_keys::AuthContext,

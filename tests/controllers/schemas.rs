@@ -73,11 +73,12 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             }
         });
         let v1_id = create_schema_version(&request, &key, &definition).await;
-        let v2_id = create_schema_version(&request, &key, &definition).await;
-        let v3_id = create_schema_version(&request, &key, &definition).await;
+        create_schema_version(&request, &key, &definition).await;
+        create_schema_version(&request, &key, &definition).await;
+        let versions = format!("/api/schemas/{v1_id}/versions");
 
         request
-            .delete(&format!("/api/schemas/{v2_id}"))
+            .delete(&format!("{versions}/2"))
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
         let read_key = crate::requests::fixtures::issue_access_key(
@@ -87,20 +88,20 @@ async fn schema_deletion_refuses_active_versions_and_references() {
         )
         .await;
         request
-            .delete(&format!("/api/schemas/{v2_id}"))
+            .delete(&format!("{versions}/2"))
             .add_header("Authorization", format!("Bearer {read_key}"))
             .await
             .assert_status(StatusCode::FORBIDDEN);
 
         request
-            .delete(&format!("/api/schemas/{v3_id}"))
+            .delete(&format!("{versions}/3"))
             .add_header("Authorization", format!("Bearer {key}"))
             .await
             .assert_status(StatusCode::CONFLICT);
 
         // The workspace no longer pins its first version.
         request
-            .delete(&format!("/api/schemas/{v1_id}"))
+            .delete(&format!("{versions}/1"))
             .add_header("Authorization", format!("Bearer {key}"))
             .await
             .assert_status(StatusCode::NO_CONTENT);
@@ -109,7 +110,7 @@ async fn schema_deletion_refuses_active_versions_and_references() {
         let delete = async || {
             barrier.wait().await;
             request
-                .delete(&format!("/api/schemas/{v2_id}"))
+                .delete(&format!("{versions}/2"))
                 .add_header("Authorization", format!("Bearer {key}"))
                 .await
         };
@@ -124,7 +125,7 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             second.text()
         );
         request
-            .get(&format!("/api/schemas/{v2_id}"))
+            .get(&format!("{versions}/2"))
             .add_header("Authorization", format!("Bearer {key}"))
             .await
             .assert_status(StatusCode::NOT_FOUND);
@@ -145,7 +146,7 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .to_owned();
         create_schema_version(&request, &key, &definition).await;
         let blocked = request
-            .delete(&format!("/api/schemas/{v3_id}"))
+            .delete(&format!("{versions}/3"))
             .add_header("Authorization", format!("Bearer {key}"))
             .await;
         blocked.assert_status(StatusCode::CONFLICT);

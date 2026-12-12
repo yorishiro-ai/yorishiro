@@ -31,6 +31,14 @@ pub(crate) struct SchemaVersionMutationArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateSchemaArgs {
+    pub schema_id: Uuid,
+    /// Tags to set. A null value removes the key.
+    pub resource_tags: std::collections::BTreeMap<String, Option<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub(crate) struct SchemaVersionArgs {
     pub schema_id: Uuid,
     pub version: i32,
@@ -94,7 +102,7 @@ impl YorishiroMcpServer {
         )
     }
     #[tool(
-        description = "Delete an archived schema version that nothing references. The error names any remaining references."
+        description = "Delete the schema body and all versions, or only the specified archived version. Refuses when entities, undo snapshots, or forks still reference it."
     )]
     pub(crate) async fn delete_schema(
         &self,
@@ -112,6 +120,23 @@ impl YorishiroMcpServer {
             .await
         );
         ok_json(serde_json::json!({ "deleted": true }))
+    }
+    #[tool(description = "Patch the resource tags on a schema body. A null value removes a tag.")]
+    pub(crate) async fn update_schema(
+        &self,
+        Parameters(args): Parameters<UpdateSchemaArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let actor = verified!(self, parts);
+        render(
+            schema_schemas::update_body_for_actor(
+                self.app_context(),
+                actor,
+                args.schema_id,
+                args.resource_tags,
+            )
+            .await,
+        )
     }
     #[tool(
         description = "List schema summaries, including archived versions and each result's workspace ID."

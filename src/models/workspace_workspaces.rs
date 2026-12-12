@@ -675,12 +675,17 @@ pub(crate) async fn mark_active(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
 ) -> Result<(), YorishiroError> {
+    set_schema_status(conn, workspace_id, WorkspaceStatus::Active).await
+}
+
+pub(super) async fn set_schema_status(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    status: WorkspaceStatus,
+) -> Result<(), YorishiroError> {
     use crate::models::_entities::workspace_workspaces::Column;
     Entity::update_many()
-        .col_expr(
-            Column::Status,
-            Expr::value(WorkspaceStatus::Active.as_db_str()),
-        )
+        .col_expr(Column::Status, Expr::value(status.as_db_str()))
         .filter(Column::Id.eq(workspace_id))
         .exec(conn)
         .await

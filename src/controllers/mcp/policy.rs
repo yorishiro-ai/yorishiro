@@ -62,6 +62,7 @@ pub(crate) fn workspace_selection_tool(name: &str) -> bool {
             | "reindex_workspace"
             | "search_entities"
             | "update_relation"
+            | "update_schema"
             | "undo_migration_job"
             | "update_entity"
             | "get_caller_identity"

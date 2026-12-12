@@ -38,11 +38,15 @@ async fn archived_schema_deletion_names_every_history_reference() {
             id: Set(Uuid::now_v7()), tenant_id: Set(tenant.tenant_id), workspace_id: Set(tenant.workspace_id),
             fork_id: Set(fork.id), schema_body_id: Set(versions[0]), schema_version: Set(6), ..Default::default()
         }.insert(&ctx.db).await.unwrap();
-        request.delete(&format!("/api/schemas/{}", versions[0]))
+        request.delete(&format!("/api/schemas/{}/versions/1", versions[0]))
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await
             .assert_status(StatusCode::NO_CONTENT);
+        let body = request.delete(&format!("/api/schemas/{}", versions[0]))
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
+        body.assert_status(StatusCode::CONFLICT);
+        assert!(body.text().contains("entity snapshots"), "{}", body.text());
         for (version, blocker) in [(1,"entity snapshots"), (3,"schema forks"), (4,"schema forks"), (5,"schema fork heads")] {
-            let response = request.delete(&format!("/api/schemas/{}", versions[version]))
+            let response = request.delete(&format!("/api/schemas/{}/versions/{}", versions[0], version + 1))
                 .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
             response.assert_status(StatusCode::CONFLICT);
             assert!(response.text().contains(blocker), "missing {blocker}: {}", response.text());
@@ -61,7 +65,7 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let definition = json!({"name":"incoming-fork", "entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let source_body = create_schema_version(&request, &tenant.api_key, &definition).await.parse().unwrap();
-        let source: Uuid = create_schema_version(&request, &tenant.api_key, &definition).await.parse().unwrap();
+        create_schema_version(&request, &tenant.api_key, &definition).await;
         create_schema_version(&request, &tenant.api_key, &definition).await;
         let txn = ctx.db.begin().await.unwrap();
         let destination_name = format!("incoming-fork-target-{}", Uuid::now_v7());
@@ -76,11 +80,15 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
             fork_schema_body_id: Set(target.0.schema_body_id.unwrap()), fork_schema_version: Set(target.0.version), customized: Set(false), ..Default::default()
         }.insert(&txn).await.unwrap();
         txn.commit().await.unwrap();
-        let response = request.delete(&format!("/api/schemas/{source}"))
+        let response = request.delete(&format!("/api/schemas/{source_body}/versions/2"))
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
         response.assert_status(StatusCode::CONFLICT);
         assert!(response.text().contains("schema forks"), "{}", response.text());
         assert!(!response.text().contains(&destination.id.to_string()));
+        let body = request.delete(&format!("/api/schemas/{source_body}"))
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
+        body.assert_status(StatusCode::CONFLICT);
+        assert!(body.text().contains("schema forks"), "{}", body.text());
         let workspace = request.delete(&format!("/api/workspaces/{}", tenant.workspace_id))
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
         workspace.assert_status(StatusCode::CONFLICT);

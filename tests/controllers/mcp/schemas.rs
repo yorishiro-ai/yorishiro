@@ -9,6 +9,139 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one schema exercises tag updates, deletion guards and recreation across both entry points"
+)]
+async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let definition = json!({
+            "name": "notes",
+            "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
+        });
+        let create = async || {
+            let response = request
+                .post("/api/schemas")
+                .add_header("Authorization", &auth)
+                .json(&definition)
+                .await;
+            response.assert_status(StatusCode::CREATED);
+            response.json::<Value>()["schema"].clone()
+        };
+        let first = create().await;
+        let body = &first["schema_body_id"];
+        let path = format!("/api/schemas/{}", body.as_str().unwrap());
+        let entity = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"title":"keep"}}))
+            .await;
+        entity.assert_status(StatusCode::CREATED);
+        let entity_id = entity.json::<Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(create().await["version"], 2);
+
+        let tagged = request
+            .patch(&path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"resource_tags":{"Name":"Notes","Owner":"Me"}}))
+            .await;
+        tagged.assert_status_ok();
+        assert_eq!(tagged.json::<Value>()["active_version"], 2);
+        let session = initialize(&request).await;
+        let patched = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "update_schema",
+            json!({"schema_id":body,"resource_tags":{"Name":null,"Stage":"Dev"}}),
+        )
+        .await;
+        assert_eq!(
+            tool_result_json(&patched)["resource_tags"],
+            json!({"Owner":"Me","Stage":"Dev"})
+        );
+        request
+            .patch(&path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"resource_tags":{"yrn:reserved":"no"}}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let exact = request
+            .get(&format!("{path}/versions/1"))
+            .add_header("Authorization", &auth)
+            .await;
+        exact.assert_status_ok();
+        assert_eq!(exact.json::<Value>()["definition"], first["definition"]);
+
+        let blocked = request
+            .delete(&path)
+            .add_header("Authorization", &auth)
+            .await;
+        blocked.assert_status(StatusCode::CONFLICT);
+        assert!(blocked.text().contains("entities"), "{}", blocked.text());
+        let blocked_mcp = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "delete_schema",
+            json!({"schema_id":body}),
+        )
+        .await;
+        assert_eq!(blocked_mcp["result"]["isError"], true);
+        assert!(blocked_mcp.to_string().contains("entities"));
+
+        request
+            .delete(&format!("/api/entities/{entity_id}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let deleted = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "delete_schema",
+            json!({"schema_id":body}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&deleted)["deleted"], true);
+        request
+            .get(&path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+        request
+            .get("/api/schemas/active")
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+        let recreated = create().await;
+        assert_ne!(recreated["schema_body_id"], *body);
+        assert_eq!(recreated["version"], 1);
+        let new_path = format!(
+            "/api/schemas/{}",
+            recreated["schema_body_id"].as_str().unwrap()
+        );
+        let record = request
+            .get(&new_path)
+            .add_header("Authorization", &auth)
+            .await;
+        record.assert_status_ok();
+        assert_eq!(record.json::<Value>()["resource_tags"], json!({}));
+        request
+            .delete(&new_path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -222,8 +355,8 @@ async fn delete_schema_tool_enforces_scope_and_removes_an_archived_version() {
         let denied = mcp_call(&request, &session, &read_key, 2, "tools/call", json!({"name":"delete_schema","arguments":{"schema_id":v1_id}})).await;
         assert_eq!(denied["result"]["isError"], true);
         request.post(&format!("/api/schemas/{v2_id}:archive")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status_ok();
-        let deleted = mcp_call(&request, &session, &tenant.api_key, 5, "tools/call", json!({"name":"delete_schema","arguments":{"schema_id":v2_id}})).await;
+        let deleted = mcp_call(&request, &session, &tenant.api_key, 5, "tools/call", json!({"name":"delete_schema","arguments":{"schema_id":v1_id,"version":2}})).await;
         assert_eq!(tool_result_json(&deleted)["deleted"], true);
-        request.get(&format!("/api/schemas/{v2_id}")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::NOT_FOUND);
+        request.get(&format!("/api/schemas/{v1_id}/versions/2")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::NOT_FOUND);
     }).await;
 }
