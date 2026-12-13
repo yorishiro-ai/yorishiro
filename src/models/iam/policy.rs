@@ -131,8 +131,13 @@ macro_rules! actions {
             }
 
             /// Whether the action changes the tenant itself (its members, keys, policies or workspaces), which must exclude every IAM evaluation of that tenant.
-            pub(crate) const fn changes_tenant(self) -> bool {
-                matches!(self.scope(), Scope::Tenant) && matches!(self.access_level(), AccessLevel::Write)
+            /// Managing permissions is such a change even though it is not a plain write: it grants or revokes what others may do.
+            pub const fn changes_tenant(self) -> bool {
+                matches!(self.scope(), Scope::Tenant)
+                    && matches!(
+                        self.access_level(),
+                        AccessLevel::Write | AccessLevel::PermissionsManagement
+                    )
             }
         }
     };
