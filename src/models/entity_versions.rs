@@ -243,7 +243,8 @@ pub(crate) async fn delete_version(
 
 /// Writes a chosen version back as the newest state, validated against the workspace's active schema.
 ///
-/// The state displaced by the restore is kept as a version too, so a restore is itself reversible.
+/// When enabled, the displaced live state stays in history so the restore is reversible.
+/// A delete marker never supplies a historical state, and restoring it never reuses a purged version number.
 pub(crate) async fn restore(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -269,14 +270,26 @@ pub(crate) async fn restore(
         .schema_body_id
         .or_internal("schema body is missing")?;
     let mut active: entities::ActiveModel = entity.clone().into();
-    if workspace_versioning == WorkspaceVersioning::Enabled {
-        // The state being displaced stays readable, including the pre-delete state of a marker.
+    let enabled = workspace_versioning == WorkspaceVersioning::Enabled;
+    if enabled && entity.deleted_at.is_none() {
         record(
             conn,
             &EntityRecord::from(entity.clone()),
             entity.updated_by.or(entity.created_by),
         )
         .await?;
+    }
+    let needs_new_version = enabled
+        || (entity.deleted_at.is_some()
+            && Entity::find()
+                .filter(Column::WorkspaceId.eq(workspace_id))
+                .filter(Column::EntityId.eq(entity_id))
+                .filter(Column::Version.eq(entity.version))
+                .count(conn)
+                .await
+                .internal()?
+                == 0);
+    if needs_new_version {
         active.version = ActiveValue::Set(entity.version + 1);
     }
     active.data = ActiveValue::Set(selected.data);
@@ -286,10 +299,10 @@ pub(crate) async fn restore(
     active.updated_by = ActiveValue::Set(updated_by);
     let saved = active.update(conn).await.internal()?;
     let saved = EntityRecord::from(saved);
-    match workspace_versioning {
-        WorkspaceVersioning::Enabled => record(conn, &saved, updated_by).await?,
-        WorkspaceVersioning::Suspended => overwrite_current(conn, &saved).await?,
-        WorkspaceVersioning::Disabled => {}
+    if needs_new_version {
+        record(conn, &saved, updated_by).await?;
+    } else {
+        overwrite_current(conn, &saved).await?;
     }
     Ok(saved)
 }

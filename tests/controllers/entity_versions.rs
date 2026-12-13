@@ -142,6 +142,51 @@ async fn versioning_delete_marker_keeps_history() {
 }
 
 #[tokio::test]
+async fn restoring_a_delete_marker_does_not_reuse_a_purged_version() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let (id, versions_path) =
+            enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
+
+        for (mode, purged) in [("enabled", 2), ("suspended", 3)] {
+            request
+                .delete(&format!("/api/entities/{id}"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(StatusCode::NO_CONTENT);
+            request
+                .delete(&format!("{versions_path}/{purged}"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(StatusCode::NO_CONTENT);
+            request
+                .put(&format!(
+                    "/api/workspaces/{}/versioning",
+                    tenant.workspace_id
+                ))
+                .add_header("Authorization", &auth)
+                .json(&json!({"versioning": mode}))
+                .await
+                .assert_status_ok();
+
+            let restored = request
+                .post(&format!("{versions_path}/1/restore"))
+                .add_header("Authorization", &auth)
+                .await;
+            restored.assert_status_ok();
+            assert_eq!(restored.json::<Value>()["version"], purged + 1);
+            request
+                .get(&format!("{versions_path}/{purged}"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(StatusCode::NOT_FOUND);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn versioning_suspends_overwrites_and_purges() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
