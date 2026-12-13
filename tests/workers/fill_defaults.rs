@@ -174,7 +174,11 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let crate::requests::fixtures::TestTenant { tenant_id: tenant, workspace_id: workspace, api_key: key, owner_id,  } = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default(),
         ).await;
         let iam_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant, owner_id).await;
+        request.put(&format!("/api/workspaces/{workspace}/versioning"))
+            .add_header("Authorization", format!("Bearer {key}"))
+            .json(&json!({"versioning":"enabled"})).await.assert_status_ok();
         let mut entity_id = None;
+        let mut marker_id = None;
         for (version, fields) in [json!({"title": {"type": "string", "required": true}}),
             json!({"title": {"type": "string", "required": true}, "rank": {"type": "integer", "required": true, "default": 7}})]
             .into_iter().enumerate()
@@ -186,6 +190,11 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
                 entity_id = Some(entity_entities::create(&ctx.db, workspace, entity_entities::CreateEntityInput {
                     entity_type: "note".into(), data: json!({"title": "before"}),
                 }, None).await.unwrap().id);
+                let removed = entity_entities::create(&ctx.db, workspace, entity_entities::CreateEntityInput {
+                    entity_type: "note".into(), data: json!({"title": "deleted"}),
+                }, None).await.unwrap().id;
+                entity_entities::delete(&ctx.db, workspace, removed).await.unwrap();
+                marker_id = Some(removed);
             }
         }
         let response = request.post("/api/migration-jobs/fill-defaults")
@@ -205,6 +214,11 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         assert_eq!(report.needs_values, 0);
         assert_eq!(report.behind_but_valid, 1);
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 1);
+        assert_eq!(embedding_dispatches(&ctx, workspace, marker_id.unwrap()).await, 0);
+        let filled = request.get(&format!("/api/migration-jobs/{id}"))
+            .add_header("Authorization", format!("Bearer {key}")).await;
+        filled.assert_status_ok();
+        assert_eq!(filled.json::<serde_json::Value>()["result"]["entities_updated"], 1);
         let response = request.post(&format!("/api/migration-jobs/{id}:undo"))
             .add_header("Authorization", format!("Bearer {key}"))
             .await;
