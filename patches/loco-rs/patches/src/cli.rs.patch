@@ -11,7 +11,18 @@
      },
      doctor,
      environment::{resolve_from_env, Environment, DEFAULT_ENVIRONMENT},
-@@ -806,34 +806,20 @@
+@@ -785,6 +785,10 @@
+ #[cfg(feature = "with-db")]
+ pub async fn main<H: Hooks, M: MigratorTrait>() -> crate::Result<()> {
+     let cli: Cli = Cli::parse();
++    if matches!(cli.command, Commands::Version {}) {
++        println!("{}", H::app_version());
++        return Ok(());
++    }
+     let environment: Environment = cli.environment.unwrap_or_else(resolve_from_env).into();
+ 
+     // `doctor --production` used to be a filter over which checks ran, while the
+@@ -806,34 +810,20 @@
          _ => environment,
      };
  
@@ -50,8 +61,46 @@
              let serve_params = ServeParams {
                  port: port.unwrap_or(boot_result.app_context.config.server.port),
                  binding: binding
-@@ -987,29 +973,20 @@
+@@ -929,9 +919,6 @@
+                 }
+             }
+         }
+-        Commands::Version {} => {
+-            println!("{}", H::app_version());
+-        }
+         Commands::Watch {
+             worker,
+             server_and_worker,
+@@ -961,7 +948,7 @@
+                 ))
+             })?;
+         }
+-        // `Start` and (with `with-db`) `Db` are handled by the caller before
++        // `Start`, `Version` and (with `with-db`) `Db` are handled by the caller before
+         // delegating here. Map them to an explicit error instead of a
+         // wildcard arm so the match stays exhaustive against future
+         // `Commands` variants.
+@@ -971,6 +958,12 @@
+                  `dispatch_common`",
+             ));
+         }
++        Commands::Version {} => {
++            return Err(Error::string(
++                "internal error: `Version` command must be handled by the caller, not \
++                 `dispatch_common`",
++            ));
++        }
+         #[cfg(feature = "with-db")]
+         Commands::Db { .. } => {
+             return Err(Error::string(
+@@ -985,31 +978,26 @@
+ #[cfg(not(feature = "with-db"))]
+ pub async fn main<H: Hooks>() -> crate::Result<()> {
      let cli = Cli::parse();
++    if matches!(cli.command, Commands::Version {}) {
++        println!("{}", H::app_version());
++        return Ok(());
++    }
      let environment: Environment = cli.environment.unwrap_or_else(resolve_from_env).into();
  
 -    let config = H::load_config(&environment).await?;
@@ -84,7 +133,7 @@
              let serve_params = ServeParams {
                  port: port.unwrap_or(boot_result.app_context.config.server.port),
                  binding: binding
-@@ -1018,6 +995,38 @@
+@@ -1018,6 +1006,38 @@
              start::<H>(boot_result, serve_params, no_banner).await?;
          }
          command => dispatch_common::<H>(command, &environment, app_context).await?,
