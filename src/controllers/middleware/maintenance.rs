@@ -16,14 +16,10 @@ fn always_served(path: &str) -> bool {
     matches!(path, "/_ping" | "/_health" | "/_readiness")
 }
 
-/// MCP performs its read-only check at tool dispatch, where the operation is known.
-/// Full lock still applies here to both transports.
+/// MCP performs its read-only check at tool dispatch, where the operation is known, so the HTTP request itself counts as a read.
+/// The classification is shared with the audit trail, so a route with a write effect is refused here and recorded as a write there.
 fn is_write(request: &Request) -> bool {
-    if request.uri().path() == "/mcp" {
-        return false;
-    }
-    !matches!(request.method().as_str(), "GET" | "HEAD" | "OPTIONS")
-        && !super::access_log::is_read_only_post(request.uri().path())
+    !super::access_log::request_is_read_only(request.method().as_str(), request.uri().path())
 }
 
 pub(crate) async fn maintenance_guard(

@@ -110,6 +110,39 @@ async fn authorize_and_callback_404_when_unconfigured() {
     .await;
 }
 
+/// Maintenance must refuse the callback before it provisions anyone or issues a login key, even though the identity provider delivers it as a `GET`.
+#[tokio::test]
+async fn read_only_maintenance_refuses_the_callback_before_it_writes() {
+    boot_request_with::<App, _, _>(&oauth_overrides(), |request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        yorishiro::models::system_maintenance::set(
+            &ctx.db,
+            yorishiro::models::system_maintenance::MaintenanceMode::ReadOnly,
+            30,
+            None,
+        )
+        .await
+        .expect("maintenance state is writable in the test database");
+        let users_before = user_users::Entity::find().count(&ctx.db).await.unwrap();
+
+        let callback = request.get("/auth/oauth/callback?code=abc&state=xyz").await;
+
+        assert_eq!(
+            callback.status_code(),
+            423,
+            "the callback writes, so read-only maintenance must refuse it before it parses state: {:?}",
+            callback.text()
+        );
+        assert_eq!(callback.header(header::RETRY_AFTER), "30");
+        assert_eq!(
+            user_users::Entity::find().count(&ctx.db).await.unwrap(),
+            users_before,
+            "a refused callback must not provision anyone"
+        );
+    })
+    .await;
+}
+
 /// `authorize` reaches the identity provider to fetch its discovery document before it can redirect anywhere, so a configured but unreachable issuer fails loudly with an internal error rather than a redirect to nowhere.
 #[tokio::test]
 async fn authorize_fails_loudly_against_an_unreachable_issuer() {

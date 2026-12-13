@@ -146,6 +146,28 @@ pub(crate) fn is_read_only_post(path: &str) -> bool {
     path == "/api/simulate-principal-policy"
 }
 
+/// Paths that change state while arriving as a read method.
+///
+/// The identity provider redirects the browser with `GET`, so the OAuth callback cannot be a `POST`, yet it provisions the user and issues a login key.
+/// Maintenance and the audit trail both read this classification, so a route cannot be a write for one and a read for the other.
+fn has_write_effect(path: &str) -> bool {
+    path == "/auth/oauth/callback"
+}
+
+/// Whether a request only reads state.
+///
+/// MCP performs its own check at tool dispatch, where the operation is known, so the HTTP request itself counts as a read.
+#[must_use]
+pub fn request_is_read_only(method: &str, path: &str) -> bool {
+    if path == "/mcp" {
+        return true;
+    }
+    if has_write_effect(path) {
+        return false;
+    }
+    matches!(method, "GET" | "HEAD" | "OPTIONS") || is_read_only_post(path)
+}
+
 pub(crate) fn source_ip(extensions: &axum::http::Extensions) -> Option<std::net::IpAddr> {
     super::client_network::client_ip(extensions)
 }
@@ -298,9 +320,7 @@ async fn log_request(
         },
         operation: &operation,
         request_id: request_id.as_ref(),
-        read_only: is_mcp
-            || matches!(request.method().as_str(), "GET" | "HEAD")
-            || is_read_only_post(request.uri().path()),
+        read_only: request_is_read_only(request.method().as_str(), request.uri().path()),
         source_ip: source_ip(request.extensions()),
         user_agent: &user_agent,
         parameters,
