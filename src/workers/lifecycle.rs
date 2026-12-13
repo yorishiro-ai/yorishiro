@@ -176,21 +176,18 @@ where
             }
             deferred
         }
-        Ok(WorkStatus { retry_after: None }) => {
-            attempt
-                .finish(
-                    &ctx.db,
-                    LifecycleStatus::Completed,
-                    None,
-                    TrailNote {
-                        resources,
-                        error: None,
-                    },
-                )
-                .await
-                .map_err(|error| message(&error))?;
-            Ok(())
-        }
+        Ok(WorkStatus { retry_after: None }) => attempt
+            .finish(
+                &ctx.db,
+                LifecycleStatus::Completed,
+                None,
+                TrailNote {
+                    resources,
+                    error: None,
+                },
+            )
+            .await
+            .map_err(|error| message(&error)),
         Err(error) => {
             attempt
                 .finish(
@@ -262,6 +259,6 @@ async fn defer_and_requeue(
     Ok(())
 }
 
-fn message(error: &sea_orm::DbErr) -> loco_rs::Error {
+fn message(error: &DbErr) -> loco_rs::Error {
     loco_rs::Error::Message(error.to_string())
 }
