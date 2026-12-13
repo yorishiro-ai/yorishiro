@@ -114,6 +114,7 @@ pub(crate) struct EmbeddingKeyDescription {
     pub(crate) base_url: String,
     pub(crate) model: String,
     pub(crate) dimensions: i32,
+    pub(crate) send_dimensions_param: bool,
     /// Always true when present: the row cannot exist without a key.
     /// Callers use the absence of the whole description to mean "not configured".
     pub(crate) configured: bool,
@@ -249,6 +250,7 @@ pub(crate) async fn describe(
             Column::BaseUrl,
             Column::Model,
             Column::Dimensions,
+            Column::SendDimensionsParam,
             Column::QueryInstruction,
             Column::DocumentPrefix,
         ])

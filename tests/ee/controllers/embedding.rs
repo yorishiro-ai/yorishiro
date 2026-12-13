@@ -149,7 +149,8 @@ async fn embedding_key_set_get_and_clear_round_trip() {
                 "base_url": format!("{}/", provider.url),
                 "model": "text-embedding-3-small",
                 "api_key": "sk-secret-value",
-                "dimensions": 1536
+                "dimensions": 1536,
+                "send_dimensions_param": true
             }))
             .await;
         assert_eq!(
@@ -173,6 +174,7 @@ async fn embedding_key_set_get_and_clear_round_trip() {
         assert_eq!(body["base_url"], provider.url);
         assert_eq!(body["model"], "text-embedding-3-small");
         assert_eq!(body["dimensions"], 1536);
+        assert_eq!(body["send_dimensions_param"], true);
         assert_eq!(body["configured"], true);
         let rendered = get.text();
         assert!(
