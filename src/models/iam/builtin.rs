@@ -89,7 +89,7 @@ const WORKSPACE_DATA_SERVICES: [Service; 4] = [
     Service::Migration,
 ];
 
-/// Whether a new policy name collides with a managed one; names compare ignoring case, as AWS does.
+/// Whether a new policy name matches a managed policy name, ignoring case.
 pub(crate) fn is_managed_policy_name(name: &str) -> bool {
     MANAGED_POLICY_NAMES
         .iter()

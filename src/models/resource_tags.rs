@@ -17,7 +17,7 @@ const RESERVED_PREFIX: &str = "yrn:";
 const CHARSET: &str = "letters, digits, spaces and _ . : / = + - @";
 
 /// How a resource type compares tag keys.
-/// IAM users compare them ignoring case, as AWS does, so writing `department` replaces `Department`.
+/// IAM user tag keys compare case-insensitively, so writing `department` replaces `Department`.
 #[derive(Clone, Copy)]
 pub(crate) enum Keys {
     Exact,

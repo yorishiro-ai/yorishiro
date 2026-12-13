@@ -1,7 +1,7 @@
 //! Outbound HTTP to a destination a tenant chose.
 //!
-//! Like an AWS API destination, such a request reaches public addresses only.
-//! An operator widens that with `provider_allowed_networks`.
+//! Requests reach only public addresses by default.
+//! An operator can allow additional networks with `provider_allowed_networks`.
 
 use std::{
     collections::HashMap,
