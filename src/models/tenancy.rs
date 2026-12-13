@@ -457,6 +457,8 @@ pub(crate) async fn create_workspace_in_context(
             message: "max_entities must not be negative".into(),
         });
     }
+    // The plan caps may open their own connection, so resolve them before this transaction holds one.
+    let quota = crate::data::quotas::for_tenant(ctx, actor.tenant_id).await?;
     let txn = crate::db::begin_write(&ctx.db).await.internal()?;
     crate::models::iam::access::require_iam_action(
         &txn,
@@ -467,7 +469,6 @@ pub(crate) async fn create_workspace_in_context(
         },
     )
     .await?;
-    let quota = crate::data::quotas::for_tenant(ctx, actor.tenant_id).await?;
     let workspace = create_workspace_with_quota(
         &txn,
         actor.tenant_id,
