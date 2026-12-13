@@ -14,14 +14,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{YorishiroMcpServer, ok_json};
-use crate::dtos::schemas::CreateSchemaSource;
+use crate::dtos::common::SchemaIdPath;
+use crate::dtos::schemas::{CreateSchemaSource, SchemaVersionPath};
 use crate::models::schema_schemas;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct GetSchemaByIdArgs {
-    pub schema_id: Uuid,
-}
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct SchemaVersionMutationArgs {
@@ -36,12 +32,6 @@ pub(crate) struct UpdateSchemaArgs {
     pub schema_id: Uuid,
     /// Tags to set. A null value removes the key.
     pub resource_tags: std::collections::BTreeMap<String, Option<String>>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct SchemaVersionArgs {
-    pub schema_id: Uuid,
-    pub version: i32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -89,7 +79,7 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn archive_schema(
         &self,
-        Parameters(args): Parameters<SchemaVersionArgs>,
+        Parameters(args): Parameters<SchemaVersionPath>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -169,7 +159,7 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn get_schema(
         &self,
-        Parameters(args): Parameters<GetSchemaByIdArgs>,
+        Parameters(args): Parameters<SchemaIdPath<Uuid>>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -179,7 +169,7 @@ impl YorishiroMcpServer {
     #[tool(description = "Get one schema version by body UUID and version number.")]
     pub(crate) async fn get_schema_version(
         &self,
-        Parameters(args): Parameters<SchemaVersionArgs>,
+        Parameters(args): Parameters<SchemaVersionPath>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);

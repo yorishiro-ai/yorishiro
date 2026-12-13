@@ -13,19 +13,10 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{YorishiroMcpServer, ok_json};
+use crate::dtos::common::RelationIdPath;
 use crate::dtos::relations::CreateRelationRequest;
 use crate::error::{ValidationDetail, ValidationErrorCode, YorishiroError};
 use crate::models::entity_relations::{self, RelationStatus, SetRelationStatusInput};
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct GetRelationArgs {
-    pub relation_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct DeleteRelationArgs {
-    pub relation_id: Uuid,
-}
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ListRelationsArgs {
@@ -98,7 +89,7 @@ impl YorishiroMcpServer {
     #[tool(description = "Get a relation by ID.")]
     pub async fn get_relation(
         &self,
-        Parameters(args): Parameters<GetRelationArgs>,
+        Parameters(args): Parameters<RelationIdPath<Uuid>>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -108,7 +99,7 @@ impl YorishiroMcpServer {
     #[tool(description = "Delete a relation.")]
     pub(crate) async fn delete_relation(
         &self,
-        Parameters(args): Parameters<DeleteRelationArgs>,
+        Parameters(args): Parameters<RelationIdPath<Uuid>>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);

@@ -15,14 +15,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{YorishiroMcpServer, ok_json};
-use crate::dtos::entities::CreateEntityRequest;
+use crate::dtos::common::EntityIdPath;
+use crate::dtos::entities::{CreateEntityRequest, EntityVersionPath};
 use crate::models::entity_entities;
 use crate::models::entity_versions;
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct GetEntityArgs {
-    pub entity_id: Uuid,
-}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -33,17 +29,6 @@ pub(crate) struct UpdateEntityArgs {
     /// Pass the entity's `updated_at` from a prior read to reject stale writes.
     #[serde(default)]
     pub expected_updated_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct DeleteEntityArgs {
-    pub entity_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct EntityVersionArgs {
-    pub entity_id: Uuid,
-    pub version: i32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -96,7 +81,7 @@ impl YorishiroMcpServer {
     #[tool(description = "Get an entity by ID.")]
     pub async fn get_entity(
         &self,
-        Parameters(args): Parameters<GetEntityArgs>,
+        Parameters(args): Parameters<EntityIdPath<Uuid>>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -131,7 +116,7 @@ impl YorishiroMcpServer {
     #[tool(description = "Delete an entity.")]
     pub(crate) async fn delete_entity(
         &self,
-        Parameters(args): Parameters<DeleteEntityArgs>,
+        Parameters(args): Parameters<EntityIdPath<Uuid>>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -144,7 +129,7 @@ impl YorishiroMcpServer {
     #[tool(description = "List an entity's stored versions, newest first.")]
     pub(crate) async fn list_entity_versions(
         &self,
-        Parameters(args): Parameters<GetEntityArgs>,
+        Parameters(args): Parameters<EntityIdPath<Uuid>>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -156,7 +141,7 @@ impl YorishiroMcpServer {
     #[tool(description = "Get one stored version of an entity.")]
     pub(crate) async fn get_entity_version(
         &self,
-        Parameters(args): Parameters<EntityVersionArgs>,
+        Parameters(args): Parameters<EntityVersionPath>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -176,7 +161,7 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn delete_entity_version(
         &self,
-        Parameters(args): Parameters<EntityVersionArgs>,
+        Parameters(args): Parameters<EntityVersionPath>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -197,7 +182,7 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn restore_entity_version(
         &self,
-        Parameters(args): Parameters<EntityVersionArgs>,
+        Parameters(args): Parameters<EntityVersionPath>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -232,7 +217,7 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn get_entity_drift(
         &self,
-        Parameters(args): Parameters<GetEntityArgs>,
+        Parameters(args): Parameters<EntityIdPath<Uuid>>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
