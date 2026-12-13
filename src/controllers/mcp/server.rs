@@ -162,8 +162,9 @@ impl YorishiroMcpServer {
         let call = access_log::Call {
             transport: TrailTransport::Mcp,
             operation,
-            request_id: request_id.as_ref(),
+            request_id: request_id.as_ref().map(LocoRequestId::get),
             read_only: true,
+            trace: true,
             source_ip,
             user_agent: &user_agent,
             parameters: serde_json::json!({}),
@@ -240,8 +241,9 @@ impl ServerHandler for YorishiroMcpServer {
         let call = access_log::Call {
             transport: crate::models::api_events::TrailTransport::Mcp,
             operation: &tool,
-            request_id: request_id.as_ref(),
+            request_id: request_id.as_ref().map(LocoRequestId::get),
             read_only: self.tool_policy.read_only(&tool),
+            trace: true,
             source_ip,
             user_agent: &user_agent,
             parameters,
