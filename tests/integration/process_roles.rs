@@ -2,6 +2,31 @@
 
 use std::process::{Command, Output};
 
+#[test]
+fn version_does_not_open_the_application_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = yorishiro_command(dir.path())
+        .env(
+            "DATABASE_URL",
+            format!(
+                "sqlite://{}/missing/app.sqlite3?mode=rwc",
+                dir.path().display()
+            ),
+        )
+        .arg("version")
+        .output()
+        .expect("run yorishiro version");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim_end(),
+        <yorishiro::App as loco_rs::app::Hooks>::app_version()
+    );
+}
+
 fn yorishiro(dir: &std::path::Path, args: &[&str]) -> Output {
     yorishiro_command(dir)
         .args(args)
