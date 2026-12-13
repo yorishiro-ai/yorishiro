@@ -94,7 +94,8 @@ pub(crate) struct UserPolicy {
 pub(crate) struct PolicyRecord {
     pub policy_id: Uuid,
     pub tenant_id: Uuid,
-    /// `yrn:iam:<tenant-id>:policy/<name>`; a managed policy uses `yorishiro` in place of the tenant id.
+    /// `yrn:iam:<tenant-id>:policy/<name>` for a customer-managed policy.
+    /// `yrn:iam::policy/<name>` for a Yorishiro managed policy.
     pub yrn: String,
     pub name: String,
     #[schemars(with = "BTreeMap<String, String>")]

@@ -58,7 +58,8 @@ Cross-table IAM operations live under `src/models/iam/`, and the shared JSONL im
 ### Not a model
 
 - `migration/src/` and `src/db.rs` are database concerns, not model concerns. They stay outside `models/`.
-- The official templates are static data: `src/data/templates.rs` embeds `src/templates/*.json`. Every start writes them into the template library as rows of the Official tenant; the marketplace publishes them as versions in addition.
+- `src/data/templates.rs` embeds the official templates from `src/templates/*.json`.
+- `Hooks::seed` loads the templates into the Official tenant's template library. On PostgreSQL, Enterprise startup also publishes them as marketplace versions.
 - `src/db.rs` handles connection pooling, two-pool architecture (identity pool for control plane, tenant pool for RLS-scoped requests), and session primitives (`SET ROLE`, `RESET`, `set_config`).
 
 ### Raw SQL
@@ -74,7 +75,7 @@ SeaORM is the default. Raw SQL requires an explicit reason:
 Examples:
 - `src/db.rs`: connection primitives (`SET ROLE`, `RESET`, advisory locks)
 - `src/models/access_keys/authenticate.rs`: `authenticate_access_key($1)`, a SECURITY DEFINER function that bypasses RLS
-- `src/models/entity_embeddings/` and `src/tasks/resync_embeddings.rs`: pgvector `embedding` column operations
+- `src/models/search/` and `src/models/entity_embeddings/`: vector search and index operations
 
 ### MCP placement
 
@@ -91,21 +92,26 @@ Each tool authenticates, parses its arguments, calls a model operation, and rend
 ## Database backends
 
 - SQLite supports a single tenant without RLS.
-- `src/db.rs::require_min_sqlite_connections(2)` requires at least 2 connections.
+- `src/db.rs::require_min_sqlite_connections` requires at least two connections.
 - Vector search uses sqlite-vec (BLOB storage).
 - Models create ids and timestamps on both backends through `db::new_id`, `db::ordered_id` and `db::stamped_*`; no database default or trigger supplies them.
 - The embedding sync token and the template origin detach are application code, not triggers.
 - The embedding column lives in `entity_embeddings` on both backends, with a `(workspace_id, entity_id)` primary key.
 - PostgreSQL uses 64 workspace hash partitions, tenant RLS, and scheduled workspace-specific HNSW promotion starting at 2,000 vectors.
 - Each promoted workspace has one partial pgvector HNSW index: up to 2,000 dimensions on `embedding::vector(N)`, 2,001 through 4,000 on the normalized `halfvec(N)`, and 4,001 through 4,096 on the normalized first 4,000 dimensions as `halfvec(4000)`.
-- Every search takes at most 1,000 index candidates and reranks them in original full-precision coordinates; the `embedding_index_maintenance` scheduler job builds and retires the indexes.
-- Search ranks by cosine distance on both backends.
-- PostgreSQL HNSW can select different candidates from SQLite's exact scan.
+- The `embedding_index_maintenance` scheduler job builds and retires the workspace indexes.
+- Both backends rank by cosine distance and return at most 1,000 candidates. SQLite finds them by exact scan. PostgreSQL HNSW can select a different set, which search reranks using the original full-precision vectors.
 
 ### Database-owned behaviour
 
 PostgreSQL owns RLS policies, per-table grants, `authenticate_access_key`, partitions, and fork read functions.
 Both backends enforce fork integrity with composite foreign keys.
+
+### Schema and entity versions
+
+`schema_bodies` owns stable schema identity and the counter that prevents reuse of deleted version numbers. `schema_schemas` stores individual versions.
+Entities and schema forks refer to exact schema versions. Workspace versioning controls entity snapshots in `entity_versions`.
+Marketplace versions store historical source identifiers independently of the source schema's lifetime.
 
 ### Migration helpers (`migration/src/helpers.rs`)
 
@@ -137,6 +143,7 @@ Both backends enforce fork integrity with composite foreign keys.
 
 Read and follow the applicable rule files before making changes:
 
+- [Glossary](.agents/rules/glossary.md): use when naming domain concepts or writing API and user-facing text.
 - [Editions](.agents/rules/editions.md): edition boundaries, licensing, and overlay wiring.
 - [Testing](.agents/rules/testing.md): test commands, backend requirements, and request teardown.
 - [Git workflow](.agents/rules/git-workflow.md): branches, PRs, CI checks, and releases.
