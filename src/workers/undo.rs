@@ -58,15 +58,13 @@ impl UndoWorker {
                 let report =
                     entity_entities::undo_job(txn, args.actor.workspace_id, args.snapshot_job_id)
                         .await?;
-                for &entity_id in &report.restored_ids {
-                    super::embedding_sync::enqueue_after_write(
-                        &self.ctx,
-                        args.actor.workspace_id,
-                        entity_id,
-                        txn,
-                    )
-                    .await?;
-                }
+                super::dispatch::dispatch_embeddings(
+                    &self.ctx,
+                    args.actor.workspace_id,
+                    report.restored_ids,
+                    txn,
+                )
+                .await?;
                 Ok(
                     serde_json::json!({"job_id": id, "snapshot_job_id": args.snapshot_job_id,
                     "restored": report.restored, "missing": report.missing,

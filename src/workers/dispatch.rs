@@ -12,17 +12,54 @@ use crate::models::queue_job_lifecycles::{Enqueue, Entity, LifecycleStatus};
 pub(crate) async fn dispatch_embedding(
     ctx: &AppContext,
     args: EmbeddingSyncArgs,
-    txn: Option<&sea_orm::DatabaseTransaction>,
 ) -> loco_rs::Result<String> {
-    let spec = JobSpec {
+    dispatch_job(ctx, embedding_spec(args)?, None).await
+}
+
+fn embedding_spec(args: EmbeddingSyncArgs) -> loco_rs::Result<JobSpec> {
+    Ok(JobSpec {
         job_name: EmbeddingSyncArgs::JOB_NAME,
         workspace_id: args.workspace_id,
         class: args.worker_class,
         dispatch_payload: serde_json::to_value(&args).map_err(loco_rs::Error::wrap)?,
         worker_name: EmbeddingSyncWorker::class_name(),
         use_queue_concurrency: false,
+    })
+}
+
+pub(super) async fn dispatch_embeddings(
+    ctx: &AppContext,
+    workspace_id: Uuid,
+    entity_ids: impl IntoIterator<Item = Uuid, IntoIter: Send>,
+    txn: &sea_orm::DatabaseTransaction,
+) -> Result<(), crate::YorishiroError> {
+    use crate::error::ResultExt;
+
+    let mut entity_ids = entity_ids.into_iter();
+    let Some(first) = entity_ids.next() else {
+        return Ok(());
     };
-    dispatch_job(ctx, spec, txn).await
+    let worker_class = super::target::resolve_worker_class(ctx, workspace_id).await?;
+    let spec = |entity_id| {
+        embedding_spec(EmbeddingSyncArgs {
+            lifecycle_id: None,
+            workspace_id,
+            entity_id,
+            worker_class,
+        })
+    };
+    let first = spec(first).internal()?;
+    let lifecycle_id = crate::db::new_id();
+    let target = resolve_target(ctx, &first, lifecycle_id, Some(txn))
+        .await
+        .internal()?;
+    let remaining = entity_ids.map(|id| (spec(id), crate::db::new_id()));
+    for (job, id) in std::iter::once((Ok(first), lifecycle_id)).chain(remaining) {
+        dispatch_to_target(ctx, job.internal()?, id, target, Some(txn))
+            .await
+            .internal()?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn dispatch_reindex(
@@ -163,22 +200,40 @@ pub(crate) async fn dispatch_job(
     caller_txn: Option<&sea_orm::DatabaseTransaction>,
 ) -> loco_rs::Result<String> {
     let lifecycle_id = crate::db::new_id();
-    let class = spec.class.as_db_str();
+    let target = resolve_target(ctx, &spec, lifecycle_id, caller_txn).await?;
+    dispatch_to_target(ctx, spec, lifecycle_id, target, caller_txn).await
+}
 
-    let target = match WorkerTarget::for_job(&ctx.db, spec.class, spec.workspace_id).await {
-        Ok(target) => target,
+async fn resolve_target(
+    ctx: &AppContext,
+    spec: &JobSpec,
+    lifecycle_id: Uuid,
+    caller_txn: Option<&sea_orm::DatabaseTransaction>,
+) -> loco_rs::Result<WorkerTarget> {
+    let class = spec.class.as_db_str();
+    match WorkerTarget::for_job(&ctx.db, spec.class, spec.workspace_id).await {
+        Ok(target) => Ok(target),
         Err(error) => {
             let diagnostic = format!("worker target lookup failed: {error}");
             if let Some(txn) = caller_txn {
-                refuse(txn, &spec, lifecycle_id, None, class, 0, &diagnostic).await;
+                refuse(txn, spec, lifecycle_id, None, class, 0, &diagnostic).await;
             } else {
-                refuse(&ctx.db, &spec, lifecycle_id, None, class, 0, &diagnostic).await;
+                refuse(&ctx.db, spec, lifecycle_id, None, class, 0, &diagnostic).await;
             }
             tracing::error!(workspace_id = %spec.workspace_id, worker_class = class, error = %diagnostic, "queue dispatch refused because the worker target is unknown");
-            return Err(loco_rs::Error::Message(diagnostic));
+            Err(loco_rs::Error::Message(diagnostic))
         }
-    };
+    }
+}
 
+async fn dispatch_to_target(
+    ctx: &AppContext,
+    spec: JobSpec,
+    lifecycle_id: Uuid,
+    target: WorkerTarget,
+    caller_txn: Option<&sea_orm::DatabaseTransaction>,
+) -> loco_rs::Result<String> {
+    let class = spec.class.as_db_str();
     let (plan, concurrency_key, concurrency_limit) = if spec.use_queue_concurrency {
         let policy = match super::queue::concurrency_for(ctx, spec.workspace_id, spec.class).await {
             Ok(policy) => policy,
