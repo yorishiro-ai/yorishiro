@@ -21,7 +21,7 @@ fn embedding_spec(args: EmbeddingSyncArgs) -> loco_rs::Result<JobSpec> {
         job_name: EmbeddingSyncArgs::JOB_NAME,
         workspace_id: args.workspace_id,
         class: args.worker_class,
-        dispatch_payload: serde_json::to_value(&args).map_err(loco_rs::Error::wrap)?,
+        dispatch_payload: serde_json::to_value(args).map_err(loco_rs::Error::wrap)?,
         worker_name: EmbeddingSyncWorker::class_name(),
         use_queue_concurrency: false,
     })
