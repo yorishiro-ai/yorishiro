@@ -12,7 +12,9 @@ use uuid::Uuid;
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::{entity_entities as entities, entity_versions};
-use crate::models::entity_entities::{EntityRecord, resolve_entity_type, validate_data};
+use crate::models::entity_entities::{
+    EntityRecord, check_entity_quota, resolve_entity_type, update_if_token_matches, validate_data,
+};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 use crate::models::schema_schemas;
 use crate::models::stamped::stamped_behavior;
@@ -243,13 +245,15 @@ pub(crate) async fn delete_version(
 
 /// Writes a chosen version back as the newest state, validated against the workspace's active schema.
 ///
-/// The state displaced by the restore is kept as a version too, so a restore is itself reversible.
+/// When enabled, the displaced live state stays in history so the restore is reversible.
+/// A delete marker never supplies a historical state, and restoring it never reuses a purged version number.
 pub(crate) async fn restore(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     entity_id: Uuid,
     version: i32,
     updated_by: Option<Uuid>,
+    quota: Option<i32>,
 ) -> Result<EntityRecord, YorishiroError> {
     let entity = find_entity(conn, workspace_id, entity_id).await?;
     let selected = get(conn, workspace_id, entity_id, version).await?;
@@ -261,6 +265,9 @@ pub(crate) async fn restore(
         });
     }
 
+    if entity.deleted_at.is_some() {
+        check_entity_quota(conn, workspace_id, quota).await?;
+    }
     let schema = schema_schemas::get_workspace_schema_locked(conn, workspace_id).await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &entity.entity_type)?;
     validate_data(entity_type_def, &selected.data)?;
@@ -269,14 +276,26 @@ pub(crate) async fn restore(
         .schema_body_id
         .or_internal("schema body is missing")?;
     let mut active: entities::ActiveModel = entity.clone().into();
-    if workspace_versioning == WorkspaceVersioning::Enabled {
-        // The state being displaced stays readable, including the pre-delete state of a marker.
+    let enabled = workspace_versioning == WorkspaceVersioning::Enabled;
+    if enabled && entity.deleted_at.is_none() {
         record(
             conn,
             &EntityRecord::from(entity.clone()),
             entity.updated_by.or(entity.created_by),
         )
         .await?;
+    }
+    let needs_new_version = enabled
+        || (entity.deleted_at.is_some()
+            && Entity::find()
+                .filter(Column::WorkspaceId.eq(workspace_id))
+                .filter(Column::EntityId.eq(entity_id))
+                .filter(Column::Version.eq(entity.version))
+                .count(conn)
+                .await
+                .internal()?
+                == 0);
+    if needs_new_version {
         active.version = ActiveValue::Set(entity.version + 1);
     }
     active.data = ActiveValue::Set(selected.data);
@@ -284,12 +303,23 @@ pub(crate) async fn restore(
     active.schema_version = ActiveValue::Set(schema.version);
     active.deleted_at = ActiveValue::Set(None);
     active.updated_by = ActiveValue::Set(updated_by);
-    let saved = active.update(conn).await.internal()?;
+    // The quota decision depends on whether the row was a marker when we read it.
+    let saved = update_if_token_matches(
+        conn,
+        workspace_id,
+        entity_id,
+        entity.embedding_sync_token,
+        active,
+    )
+    .await?
+    .ok_or_else(|| YorishiroError::Conflict {
+        message: format!("entity '{entity_id}' changed during restore; re-read it and retry"),
+    })?;
     let saved = EntityRecord::from(saved);
-    match workspace_versioning {
-        WorkspaceVersioning::Enabled => record(conn, &saved, updated_by).await?,
-        WorkspaceVersioning::Suspended => overwrite_current(conn, &saved).await?,
-        WorkspaceVersioning::Disabled => {}
+    if needs_new_version {
+        record(conn, &saved, updated_by).await?;
+    } else {
+        overwrite_current(conn, &saved).await?;
     }
     Ok(saved)
 }
@@ -323,6 +353,7 @@ pub(crate) async fn restore_for_actor(
     entity_id: Uuid,
     version: i32,
 ) -> Result<EntityRecord, YorishiroError> {
+    let quotas = crate::data::quotas::for_tenant(ctx, actor.tenant_id).await?;
     let record = WorkspaceSession::run(
         ctx,
         actor.clone(),
@@ -331,8 +362,15 @@ pub(crate) async fn restore_for_actor(
         async |session| {
             let workspace_id = session.workspace_id()?;
             let txn = session.txn();
-            let record =
-                restore(txn, workspace_id, entity_id, version, session.ctx.user_id).await?;
+            let record = restore(
+                txn,
+                workspace_id,
+                entity_id,
+                version,
+                session.ctx.user_id,
+                quotas.entities,
+            )
+            .await?;
             crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, entity_id, txn)
                 .await?;
             Ok(record)

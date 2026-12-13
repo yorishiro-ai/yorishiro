@@ -142,6 +142,116 @@ async fn versioning_delete_marker_keeps_history() {
 }
 
 #[tokio::test]
+async fn restoring_a_delete_marker_does_not_reuse_a_purged_version() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let (id, versions_path) =
+            enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
+
+        for (mode, purged) in [("enabled", 2), ("suspended", 3)] {
+            request
+                .delete(&format!("/api/entities/{id}"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(StatusCode::NO_CONTENT);
+            request
+                .delete(&format!("{versions_path}/{purged}"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(StatusCode::NO_CONTENT);
+            request
+                .put(&format!(
+                    "/api/workspaces/{}/versioning",
+                    tenant.workspace_id
+                ))
+                .add_header("Authorization", &auth)
+                .json(&json!({"versioning": mode}))
+                .await
+                .assert_status_ok();
+
+            let restored = request
+                .post(&format!("{versions_path}/1/restore"))
+                .add_header("Authorization", &auth)
+                .await;
+            restored.assert_status_ok();
+            assert_eq!(restored.json::<Value>()["version"], purged + 1);
+            request
+                .get(&format!("{versions_path}/{purged}"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(StatusCode::NOT_FOUND);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn restoring_a_delete_marker_respects_the_entity_limit() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    use yorishiro::models::workspace_workspaces;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let (id, versions_path) =
+            enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
+        let entity_path = format!("/api/entities/{id}");
+        let restore_path = format!("{versions_path}/1/restore");
+        workspace_workspaces::ActiveModel {
+            id: Set(tenant.workspace_id),
+            max_entities: Set(Some(1)),
+            ..Default::default()
+        }
+        .update(&ctx.db)
+        .await
+        .unwrap();
+
+        request
+            .post(&restore_path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status_ok();
+        request
+            .delete(&entity_path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let replacement = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"value":"replacement"}}))
+            .await;
+        replacement.assert_status(StatusCode::CREATED);
+        request
+            .post(&restore_path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::CONFLICT);
+        request
+            .get(&entity_path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+        let replacement: Value = replacement.json();
+        request
+            .delete(&format!(
+                "/api/entities/{}",
+                replacement["entity_id"].as_str().unwrap()
+            ))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .post(&restore_path)
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status_ok();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn versioning_suspends_overwrites_and_purges() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
