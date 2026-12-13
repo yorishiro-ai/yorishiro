@@ -15,9 +15,9 @@ use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::Works
 use crate::models::schema_schemas;
 use crate::models::workspace_workspaces::WorkspaceVersioning;
 
-/// Checks the workspace's `max_entities` cap before an insert.
+/// Checks the workspace's entity cap before adding a live entity.
 /// `NULL` means unlimited.
-async fn check_entity_quota(
+pub(crate) async fn check_entity_quota(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     quota: Option<i32>,
@@ -305,7 +305,7 @@ async fn record_saved(
 }
 
 /// A conditional write also uses the model hooks for timestamps and embedding invalidation.
-pub(super) async fn update_if_token_matches(
+pub(crate) async fn update_if_token_matches(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     id: Uuid,
