@@ -46,6 +46,8 @@ pub(super) async fn embed_and_write(
         .and_where(Expr::col(Column::Id).eq(input.entity_id))
         .and_where(Expr::col(Column::WorkspaceId).eq(input.workspace_id))
         .and_where(Expr::col(Column::EmbeddingSyncToken).eq(input.embedding_sync_token))
+        // A delete marker keeps its token when it is shadowed only by history; a vector for it would describe a entity no read returns.
+        .and_where(Expr::col(Column::DeletedAt).is_null())
         .to_owned();
     let source = Query::select()
         .expr(Expr::val(input.workspace_id))
@@ -78,6 +80,7 @@ pub(super) async fn embed_and_write(
         // No entity row carried the expected token: it was either deleted or modified.
         let entity_exists = Entity::find_by_id(input.entity_id)
             .filter(Column::WorkspaceId.eq(input.workspace_id))
+            .filter(Column::DeletedAt.is_null())
             .exists(conn)
             .await
             .internal()?;

@@ -271,6 +271,18 @@ pub struct UpdateEntityInput {
     pub expected_updated_at: Option<DateTime<Utc>>,
 }
 
+/// A write that also changes the schema version an entity claims, as fill-defaults and undo do.
+pub(crate) struct WriteAtSchemaVersionInput {
+    pub(crate) entity_id: Uuid,
+    pub(crate) schema_id: Uuid,
+    pub(crate) schema_version: i32,
+    pub(crate) data: Value,
+    /// `NotSet` for a restore that is not a user edit.
+    pub(crate) updated_by: sea_orm::ActiveValue<Option<Uuid>>,
+    /// The sync token the caller read; a row that moved on since is left alone.
+    pub(crate) expected_token: String,
+}
+
 #[derive(Default)]
 pub struct ListEntitiesQuery {
     pub entity_type: Option<String>,
@@ -345,6 +357,9 @@ pub(crate) struct FillDefaultsReport {
     pub schema_name: String,
     pub job_id: Uuid,
     pub entities_updated: i64,
+    /// Entities left as they were because the active version would not accept their data even after filling,
+    /// or because the entity type is gone from it. Moving them would leave a row no later write could save.
+    pub entities_skipped: i64,
     pub fields_filled: i64,
     pub updated_tokens: std::collections::BTreeMap<Uuid, String>,
 }

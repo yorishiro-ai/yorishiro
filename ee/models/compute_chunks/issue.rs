@@ -172,6 +172,7 @@ pub async fn prepare_worker_reindex(
         .internal()?;
     let total = entities::Entity::find()
         .filter(entities::Column::WorkspaceId.eq(workspace))
+        .filter(entities::Column::DeletedAt.is_null())
         .count(&txn)
         .await
         .internal()?;
@@ -258,6 +259,7 @@ pub(super) async fn chunk_entity_ids_in(
         .select_only()
         .column(EntityColumn::Id)
         .filter(EntityColumn::WorkspaceId.eq(chunk.workspace_id))
+        .filter(EntityColumn::DeletedAt.is_null())
         .order_by_asc(EntityColumn::Id)
         .offset(split.start)
         .limit(size)

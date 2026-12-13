@@ -1,12 +1,13 @@
 //! Entity versioning: history, delete markers, restore, suspension and permanent purging.
 
 use axum::http::StatusCode;
+use sea_orm::EntityTrait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use yorishiro::App;
 
-use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::{boot_request, boot_request_with};
 
 /// Enables versioning, stores one schema and creates an entity that has already been updated once.
 #[expect(
@@ -91,11 +92,27 @@ async fn versioning_delete_marker_keeps_history() {
         let (id, versions_path) =
             enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
 
+        let entity_id: Uuid = id.parse().unwrap();
+        let token_before = yorishiro::models::entity_entities::Entity::find_by_id(entity_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .embedding_sync_token;
         request
             .delete(&format!("/api/entities/{id}"))
             .add_header("Authorization", &auth)
             .await
             .assert_status(StatusCode::NO_CONTENT);
+        // The marker carries a new sync token, so a vector still being computed from the live row cannot be
+        // published for an entity no read returns.
+        let marker = yorishiro::models::entity_entities::Entity::find_by_id(entity_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(marker.deleted_at.is_some());
+        assert_ne!(marker.embedding_sync_token, token_before);
         request
             .get(&format!("/api/entities/{id}"))
             .add_header("Authorization", &auth)
@@ -328,6 +345,143 @@ async fn versioning_suspends_overwrites_and_purges() {
             .add_header("Authorization", &auth)
             .await
             .assert_status(StatusCode::NOT_FOUND);
+    })
+    .await;
+}
+
+/// Concurrent writes must not pick the same version number: each state the entity passed through has to appear exactly once, and the newest version has to describe the live row.
+#[tokio::test]
+async fn concurrent_updates_keep_the_history_in_step_with_the_entity() {
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    // Each concurrent request needs a connection of its own.
+    boot_request_with::<App, _, _>(
+        &[("database.max_connections", 8.into())],
+        |request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", tenant.api_key);
+            let (id, versions_path) =
+                enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
+
+            let path = format!("/api/entities/{id}");
+            let (a, b, c) = tokio::join!(
+                request
+                    .put(&path)
+                    .add_header("Authorization", &auth)
+                    .json(&json!({"data":{"value":"left"}})),
+                request
+                    .put(&path)
+                    .add_header("Authorization", &auth)
+                    .json(&json!({"data":{"value":"middle"}})),
+                request
+                    .put(&path)
+                    .add_header("Authorization", &auth)
+                    .json(&json!({"data":{"value":"right"}})),
+            );
+            a.assert_status_ok();
+            b.assert_status_ok();
+            c.assert_status_ok();
+
+            let entity = request
+                .get(&path)
+                .add_header("Authorization", &auth)
+                .await
+                .json::<Value>();
+            assert_eq!(
+                entity["version"], 5,
+                "every write takes one version: {entity}"
+            );
+
+            let versions = request
+                .get(&versions_path)
+                .add_header("Authorization", &auth)
+                .await
+                .json::<Vec<Value>>();
+            let numbers: Vec<i64> = versions
+                .iter()
+                .map(|version| version["version"].as_i64().unwrap())
+                .collect();
+            assert_eq!(
+                numbers,
+                vec![5, 4, 3, 2, 1],
+                "no state is skipped or overwritten"
+            );
+            assert_eq!(
+                versions[0]["data"], entity["data"],
+                "the newest version must describe the live row"
+            );
+        },
+    )
+    .await;
+}
+
+/// A version row names the schema version its state was written against.
+/// Restoring it puts that state back as it was, rather than revalidating it against a definition that has changed since.
+#[tokio::test]
+async fn restoring_a_version_keeps_the_schema_version_it_was_written_against() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let workspace_id = tenant.workspace_id;
+        request
+            .put(&format!("/api/workspaces/{workspace_id}/versioning"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"versioning": "enabled"}))
+            .await
+            .assert_status_ok();
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"string"}}}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"value":"one"}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let id = created.json::<Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .put(&format!("/api/entities/{id}"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data":{"value":"two"}}))
+            .await
+            .assert_status_ok();
+        // The active definition changes the field's type. The entity and both of its versions stay on version 1.
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"integer"}}}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        let restored = request
+            .post(&format!("/api/entities/{id}/versions/1/restore"))
+            .add_header("Authorization", &auth)
+            .await;
+        restored.assert_status_ok();
+        let restored: Value = restored.json();
+        assert_eq!(restored["data"]["value"], "one");
+        assert_eq!(restored["schema_version"], 1);
+        let row = yorishiro::models::entity_entities::Entity::find_by_id(id.parse::<Uuid>().unwrap())
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.schema_version, 1);
+        assert_eq!(row.data["value"], "one");
+        // The restored data is validated against the version it now claims, so it stays editable there.
+        request
+            .put(&format!("/api/entities/{id}"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data":{"value":"three"}}))
+            .await
+            .assert_status_ok();
     })
     .await;
 }

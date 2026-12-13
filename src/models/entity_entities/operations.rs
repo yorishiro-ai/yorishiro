@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::validation::{resolve_entity_type, validate_data};
 use super::{
     ActiveModel, CreateEntityInput, Entity, EntityRecord, ListEntitiesQuery, UpdateEntityInput,
+    WriteAtSchemaVersionInput,
 };
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
@@ -213,6 +214,7 @@ pub async fn update(
 ) -> Result<EntityRecord, YorishiroError> {
     use crate::models::_entities::entity_entities::Column;
 
+    crate::models::entity_versions::lock_entity(conn, workspace_id, input.id).await?;
     let row = Entity::find_by_id(input.id)
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::DeletedAt.is_null())
@@ -282,6 +284,85 @@ pub async fn update(
     Ok(saved)
 }
 
+/// Writes `data` under an exact schema version as one step: validation, the row, and its history.
+///
+/// Fill-defaults and undo both change what an entity holds and which version it claims. Doing that as a plain
+/// row write would leave data no longer matching its declared version, which the next update and a re-import
+/// both reject, and would skip the history a normal write records.
+///
+/// `expected_token` is the embedding sync token the caller read; a row that moved on since is left alone and
+/// `None` is returned. `updated_by` is `NotSet` for a restore that is not a user edit.
+pub(crate) async fn write_at_schema_version(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    input: WriteAtSchemaVersionInput,
+) -> Result<Option<super::Model>, YorishiroError> {
+    use crate::models::_entities::entity_entities::Column;
+
+    crate::models::entity_versions::lock_entity(conn, workspace_id, input.entity_id).await?;
+    let existing = Entity::find_by_id(input.entity_id)
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
+        .one(conn)
+        .await
+        .internal()?;
+    let Some(existing) = existing else {
+        return Ok(None);
+    };
+    if existing.embedding_sync_token != input.expected_token {
+        return Ok(None);
+    }
+    let schema = schema_schemas::get_exact_version(
+        conn,
+        workspace_id,
+        input.schema_id,
+        input.schema_version,
+    )
+    .await?;
+    let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
+    validate_data(entity_type_def, &input.data)?;
+
+    let workspace_versioning =
+        crate::models::workspace_workspaces::versioning(conn, workspace_id).await?;
+    if workspace_versioning == WorkspaceVersioning::Enabled {
+        crate::models::entity_versions::record(
+            conn,
+            &EntityRecord::from(existing.clone()),
+            existing.updated_by.or(existing.created_by),
+        )
+        .await?;
+    }
+    let mut active = ActiveModel {
+        id: ActiveValue::Unchanged(input.entity_id),
+        data: ActiveValue::Set(input.data),
+        schema_id: ActiveValue::Set(input.schema_id),
+        schema_version: ActiveValue::Set(input.schema_version),
+        updated_by: input.updated_by,
+        ..Default::default()
+    };
+    if workspace_versioning == WorkspaceVersioning::Enabled {
+        active.version = ActiveValue::Set(existing.version + 1);
+    }
+    let Some(saved) = update_if_token_matches(
+        conn,
+        workspace_id,
+        input.entity_id,
+        input.expected_token,
+        active,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    record_saved(
+        conn,
+        workspace_versioning,
+        &EntityRecord::from(saved.clone()),
+    )
+    .await?;
+    Ok(Some(saved))
+}
+
 /// Records the state a write just saved: a new version while enabled, an in-place overwrite while suspended.
 async fn record_saved(
     conn: &impl ConnectionTrait,
@@ -290,7 +371,7 @@ async fn record_saved(
 ) -> Result<(), YorishiroError> {
     match versioning {
         WorkspaceVersioning::Enabled => {
-            crate::models::entity_versions::record(
+            crate::models::entity_versions::record_new(
                 conn,
                 saved,
                 saved.updated_by.or(saved.created_by),
@@ -339,6 +420,7 @@ pub async fn delete(
     use crate::models::_entities::entity_entities::Column;
     use crate::models::_entities::{entity_embeddings, entity_relations};
 
+    crate::models::entity_versions::lock_entity(conn, workspace_id, id).await?;
     let entity = Entity::find_by_id(id)
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::DeletedAt.is_null())

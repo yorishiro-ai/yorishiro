@@ -5,10 +5,8 @@ use sea_orm::{ActiveValue, ExprTrait, PaginatorTrait, QueryOrder, QuerySelect};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{
-    ActiveModel, DriftField, DryRunByType, Entity, EntityDrift, FillDefaultsReport, MigrationDryRun,
-};
-use crate::error::{ResultExt, YorishiroError};
+use super::{DriftField, DryRunByType, Entity, EntityDrift, FillDefaultsReport, MigrationDryRun};
+use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::schema_schemas::metaschema;
 
 pub(crate) const FILL_UNDO_TOKENS: &str = "undo_tokens";
@@ -173,7 +171,13 @@ fn missing_fields_in_value(
     missing
 }
 
-/// Fills absent required fields in entities behind a schema version, snapshotting each first so `undo_job` can reverse the batch.
+/// Fills absent required fields in entities behind the active schema version and brings each filled entity to
+/// that version, so its data and the reference it claims stay in step. Snapshots each first so `undo_job` can
+/// reverse the batch.
+///
+/// An entity the active version still would not accept, because a type changed or a field it holds was removed,
+/// keeps what it has: moving it would leave a row no later write could save. Those are counted as skipped.
+///
 /// `updated_by` is the acting user's ID, or `None` for an unattributed access key.
 pub(crate) async fn fill_defaults(
     conn: &impl ConnectionTrait,
@@ -184,6 +188,9 @@ pub(crate) async fn fill_defaults(
     use crate::models::_entities::entity_entities::Column;
 
     let active = crate::models::schema_schemas::get_workspace_schema(conn, workspace_id).await?;
+    let schema_id = active
+        .schema_body_id
+        .or_internal("schema body is missing")?;
 
     let rows = Entity::find()
         .select_only()
@@ -207,12 +214,14 @@ pub(crate) async fn fill_defaults(
 
     let mut updated_tokens = std::collections::BTreeMap::new();
     let mut fields_filled = 0i64;
+    let mut skipped = 0i64;
 
     for record in rows {
         let entity_type = &record.entity_type;
 
         let Some(active_entity) = active.definition.entity_types.get(entity_type.as_str()) else {
             // The active version dropped this entity type.
+            skipped += 1;
             continue;
         };
 
@@ -225,30 +234,35 @@ pub(crate) async fn fill_defaults(
         if let Err(error) = super::snapshots::snapshot(conn, workspace_id, record.id, job_id).await
         {
             if matches!(error, YorishiroError::NotFound { .. }) {
+                skipped += 1;
                 continue;
             }
             return Err(error);
         }
 
-        let update = ActiveModel {
-            id: ActiveValue::Unchanged(record.id),
-            data: ActiveValue::Set(data),
-            updated_by: ActiveValue::Set(updated_by),
-            ..Default::default()
-        };
-        if let Some(updated) = super::operations::update_if_token_matches(
+        let write = super::operations::write_at_schema_version(
             conn,
             workspace_id,
-            record.id,
-            record.embedding_sync_token,
-            update,
+            super::WriteAtSchemaVersionInput {
+                entity_id: record.id,
+                schema_id,
+                schema_version: active.version,
+                data,
+                updated_by: ActiveValue::Set(updated_by),
+                expected_token: record.embedding_sync_token,
+            },
         )
-        .await?
-        {
-            updated_tokens.insert(record.id, updated.embedding_sync_token);
-            fields_filled += filled;
-        } else {
-            super::snapshots::delete_snapshot(conn, workspace_id, record.id, job_id).await?;
+        .await;
+        match write {
+            Ok(Some(updated)) => {
+                updated_tokens.insert(record.id, updated.embedding_sync_token);
+                fields_filled += filled;
+            }
+            Ok(None) | Err(YorishiroError::ValidationFailed { .. }) => {
+                super::snapshots::delete_snapshot(conn, workspace_id, record.id, job_id).await?;
+                skipped += 1;
+            }
+            Err(error) => return Err(error),
         }
     }
 
@@ -256,6 +270,7 @@ pub(crate) async fn fill_defaults(
         schema_name: active.name.clone(),
         job_id,
         entities_updated: i64::try_from(updated_tokens.len()).internal()?,
+        entities_skipped: skipped,
         fields_filled,
         updated_tokens,
     })
