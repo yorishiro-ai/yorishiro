@@ -134,8 +134,11 @@ pub(crate) fn denied() {
 pub(crate) struct Call<'a> {
     pub transport: api_events::TrailTransport,
     pub operation: &'a str,
-    pub request_id: Option<&'a LocoRequestId>,
+    pub request_id: Option<&'a str>,
     pub read_only: bool,
+    /// Whether the completed call is also written to the log.
+    /// The durable trail records every call regardless, so turning request logging off never removes audit rows.
+    pub trace: bool,
     pub source_ip: Option<std::net::IpAddr>,
     pub user_agent: &'a str,
     pub parameters: serde_json::Value,
@@ -189,9 +192,13 @@ pub(crate) async fn track<T>(
     classify: impl FnOnce(&T) -> (api_events::TrailOutcome, Option<i64>),
     unavailable: impl FnOnce() -> T,
 ) -> T {
-    let request_id = call.request_id.map_or("req-id-none", LocoRequestId::get);
+    // A request without the id layer still needs an id of its own, or the trail cannot correlate what one request did.
+    let request_id = call
+        .request_id
+        .map_or_else(|| crate::db::new_id().to_string(), str::to_owned);
+    let trace = call.trace;
     let event = api_events::Call {
-        request_id: request_id.to_owned(),
+        request_id: request_id.clone(),
         transport: call.transport,
         event_name: call.operation.to_owned(),
         read_only: call.read_only,
@@ -207,7 +214,7 @@ pub(crate) async fn track<T>(
     );
     let started = Instant::now();
     let operation = Operation {
-        request_id: request_id.to_owned(),
+        request_id: request_id.clone(),
         pending: (!event.read_only).then(|| (db.clone(), event.clone())),
         ..Operation::default()
     };
@@ -239,7 +246,8 @@ pub(crate) async fn track<T>(
                     resources: record.resources,
                 };
                 let caller = completion.caller.as_ref();
-                tracing::info!(
+                if trace {
+                    tracing::info!(
                     transport = event.transport.as_db_str(),
                     operation = event.event_name,
                     request_id,
@@ -259,8 +267,9 @@ pub(crate) async fn track<T>(
                     code,
                     permissions = ?completion.permissions,
                     latency_ms = completion.latency_ms,
-                    "request completed",
-                );
+                        "request completed",
+                    );
+                }
                 if let Err(error) = event.finish(db, &completion).await {
                     tracing::error!(%error, "the completed call could not be recorded");
                     if event.read_only {
@@ -281,20 +290,30 @@ pub fn path_only(uri: &axum::http::Uri) -> &str {
 
 pub(crate) fn layer(mut router: axum::Router, ctx: &AppContext) -> axum::Router {
     let config = &ctx.config.server.middlewares;
-    if config.logger.as_ref().is_none_or(|logger| logger.enable) {
-        router = router.layer(axum::middleware::from_fn_with_state(
-            ctx.db.clone(),
-            log_request,
-        ));
-    }
+    // The durable trail records every call, so it must not disappear with the HTTP request log: that setting only decides whether a completed call is also written to the log.
+    let trace = config.logger.as_ref().is_none_or(|logger| logger.enable);
+    router = router.layer(axum::middleware::from_fn_with_state(
+        AuditState {
+            db: ctx.db.clone(),
+            trace,
+        },
+        log_request,
+    ));
     if config.request_id.as_ref().is_none_or(|id| id.enable) {
         router = router.layer(axum::middleware::from_fn(request_id_middleware));
     }
     router
 }
 
+/// State for one request: the database that holds the trail, and whether the completed call is also logged.
+#[derive(Clone)]
+struct AuditState {
+    db: DatabaseConnection,
+    trace: bool,
+}
+
 async fn log_request(
-    axum::extract::State(db): axum::extract::State<DatabaseConnection>,
+    axum::extract::State(state): axum::extract::State<AuditState>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -319,15 +338,16 @@ async fn log_request(
             api_events::TrailTransport::Rest
         },
         operation: &operation,
-        request_id: request_id.as_ref(),
+        request_id: request_id.as_ref().map(LocoRequestId::get),
         read_only: request_is_read_only(request.method().as_str(), request.uri().path()),
+        trace: state.trace,
         source_ip: source_ip(request.extensions()),
         user_agent: &user_agent,
         parameters,
     };
     track(
         call,
-        &db,
+        &state.db,
         next.run(request),
         |response: &Response| {
             let status = response.status();
