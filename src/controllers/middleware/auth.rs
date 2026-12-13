@@ -11,7 +11,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use loco_rs::app::AppContext;
 use loco_rs::prelude::async_trait;
 
-use crate::db::{DbHandle, is_sqlite};
 use crate::error::YorishiroError;
 use crate::models::access_keys::{AuthContext, Entity, PresentedCredential, WORKSPACE_HEADER};
 use uuid::Uuid;
@@ -110,12 +109,7 @@ impl Authenticator for DefaultAuthenticator {
         headers: &[(String, String)],
     ) -> Result<AuthContext, YorishiroError> {
         let requested = requested_workspace(headers)?;
-        if is_sqlite(&app.db) {
-            Entity::authenticate_sqlite(&app.db, presented_key, requested).await
-        } else {
-            let db = DbHandle::of(app)?;
-            Entity::authenticate(&db, presented_key, requested).await
-        }
+        Entity::authenticate_for_app(app, presented_key, requested).await
     }
 }
 
