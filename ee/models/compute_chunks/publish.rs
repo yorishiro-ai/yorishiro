@@ -178,6 +178,7 @@ pub async fn publish_reindex(
     }
     let total = entities::Entity::find()
         .filter(entities::Column::WorkspaceId.eq(workspace))
+        .filter(entities::Column::DeletedAt.is_null())
         .count(&txn)
         .await
         .internal()?;

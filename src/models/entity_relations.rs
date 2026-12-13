@@ -148,6 +148,18 @@ pub(crate) async fn create_with_status(
     input: CreateRelationInput,
     status: RelationStatus,
 ) -> Result<RelationRecord, YorishiroError> {
+    // Both endpoints are locked before they are read, in id order so two relations between the same
+    // pair cannot deadlock. A delete marks an endpoint under the same lock, so it cannot slip in between
+    // the existence check and the insert.
+    let (first, second) = if input.source_id <= input.target_id {
+        (input.source_id, input.target_id)
+    } else {
+        (input.target_id, input.source_id)
+    };
+    crate::models::entity_versions::lock_entity(conn, workspace_id, first).await?;
+    if second != first {
+        crate::models::entity_versions::lock_entity(conn, workspace_id, second).await?;
+    }
     let source = entity_entities::get(conn, workspace_id, input.source_id).await?;
     let target = entity_entities::get(conn, workspace_id, input.target_id).await?;
     validate_relation_type(conn, workspace_id, &source, &target, &input.relation_type).await?;
