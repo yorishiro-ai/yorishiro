@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::error::{OptionExt, ResultExt, YorishiroError};
+use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::{entity_entities as entities, entity_versions};
 use crate::models::entity_entities::{
     EntityRecord, check_entity_quota, resolve_entity_type, update_if_token_matches, validate_data,
@@ -318,13 +318,19 @@ pub(crate) async fn restore(
     if entity.deleted_at.is_some() {
         check_entity_quota(conn, workspace_id, quota).await?;
     }
-    let schema = schema_schemas::get_workspace_schema_locked(conn, workspace_id).await?;
+    // The version row carries the schema version it was written against, so a restore puts that exact
+    // version back. Reinterpreting the old data under the active definition could reject it or change
+    // what it means.
+    let schema = schema_schemas::get_exact_version(
+        conn,
+        workspace_id,
+        selected.schema_id,
+        selected.schema_version,
+    )
+    .await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &entity.entity_type)?;
     validate_data(entity_type_def, &selected.data)?;
 
-    let schema_id = schema
-        .schema_body_id
-        .or_internal("schema body is missing")?;
     let mut active: entities::ActiveModel = entity.clone().into();
     let enabled = workspace_versioning == WorkspaceVersioning::Enabled;
     if enabled && entity.deleted_at.is_none() {
@@ -349,8 +355,8 @@ pub(crate) async fn restore(
         active.version = ActiveValue::Set(entity.version + 1);
     }
     active.data = ActiveValue::Set(selected.data);
-    active.schema_id = ActiveValue::Set(schema_id);
-    active.schema_version = ActiveValue::Set(schema.version);
+    active.schema_id = ActiveValue::Set(selected.schema_id);
+    active.schema_version = ActiveValue::Set(selected.schema_version);
     active.deleted_at = ActiveValue::Set(None);
     active.updated_by = ActiveValue::Set(updated_by);
     // The quota decision depends on whether the row was a marker when we read it.
