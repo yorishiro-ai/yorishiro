@@ -450,3 +450,89 @@ async fn a_stored_policy_with_a_managed_name_is_not_managed() {
     })
     .await;
 }
+
+/// Enabling a version that grants everything hands administrator access to every principal the policy applies to, so it follows the same rule as creating one.
+#[tokio::test]
+async fn switching_the_default_to_an_administrator_equivalent_version_requires_administrator_access()
+ {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!(
+            "Bearer {}",
+            fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await
+        );
+
+        let policy = request
+            .post("/api/policies")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "switch-defaults",
+                "document": fixtures::policy_document("Allow", &["iam:GetPolicy"], &["*".to_owned()])
+            }))
+            .await
+            .json::<Value>();
+        let policy_id = policy["policy_id"].as_str().unwrap().to_owned();
+        let narrow_id = policy["default_version_id"].as_str().unwrap().to_owned();
+
+        let broad = request
+            .post(&format!("/api/policies/{policy_id}/versions"))
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "document": fixtures::policy_document("Allow", &["*"], &["*".to_owned()])
+            }))
+            .await;
+        broad.assert_status(StatusCode::CREATED);
+        let broad_id = broad.json::<Value>()["version_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // The delegate may switch default versions of policies and do nothing else.
+        let delegate_policy = request
+            .post("/api/policies")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "default-switchers",
+                "document": fixtures::policy_document("Allow", &["iam:SetDefaultPolicyVersion"], &["*".to_owned()])
+            }))
+            .await
+            .json::<Value>();
+        let delegate_policy_id = delegate_policy["policy_id"].as_str().unwrap().to_owned();
+
+        let user = request
+            .post("/api/users")
+            .add_header("Authorization", &auth)
+            .json(&json!({"user_name":"switcher","password":"tenant-user-password"}))
+            .await
+            .json::<Value>();
+        let user_id: uuid::Uuid = user["user_id"].as_str().unwrap().parse().unwrap();
+        request
+            .put(&format!("/api/users/{user_id}/policies/{delegate_policy_id}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let delegate = format!(
+            "Bearer {}",
+            fixtures::issue_tenant_key(&ctx, tenant.tenant_id, user_id).await
+        );
+
+        // Switching to the broad version would make the delegate an administrator.
+        request
+            .post(&format!(
+                "/api/policies/{policy_id}/versions/{broad_id}:set-default"
+            ))
+            .add_header("Authorization", &delegate)
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+
+        // An ordinary version still switches, so the delegate keeps the permission they were given.
+        request
+            .post(&format!(
+                "/api/policies/{policy_id}/versions/{narrow_id}:set-default"
+            ))
+            .add_header("Authorization", &delegate)
+            .await
+            .assert_status_ok();
+    })
+    .await;
+}

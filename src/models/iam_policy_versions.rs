@@ -309,9 +309,13 @@ impl Model {
             Action::SetDefaultPolicyVersion,
             async |txn| {
                 Self::require_stored_policy(txn, actor.tenant_id, policy_id).await?;
-                Self::find(txn, actor.tenant_id, policy_id, version_id)
+                let version = Self::find(txn, actor.tenant_id, policy_id, version_id)
                     .await?
                     .or_not_found("IAM policy version was not found")?;
+                // Enabling this version gives every principal the policy applies to whatever it grants, so it follows the same rule as creating the document.
+                if Policy::grants_everything(&version.document) {
+                    crate::models::iam::access::require_administrator(txn, actor).await?;
+                }
                 Self::clear_default(txn, actor.tenant_id, policy_id).await?;
                 Entity::update_many()
                     .col_expr(Column::IsDefault, Expr::value(true))
