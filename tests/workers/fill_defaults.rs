@@ -208,11 +208,12 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         finish_via_api(&request, &ctx, id, &key, &format!("/api/migration-jobs/{id}")).await;
         let after = entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap();
         assert_eq!(after.data, json!({"title": "before", "rank": 7}));
-        assert_eq!(after.schema_version, before.schema_version);
+        // The filled field comes from the active definition, so the entity moves to it.
+        assert_eq!(after.schema_version, before.schema_version + 1);
         assert!(entity_entities::drift(&ctx.db, workspace, entity_id).await.unwrap().missing_fields.is_empty());
         let report = entity_entities::migration_dry_run(&ctx.db, workspace).await.unwrap();
         assert_eq!(report.needs_values, 0);
-        assert_eq!(report.behind_but_valid, 1);
+        assert_eq!(report.current, 1);
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 1);
         assert_eq!(embedding_dispatches(&ctx, workspace, marker_id.unwrap()).await, 0);
         let filled = request.get(&format!("/api/migration-jobs/{id}"))
@@ -239,7 +240,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let result = request.get(&refill_path).add_header("Authorization", format!("Bearer {key}")).await;
         assert!(result.json::<serde_json::Value>()["result"].get("undo_tokens").is_none());
         entity_entities::update(&ctx.db, workspace, entity_entities::UpdateEntityInput {
-            id: entity_id, data: json!({"title": "later edit"}), updated_by: None, expected_updated_at: None,
+            id: entity_id, data: json!({"title": "later edit", "rank": 7}), updated_by: None, expected_updated_at: None,
         }).await.unwrap();
         let undo = request.post(&format!("{refill_path}:undo")).add_header("Authorization", format!("Bearer {key}")).await;
         undo.assert_status(StatusCode::ACCEPTED);
@@ -248,11 +249,19 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         finish_via_api(&request, &ctx, undo_id, &key, &undo_path).await;
         let result = request.get(&undo_path).add_header("Authorization", format!("Bearer {key}")).await;
         assert_eq!(result.json::<serde_json::Value>()["result"]["changed_since_job"], 1);
-        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, json!({"title": "later edit"}));
+        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, json!({"title": "later edit", "rank": 7}));
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 3);
+        let reset = json!({"title": "before", "rank": 7});
         entity_entities::update(&ctx.db, workspace, entity_entities::UpdateEntityInput {
-            id: entity_id, data: before.data.clone(), updated_by: None, expected_updated_at: None,
+            id: entity_id, data: reset.clone(), updated_by: None, expected_updated_at: None,
         }).await.unwrap();
+        // A third version with one more required default, so the denied and attributed fills below have work to do.
+        schema_schemas::create_schema(&ctx.db, tenant, workspace,
+            serde_json::from_value(json!({"name": "note", "entity_types": {"note": {"fields":
+                {"title": {"type": "string", "required": true}, "rank": {"type": "integer", "required": true},
+                 "note": {"type": "string", "required": true, "default": "later"}}}}})).unwrap(),
+            schema_schemas::SchemaOrigin::Inherit).await.unwrap();
+        let after_v3 = json!({"title": "before", "rank": 7, "note": "later"});
 
         let revoked = crate::requests::fixtures::create_key(
             &ctx.db, workspace, Some(owner_id),
@@ -265,7 +274,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .add_header("Authorization", format!("Bearer {iam_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
         finish_job(&ctx, denied_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{denied_id}")))).await;
-        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
+        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, reset);
 
         let member = crate::requests::fixtures::create_member(&request, &ctx, tenant, "queued-member").await;
         let document = json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["migration:FillEntityDefaults"],
@@ -288,7 +297,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         request.delete(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
         finish_job(&ctx, downgraded_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{downgraded_id}")))).await;
-        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
+        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, reset);
         assert!(yorishiro::models::access_keys::Entity::find_by_id(attributed.id).one(&ctx.db).await.unwrap().is_some());
         request.put(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
@@ -300,7 +309,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         deny["Statement"][0]["Effect"] = json!("Deny");
         crate::requests::fixtures::replace_policy_document(&request, &format!("Bearer {iam_key}"), &policy_id, &deny).await;
         finish_job(&ctx, pending_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{pending_id}")))).await;
-        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
+        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, reset);
         crate::requests::fixtures::replace_policy_document(&request, &format!("Bearer {iam_key}"), &policy_id, &document).await;
         let failed = request.get(&format!("/api/migration-jobs/{downgraded_id}"))
             .add_header("Authorization", format!("Bearer {key}")).await;
@@ -327,7 +336,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .add_header("Authorization", format!("Bearer {}", removed.plaintext)).await;
         assert_eq!(rejected.status_code(), StatusCode::UNAUTHORIZED);
         finish_job(&ctx, removed_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{removed_id}")))).await;
-        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
+        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, reset);
 
         let attributed = crate::requests::fixtures::create_key(
             &ctx.db, workspace, Some(member.id),
@@ -348,7 +357,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .add_header("Authorization", format!("Bearer {iam_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
         finish_job(&ctx, denied_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{denied_id}")))).await;
-        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after.data);
+        assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after_v3);
         let undo_document = json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["migration:UndoMigrationJob"],
             "Resource":[format!("yrn:workspace:{}:{}", tenant, workspace)]}]});
         request.delete(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))
@@ -380,7 +389,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
                     .await.assert_status(StatusCode::NO_CONTENT);
             }
             finish_job(&ctx, undo_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{undo_id}")))).await;
-            assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after.data);
+            assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after_v3);
         }
         for explicit_deny in [false, true] {
             let document = json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["workspace:ReindexWorkspace"],
@@ -421,11 +430,198 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             let after_workspace = yorishiro::models::workspace_workspaces::Entity::find_by_id(workspace).one(&ctx.db).await.unwrap().unwrap();
             assert_eq!(before_workspace.embedding_revision, after_workspace.embedding_revision);
             assert_eq!(before_workspace.embedding_reindexing, after_workspace.embedding_reindexing);
-            assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after.data);
+            assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after_v3);
             if !explicit_deny {
                 request.put(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))
                     .await.assert_status(StatusCode::NO_CONTENT);
             }
         }
     }).await;
+}
+
+/// A fill takes its fields from the active definition, so it also moves the entity to it.
+/// Left on the old version, the field the fill added is one that version does not declare, and the next update
+/// rejects the data it is already holding.
+#[tokio::test]
+async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updatable() {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    use yorishiro::models::{entity_entities, schema_schemas};
+
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = crate::requests::fixtures::TestTenant::create(
+            &request,
+            &ctx,
+            crate::requests::fixtures::TenantArgs::default(),
+        )
+        .await;
+        let key = format!("Bearer {}", tenant.api_key);
+        let schema = |fields| {
+            serde_json::from_value(json!({
+                "name": "note",
+                "entity_types": {"note": {"fields": fields}}
+            }))
+            .unwrap()
+        };
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            schema(json!({"title": {"type": "string", "required": true}})),
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
+        let entity = entity_entities::create(
+            &ctx.db,
+            tenant.workspace_id,
+            entity_entities::CreateEntityInput {
+                entity_type: "note".into(),
+                data: json!({"title": "before"}),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            schema(json!({
+                "title": {"type": "string", "required": true},
+                "priority": {"type": "integer", "required": true, "default": 7}
+            })),
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
+
+        let response = request
+            .post("/api/migration-jobs/fill-defaults")
+            .add_header("Authorization", &key)
+            .await;
+        response.assert_status(StatusCode::ACCEPTED);
+        let job_id = response.json::<serde_json::Value>()["migration_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        finish_via_api(
+            &request,
+            &ctx,
+            job_id,
+            &tenant.api_key,
+            &format!("/api/migration-jobs/{job_id}"),
+        )
+        .await;
+
+        let filled = entity_entities::get(&ctx.db, tenant.workspace_id, entity.id)
+            .await
+            .unwrap();
+        assert_eq!(filled.data, json!({"title": "before", "priority": 7}));
+        assert_eq!(filled.schema_version, 2);
+
+        let updated = entity_entities::update(
+            &ctx.db,
+            tenant.workspace_id,
+            entity_entities::UpdateEntityInput {
+                id: entity.id,
+                data: json!({"title": "after", "priority": 8}),
+                updated_by: None,
+                expected_updated_at: None,
+            },
+        )
+        .await
+        .expect("a filled entity is still updatable");
+        assert_eq!(updated.data, json!({"title": "after", "priority": 8}));
+    })
+    .await;
+}
+
+/// The active version can reject an entity for a reason filling cannot fix, such as a field whose type changed.
+/// That entity keeps its data and its version: moving it would leave a row no later write could save.
+#[tokio::test]
+async fn an_entity_the_active_version_rejects_is_left_as_it_is() {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    use yorishiro::models::{entity_entities, schema_schemas};
+
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = crate::requests::fixtures::TestTenant::create(
+            &request,
+            &ctx,
+            crate::requests::fixtures::TenantArgs::default(),
+        )
+        .await;
+        let api_key = tenant.api_key.clone();
+        let schema = |fields| {
+            serde_json::from_value(json!({
+                "name": "note",
+                "entity_types": {"note": {"fields": fields}}
+            }))
+            .unwrap()
+        };
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            schema(json!({"title": {"type": "string", "required": true}})),
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
+        let entity = entity_entities::create(
+            &ctx.db,
+            tenant.workspace_id,
+            entity_entities::CreateEntityInput {
+                entity_type: "note".into(),
+                data: json!({"title": "before"}),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        // The title type changes, so no default can make this entity valid for the new version.
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            schema(json!({
+                "title": {"type": "integer", "required": true},
+                "priority": {"type": "integer", "required": true, "default": 7}
+            })),
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
+
+        let response = request
+            .post("/api/migration-jobs/fill-defaults")
+            .add_header("Authorization", format!("Bearer {api_key}"))
+            .await;
+        response.assert_status(StatusCode::ACCEPTED);
+        let job_id = response.json::<serde_json::Value>()["migration_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let path = format!("/api/migration-jobs/{job_id}");
+        finish_via_api(&request, &ctx, job_id, &api_key, &path).await;
+
+        let unchanged = entity_entities::get(&ctx.db, tenant.workspace_id, entity.id)
+            .await
+            .unwrap();
+        assert_eq!(unchanged.data, json!({"title": "before"}));
+        assert_eq!(unchanged.schema_version, 1);
+
+        let job = request
+            .get(&path)
+            .add_header("Authorization", format!("Bearer {api_key}"))
+            .await
+            .json::<serde_json::Value>();
+        assert_eq!(job["result"]["entities_updated"], 0, "{job}");
+        assert_eq!(job["result"]["entities_skipped"], 1, "{job}");
+        assert_eq!(job["result"]["fields_filled"], 0, "{job}");
+    })
+    .await;
 }

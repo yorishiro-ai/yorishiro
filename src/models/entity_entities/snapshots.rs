@@ -4,7 +4,7 @@ use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveValue, QueryOrder, QuerySelect, SelectExt};
 use uuid::Uuid;
 
-use super::{ActiveModel, EntitySnapshot, UndoReport};
+use super::{EntitySnapshot, UndoReport};
 use crate::error::{ResultExt, YorishiroError};
 
 pub(crate) async fn require_job_snapshots(
@@ -72,10 +72,12 @@ pub async fn delete_snapshot(
 
 /// Puts every entity in `job_id` back to what it held before.
 ///
-/// An entity deleted since the snapshot is counted rather than failed: refusing the whole undo because one row is gone would leave the rest wrong.
+/// An entity deleted since the snapshot is counted rather than failed: refusing the whole undo because one row
+/// is gone would leave the rest wrong.
 ///
-/// Restores `schema_id` and `schema_version` alongside `data`, not just `data`: otherwise the entity would claim a version its restored data no longer matches.
-/// Builds the `ActiveModel` directly rather than calling `update()`, which cannot set those two columns and would also re-validate and re-stamp `updated_by` for a restore that isn't a user edit.
+/// Each restore goes through the entity write path, so the data is validated against the version the snapshot
+/// claims and the change appears in history like any other write. `updated_by` keeps its current attribution:
+/// a restore is not a user edit.
 pub async fn undo_job(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -147,23 +149,20 @@ pub async fn undo_job(
                 snap.id
             )));
         };
-        let active = ActiveModel {
-            id: ActiveValue::Unchanged(snap.entity_id),
-            data: ActiveValue::Set(snap.data.clone()),
-            schema_id: ActiveValue::Set(schema_id),
-            schema_version: ActiveValue::Set(snap.schema_version),
-            ..Default::default()
-        };
-        if super::operations::update_if_token_matches(
+        let restored = super::operations::write_at_schema_version(
             conn,
             workspace_id,
-            snap.entity_id,
-            current,
-            active,
+            super::WriteAtSchemaVersionInput {
+                entity_id: snap.entity_id,
+                schema_id,
+                schema_version: snap.schema_version,
+                data: snap.data.clone(),
+                updated_by: ActiveValue::NotSet,
+                expected_token: current,
+            },
         )
-        .await?
-        .is_some()
-        {
+        .await?;
+        if restored.is_some() {
             restored_ids.push(snap.entity_id);
         } else {
             changed_since_job += 1;

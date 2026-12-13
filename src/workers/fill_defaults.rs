@@ -70,7 +70,8 @@ impl FillDefaultsWorker {
                 )
                 .await?;
                 Ok(serde_json::json!({"schema_name": report.schema_name, "job_id": job_id,
-                    "entities_updated": report.entities_updated, "fields_filled": report.fields_filled,
+                    "entities_updated": report.entities_updated, "entities_skipped": report.entities_skipped,
+                    "fields_filled": report.fields_filled,
                     (entity_entities::FILL_UNDO_TOKENS): report.updated_tokens}))
             },
         )
