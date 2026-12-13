@@ -30,6 +30,7 @@ impl MigrationTrait for Migration {
             )
             .await?;
         create_bodies(manager).await?;
+        plan_version_renumbering(manager).await?;
         backfill_schema_references(manager).await?;
         // Undo history may outlive its schema. Preserve an unresolved legacy ID for diagnosis
         // without letting it resolve to a body that happens to have the same UUID.
@@ -43,6 +44,7 @@ impl MigrationTrait for Migration {
             )
             .await?;
         backfill_fork_references(manager).await?;
+        apply_version_renumbering(manager).await?;
         constrain_entity_schema_reference(manager).await?;
         grant_bodies(manager).await?;
         rebuild_forks(manager).await?;
@@ -224,6 +226,35 @@ async fn grant_bodies(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     helpers::grant(manager, "SELECT, INSERT, UPDATE, DELETE", "schema_bodies").await
 }
 
+async fn plan_version_renumbering(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    // Older releases issue version numbers per definition name, so only the colliding rows need new numbers.
+    // Keep the active row's number when possible and allocate replacements above the old counter.
+    manager
+        .get_connection()
+        .execute_unprepared(
+            "ALTER TABLE schema_schemas ADD COLUMN renumbered_version INTEGER
+             CHECK (renumbered_version <= 2147483647);
+             WITH ranked AS (
+                 SELECT id, workspace_id, version, created_at,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY workspace_id, version
+                            ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, created_at, id
+                        ) AS choice
+                 FROM schema_schemas
+             ), replacements AS (
+                 SELECT ranked.id, body.last_issued_version + ROW_NUMBER() OVER (
+                     PARTITION BY ranked.workspace_id ORDER BY ranked.version, ranked.created_at, ranked.id
+                 ) AS next_version
+                 FROM ranked JOIN schema_bodies AS body ON body.workspace_id = ranked.workspace_id
+                 WHERE ranked.choice > 1
+             )
+             UPDATE schema_schemas AS version SET renumbered_version = replacements.next_version
+             FROM replacements WHERE version.id = replacements.id;",
+        )
+        .await?;
+    Ok(())
+}
+
 async fn backfill_schema_references(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     for table in ["schema_schemas", "entity_entities", "entity_snapshots"] {
         manager
@@ -243,31 +274,22 @@ async fn backfill_schema_references(manager: &SchemaManager<'_>) -> Result<(), D
             "UPDATE schema_schemas AS version
          SET schema_body_id = body.id
          FROM schema_bodies AS body
-         WHERE body.workspace_id = version.workspace_id;
-         UPDATE entity_entities AS entity
-         SET schema_body_id = version.schema_body_id
+          WHERE body.workspace_id = version.workspace_id;
+          UPDATE entity_entities AS entity
+          SET schema_body_id = version.schema_body_id,
+              schema_version = COALESCE(version.renumbered_version, version.version)
          FROM schema_schemas AS version
          WHERE version.id = entity.schema_id AND version.workspace_id = entity.workspace_id
            AND version.version = entity.schema_version;
-         UPDATE entity_snapshots AS snapshot
-         SET schema_body_id = version.schema_body_id
+          UPDATE entity_snapshots AS snapshot
+          SET schema_body_id = version.schema_body_id,
+              schema_version = COALESCE(version.renumbered_version, version.version)
          FROM schema_schemas AS version
          WHERE version.id = snapshot.schema_id AND version.workspace_id = snapshot.workspace_id
            AND version.version = snapshot.schema_version;",
         )
         .await?;
-
-    manager
-        .create_index(
-            Index::create()
-                .name("schema_schemas_body_version_key")
-                .table(Alias::new("schema_schemas"))
-                .col(Alias::new("schema_body_id"))
-                .col(Alias::new("version"))
-                .unique()
-                .to_owned(),
-        )
-        .await
+    Ok(())
 }
 
 async fn backfill_fork_references(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -309,17 +331,46 @@ async fn backfill_fork_references(manager: &SchemaManager<'_>) -> Result<(), DbE
         .execute_unprepared(
             "UPDATE workspace_schema_forks AS fork
          SET source_schema_body_id = source.schema_body_id,
+             source_schema_version = COALESCE(source.renumbered_version, source.version),
              fork_schema_body_id = destination.schema_body_id,
-             fork_schema_version = destination.version
+             fork_schema_version = COALESCE(destination.renumbered_version, destination.version)
          FROM schema_schemas AS source, schema_schemas AS destination
          WHERE source.id = fork.source_schema_id AND destination.id = fork.fork_schema_id;
-         UPDATE workspace_schema_fork_heads AS head
-         SET schema_body_id = version.schema_body_id, schema_version = version.version
+          UPDATE workspace_schema_fork_heads AS head
+          SET schema_body_id = version.schema_body_id,
+              schema_version = COALESCE(version.renumbered_version, version.version)
          FROM schema_schemas AS version
          WHERE version.id = head.schema_id;",
         )
         .await?;
     Ok(())
+}
+
+async fn apply_version_renumbering(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .get_connection()
+        .execute_unprepared(
+            "UPDATE schema_bodies AS body SET last_issued_version = replacements.highest
+             FROM (
+                 SELECT schema_body_id, MAX(renumbered_version) AS highest
+                 FROM schema_schemas WHERE renumbered_version IS NOT NULL GROUP BY schema_body_id
+             ) AS replacements WHERE body.id = replacements.schema_body_id;
+             UPDATE schema_schemas SET version = renumbered_version WHERE renumbered_version IS NOT NULL;
+             ALTER TABLE schema_schemas DROP COLUMN renumbered_version;",
+        )
+        .await?;
+
+    manager
+        .create_index(
+            Index::create()
+                .name("schema_schemas_body_version_key")
+                .table(Alias::new("schema_schemas"))
+                .col(Alias::new("schema_body_id"))
+                .col(Alias::new("version"))
+                .unique()
+                .to_owned(),
+        )
+        .await
 }
 
 async fn constrain_entity_schema_reference(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
