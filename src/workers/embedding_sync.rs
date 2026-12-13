@@ -16,9 +16,10 @@ use uuid::Uuid;
 
 use crate::error::YorishiroError;
 use crate::models::db_enum::db_enum;
-use crate::models::entity_embeddings;
-use crate::models::queue_job_lifecycles::{Admission, LifecycleStatus};
-use crate::models::{entity_entities, queue_job_lifecycles};
+use crate::models::queue_job_lifecycles::{LifecycleStatus, TrailNote};
+use crate::models::{entity_embeddings, entity_entities};
+
+use super::lifecycle::Start;
 
 db_enum! {
     /// The class is recorded on the job's lifecycle row and decides its priority band and concurrency limit.
@@ -122,17 +123,16 @@ async fn perform_embedding_with_lifecycle(
             .map(|_| ())
             .map_err(Into::into);
     };
-    let attempt = match queue_job_lifecycles::Entity::start(&ctx.db, id)
+    let (attempt, heartbeat) = match Start::claim(&ctx.db, id)
         .await
         .map_err(loco_rs::Error::wrap)?
     {
-        Admission::Started { attempt } | Admission::Recovered { attempt } => attempt,
-        Admission::Duplicate { .. } | Admission::NotDue | Admission::Terminal => return Ok(()),
-        Admission::Saturated { .. } => {
+        Start::Running { attempt, heartbeat } => (attempt, heartbeat),
+        Start::Skip => return Ok(()),
+        Start::Saturated { .. } => {
             unreachable!("capacity is non-authoritative for embedding workers")
         }
     };
-    let heartbeat = queue_job_lifecycles::Entity::heartbeat(ctx.db.clone(), id, attempt);
     let mut failed_snapshot = None;
     let result = perform_embedding_sync(ctx, args, &mut failed_snapshot).await;
     heartbeat.abort();
@@ -162,12 +162,14 @@ async fn perform_embedding_with_lifecycle(
             revision,
         )
         .await?;
-        queue_job_lifecycles::Entity::finish(&txn, id, Some(attempt), status, diagnostic)
+        attempt
+            .finish(&txn, status, diagnostic, TrailNote::default())
             .await
             .map_err(loco_rs::Error::wrap)?;
         txn.commit().await.map_err(loco_rs::Error::wrap)?;
     } else {
-        queue_job_lifecycles::Entity::finish(&ctx.db, id, Some(attempt), status, diagnostic)
+        attempt
+            .finish(&ctx.db, status, diagnostic, TrailNote::default())
             .await
             .map_err(loco_rs::Error::wrap)?;
     }
