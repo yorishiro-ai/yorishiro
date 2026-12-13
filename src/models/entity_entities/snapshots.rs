@@ -122,6 +122,7 @@ pub async fn undo_job(
         use crate::models::_entities::entity_entities::Column;
         let current = super::Entity::find_by_id(snap.entity_id)
             .filter(Column::WorkspaceId.eq(workspace_id))
+            .filter(Column::DeletedAt.is_null())
             .select_only()
             .column(Column::EmbeddingSyncToken)
             .into_tuple::<String>()

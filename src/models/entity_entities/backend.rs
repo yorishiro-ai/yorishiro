@@ -27,6 +27,7 @@ pub(super) async fn insert_snapshot(
         .from(entity_entities::Entity)
         .and_where(Expr::col(entity_entities::Column::WorkspaceId).eq(workspace_id))
         .and_where(Expr::col(entity_entities::Column::Id).eq(entity_id))
+        .and_where(Expr::col(entity_entities::Column::DeletedAt).is_null())
         .to_owned();
     // Keep the source entity's schema reference live until its snapshot commits.
     if crate::db::is_postgres(conn) {

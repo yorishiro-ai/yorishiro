@@ -129,9 +129,18 @@ async fn entity_plan_quota_expires_but_manual_limit_remains() {
     clippy::too_many_lines,
     reason = "one undo job must cover both a surviving entity and a deleted entity while verifying queued and completed HTTP results"
 )]
-async fn undo_restores_snapshotted_entities_and_counts_a_deleted_one() {
+async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        request
+            .put(&format!(
+                "/api/workspaces/{}/versioning",
+                setup.workspace_id
+            ))
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&serde_json::json!({"versioning":"enabled"}))
+            .await
+            .assert_status_ok();
 
         let definition = serde_json::from_value(serde_json::json!({
             "name": "note",

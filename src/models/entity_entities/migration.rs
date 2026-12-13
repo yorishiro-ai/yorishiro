@@ -56,6 +56,7 @@ pub async fn migration_dry_run(
 
     let mut rows = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
         .order_by_asc(Column::Id)
         .paginate(conn, 200);
 
@@ -193,6 +194,7 @@ pub(crate) async fn fill_defaults(
             Column::EmbeddingSyncToken,
         ])
         .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
         .filter(
             Column::SchemaId
                 .ne(active.schema_body_id)
