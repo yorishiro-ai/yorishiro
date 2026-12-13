@@ -483,7 +483,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
     };
     for (workspace, id, version, name, status) in [
         (workspace, archived, 1, "original", "archived"),
-        (workspace, active, 2, "revised", "active"),
+        (workspace, active, 1, "revised", "active"),
         (fork_workspace, fork_schema, 1, "original", "active"),
     ] {
         db.execute(&insert(
@@ -548,8 +548,8 @@ async fn verify_schema_reference_backfill(uri: &str) {
     ))
     .await
     .unwrap();
-    // The active row and the body share a UUID, but a stale snapshot must not bind to version 1.
-    for (id, legacy_schema) in [(snapshot, archived), (orphan, active)] {
+    // The active row supplies the body ID, but a snapshot for a missing version stays unresolved.
+    for (id, legacy_schema, legacy_version) in [(snapshot, archived, 1), (orphan, active, 2)] {
         db.execute(&insert(
             "entity_snapshots",
             &[
@@ -566,7 +566,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
                 id.into(),
                 workspace.into(),
                 legacy_schema.into(),
-                1.into(),
+                legacy_version.into(),
                 entity.into(),
                 job.into(),
                 json!({"tags":["before"]}).into(),
@@ -763,7 +763,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
             "schema_id",
             "schema_version",
             active,
-            1,
+            2,
         ),
         (
             "entity_snapshots",
@@ -771,7 +771,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
             "schema_id",
             "schema_version",
             active,
-            1,
+            2,
         ),
         (
             "workspace_schema_forks",
@@ -779,7 +779,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
             "source_schema_body_id",
             "source_schema_version",
             active,
-            1,
+            2,
         ),
         (
             "workspace_schema_forks",
