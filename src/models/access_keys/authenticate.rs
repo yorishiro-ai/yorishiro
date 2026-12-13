@@ -6,6 +6,19 @@ use super::{
 };
 
 impl Entity {
+    pub(crate) async fn authenticate_for_app(
+        app: &loco_rs::app::AppContext,
+        presented_key: &PresentedCredential<'_>,
+        requested_workspace: Option<Uuid>,
+    ) -> Result<AuthContext, YorishiroError> {
+        if crate::db::is_sqlite(&app.db) {
+            Self::authenticate_sqlite(&app.db, presented_key, requested_workspace).await
+        } else {
+            let db = DbHandle::of(app)?;
+            Self::authenticate(&db, presented_key, requested_workspace).await
+        }
+    }
+
     /// Verifies a presented raw access key and resolves the tenant it belongs to and the workspace it acts on.
     ///
     /// The tenant is not known yet, so the RLS session variables cannot be set, which is why this takes the whole [`DbHandle`] rather than a scoped connection.
