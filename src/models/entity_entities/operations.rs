@@ -213,6 +213,7 @@ pub async fn update(
 ) -> Result<EntityRecord, YorishiroError> {
     use crate::models::_entities::entity_entities::Column;
 
+    crate::models::entity_versions::lock_entity(conn, workspace_id, input.id).await?;
     let row = Entity::find_by_id(input.id)
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::DeletedAt.is_null())
@@ -290,7 +291,7 @@ async fn record_saved(
 ) -> Result<(), YorishiroError> {
     match versioning {
         WorkspaceVersioning::Enabled => {
-            crate::models::entity_versions::record(
+            crate::models::entity_versions::record_new(
                 conn,
                 saved,
                 saved.updated_by.or(saved.created_by),
@@ -339,6 +340,7 @@ pub async fn delete(
     use crate::models::_entities::entity_entities::Column;
     use crate::models::_entities::{entity_embeddings, entity_relations};
 
+    crate::models::entity_versions::lock_entity(conn, workspace_id, id).await?;
     let entity = Entity::find_by_id(id)
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::DeletedAt.is_null())

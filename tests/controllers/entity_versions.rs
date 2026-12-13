@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 use yorishiro::App;
 
-use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::{boot_request, boot_request_with};
 
 /// Enables versioning, stores one schema and creates an entity that has already been updated once.
 #[expect(
@@ -329,5 +329,72 @@ async fn versioning_suspends_overwrites_and_purges() {
             .await
             .assert_status(StatusCode::NOT_FOUND);
     })
+    .await;
+}
+
+/// Concurrent writes must not pick the same version number: each state the entity passed through has to appear exactly once, and the newest version has to describe the live row.
+#[tokio::test]
+async fn concurrent_updates_keep_the_history_in_step_with_the_entity() {
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    // Each concurrent request needs a connection of its own.
+    boot_request_with::<App, _, _>(
+        &[("database.max_connections", 8.into())],
+        |request, ctx| async move {
+            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", tenant.api_key);
+            let (id, versions_path) =
+                enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
+
+            let path = format!("/api/entities/{id}");
+            let (a, b, c) = tokio::join!(
+                request
+                    .put(&path)
+                    .add_header("Authorization", &auth)
+                    .json(&json!({"data":{"value":"left"}})),
+                request
+                    .put(&path)
+                    .add_header("Authorization", &auth)
+                    .json(&json!({"data":{"value":"middle"}})),
+                request
+                    .put(&path)
+                    .add_header("Authorization", &auth)
+                    .json(&json!({"data":{"value":"right"}})),
+            );
+            a.assert_status_ok();
+            b.assert_status_ok();
+            c.assert_status_ok();
+
+            let entity = request
+                .get(&path)
+                .add_header("Authorization", &auth)
+                .await
+                .json::<Value>();
+            assert_eq!(
+                entity["version"], 5,
+                "every write takes one version: {entity}"
+            );
+
+            let versions = request
+                .get(&versions_path)
+                .add_header("Authorization", &auth)
+                .await
+                .json::<Vec<Value>>();
+            let numbers: Vec<i64> = versions
+                .iter()
+                .map(|version| version["version"].as_i64().unwrap())
+                .collect();
+            assert_eq!(
+                numbers,
+                vec![5, 4, 3, 2, 1],
+                "no state is skipped or overwritten"
+            );
+            assert_eq!(
+                versions[0]["data"], entity["data"],
+                "the newest version must describe the live row"
+            );
+        },
+    )
     .await;
 }

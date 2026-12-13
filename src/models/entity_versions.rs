@@ -50,8 +50,23 @@ impl From<Model> for EntityVersionRecord {
     }
 }
 
+/// Serializes writes to one entity's state and its history.
+///
+/// A writer takes it before it reads the entity, so the version it writes is chosen against the state it replaces.
+/// Without it, two writers read the same state, both record the same number, and one state disappears from the history while the live row still moves on.
+pub(crate) async fn lock_entity(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+) -> Result<(), YorishiroError> {
+    crate::db::lock_for_update(conn, &format!("entity:{workspace_id}:{entity_id}"))
+        .await
+        .internal()
+}
+
 /// Stores a state under its version number, leaving an existing row alone.
 /// Earlier writes are not overwritten: the number identifies one state for good.
+/// A writer that knows the number is new uses [`record_new`] instead.
 pub(crate) async fn record(
     conn: &impl ConnectionTrait,
     entity: &EntityRecord,
@@ -73,6 +88,39 @@ pub(crate) async fn record(
     .exec(conn)
     .await
     .internal()?;
+    Ok(())
+}
+
+/// Stores the state a write just saved under a number that must not be in use yet.
+/// A number already taken means two writers chose the same state, so neither history describes the entity and the write fails instead of dropping one.
+pub(crate) async fn record_new(
+    conn: &impl ConnectionTrait,
+    entity: &EntityRecord,
+    created_by: Option<Uuid>,
+) -> Result<(), YorishiroError> {
+    // `Entity::insert(..).on_conflict(..)` skips `before_save`, so the id and timestamp are set here.
+    Entity::insert(ActiveModel {
+        id: ActiveValue::Set(crate::db::new_id()),
+        workspace_id: ActiveValue::Set(entity.workspace_id),
+        entity_id: ActiveValue::Set(entity.id),
+        version: ActiveValue::Set(entity.version),
+        schema_id: ActiveValue::Set(entity.schema_id),
+        schema_version: ActiveValue::Set(entity.schema_version),
+        data: ActiveValue::Set(entity.data.clone()),
+        created_by: ActiveValue::Set(created_by),
+        created_at: ActiveValue::Set(crate::data::time::now().into()),
+    })
+    .exec(conn)
+    .await
+    .map_err(|error| {
+        YorishiroError::conflict_on_unique(
+            error,
+            format!(
+                "version {} of entity '{}' is already recorded; re-read the entity and retry",
+                entity.version, entity.id
+            ),
+        )
+    })?;
     Ok(())
 }
 
@@ -203,6 +251,7 @@ pub(crate) async fn delete_version(
     entity_id: Uuid,
     version: i32,
 ) -> Result<(), YorishiroError> {
+    lock_entity(conn, workspace_id, entity_id).await?;
     let entity = find_entity(conn, workspace_id, entity_id).await?;
     if entity.deleted_at.is_none() && entity.version == version {
         return Err(YorishiroError::Conflict {
@@ -255,6 +304,7 @@ pub(crate) async fn restore(
     updated_by: Option<Uuid>,
     quota: Option<i32>,
 ) -> Result<EntityRecord, YorishiroError> {
+    lock_entity(conn, workspace_id, entity_id).await?;
     let entity = find_entity(conn, workspace_id, entity_id).await?;
     let selected = get(conn, workspace_id, entity_id, version).await?;
     let workspace_versioning = workspace_workspaces::versioning(conn, workspace_id).await?;
@@ -317,7 +367,7 @@ pub(crate) async fn restore(
     })?;
     let saved = EntityRecord::from(saved);
     if needs_new_version {
-        record(conn, &saved, updated_by).await?;
+        record_new(conn, &saved, updated_by).await?;
     } else {
         overwrite_current(conn, &saved).await?;
     }
