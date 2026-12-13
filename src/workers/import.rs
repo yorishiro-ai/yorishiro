@@ -72,15 +72,13 @@ impl ImportWorker {
                     quotas.entities,
                 )
                 .await?;
-                for entity in &result.entity_ids {
-                    super::embedding_sync::enqueue_after_write(
-                        &self.ctx,
-                        args.actor.workspace_id,
-                        *entity,
-                        txn,
-                    )
-                    .await?;
-                }
+                super::dispatch::dispatch_embeddings(
+                    &self.ctx,
+                    args.actor.workspace_id,
+                    result.entity_ids,
+                    txn,
+                )
+                .await?;
                 crate::models::import_staging::remove(txn, args.staging_id).await?;
                 Ok(serde_json::json!({"job_id": id, "schemas": result.schemas, "entities": result.entities, "relations": result.relations}))
             },

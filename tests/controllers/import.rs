@@ -594,18 +594,24 @@ async fn embedding_jobs_of_an_import_keep_the_request_that_started_it() {
             .as_str()
             .unwrap()
             .to_owned();
-        let line = serde_json::json!({"kind": "entity", "record": {
-            "id": uuid::Uuid::new_v4(), "workspace_id": uuid::Uuid::new_v4(),
-            "schema_id": schema_id, "schema_version": 1, "entity_type": "project",
-            "data": { "title": "child", "status": "active" },
-            "created_at": chrono::Utc::now(), "updated_at": chrono::Utc::now(),
-            "created_by": null, "updated_by": null,
-        }});
+        let line = |title| {
+            serde_json::json!({"kind": "entity", "record": {
+                "id": uuid::Uuid::new_v4(), "workspace_id": uuid::Uuid::new_v4(),
+                "schema_id": schema_id, "schema_version": 1, "entity_type": "project",
+                "data": { "title": title, "status": "active" },
+                "created_at": chrono::Utc::now(), "updated_at": chrono::Utc::now(),
+                "created_by": null, "updated_by": null,
+            }})
+        };
         let accepted = request
             .post("/api/import-jobs")
             .add_header("Authorization", auth.clone())
             .add_header("x-request-id", "import-parent")
-            .text(format!("{line}\n"))
+            .text(format!(
+                "{}\n{}\n",
+                line("first child"),
+                line("second child")
+            ))
             .await;
         accepted.assert_status(StatusCode::ACCEPTED);
         let id = accepted.json::<serde_json::Value>()["import_job_id"]
@@ -627,7 +633,7 @@ async fn embedding_jobs_of_an_import_keep_the_request_that_started_it() {
             .all(&ctx.db)
             .await
             .unwrap();
-        assert!(!children.is_empty(), "the import enqueued an embedding job");
+        assert_eq!(children.len(), 2, "one embedding job per imported entity");
         assert!(
             children
                 .iter()

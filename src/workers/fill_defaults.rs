@@ -62,15 +62,13 @@ impl FillDefaultsWorker {
                     args.actor.user_id,
                 )
                 .await?;
-                for &entity_id in report.updated_tokens.keys() {
-                    super::embedding_sync::enqueue_after_write(
-                        &self.ctx,
-                        args.actor.workspace_id,
-                        entity_id,
-                        txn,
-                    )
-                    .await?;
-                }
+                super::dispatch::dispatch_embeddings(
+                    &self.ctx,
+                    args.actor.workspace_id,
+                    report.updated_tokens.keys().copied(),
+                    txn,
+                )
+                .await?;
                 Ok(serde_json::json!({"schema_name": report.schema_name, "job_id": job_id,
                     "entities_updated": report.entities_updated, "fields_filled": report.fields_filled,
                     (entity_entities::FILL_UNDO_TOKENS): report.updated_tokens}))

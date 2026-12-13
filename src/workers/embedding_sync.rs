@@ -193,7 +193,7 @@ impl BackgroundWorker<EmbeddingSyncArgs> for EmbeddingSyncWorker {
 }
 
 pub async fn enqueue_for_class(ctx: &AppContext, args: EmbeddingSyncArgs) -> loco_rs::Result<()> {
-    crate::workers::dispatch::dispatch_embedding(ctx, args, None)
+    crate::workers::dispatch::dispatch_embedding(ctx, args)
         .await
         .map(|_| ())
 }
@@ -204,15 +204,5 @@ pub(crate) async fn enqueue_after_write(
     entity_id: Uuid,
     txn: &sea_orm::DatabaseTransaction,
 ) -> Result<(), YorishiroError> {
-    let worker_class = crate::workers::target::resolve_worker_class(ctx, workspace_id).await?;
-    let args = EmbeddingSyncArgs {
-        lifecycle_id: None,
-        workspace_id,
-        entity_id,
-        worker_class,
-    };
-    crate::workers::dispatch::dispatch_embedding(ctx, args, Some(txn))
-        .await
-        .map(|_| ())
-        .map_err(|error| YorishiroError::Internal((error.to_string()).into()))
+    super::dispatch::dispatch_embeddings(ctx, workspace_id, [entity_id], txn).await
 }
