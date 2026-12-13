@@ -633,6 +633,69 @@ mod conflict {
     }
 
     #[tokio::test]
+    async fn provider_failure_cannot_publish_after_its_lease_is_reclaimed() {
+        use std::time::Duration;
+        use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+        use yorishiro::models::queue_job_lifecycles::Admission;
+
+        boot_request::<App, _, _>(|request, ctx| async move {
+            let (workspace_id, entity_id) = seed(&request, &ctx).await;
+            let (gate, provider, _server) = ErrorThenSuccessProvider::start().await;
+            ctx.shared_store.insert(provider);
+            yorishiro::workers::embedding_sync::enqueue_for_class(
+                &ctx,
+                EmbeddingSyncArgs {
+                    lifecycle_id: None,
+                    workspace_id,
+                    entity_id,
+                    worker_class: WorkerClass::Shared,
+                },
+            )
+            .await
+            .unwrap();
+            let delivery = outbox::Entity::find()
+                .filter(outbox::Column::WorkspaceId.eq(workspace_id))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap();
+            let id = delivery.id;
+            let args = serde_json::from_value(delivery.payload).unwrap();
+            let worker = EmbeddingSyncWorker::build(&ctx);
+            let reclaim = async {
+                tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+                    .await
+                    .unwrap();
+                let now = chrono::Utc::now().fixed_offset()
+                    + yorishiro::models::queue_job_lifecycles::lease_duration()
+                    + chrono::Duration::minutes(1);
+                assert_eq!(
+                    Entity::start_at(&ctx.db, id, now).await.unwrap(),
+                    Admission::Recovered { attempt: 2 }
+                );
+                gate.release.add_permits(1);
+            };
+            let ((), result) = tokio::join!(reclaim, worker.perform(args));
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("active queue lease")
+            );
+            let row = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
+            assert_eq!(row.attempt, 2);
+            assert_eq!(row.status, LifecycleStatus::Running.as_db_str());
+            let entity = entity_entities::Entity::find_by_id(entity_id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(entity.embedding_result_failed, None);
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn provider_failures_are_terminal_and_do_not_requeue() {
         use loco_rs::{app::Hooks, bgworker::JobStatus};
         for kind in [FailureKind::Busy, FailureKind::Unreachable] {
@@ -672,6 +735,9 @@ mod conflict {
                     let lifecycle = Entity::find_by_id(lifecycle_id).one(&ctx.db).await.unwrap().unwrap();
                     assert_eq!(lifecycle.status, LifecycleStatus::Failed.as_db_str());
                     assert!(lifecycle.error.is_some());
+                    let entity = entity_entities::Entity::find_by_id(entity_id).one(&ctx.db).await.unwrap().unwrap();
+                    assert_eq!(entity.embedding_result_failed, Some(true));
+                    assert_eq!(entity.embedding_result_token.as_deref(), Some(entity.embedding_sync_token.as_str()));
                     let outbox = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(lifecycle_id).one(&ctx.db).await.unwrap().unwrap();
                     assert!(outbox.published_at.is_some());
                 })).catch_unwind().await;

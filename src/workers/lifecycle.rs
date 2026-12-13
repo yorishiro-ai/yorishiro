@@ -6,14 +6,61 @@
 use std::future::Future;
 
 use loco_rs::app::AppContext;
-use sea_orm::EntityTrait;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, EntityTrait};
 use uuid::Uuid;
 
-use crate::models::queue_job_lifecycles::{Admission, Entity, LifecycleStatus, TrailNote};
+use crate::models::queue_job_lifecycles::{
+    Admission, Entity, Heartbeat, LifecycleStatus, TrailNote,
+};
 use crate::workers::embedding_sync::WorkerClass;
 use crate::workers::target::WorkerTarget;
 
 const SATURATED: &str = "worker capacity saturated";
+
+pub(super) enum Start {
+    Running {
+        attempt: Attempt,
+        heartbeat: Heartbeat,
+    },
+    Skip,
+    Saturated {
+        attempt: Option<i32>,
+    },
+}
+
+impl Start {
+    pub(super) async fn claim(db: &DatabaseConnection, id: Uuid) -> Result<Self, DbErr> {
+        Ok(match Entity::start(db, id).await? {
+            Admission::Started { attempt } | Admission::Recovered { attempt } => Self::Running {
+                attempt: Attempt {
+                    id,
+                    number: attempt,
+                },
+                heartbeat: Entity::heartbeat(db.clone(), id, attempt),
+            },
+            Admission::Duplicate { .. } | Admission::NotDue | Admission::Terminal => Self::Skip,
+            Admission::Saturated { attempt } => Self::Saturated { attempt },
+        })
+    }
+}
+
+pub(super) struct Attempt {
+    id: Uuid,
+    number: i32,
+}
+
+impl Attempt {
+    // The worker can finish on its own transaction to commit related writes with the outcome.
+    pub(super) async fn finish(
+        &self,
+        conn: &impl ConnectionTrait,
+        status: LifecycleStatus,
+        diagnostic: Option<&str>,
+        note: TrailNote,
+    ) -> Result<(), DbErr> {
+        Entity::finish_with_trail(conn, self.id, Some(self.number), status, diagnostic, note).await
+    }
+}
 
 /// Failed attempts remain eligible for Loco's explicit failed-job retry.
 pub(crate) async fn perform_with_terminal_lifecycle<F, Fut>(
@@ -67,22 +114,21 @@ where
         .await
         .map_err(|error| message(&error))?
         .ok_or_else(|| loco_rs::Error::Message("the job row is missing".into()))?;
-    let attempt = match Entity::start(&ctx.db, id)
+    let (attempt, heartbeat) = match Start::claim(&ctx.db, id)
         .await
         .map_err(|error| message(&error))?
     {
-        Admission::Started { attempt } | Admission::Recovered { attempt } => attempt,
-        Admission::Duplicate { .. } | Admission::NotDue | Admission::Terminal => return Ok(()),
-        Admission::Saturated { attempt } => {
+        Start::Running { attempt, heartbeat } => (attempt, heartbeat),
+        Start::Skip => return Ok(()),
+        Start::Saturated { attempt } => {
             return defer_and_requeue(ctx, id, attempt, class, workspace_id, &worker_name).await;
         }
     };
-    let heartbeat = Entity::heartbeat(ctx.db.clone(), id, attempt);
     // Every log line of the attempt carries the job's identifiers.
     let span = tracing::info_span!(
         "job",
         lifecycle_id = %id,
-        attempt,
+        attempt = attempt.number,
         workspace_id = %workspace_id,
         worker_class = class.as_db_str(),
     );
@@ -101,22 +147,29 @@ where
         }) => {
             // Join the heartbeat before returning the attempt to the queue.
             let _ = heartbeat.await;
-            let deferred =
-                release_for_retry(ctx, id, attempt, class, workspace_id, &worker_name, delay).await;
+            let deferred = release_for_retry(
+                ctx,
+                id,
+                attempt.number,
+                class,
+                workspace_id,
+                &worker_name,
+                delay,
+            )
+            .await;
             if let Err(error) = &deferred {
                 // The relay republishes only queued or retrying jobs, so a row left running would wait for a lease nobody collects.
-                if let Err(note) = Entity::finish_with_trail(
-                    &ctx.db,
-                    id,
-                    Some(attempt),
-                    LifecycleStatus::Failed,
-                    Some(&error.to_string()),
-                    TrailNote {
-                        resources,
-                        error: Some(crate::error::describe_loco(error)),
-                    },
-                )
-                .await
+                if let Err(note) = attempt
+                    .finish(
+                        &ctx.db,
+                        LifecycleStatus::Failed,
+                        Some(&error.to_string()),
+                        TrailNote {
+                            resources,
+                            error: Some(crate::error::describe_loco(error)),
+                        },
+                    )
+                    .await
                 {
                     tracing::warn!(lifecycle_id = %id, error = %note, "could not close a job whose deferral failed");
                 }
@@ -124,36 +177,34 @@ where
             deferred
         }
         Ok(WorkStatus { retry_after: None }) => {
-            Entity::finish_with_trail(
-                &ctx.db,
-                id,
-                Some(attempt),
-                LifecycleStatus::Completed,
-                None,
-                TrailNote {
-                    resources,
-                    error: None,
-                },
-            )
-            .await
-            .map_err(|error| message(&error))?;
+            attempt
+                .finish(
+                    &ctx.db,
+                    LifecycleStatus::Completed,
+                    None,
+                    TrailNote {
+                        resources,
+                        error: None,
+                    },
+                )
+                .await
+                .map_err(|error| message(&error))?;
             Ok(())
         }
         Err(error) => {
-            Entity::finish_with_trail(
-                &ctx.db,
-                id,
-                Some(attempt),
-                LifecycleStatus::Failed,
-                Some(&error.to_string()),
-                TrailNote {
-                    resources,
-                    error: Some(crate::error::describe_loco(&error)),
-                },
-            )
-            .await
-            .map_err(|error| message(&error))?;
-            tracing::error!(lifecycle_id = %id, attempt, workspace_id = %workspace_id, worker_class = class.as_db_str(), error = %error, "terminal worker failure");
+            attempt
+                .finish(
+                    &ctx.db,
+                    LifecycleStatus::Failed,
+                    Some(&error.to_string()),
+                    TrailNote {
+                        resources,
+                        error: Some(crate::error::describe_loco(&error)),
+                    },
+                )
+                .await
+                .map_err(|error| message(&error))?;
+            tracing::error!(lifecycle_id = %id, attempt = attempt.number, workspace_id = %workspace_id, worker_class = class.as_db_str(), error = %error, "terminal worker failure");
             Err(error)
         }
     }
