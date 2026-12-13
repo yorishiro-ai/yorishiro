@@ -172,7 +172,7 @@ async fn verify_resource_name_backfill(uri: &str) {
             .to_owned();
         db.execute(&row).await.unwrap();
     }
-    Migrator::up(&db, None).await.unwrap();
+    verify_policy_name_collisions(&db, tenant, now).await;
     let tenant = tenant_tenants::Entity::find_by_id(tenant)
         .one(&db)
         .await
@@ -197,6 +197,119 @@ async fn verify_resource_name_backfill(uri: &str) {
     assert_eq!(workspace.name_key, workspace.name);
     assert_eq!(key.resource_tags, json!({"Name":"old key"}));
     db.close().await.unwrap();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep the legacy policy and attachment fixture with its migration assertions"
+)]
+async fn verify_policy_name_collisions(
+    db: &sea_orm::DatabaseConnection,
+    tenant: uuid::Uuid,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+    use uuid::Uuid;
+
+    let [first, renamed, occupied, group, attachment] = std::array::from_fn(|_| Uuid::new_v4());
+    let occupied_name = format!("policy-{}", renamed.simple());
+    for (id, name, created_at) in [
+        (first, "Reader", now - chrono::Duration::seconds(1)),
+        (renamed, "reader", now),
+        (occupied, &occupied_name, now),
+    ] {
+        db.execute(
+            &Query::insert()
+                .into_table(Alias::new("iam_policies"))
+                .columns(["id", "tenant_id", "name", "created_at", "updated_at"].map(Alias::new))
+                .values_panic([
+                    id.into(),
+                    tenant.into(),
+                    name.into(),
+                    created_at.into(),
+                    now.into(),
+                ])
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    }
+    for (table, columns, values) in [
+        (
+            "iam_groups",
+            vec![
+                "id",
+                "tenant_id",
+                "name",
+                "name_key",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                group.into(),
+                tenant.into(),
+                "readers".into(),
+                "readers".into(),
+                now.into(),
+                now.into(),
+            ],
+        ),
+        (
+            "iam_group_policy_attachments",
+            vec!["id", "tenant_id", "group_id", "policy_id", "created_at"],
+            vec![
+                attachment.into(),
+                tenant.into(),
+                group.into(),
+                renamed.into(),
+                now.into(),
+            ],
+        ),
+    ] {
+        db.execute(
+            &Query::insert()
+                .into_table(Alias::new(table))
+                .columns(columns.into_iter().map(Alias::new))
+                .values_panic(values)
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    }
+    Migrator::up(db, None).await.unwrap();
+    for (id, expected) in [
+        (first, "Reader".to_owned()),
+        (renamed, format!("{occupied_name}-1")),
+        (occupied, occupied_name),
+    ] {
+        let row = db
+            .query_one(
+                Query::select()
+                    .columns(["name", "name_key"].map(Alias::new))
+                    .from(Alias::new("iam_policies"))
+                    .and_where(Expr::col(Alias::new("id")).eq(id)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<String>("", "name").unwrap(), expected);
+        assert_eq!(
+            row.try_get::<String>("", "name_key").unwrap(),
+            expected.to_ascii_lowercase()
+        );
+    }
+    let row = db
+        .query_one(
+            Query::select()
+                .column(Alias::new("policy_id"))
+                .from(Alias::new("iam_group_policy_attachments"))
+                .and_where(Expr::col(Alias::new("id")).eq(attachment)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<Uuid>("", "policy_id").unwrap(), renamed);
 }
 
 #[expect(

@@ -1,8 +1,8 @@
 //! Moves display names into the `Name` resource tag, makes policy names unique ignoring case, and separates template listing content from tags.
 
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::sea_orm::DbBackend;
 use sea_orm_migration::sea_orm::entity::prelude::Uuid;
+use sea_orm_migration::sea_orm::{DbBackend, Statement};
 
 use super::helpers;
 
@@ -131,14 +131,16 @@ async fn key_policy_names(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .to_owned(),
         )
         .await?;
+    let fold_name = helpers::by_backend(manager, r#"lower(name COLLATE "C")"#, "lower(name)");
     manager
         .exec_stmt(
             Query::update()
                 .table(table.clone())
-                .value(Alias::new("name_key"), Expr::cust("lower(name)"))
+                .value(Alias::new("name_key"), Expr::cust(fold_name))
                 .to_owned(),
         )
         .await?;
+    rename_colliding_policies(manager).await?;
     helpers::pg_only(
         manager,
         "ALTER TABLE iam_policies ALTER COLUMN name_key DROP DEFAULT",
@@ -163,6 +165,57 @@ async fn key_policy_names(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .to_owned(),
         )
         .await
+}
+
+async fn rename_colliding_policies(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    // Keep the oldest name in each collision and rename rows in place so policy versions and attachments keep their IDs.
+    let db = manager.get_connection();
+    let collisions = db
+        .query_all_raw(Statement::from_string(
+            manager.get_database_backend(),
+            "SELECT id, tenant_id, name FROM (
+                 SELECT id, tenant_id, name,
+                        ROW_NUMBER() OVER (PARTITION BY tenant_id, name_key ORDER BY created_at, id) AS choice
+                 FROM iam_policies
+             ) AS ranked WHERE choice > 1 ORDER BY tenant_id, id",
+        ))
+        .await?;
+    let table = Alias::new("iam_policies");
+    for row in collisions {
+        let id: Uuid = row.try_get("", "id")?;
+        let tenant_id: Uuid = row.try_get("", "tenant_id")?;
+        let old_name: String = row.try_get("", "name")?;
+        let base = format!("policy-{}", id.simple());
+        let mut name = base.clone();
+        let mut suffix = 0_u64;
+        loop {
+            let existing = db
+                .query_one(
+                    Query::select()
+                        .column(Alias::new("id"))
+                        .from(table.clone())
+                        .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_id))
+                        .and_where(Expr::col(Alias::new("name_key")).eq(name.as_str()))
+                        .limit(1),
+                )
+                .await?;
+            if existing.is_none() {
+                break;
+            }
+            suffix += 1;
+            name = format!("{base}-{suffix}");
+        }
+        db.execute(
+            Query::update()
+                .table(table.clone())
+                .value(Alias::new("name"), name.as_str())
+                .value(Alias::new("name_key"), name.as_str())
+                .and_where(Expr::col(Alias::new("id")).eq(id)),
+        )
+        .await?;
+        tracing::warn!(%tenant_id, policy_id = %id, %old_name, new_name = %name, "renaming a policy with a conflicting case-insensitive name");
+    }
+    Ok(())
 }
 
 async fn retitle_templates(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
