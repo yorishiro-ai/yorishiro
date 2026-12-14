@@ -15,6 +15,17 @@ pub(crate) struct CreateAccessKeyRequest {
     /// A key issued with a long-term key cannot outlast it; one issued from a login session can.
     #[serde(default)]
     pub(crate) lifetime: crate::models::access_keys::AccessKeyLifetime,
+    /// Legacy display name; sent as the `Name` tag instead.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub(crate) name: Option<String>,
+}
+
+impl CreateAccessKeyRequest {
+    pub(crate) fn take_resource_tags(&mut self) -> BTreeMap<String, String> {
+        crate::dtos::legacy::name_into_tags(&mut self.resource_tags, "name", self.name.take());
+        std::mem::take(&mut self.resource_tags)
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -30,10 +41,19 @@ pub(crate) struct UpdateAccessKeyRequest {
     pub(crate) resource_tags: BTreeMap<String, Option<String>>,
     /// `false` disables the key so it no longer authenticates; `true` enables it again.
     pub(crate) enabled: Option<bool>,
+    /// Legacy display name; sent as the `Name` tag instead.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub(crate) name: Option<String>,
 }
 
 impl UpdateAccessKeyRequest {
-    pub(crate) fn into_change(self) -> crate::models::access_keys::AccessKeyChange {
+    pub(crate) fn into_change(mut self) -> crate::models::access_keys::AccessKeyChange {
+        crate::dtos::legacy::name_change_into_tags(
+            &mut self.resource_tags,
+            "name",
+            self.name.take(),
+        );
         crate::models::access_keys::AccessKeyChange {
             resource_tags: self.resource_tags,
             enabled: self.enabled,

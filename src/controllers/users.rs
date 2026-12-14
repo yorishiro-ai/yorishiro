@@ -34,14 +34,15 @@ async fn list_users(
 async fn create_user(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Json(body): Json<CreateUserRequest>,
+    Json(mut body): Json<CreateUserRequest>,
 ) -> Result<Created<UserRecord>, ApiError> {
+    let resource_tags = body.take_resource_tags();
     let user = crate::models::iam::users::create_as(
         &ctx.db,
         &actor,
         &body.user_name,
         &body.password,
-        body.resource_tags,
+        resource_tags,
     )
     .await?;
     Ok(Created(UserRecord::render(&ctx, actor.tenant_id, user)))
@@ -60,10 +61,11 @@ async fn update_user(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
     Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
-    Json(body): Json<UpdateUserRequest>,
+    Json(mut body): Json<UpdateUserRequest>,
 ) -> Result<Json<UserRecord>, ApiError> {
     let user =
-        crate::models::iam::users::update_as(&ctx.db, &actor, user_id, body.resource_tags).await?;
+        crate::models::iam::users::update_as(&ctx.db, &actor, user_id, body.take_resource_tags())
+            .await?;
     Ok(Json(UserRecord::render(&ctx, actor.tenant_id, user)))
 }
 

@@ -688,11 +688,13 @@ pub(crate) async fn archive_for_actor(
 }
 
 /// Deletes an unreferenced schema body, or one unreferenced archived version.
+/// A body with more than one version is deleted only with `all_versions`.
 pub(crate) async fn delete_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
     schema_id: Uuid,
     version: Option<i32>,
+    all_versions: bool,
 ) -> Result<(), YorishiroError> {
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
@@ -708,7 +710,7 @@ pub(crate) async fn delete_for_actor(
                         .id;
                     delete(session.txn(), workspace_id, id).await
                 }
-                None => delete_body(session.txn(), workspace_id, schema_id).await,
+                None => delete_body(session.txn(), workspace_id, schema_id, all_versions).await,
             }
         },
     )
@@ -719,6 +721,7 @@ async fn delete_body(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     schema_id: Uuid,
+    all_versions: bool,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::{schema_bodies, schema_schemas::Column};
     use crate::models::workspace_workspaces::{WorkspaceStatus, set_schema_status};
@@ -733,6 +736,15 @@ async fn delete_body(
         .all(conn)
         .await
         .internal()?;
+    // An older client deleted one archived version with this call, so a body with several versions needs an explicit request.
+    if versions.len() > 1 && !all_versions {
+        return Err(YorishiroError::Conflict {
+            message: format!(
+                "schema '{schema_id}' has {} versions; pass all_versions=true to delete the schema and every version, or delete one version with its version number",
+                versions.len()
+            ),
+        });
+    }
     for row in versions {
         let version = SchemaRecord::try_from(row)?;
         let blockers = deletion_blockers(conn, &version).await?;

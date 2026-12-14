@@ -86,7 +86,7 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
         assert_eq!(exact.json::<Value>()["definition"], first["definition"]);
 
         let blocked = request
-            .delete(&path)
+            .delete(&format!("{path}?all_versions=true"))
             .add_header("Authorization", &auth)
             .await;
         blocked.assert_status(StatusCode::CONFLICT);
@@ -96,7 +96,7 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
             &session,
             &tenant.api_key,
             "delete_schema",
-            json!({"schema_id":body}),
+            json!({"schema_id":body,"all_versions":true}),
         )
         .await;
         assert_eq!(blocked_mcp["result"]["isError"], true);
@@ -112,7 +112,7 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
             &session,
             &tenant.api_key,
             "delete_schema",
-            json!({"schema_id":body}),
+            json!({"schema_id":body,"all_versions":true}),
         )
         .await;
         assert_eq!(tool_result_json(&deleted)["deleted"], true);

@@ -15,6 +15,14 @@ pub(crate) struct SchemaVersionPath {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct DeleteSchemaParams {
+    /// Required to delete a schema that has more than one version, together with every version.
+    #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
+    #[schemars(with = "Option<bool>")]
+    pub(crate) all_versions: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateSchemaRequest {
     /// Tags to set. A null value removes the key.

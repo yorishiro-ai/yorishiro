@@ -6,7 +6,7 @@ use sea_orm::sea_query::{Condition, Expr};
 use sea_orm::{ActiveValue, ConnectionTrait, QueryOrder, QuerySelect, StreamTrait};
 use uuid::Uuid;
 
-use super::validation::{resolve_entity_type, validate_data};
+use super::validation::{resolve_entity_type, validate_data, validate_stored_data};
 use super::{
     ActiveModel, CreateEntityInput, Entity, EntityRecord, ListEntitiesQuery, UpdateEntityInput,
     WriteAtSchemaVersionInput,
@@ -160,7 +160,12 @@ async fn insert_entity(
         }
     };
     let entity_type_def = resolve_entity_type(&schema.definition, &entity_type)?;
-    validate_data(entity_type_def, &data)?;
+    // An exact schema version is only used to write back data a workspace already holds (an import), so its undeclared keys are not new.
+    if matches!(version, SchemaVersion::Exact(_)) {
+        validate_stored_data(entity_type_def, &data, &data)?;
+    } else {
+        validate_data(entity_type_def, &data)?;
+    }
 
     let active = ActiveModel {
         workspace_id: ActiveValue::Set(workspace_id),
@@ -242,7 +247,7 @@ pub async fn update(
     )
     .await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
-    validate_data(entity_type_def, &input.data)?;
+    validate_stored_data(entity_type_def, &input.data, &existing.data)?;
 
     let workspace_versioning =
         crate::models::workspace_workspaces::versioning(conn, workspace_id).await?;

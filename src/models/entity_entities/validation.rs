@@ -85,6 +85,30 @@ pub fn validate_data(
     }
 }
 
+/// Validates `data` that may carry top-level keys the definition no longer declares, as long as `stored` already had them.
+///
+/// A write that only rewrites data a workspace already holds (an update, a restore, an import) must not fail on keys the client did not introduce.
+/// Only top-level keys are tolerated; nested undeclared keys are still rejected.
+pub fn validate_stored_data(
+    entity_type_def: &metaschema::EntityTypeDef,
+    data: &Value,
+    stored: &Value,
+) -> Result<(), YorishiroError> {
+    let (Value::Object(object), Value::Object(stored)) = (data, stored) else {
+        return validate_data(entity_type_def, data);
+    };
+    let kept = |key: &String| entity_type_def.fields.contains_key(key) || !stored.contains_key(key);
+    if object.keys().all(kept) {
+        return validate_data(entity_type_def, data);
+    }
+    let declared: serde_json::Map<String, Value> = object
+        .iter()
+        .filter(|(key, _)| kept(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    validate_data(entity_type_def, &Value::Object(declared))
+}
+
 pub(crate) fn resolve_entity_type<'a>(
     definition: &'a metaschema::MetaSchemaDefinition,
     entity_type: &str,

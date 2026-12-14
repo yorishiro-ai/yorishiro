@@ -35,9 +35,10 @@ pub(crate) async fn detail_as(
 pub(crate) async fn update_as(
     db: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
-    input: crate::dtos::tenants::UpdateTenantRequest,
+    mut input: crate::dtos::tenants::UpdateTenantRequest,
 ) -> Result<Model, crate::error::YorishiroError> {
     use crate::error::{ResultExt, YorishiroError};
+    input.fold_legacy();
     let txn = crate::models::iam::access::begin_tenant(
         db,
         actor,

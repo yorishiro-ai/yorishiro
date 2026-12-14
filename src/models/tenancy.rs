@@ -446,8 +446,9 @@ async fn create_workspace_with_quota(
 pub(crate) async fn create_workspace_in_context(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
-    input: crate::dtos::workspaces::CreateWorkspaceRequest,
+    mut input: crate::dtos::workspaces::CreateWorkspaceRequest,
 ) -> Result<workspace_workspaces::Model, YorishiroError> {
+    input.fold_legacy();
     let tags = crate::models::resource_tags::from_map(
         input.resource_tags,
         crate::models::resource_tags::Keys::Exact,

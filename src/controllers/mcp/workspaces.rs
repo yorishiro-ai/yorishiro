@@ -41,6 +41,12 @@ pub(crate) struct UpdateWorkspaceArgs {
     /// Case-sensitive tag changes. `Name` is the display name; omission keeps a key and null removes it.
     #[serde(default)]
     pub resource_tags: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    #[schemars(skip)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[schemars(skip)]
+    pub replace_max_entities: Option<bool>,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_workspaces)]
@@ -149,6 +155,8 @@ impl YorishiroMcpServer {
                 crate::dtos::workspaces::UpdateWorkspaceRequest {
                     max_entities: args.max_entities,
                     resource_tags: args.resource_tags,
+                    name: args.name,
+                    replace_max_entities: args.replace_max_entities,
                 },
             )
             .await?;

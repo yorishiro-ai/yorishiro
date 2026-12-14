@@ -20,10 +20,12 @@ use crate::models::schema_schemas;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct SchemaVersionMutationArgs {
+pub(crate) struct DeleteSchemaArgs {
     pub schema_id: Uuid,
-    /// Version number when `schema_id` names the schema body.
+    /// Version number to delete one archived version.
     pub version: Option<i32>,
+    /// Required to delete a schema with more than one version, together with every version.
+    pub all_versions: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -94,11 +96,11 @@ impl YorishiroMcpServer {
         )
     }
     #[tool(
-        description = "Delete the schema body and all versions, or only the specified archived version. Refuses when entities, undo snapshots, or forks still reference it."
+        description = "Delete only the specified archived version, or the schema body with every version when `all_versions` is true (a body with one version needs no flag). Refuses when entities, undo snapshots, or forks still reference it."
     )]
     pub(crate) async fn delete_schema(
         &self,
-        Parameters(args): Parameters<SchemaVersionMutationArgs>,
+        Parameters(args): Parameters<DeleteSchemaArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
@@ -107,7 +109,8 @@ impl YorishiroMcpServer {
                 self.app_context(),
                 actor,
                 args.schema_id,
-                args.version
+                args.version,
+                args.all_versions.unwrap_or(false)
             )
             .await
         );
