@@ -297,7 +297,7 @@ pub struct ListEntitiesQuery {
 /// How one entity stands relative to the active version of its schema.
 ///
 /// Entities are migrated lazily, so a schema gaining a version does not rewrite rows written against earlier versions.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct EntityDrift {
     pub entity_id: Uuid,
     pub entity_type: String,
@@ -311,7 +311,7 @@ pub struct EntityDrift {
 }
 
 /// An active-version field absent from stored data.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct DriftField {
     /// Top-level field name, or an RFC 6901 JSON Pointer for a nested field.
     pub name: String,
@@ -323,7 +323,7 @@ pub struct DriftField {
 }
 
 /// What a batch migration would find without doing it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct MigrationDryRun {
     pub schema_name: String,
     /// The version everything would be brought to.
@@ -342,7 +342,7 @@ pub struct MigrationDryRun {
     pub by_entity_type: Vec<DryRunByType>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct DryRunByType {
     pub entity_type: String,
     pub behind: i64,

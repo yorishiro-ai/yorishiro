@@ -165,6 +165,7 @@ pub(crate) fn after_routes(
         .shared_store
         .get::<aide::openapi::OpenApi>()
         .ok_or_else(|| loco_rs::Error::Message("OpenAPI document missing".into()))?;
+    let tools = tools.with_rest_operations(&api, &router)?;
     let docs_enabled = crate::data::settings::configured(ctx)?.docs_enabled;
     let router = if docs_enabled {
         controllers::openapi::swagger::mount(router, api)

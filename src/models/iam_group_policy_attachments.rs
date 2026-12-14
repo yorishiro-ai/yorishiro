@@ -155,9 +155,10 @@ impl Model {
             .count(txn)
             .await
             .internal()?;
-        if attached >= 10 {
+        let limit = crate::models::iam::MAX_MANAGED_POLICY_ATTACHMENTS;
+        if attached >= limit {
             return Err(YorishiroError::Conflict {
-                message: "a group can have at most 10 managed policies attached".into(),
+                message: format!("a group can have at most {limit} managed policies attached"),
             });
         }
         ActiveModel {

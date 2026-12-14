@@ -94,7 +94,7 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
         }
 
         let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
-        job.assert_status(StatusCode::OK);
+        job.assert_status(StatusCode::ACCEPTED);
         let id = job.json::<Value>()["migration_job_id"].as_str().unwrap().parse::<Uuid>().unwrap();
         let path = format!("/api/migration-jobs/{id}");
         let ((), waiting_chunk) = tokio::join!(
@@ -181,7 +181,7 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
             .json(&json!({"base_url":endpoint.url,"model":"override","api_key":"test-key","dimensions":4}))
             .await.assert_status(StatusCode::NO_CONTENT);
         let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
-        job.assert_status(StatusCode::OK);
+        job.assert_status(StatusCode::ACCEPTED);
         let id = job.json::<Value>()["migration_job_id"].as_str().unwrap().parse::<Uuid>().unwrap();
         let worker = ReindexWorker::build(&ctx);
         let dispatch = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(id)

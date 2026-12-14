@@ -244,7 +244,7 @@ pub(crate) async fn enqueue_requested_for_actor(
     .await
 }
 
-pub(crate) async fn enqueue_requested(
+async fn enqueue_requested(
     ctx: &AppContext,
     txn: &sea_orm::DatabaseTransaction,
     actor: &crate::models::access_keys::AuthContext,

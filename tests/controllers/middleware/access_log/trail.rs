@@ -124,7 +124,7 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
         let called = request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
-            .add_header("MCP-Session-Id", session)
+            .add_header("MCP-Session-Id", &session)
             .add_header("MCP-Protocol-Version", "2025-03-26")
             .add_header("Authorization", format!("Bearer {key}"))
             .add_header("x-request-id", "trail-mcp")
@@ -142,14 +142,13 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
         let listed = request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
-            .add_header("MCP-Session-Id", crate::controllers::mcp::initialize(&request).await)
+            .add_header("MCP-Session-Id", &session)
             .add_header("MCP-Protocol-Version", "2025-03-26")
             .add_header("Authorization", format!("Bearer {key}"))
             .add_header("x-request-id", "trail-mcp-list")
             .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}))
             .await;
         listed.assert_status_ok();
-        let session = crate::controllers::mcp::initialize(&request).await;
         let audit = crate::controllers::mcp::call_tool(
             &request, &session, &key, "list_api_events", json!({"request_id":"trail-mcp-list"}),
         ).await;
@@ -746,48 +745,20 @@ async fn a_failed_import_names_its_error_code_in_the_job_row() {
     .await;
 }
 
-/// The durable trail is not HTTP request logging: turning the logger off must not remove REST audit rows.
 #[tokio::test]
-async fn disabling_the_http_logger_keeps_the_durable_trail() {
-    use crate::requests::boot_request_with;
-
-    boot_request_with::<yorishiro::App, _, _>(
-        &[("server.middlewares.logger.enable", json!(false))],
-        |request, ctx| async move {
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-            let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
-
-            request
-                .get("/api/workspaces")
-                .add_header("Authorization", &bearer)
-                .add_header("x-request-id", "trail-logger-off")
-                .await
-                .assert_status_ok();
-
-            let rows = events_of(&ctx, "trail-logger-off").await;
-            assert_eq!(
-                rows.len(),
-                1,
-                "the audit layer must not depend on the HTTP logger setting"
-            );
-            assert_eq!(rows[0].phase, "completed");
-            assert_eq!(rows[0].outcome.as_deref(), Some("success"));
-        },
-    )
-    .await;
-}
-
-/// Without the request-id layer each request still needs an id of its own, or the trail cannot correlate what one request did.
-#[tokio::test]
-async fn disabling_the_request_id_layer_still_separates_requests() {
+async fn audit_survives_disabled_logging_and_request_ids() {
     use crate::requests::boot_request_with;
     use yorishiro::models::_entities::api_events::Column;
 
     boot_request_with::<yorishiro::App, _, _>(
-        &[("server.middlewares.request_id.enable", json!(false))],
+        &[
+            ("server.middlewares.logger.enable", json!(false)),
+            ("server.middlewares.request_id.enable", json!(false)),
+        ],
         |request, ctx| async move {
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-            let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
+            let key = root_key(&ctx, &tenant).await;
+            let bearer = format!("Bearer {key}");
 
             for _ in 0..2 {
                 request
@@ -804,6 +775,11 @@ async fn disabling_the_request_id_layer_still_separates_requests() {
                 .all(&ctx.db)
                 .await
                 .expect("read the trail");
+            assert_eq!(rows.len(), 2, "one completion per REST request");
+            assert!(
+                rows.iter()
+                    .all(|row| row.outcome.as_deref() == Some("success"))
+            );
             let ids: std::collections::HashSet<_> =
                 rows.iter().map(|row| row.request_id.as_str()).collect();
             assert_eq!(ids.len(), 2, "each request must carry its own id: {ids:?}");
@@ -811,6 +787,41 @@ async fn disabling_the_request_id_layer_still_separates_requests() {
                 ids.iter().all(|id| !id.is_empty() && *id != "req-id-none"),
                 "a request id must still be assigned: {ids:?}"
             );
+
+            let session =
+                crate::controllers::mcp::initialize_with_request_id_layer(&request, false).await;
+            let result = crate::controllers::mcp::call_tool(
+                &request,
+                &session,
+                &key,
+                "list_entities",
+                json!({}),
+            )
+            .await;
+            assert_eq!(
+                crate::controllers::mcp::tool_result_json(&result),
+                json!([])
+            );
+            let tool = Entity::find()
+                .filter(Column::TenantId.eq(tenant.tenant_id))
+                .filter(Column::EventName.eq("list_entities"))
+                .filter(Column::Phase.eq("completed"))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .expect("the generated tool was audited");
+            let correlated = events_of(&ctx, &tool.request_id).await;
+            assert_eq!(correlated.len(), 2, "one envelope and one tool completion");
+            assert!(
+                correlated
+                    .iter()
+                    .any(|row| { row.transport == "mcp_http" && row.event_name == "POST /mcp" })
+            );
+            assert!(correlated.iter().any(|row| {
+                row.transport == "mcp"
+                    && row.event_name == "list_entities"
+                    && row.outcome.as_deref() == Some("success")
+            }));
         },
     )
     .await;

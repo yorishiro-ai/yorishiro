@@ -4,7 +4,6 @@
 mod access_keys;
 pub(crate) mod authorize;
 mod caller_identity;
-pub mod entities;
 mod export;
 mod groups;
 mod iam;
@@ -12,10 +11,8 @@ mod import;
 mod policies;
 pub(crate) mod policy;
 mod prompts;
-mod recall;
-pub mod relations;
+mod rest;
 mod schemas;
-mod search;
 mod server;
 mod template_library;
 mod tenants;
@@ -46,20 +43,17 @@ use crate::models::access_keys::AuthContext;
 
 pub(crate) use authorize::VerifyOutcome;
 pub use policy::{McpToolPolicy, McpToolSet};
+pub(crate) use rest::document_tool;
 pub use server::YorishiroMcpServer;
 
 #[must_use]
 pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
     compose_tool_routers([
-        YorishiroMcpServer::tool_router_entities(),
         YorishiroMcpServer::tool_router_export(),
         YorishiroMcpServer::tool_router_import(),
         YorishiroMcpServer::tool_router_groups(),
         YorishiroMcpServer::tool_router_policies(),
-        YorishiroMcpServer::tool_router_recall(),
-        YorishiroMcpServer::tool_router_relations(),
         YorishiroMcpServer::tool_router_schemas(),
-        YorishiroMcpServer::tool_router_search(),
         YorishiroMcpServer::tool_router_template_library(),
         YorishiroMcpServer::tool_router_tenants(),
         YorishiroMcpServer::tool_router_iam(),
@@ -97,6 +91,10 @@ pub(crate) fn err_to_tool_result(err: YorishiroError) -> CallToolResult {
     if crate::controllers::middleware::access_log::is_denial(status) {
         crate::controllers::middleware::access_log::denied();
     }
+    error_body_to_tool_result(body)
+}
+
+fn error_body_to_tool_result(body: serde_json::Value) -> CallToolResult {
     let mut message = body["error"]["message"]
         .as_str()
         .unwrap_or("request failed")

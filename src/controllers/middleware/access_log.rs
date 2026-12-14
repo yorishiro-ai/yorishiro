@@ -36,6 +36,16 @@ tokio::task_local! {
     static OPERATION: RefCell<Operation>;
 }
 
+#[derive(Clone)]
+struct AuditRequestId(String);
+
+pub(crate) fn request_id(extensions: &axum::http::Extensions) -> Option<&str> {
+    extensions
+        .get::<LocoRequestId>()
+        .map(LocoRequestId::get)
+        .or_else(|| extensions.get::<AuditRequestId>().map(|id| id.0.as_str()))
+}
+
 /// # Errors
 /// Returns an error when the write cannot be attributed in the trail, so the call is refused.
 pub(crate) async fn authenticated(actor: &AuthContext) -> Result<(), crate::YorishiroError> {
@@ -288,14 +298,21 @@ pub fn path_only(uri: &axum::http::Uri) -> &str {
     uri.path()
 }
 
+pub(crate) fn completion_log_enabled(ctx: &AppContext) -> bool {
+    ctx.config
+        .server
+        .middlewares
+        .logger
+        .as_ref()
+        .is_none_or(|logger| logger.enable)
+}
+
 pub(crate) fn layer(mut router: axum::Router, ctx: &AppContext) -> axum::Router {
     let config = &ctx.config.server.middlewares;
-    // The durable trail records every call, so it must not disappear with the HTTP request log: that setting only decides whether a completed call is also written to the log.
-    let trace = config.logger.as_ref().is_none_or(|logger| logger.enable);
     router = router.layer(axum::middleware::from_fn_with_state(
         AuditState {
             db: ctx.db.clone(),
-            trace,
+            trace: completion_log_enabled(ctx),
         },
         log_request,
     ));
@@ -314,7 +331,7 @@ struct AuditState {
 
 async fn log_request(
     axum::extract::State(state): axum::extract::State<AuditState>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     if request.method() == axum::http::Method::OPTIONS
@@ -323,12 +340,17 @@ async fn log_request(
         return next.run(request).await;
     }
     let is_mcp = path_only(request.uri()) == "/mcp";
+    if is_mcp && request_id(request.extensions()).is_none() {
+        request
+            .extensions_mut()
+            .insert(AuditRequestId(crate::db::new_id().to_string()));
+    }
     let route = request.extensions().get::<MatchedPath>().map_or(
         if is_mcp { "/mcp" } else { "<unmatched>" },
         MatchedPath::as_str,
     );
     let operation = format!("{} {route}", request.method());
-    let request_id = request.extensions().get::<LocoRequestId>().cloned();
+    let request_id = request_id(request.extensions()).map(str::to_owned);
     let user_agent = user_agent(request.headers()).to_owned();
     let parameters = rest_parameters(request.uri());
     let call = Call {
@@ -338,7 +360,7 @@ async fn log_request(
             api_events::TrailTransport::Rest
         },
         operation: &operation,
-        request_id: request_id.as_ref().map(LocoRequestId::get),
+        request_id: request_id.as_deref(),
         read_only: request_is_read_only(request.method().as_str(), request.uri().path()),
         trace: state.trace,
         source_ip: source_ip(request.extensions()),

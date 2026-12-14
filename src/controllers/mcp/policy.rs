@@ -91,6 +91,15 @@ pub struct McpToolSet {
 }
 
 impl McpToolSet {
+    pub(crate) fn with_rest_operations(
+        mut self,
+        api: &aide::openapi::OpenApi,
+        router: &axum::Router,
+    ) -> loco_rs::Result<Self> {
+        self.router = compose_tool_routers([self.router, super::rest::tools(api, router)?]);
+        Ok(self)
+    }
+
     pub(crate) fn community() -> Self {
         Self {
             router: community_tool_router(),

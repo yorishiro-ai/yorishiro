@@ -1,7 +1,5 @@
 //! The MCP server type and its tool dispatch.
 
-use loco_rs::controller::middleware::request_id::LocoRequestId;
-
 use crate::controllers::middleware::access_log;
 
 use super::{
@@ -162,9 +160,9 @@ impl YorishiroMcpServer {
         let call = access_log::Call {
             transport: TrailTransport::Mcp,
             operation,
-            request_id: request_id.as_ref().map(LocoRequestId::get),
+            request_id: request_id.as_deref(),
             read_only: true,
-            trace: true,
+            trace: access_log::completion_log_enabled(&self.ctx),
             source_ip,
             user_agent: &user_agent,
             parameters: serde_json::json!({}),
@@ -241,9 +239,9 @@ impl ServerHandler for YorishiroMcpServer {
         let call = access_log::Call {
             transport: crate::models::api_events::TrailTransport::Mcp,
             operation: &tool,
-            request_id: request_id.as_ref().map(LocoRequestId::get),
+            request_id: request_id.as_deref(),
             read_only: self.tool_policy.read_only(&tool),
-            trace: true,
+            trace: access_log::completion_log_enabled(&self.ctx),
             source_ip,
             user_agent: &user_agent,
             parameters,
@@ -344,12 +342,12 @@ fn server_info() -> rmcp::model::Implementation {
 
 fn request_source(
     context: &RequestContext<RoleServer>,
-) -> (Option<LocoRequestId>, Option<std::net::IpAddr>, String) {
+) -> (Option<String>, Option<std::net::IpAddr>, String) {
     let parts = context.extensions.get::<axum::http::request::Parts>();
     (
         parts
-            .and_then(|parts| parts.extensions.get::<LocoRequestId>())
-            .cloned(),
+            .and_then(|parts| access_log::request_id(&parts.extensions))
+            .map(str::to_owned),
         parts.and_then(|parts| access_log::source_ip(&parts.extensions)),
         parts.map_or_default(|parts| access_log::user_agent(&parts.headers).to_owned()),
     )

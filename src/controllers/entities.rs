@@ -10,11 +10,12 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::entities::{
-    CreateEntityRequest, EntityVersionPath, FillDefaultsResponse, ListEntitiesParams,
+    CreateEntityRequest, EntityVersionPath, FillDefaultsResponse, ListEntitiesParams, RecallParams,
     ReindexResponse, UndoResponse, UpdateEntityRequest,
 };
-use crate::models::entity_entities::{self, EntityRecord};
+use crate::models::entity_entities::{self, EntityDrift, EntityRecord, MigrationDryRun};
 use crate::models::entity_versions::{self, EntityVersionRecord};
+use crate::models::recall::{self, RecallContext};
 use crate::workers::reindex;
 
 pub(crate) async fn create_entity(
@@ -76,6 +77,40 @@ async fn list_entities(
 
     let records = entity_entities::list_for_actor(&ctx, &actor, query).await?;
     Ok(Json(records))
+}
+
+async fn get_entity_drift(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
+        crate::dtos::common::EntityIdPath<Uuid>,
+    >,
+) -> Result<Json<EntityDrift>, ApiError> {
+    Ok(Json(
+        entity_entities::drift_for_actor(&ctx, actor, entity_id).await?,
+    ))
+}
+
+async fn recall_entity_context(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
+        crate::dtos::common::EntityIdPath<Uuid>,
+    >,
+    Query(params): Query<RecallParams>,
+) -> Result<Json<RecallContext>, ApiError> {
+    Ok(Json(
+        recall::recall_context_for_actor(&ctx, actor, entity_id, params.into()).await?,
+    ))
+}
+
+async fn preview_migration(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+) -> Result<Json<MigrationDryRun>, ApiError> {
+    Ok(Json(
+        entity_entities::migration_dry_run_for_actor(&ctx, actor).await?,
+    ))
 }
 
 async fn list_entity_versions(
@@ -161,9 +196,9 @@ pub(crate) async fn migration_job_status(
 pub(crate) async fn reindex_workspace(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-) -> Result<Json<ReindexResponse>, ApiError> {
+) -> Result<Accepted<ReindexResponse>, ApiError> {
     let job_id = reindex::enqueue_requested_for_actor(&ctx, actor).await?;
-    Ok(Json(ReindexResponse {
+    Ok(Accepted(ReindexResponse {
         migration_job_id: job_id,
     }))
 }
@@ -185,42 +220,68 @@ pub fn routes() -> Routes {
         .prefix("api/entities")
         .add(
             "/",
-            aide::axum::routing::post_with(create_entity, |op| op.id("CreateEntity")),
+            aide::axum::routing::post_with(create_entity, |op| {
+                super::mcp::document_tool(op.id("CreateEntity"), "create_entity", "Create an entity.")
+            }),
         )
         .add(
             "/",
-            aide::axum::routing::get_with(list_entities, |op| op.id("ListEntities")),
+            aide::axum::routing::get_with(list_entities, |op| {
+                super::mcp::document_tool(op.id("ListEntities"), "list_entities", "List entities.")
+            }),
         )
         .add(
             "/{entity_id}",
-            aide::axum::routing::get_with(get_entity, |op| op.id("GetEntity")),
+            aide::axum::routing::get_with(get_entity, |op| {
+                super::mcp::document_tool(op.id("GetEntity"), "get_entity", "Get an entity by ID.")
+            }),
         )
         .add(
             "/{entity_id}",
-            aide::axum::routing::put_with(update_entity, |op| op.id("UpdateEntity")),
+            aide::axum::routing::put_with(update_entity, |op| {
+                super::mcp::document_tool(op.id("UpdateEntity"), "update_entity", "Replace an entity's data. Pass expected_updated_at from a prior read to prevent overwriting a concurrent update.")
+            }),
         )
         .add(
             "/{entity_id}",
-            aide::axum::routing::delete_with(delete_entity, |op| op.id("DeleteEntity")),
+            aide::axum::routing::delete_with(delete_entity, |op| {
+                super::mcp::document_tool(op.id("DeleteEntity"), "delete_entity", "Delete an entity.")
+            }),
+        )
+        .add(
+            "/{entity_id}/drift",
+            aide::axum::routing::get_with(get_entity_drift, |op| {
+                super::mcp::document_tool(op.id("GetEntityDrift"), "get_entity_drift", "Compare stored data to the active schema and report missing fields, including nested fields. Nulls and invalid types do not count as missing.")
+            }),
+        )
+        .add(
+            "/{entity_id}/recall",
+            aide::axum::routing::get_with(recall_entity_context, |op| {
+                super::mcp::document_tool(op.id("RecallEntityContext"), "recall_entity_context", "Fetch an entity with its relations and connected neighbors up to `depth` hops away.")
+            }),
         )
         .add(
             "/{entity_id}/versions",
-            aide::axum::routing::get_with(list_entity_versions, |op| op.id("ListEntityVersions")),
+            aide::axum::routing::get_with(list_entity_versions, |op| {
+                super::mcp::document_tool(op.id("ListEntityVersions"), "list_entity_versions", "List an entity's stored versions, newest first.")
+            }),
         )
         .add(
             "/{entity_id}/versions/{version}",
-            aide::axum::routing::get_with(get_entity_version, |op| op.id("GetEntityVersion")),
+            aide::axum::routing::get_with(get_entity_version, |op| {
+                super::mcp::document_tool(op.id("GetEntityVersion"), "get_entity_version", "Get one stored version of an entity.")
+            }),
         )
         .add(
             "/{entity_id}/versions/{version}",
             aide::axum::routing::delete_with(delete_entity_version, |op| {
-                op.id("DeleteEntityVersion")
+                super::mcp::document_tool(op.id("DeleteEntityVersion"), "delete_entity_version", "Permanently delete one stored version of an entity. A live entity's current version cannot be deleted.")
             }),
         )
         .add(
             "/{entity_id}/versions/{version}/restore",
             aide::axum::routing::post_with(restore_entity_version, |op| {
-                op.id("RestoreEntityVersion")
+                super::mcp::document_tool(op.id("RestoreEntityVersion"), "restore_entity_version", "Write a stored version back as the entity's newest state, validated against the schema version recorded in that stored version.")
             }),
         )
 }
@@ -230,20 +291,34 @@ pub fn migration_routes() -> Routes {
         .tag("community")
         .prefix("api/migration-jobs")
         .add(
+            "/preview",
+            aide::axum::routing::get_with(preview_migration, |op| {
+                super::mcp::document_tool(op.id("PreviewMigration"), "preview_migration", "Count entities that a migration to the active schema version would bring up to date or that need values for required fields. Uses stored data without changing it or performing full schema validation.")
+            }),
+        )
+        .add(
             "/{migration_job_id}",
-            aide::axum::routing::get_with(migration_job_status, |op| op.id("GetMigrationJob")),
+            aide::axum::routing::get_with(migration_job_status, |op| {
+                super::mcp::document_tool(op.id("GetMigrationJob"), "get_migration_job", "Get a migration job's status.")
+            }),
         )
         .add_action(
             "/{migration_job_id}",
             ":undo",
-            aide::axum::routing::post_with(undo_migration_job, |op| op.id("UndoMigrationJob")),
+            aide::axum::routing::post_with(undo_migration_job, |op| {
+                super::mcp::document_tool(op.id("UndoMigrationJob"), "undo_migration_job", "Queue a job that restores entities from a migration job's snapshots.")
+            }),
         )
         .add(
             "/reindex",
-            aide::axum::routing::post_with(reindex_workspace, |op| op.id("ReindexWorkspace")),
+            aide::axum::routing::post_with(reindex_workspace, |op| {
+                super::mcp::document_tool(op.id("ReindexWorkspace"), "reindex_workspace", "Queue a rebuild of the workspace's embeddings. The worker rechecks authorization before execution and publication.")
+            }),
         )
         .add(
             "/fill-defaults",
-            aide::axum::routing::post_with(fill_defaults, |op| op.id("FillEntityDefaults")),
+            aide::axum::routing::post_with(fill_defaults, |op| {
+                super::mcp::document_tool(op.id("FillEntityDefaults"), "fill_entity_defaults", "Enqueue a job to fill absent required fields and take undo snapshots. Completed counts appear in the audit log.")
+            }),
         )
 }

@@ -38,17 +38,19 @@ impl From<PageParams> for crate::models::pagination::ListParams {
 }
 
 /// A flattened query string reaches serde as text, so a number may arrive quoted.
-fn number_or_text<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+pub(crate) fn number_or_text<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de> + std::str::FromStr,
+    T::Err: std::fmt::Display,
 {
     #[derive(serde::Deserialize)]
     #[serde(untagged)]
-    enum Value {
-        Number(i64),
+    enum Value<T> {
+        Number(T),
         Text(String),
     }
-    match <Option<Value> as serde::Deserialize>::deserialize(deserializer)? {
+    match <Option<Value<T>> as serde::Deserialize>::deserialize(deserializer)? {
         None => Ok(None),
         Some(Value::Number(number)) => Ok(Some(number)),
         Some(Value::Text(text)) => text.parse().map(Some).map_err(serde::de::Error::custom),

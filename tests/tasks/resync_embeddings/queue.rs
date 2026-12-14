@@ -1,6 +1,7 @@
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 use std::sync::Arc;
 
+use axum::http::StatusCode;
 use loco_rs::app::AppContext;
 use loco_rs::task::Vars;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -177,7 +178,7 @@ async fn reindex_queues_one_job_for_the_workspace() {
             .post("/api/migration-jobs/reindex")
             .add_header("Authorization", format!("Bearer {key}"))
             .await
-            .assert_status_ok();
+            .assert_status(StatusCode::ACCEPTED);
 
         let reindexes = deliveries(&ctx, workspace).await;
         assert_eq!(reindexes.len(), 1);

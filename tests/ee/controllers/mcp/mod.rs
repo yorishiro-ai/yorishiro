@@ -32,31 +32,49 @@ fn enterprise_inventory_contract_is_disjoint_and_contains_community() {
     assert_eq!(full_names, expected_full_names);
 }
 
-#[test]
-fn tool_names_match_the_policy_action_catalog() {
-    let names: HashSet<_> =
-        yorishiro::controllers::mcp::compose_tool_routers([community_tool_router(), tool_router()])
-            .list_all()
+#[tokio::test]
+async fn tool_names_match_the_policy_action_catalog() {
+    crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let session = initialize(&request).await;
+        let response = mcp_call(
+            &request,
+            &session,
+            "",
+            2,
+            "tools/list",
+            serde_json::json!({}),
+        )
+        .await;
+        let tools: Vec<rmcp::model::Tool> = tool_inventory(&response)
+            .iter()
+            .cloned()
+            .map(|tool| serde_json::from_value(tool).unwrap())
+            .collect();
+        crate::controllers::mcp::assert_inventory_contract("mounted", &tools);
+        let names: HashSet<_> = tools
             .into_iter()
             .map(|tool| tool.name.into_owned())
             .collect();
-    let mut expected = HashSet::new();
-    for action in Action::ALL {
-        if action.service() == Service::Compute {
-            continue; // Compute actions currently authorize model operations only.
-        }
-        let mut tool = String::new();
-        for (index, ch) in action.name().chars().enumerate() {
-            if index != 0 && ch.is_ascii_uppercase() {
-                tool.push('_');
+        let mut expected = HashSet::new();
+        for action in Action::ALL {
+            if action.service() == Service::Compute {
+                continue; // Compute actions currently authorize model operations only.
             }
-            tool.push(ch.to_ascii_lowercase());
+            let mut tool = String::new();
+            for (index, ch) in action.name().chars().enumerate() {
+                if index != 0 && ch.is_ascii_uppercase() {
+                    tool.push('_');
+                }
+                tool.push(ch.to_ascii_lowercase());
+            }
+            assert!(expected.insert(tool), "duplicate tool name for {action:?}");
         }
-        assert!(expected.insert(tool), "duplicate tool name for {action:?}");
-    }
-    expected.insert("get_caller_identity".to_owned());
-    // Exact-version selectors authorize as GetSchema and ListSchemas.
-    expected.insert("get_schema_version".to_owned());
-    expected.insert("list_schema_versions".to_owned());
-    assert_eq!(names, expected);
+        expected.insert("get_caller_identity".to_owned());
+        // Exact-version selectors authorize as GetSchema and ListSchemas.
+        expected.insert("get_schema_version".to_owned());
+        expected.insert("list_schema_versions".to_owned());
+        assert_eq!(names, expected);
+    })
+    .await;
 }

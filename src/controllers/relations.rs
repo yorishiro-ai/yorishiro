@@ -47,9 +47,7 @@ pub(crate) async fn list_relations(
     AuthContext(actor): AuthContext,
     Query(params): Query<ListRelationsParams>,
 ) -> Result<Json<Vec<RelationRecord>>, ApiError> {
-    let query = params.try_into()?;
-
-    let records = entity_relations::list_for_actor(&ctx, &actor, query).await?;
+    let records = entity_relations::list_for_actor(&ctx, &actor, params.into()).await?;
     Ok(Json(records))
 }
 
@@ -78,22 +76,32 @@ pub fn routes() -> Routes {
         .prefix("api/relations")
         .add(
             "/",
-            aide::axum::routing::post_with(create_relation, |op| op.id("CreateRelation")),
+            aide::axum::routing::post_with(create_relation, |op| {
+                super::mcp::document_tool(op.id("CreateRelation"), "create_relation", "Create a relation between two entities. To change its properties, delete it and create a replacement. Use update_relation to retire it while preserving its history.")
+            }),
         )
         .add(
             "/",
-            aide::axum::routing::get_with(list_relations, |op| op.id("ListRelations")),
+            aide::axum::routing::get_with(list_relations, |op| {
+                super::mcp::document_tool(op.id("ListRelations"), "list_relations", "List relations.")
+            }),
         )
         .add(
             "/{relation_id}",
-            aide::axum::routing::get_with(get_relation, |op| op.id("GetRelation")),
+            aide::axum::routing::get_with(get_relation, |op| {
+                super::mcp::document_tool(op.id("GetRelation"), "get_relation", "Get a relation by ID.")
+            }),
         )
         .add(
             "/{relation_id}",
-            aide::axum::routing::delete_with(delete_relation, |op| op.id("DeleteRelation")),
+            aide::axum::routing::delete_with(delete_relation, |op| {
+                super::mcp::document_tool(op.id("DeleteRelation"), "delete_relation", "Delete a relation.")
+            }),
         )
         .add(
             "/{relation_id}",
-            aide::axum::routing::patch_with(update_relation, |op| op.id("UpdateRelation")),
+            aide::axum::routing::patch_with(update_relation, |op| {
+                super::mcp::document_tool(op.id("UpdateRelation"), "update_relation", "Set a relation's status to active, deprecated, or archived. Traversal follows active relations only.")
+            }),
         )
 }

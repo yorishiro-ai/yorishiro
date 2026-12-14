@@ -1128,7 +1128,7 @@ async fn search_rejects_a_different_model_of_the_same_width() {
             .post("/api/migration-jobs/reindex")
             .add_header("Authorization", &auth)
             .await
-            .assert_status_ok();
+            .assert_status(StatusCode::ACCEPTED);
         crate::requests::jobs::wait_until(
             "the reindex to publish",
             Duration::from_secs(15),

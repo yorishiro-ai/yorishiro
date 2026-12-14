@@ -135,8 +135,10 @@ async fn migration_previews_and_fills_required_array_item_fields() {
             }}))
             .await;
         response.assert_status(StatusCode::CREATED);
-        let id: Uuid =
-            serde_json::from_value(response.json::<Value>()["entity_id"].clone()).unwrap();
+        let id = response.json::<Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         schema["entity_types"]["order"]["fields"]["lines"]["items"]["properties"]["qty"] =
             json!({"type":"integer", "required":true, "default":1});
         request
@@ -156,6 +158,13 @@ async fn migration_previews_and_fills_required_array_item_fields() {
         )
         .await;
         let preview = tool_result_json(&preview);
+        let rest_preview = request
+            .get("/api/migration-jobs/preview")
+            .add_header("Authorization", &auth)
+            .await;
+        rest_preview.assert_status_ok();
+        assert_eq!(rest_preview.json::<Value>(), preview);
+
         let fill = request
             .post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", &auth)
