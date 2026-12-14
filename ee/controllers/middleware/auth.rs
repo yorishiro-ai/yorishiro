@@ -4,6 +4,7 @@
 
 use axum::extract::{FromRef, FromRequestParts};
 use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
 use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
@@ -23,11 +24,12 @@ where
     AppContext: FromRef<S>,
     S: Send + Sync,
 {
-    type Rejection = ApiError;
+    type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let Authenticated(auth) = Authenticated::from_request_parts(parts, state).await?;
-        auth.require_workspace()?;
+        auth.require_workspace()
+            .map_err(|err| ApiError(err).into_response())?;
         Ok(Self(auth))
     }
 }
