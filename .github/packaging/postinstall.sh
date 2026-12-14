@@ -9,9 +9,13 @@ mkdir -p /var/lib/yorishiro
 chown root:yorishiro /var/lib/yorishiro
 chmod 1770 /var/lib/yorishiro
 
-systemctl daemon-reload >/dev/null 2>&1 || true
+# Installs in chroots and containers do not have a running systemd manager.
+if [ ! -d /run/systemd/system ]; then
+    exit 0
+fi
+systemctl daemon-reload
 
-# An upgrade restarts the services that are running, so the new binary applies its database migrations as it boots.
+# Stop every running role before starting the new binary so no old worker uses the upgraded database.
 # A fresh install starts nothing, and a stopped service stays stopped.
 # An administrator who restarts on their own schedule puts SKIP_RESTART_ON_UPGRADE=true in /etc/yorishiro/upgrade.conf.
 upgrade=false
@@ -23,7 +27,15 @@ if grep -qx 'SKIP_RESTART_ON_UPGRADE=true' /etc/yorishiro/upgrade.conf 2>/dev/nu
     upgrade=false
 fi
 if [ "$upgrade" = true ]; then
-    for unit in yorishiro yorishiro-worker yorishiro-jobs yorishiro-scheduler; do
-        systemctl try-restart "$unit.service" >/dev/null 2>&1 || true
+    set --
+    for unit in yorishiro.service yorishiro-worker.service yorishiro-jobs.service yorishiro-scheduler.service; do
+        state=$(systemctl show --property=ActiveState --value "$unit")
+        case "$state" in
+            active|activating|reloading|refreshing) set -- "$@" "$unit" ;;
+        esac
     done
+    if [ "$#" -gt 0 ]; then
+        systemctl stop "$@"
+        systemctl start "$@"
+    fi
 fi

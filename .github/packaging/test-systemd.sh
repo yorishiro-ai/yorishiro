@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verify installed services under systemd as PID 1 in a disposable container.
-#   ./.github/packaging/test-systemd.sh <exact deb or rpm package file>
+#   ./.github/packaging/test-systemd.sh <current package> [<older package in the same directory>]
 
 set -uo pipefail
 
@@ -11,6 +11,13 @@ case "$(basename "$PKG_FILE")" in
   *) echo "package filename is not edition-first: $(basename "$PKG_FILE")" >&2; exit 2 ;;
 esac
 PKG_DIR="$(dirname "$PKG_FILE")"
+PREVIOUS="${2:-$PKG_FILE}"
+PREVIOUS="$(cd "$(dirname "$PREVIOUS")" && pwd)/$(basename "$PREVIOUS")"
+if [ "$(dirname "$PREVIOUS")" != "$PKG_DIR" ] || [ ! -f "$PREVIOUS" ]; then
+  echo 'the previous package must exist in the current package directory' >&2
+  exit 2
+fi
+PREVIOUS="$(basename "$PREVIOUS")"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 command -v docker >/dev/null || { echo "docker is required" >&2; exit 2; }
@@ -26,6 +33,10 @@ PACKAGE="$(basename "$PKG_FILE")"
 case "$PACKAGE" in
   yorishiro-ce-*) package_name=yorishiro-ce ;;
   yorishiro-ee-*) package_name=yorishiro-ee ;;
+esac
+case "$PREVIOUS" in
+  "$package_name"-*"-${PACKAGE##*-}") ;;
+  *) echo "package edition, architecture and format must match: $PREVIOUS" >&2; exit 2 ;;
 esac
 NET="ysr-sd-$$" APP="ysr-sd-app-$$" PG="ysr-sd-pg-$$"
 SYSTEMD_IMAGE="yorishiro-systemd-test:$$"
@@ -50,8 +61,8 @@ RUN apt-get -o Acquire::Retries=5 update -qq \
     && rm -rf /var/lib/apt/lists/*
 CMD ["/lib/systemd/systemd"]
 DOCKERFILE
-    install_package=(sh -ec 'apt-get -o Acquire::Retries=5 update -qq; apt-get -o Acquire::Retries=5 install -y -qq "$1"' sh "/pkg/$PACKAGE")
-    reinstall_package=(dpkg --install "/pkg/$PACKAGE")
+    install_package=(sh -ec 'apt-get -o Acquire::Retries=5 update -qq; apt-get -o Acquire::Retries=5 install -y -qq "$1"' sh "/pkg/$PREVIOUS")
+    upgrade_package=(dpkg --install "/pkg/$PACKAGE")
     remove_package=(apt-get remove -y -qq "$package_name")
     ;;
   *.rpm)
@@ -60,8 +71,8 @@ FROM almalinux:10
 RUN dnf install -y -q systemd curl-minimal procps-ng diffutils && dnf clean all
 CMD ["/usr/lib/systemd/systemd"]
 DOCKERFILE
-    install_package=(dnf install -y -q "/pkg/$PACKAGE")
-    reinstall_package=(rpm --upgrade --replacepkgs "/pkg/$PACKAGE")
+    install_package=(dnf install -y -q "/pkg/$PREVIOUS")
+    upgrade_package=(rpm --upgrade --replacepkgs "/pkg/$PACKAGE")
     remove_package=(dnf remove -y -q "$package_name")
     ;;
   *) echo "expected a deb or rpm package: $PACKAGE" >&2; exit 2 ;;
@@ -354,7 +365,7 @@ else
   bad "the service has no main PID to inspect"
 fi
 
-note "reinstalling the package restarts its running units and keeps them enabled"
+note "installing the current package stops all running roles before starting any new role"
 units=(yorishiro.service yorishiro-worker.service yorishiro-jobs.service yorishiro-scheduler.service)
 docker exec "$APP" sh -ec '
   cp /etc/yorishiro/production.yaml.example /etc/yorishiro/production.yaml
@@ -369,7 +380,26 @@ declare -A original_pids
 for unit in "${units[@]}"; do
   original_pids["$unit"]=$(docker exec "$APP" systemctl show "$unit" -p MainPID --value)
 done
-docker exec "$APP" "${reinstall_package[@]}" || exit 1
+# Fail the upgrade if any new process starts while an old role is still alive.
+docker exec "$APP" sh -ec '
+  printf "%s\n" "$@" >/run/yorishiro-upgrade-old-pids
+  cat >/run/yorishiro-check-upgrade <<\EOF
+#!/bin/sh
+while read -r pid; do
+  if [ "$pid" != 0 ] && kill -0 "$pid" 2>/dev/null; then
+    echo "old Yorishiro process $pid is still alive" >&2
+    exit 1
+  fi
+done </run/yorishiro-upgrade-old-pids
+EOF
+  chmod +x /run/yorishiro-check-upgrade
+  for unit in yorishiro yorishiro-worker yorishiro-jobs yorishiro-scheduler; do
+    dir="/run/systemd/system/$unit.service.d"
+    mkdir -p "$dir"
+    printf "[Service]\nExecStartPre=+/run/yorishiro-check-upgrade\n" >"$dir/check-upgrade.conf"
+  done
+' sh "${original_pids[@]}" || exit 1
+docker exec "$APP" "${upgrade_package[@]}" || exit 1
 for unit in "${units[@]}"; do
   if docker exec "$APP" sh -ec '
     systemctl is-active --quiet "$1"
@@ -384,12 +414,18 @@ for unit in "${units[@]}"; do
     bad "$unit does not restart on upgrade, stops or is disabled"
   fi
 done
+docker exec "$APP" sh -ec '
+  for unit in yorishiro yorishiro-worker yorishiro-jobs yorishiro-scheduler; do
+    rm "/run/systemd/system/$unit.service.d/check-upgrade.conf"
+  done
+  systemctl daemon-reload
+' || exit 1
 # An administrator can keep the running processes through an upgrade.
 echo 'SKIP_RESTART_ON_UPGRADE=true' | docker exec -i "$APP" tee /etc/yorishiro/upgrade.conf >/dev/null
 for unit in "${units[@]}"; do
   original_pids["$unit"]=$(docker exec "$APP" systemctl show "$unit" -p MainPID --value)
 done
-docker exec "$APP" "${reinstall_package[@]}" || exit 1
+docker exec "$APP" "${upgrade_package[@]}" || exit 1
 for unit in "${units[@]}"; do
   if docker exec "$APP" sh -ec '
     systemctl is-active --quiet "$1"
