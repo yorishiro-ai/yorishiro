@@ -813,7 +813,8 @@ async fn disabling_the_request_id_layer_still_separates_requests() {
                 "a request id must still be assigned: {ids:?}"
             );
 
-            let session = crate::controllers::mcp::initialize(&request).await;
+            let session =
+                crate::controllers::mcp::initialize_with_request_id_layer(&request, false).await;
             let result = crate::controllers::mcp::call_tool(
                 &request,
                 &session,

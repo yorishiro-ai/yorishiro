@@ -151,6 +151,17 @@ pub(crate) fn rpc_body(text: &str) -> Value {
     reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
 )]
 pub(crate) async fn initialize(request: &TestServer) -> String {
+    initialize_with_request_id_layer(request, true).await
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures"
+)]
+pub(crate) async fn initialize_with_request_id_layer(
+    request: &TestServer,
+    enabled: bool,
+) -> String {
     let response = request
         .post("/mcp")
         .add_header("Accept", "application/json, text/event-stream")
@@ -173,8 +184,11 @@ pub(crate) async fn initialize(request: &TestServer) -> String {
         response.text()
     );
     assert_eq!(
-        response.headers().get("x-request-id").unwrap(),
-        "mcp-initialize-test"
+        response
+            .headers()
+            .get("x-request-id")
+            .map(|id| id.to_str().unwrap()),
+        enabled.then_some("mcp-initialize-test")
     );
     let _ = rpc_body(&response.text());
     let session = response
