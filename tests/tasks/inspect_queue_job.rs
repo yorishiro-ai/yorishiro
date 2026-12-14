@@ -453,10 +453,23 @@ async fn a_replacement_worker_recovers_stalled_work_on_the_original_target() {
         assert_eq!(after_loss["state"], "queued");
         assert_eq!(after_loss["attempt"], 0);
 
-        // This isolated queue has no live consumer. Production uses the configured reaper age.
+        yorishiro::workers::dispatch::recover_pending(&ctx)
+            .await
+            .unwrap();
+        let republished = inspect_output(&ctx, id).await;
+        assert_eq!(republished["state"], "retrying");
+        assert_eq!(republished["dispatch_target"], active["dispatch_target"]);
+        assert_eq!(
+            republished["first_admitted_at"],
+            active["first_admitted_at"]
+        );
+        assert!(republished["published_at"].is_string());
+        assert_ne!(republished["published_at"], active["published_at"]);
+
+        // Return the old provider delivery as well; it must not admit another attempt.
         requeue_stopped_jobs(&ctx).await;
         for (job_id, before, expected_attempt) in
-            [(id, active, attempt + 1), (waiting_id, waiting, 1)]
+            [(id, republished, attempt + 1), (waiting_id, waiting, 1)]
         {
             assert_recovered(
                 &request,
