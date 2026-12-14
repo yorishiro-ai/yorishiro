@@ -298,14 +298,21 @@ pub fn path_only(uri: &axum::http::Uri) -> &str {
     uri.path()
 }
 
+pub(crate) fn completion_log_enabled(ctx: &AppContext) -> bool {
+    ctx.config
+        .server
+        .middlewares
+        .logger
+        .as_ref()
+        .is_none_or(|logger| logger.enable)
+}
+
 pub(crate) fn layer(mut router: axum::Router, ctx: &AppContext) -> axum::Router {
     let config = &ctx.config.server.middlewares;
-    // The durable trail records every call, so it must not disappear with the HTTP request log: that setting only decides whether a completed call is also written to the log.
-    let trace = config.logger.as_ref().is_none_or(|logger| logger.enable);
     router = router.layer(axum::middleware::from_fn_with_state(
         AuditState {
             db: ctx.db.clone(),
-            trace,
+            trace: completion_log_enabled(ctx),
         },
         log_request,
     ));
