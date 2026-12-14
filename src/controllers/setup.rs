@@ -27,14 +27,15 @@ async fn status(State(ctx): State<AppContext>) -> Result<Json<SetupStatusRespons
 
 async fn setup(
     State(ctx): State<AppContext>,
-    Json(body): Json<SetupRequest>,
+    Json(mut body): Json<SetupRequest>,
 ) -> Result<Created<SetupResponse>, ApiError> {
+    let resource_tags = body.take_resource_tags();
     let account = tenancy::setup_first_account(
         &ctx.db,
         TenantCap::resolve(&ctx)?,
         &body.email,
         &body.password,
-        body.resource_tags,
+        resource_tags,
     )
     .await?;
     let (created, _) =

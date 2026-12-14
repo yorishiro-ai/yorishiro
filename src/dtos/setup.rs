@@ -14,6 +14,21 @@ pub(crate) struct SetupRequest {
     /// Tags for the owner account; `Name` is its display name.
     #[serde(default)]
     pub(crate) resource_tags: std::collections::BTreeMap<String, String>,
+    /// Legacy display name; sent as the `Name` tag instead.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub(crate) display_name: Option<String>,
+}
+
+impl SetupRequest {
+    pub(crate) fn take_resource_tags(&mut self) -> std::collections::BTreeMap<String, String> {
+        crate::dtos::legacy::name_into_tags(
+            &mut self.resource_tags,
+            "display_name",
+            self.display_name.take(),
+        );
+        std::mem::take(&mut self.resource_tags)
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]

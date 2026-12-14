@@ -11,7 +11,8 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::schemas::{
-    CreateSchemaRequest, CreateSchemaResponse, SchemaVersionPath, UpdateSchemaRequest,
+    CreateSchemaRequest, CreateSchemaResponse, DeleteSchemaParams, SchemaVersionPath,
+    UpdateSchemaRequest,
 };
 use crate::models::schema_schemas::{self, SchemaBodyRecord, SchemaRecord, SchemaSummary};
 
@@ -21,8 +22,16 @@ pub(crate) async fn delete_schema(
     Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
         crate::dtos::common::SchemaIdPath<Uuid>,
     >,
+    Query(params): Query<DeleteSchemaParams>,
 ) -> Result<axum::response::NoContent, ApiError> {
-    schema_schemas::delete_for_actor(&ctx, actor, schema_id, None).await?;
+    schema_schemas::delete_for_actor(
+        &ctx,
+        actor,
+        schema_id,
+        None,
+        params.all_versions.unwrap_or(false),
+    )
+    .await?;
     Ok(axum::response::NoContent)
 }
 
@@ -31,7 +40,7 @@ async fn delete_schema_version(
     AuthContext(actor): AuthContext,
     Path(SchemaVersionPath { schema_id, version }): Path<SchemaVersionPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
-    schema_schemas::delete_for_actor(&ctx, actor, schema_id, Some(version)).await?;
+    schema_schemas::delete_for_actor(&ctx, actor, schema_id, Some(version), false).await?;
     Ok(axum::response::NoContent)
 }
 

@@ -104,12 +104,16 @@ async fn workspace_fixed_names_ignore_case_and_survive_display_tag_changes() {
             .assert_status(StatusCode::CONFLICT);
 
         let path = format!("/api/workspaces/{id}");
-        request
+        // A legacy `name` on update is a display name, so it never renames the workspace.
+        let legacy = request
             .patch(&path)
             .add_header("Authorization", &auth)
-            .json(&json!({"name":"Renamed"}))
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+            .json(&json!({"name":"Legacy","replace_max_entities":true}))
+            .await;
+        legacy.assert_status_ok();
+        let legacy: Value = legacy.json();
+        assert_eq!(legacy["name"], "TeamNotes");
+        assert_eq!(legacy["resource_tags"]["Name"], "Legacy");
         let updated = request
             .patch(&path)
             .add_header("Authorization", &auth)
@@ -638,6 +642,35 @@ async fn a_workspace_without_vectors_reports_the_deployment_embedding() {
             .json::<serde_json::Value>();
         assert_eq!(detail["embedding_model"], "default-model", "{detail}");
         assert_eq!(detail["embedding_dimensions"], 768, "{detail}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_legacy_display_name_creates_a_generated_fixed_name() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let auth = format!("Bearer {key}");
+        let created = request
+            .post("/api/workspaces")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"営業 チーム"}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let created: Value = created.json();
+        assert!(created["name"].as_str().unwrap().starts_with("workspace-"));
+        assert_eq!(created["resource_tags"]["Name"], "営業 チーム");
+        request
+            .post("/api/workspaces")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"   "}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     })
     .await;
 }

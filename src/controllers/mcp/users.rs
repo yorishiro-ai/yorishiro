@@ -45,18 +45,19 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn create_user(
         &self,
-        Parameters(input): Parameters<CreateUserRequest>,
+        Parameters(mut input): Parameters<CreateUserRequest>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
         let db = &self.app_context().db;
+        let resource_tags = input.take_resource_tags();
         render(
             crate::models::iam::users::create_as(
                 db,
                 &auth,
                 &input.user_name,
                 &input.password,
-                input.resource_tags,
+                resource_tags,
             )
             .await
             .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
@@ -83,13 +84,19 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn update_user(
         &self,
-        Parameters(input): Parameters<UpdateUserArgs>,
+        Parameters(mut input): Parameters<UpdateUserArgs>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
         let db = &self.app_context().db;
+        crate::dtos::legacy::name_change_into_tags(
+            &mut input.resource_tags,
+            "display_name",
+            input.display_name.take(),
+        );
+        let tags = std::mem::take(&mut input.resource_tags);
         render(
-            crate::models::iam::users::update_as(db, &auth, input.user_id, input.resource_tags)
+            crate::models::iam::users::update_as(db, &auth, input.user_id, tags)
                 .await
                 .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
         )

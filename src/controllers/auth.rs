@@ -32,15 +32,16 @@ fn credential_response_headers() -> HeaderMap {
 /// Creates a new tenant whose root is the caller, with no workspace yet.
 async fn signup(
     State(ctx): State<AppContext>,
-    Json(body): Json<SignupRequest>,
+    Json(mut body): Json<SignupRequest>,
 ) -> Result<Created<SignupResponse>, ApiError> {
+    let resource_tags = body.take_resource_tags();
     let max_tenants = TenantCap::resolve(&ctx)?;
     let (user, tenant_id) = tenancy::signup_account(
         &ctx.db,
         max_tenants,
         &body.email,
         &body.password,
-        body.resource_tags,
+        resource_tags,
     )
     .await?;
 

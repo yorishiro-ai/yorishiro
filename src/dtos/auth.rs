@@ -9,6 +9,21 @@ pub struct SignupRequest {
     /// Tags for the new account; `Name` is its display name, and the tenant takes it as its name.
     #[serde(default)]
     pub resource_tags: std::collections::BTreeMap<String, String>,
+    /// Legacy display name; sent as the `Name` tag instead.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub display_name: Option<String>,
+}
+
+impl SignupRequest {
+    pub fn take_resource_tags(&mut self) -> std::collections::BTreeMap<String, String> {
+        crate::dtos::legacy::name_into_tags(
+            &mut self.resource_tags,
+            "display_name",
+            self.display_name.take(),
+        );
+        std::mem::take(&mut self.resource_tags)
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]

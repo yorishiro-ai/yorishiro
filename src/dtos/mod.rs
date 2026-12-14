@@ -8,6 +8,7 @@ pub mod entities;
 pub(crate) mod groups;
 pub(crate) mod iam;
 pub(crate) mod jobs;
+pub(crate) mod legacy;
 pub(crate) mod policies;
 pub mod relations;
 pub(crate) mod schemas;

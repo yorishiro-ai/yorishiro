@@ -585,3 +585,63 @@ fn a_cached_validator_follows_the_definition_it_was_built_from() {
     assert!(entity_entities::validate_data(&definition(10), &data).is_ok());
     assert!(entity_entities::validate_data(&definition(3), &data).is_err());
 }
+
+#[tokio::test]
+async fn update_keeps_stored_undeclared_keys_but_rejects_new_ones() {
+    use axum::http::StatusCode;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+    use serde_json::json;
+    use yorishiro::models::_entities::entity_entities::{Column, Entity};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        let definition = serde_json::from_value(json!({
+            "name": "note",
+            "entity_types": { "note": { "fields": { "title": { "type": "string" } } } }
+        }))
+        .expect("parse definition");
+        schema_schemas::create_schema(
+            &ctx.db,
+            setup.tenant_id,
+            setup.workspace_id,
+            definition,
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .expect("create schema");
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({ "entity_type": "note", "data": { "title": "first" } }))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let id = created.json::<serde_json::Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // Direct write: the API cannot create the stored data of an older schema, which is what this case needs.
+        Entity::update_many()
+            .col_expr(
+                Column::Data,
+                Expr::value(json!({ "title": "first", "legacy": 1 })),
+            )
+            .filter(Column::Id.eq(id.parse::<Uuid>().unwrap()))
+            .exec(&ctx.db)
+            .await
+            .unwrap();
+        let update = |data: serde_json::Value| {
+            request
+                .put(&format!("/api/entities/{id}"))
+                .add_header("Authorization", &auth)
+                .json(&json!({ "data": data }))
+        };
+        update(json!({ "title": "second", "legacy": 1 }))
+            .await
+            .assert_status_ok();
+        update(json!({ "title": "third", "legacy": 1, "other": 2 }))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    })
+    .await;
+}

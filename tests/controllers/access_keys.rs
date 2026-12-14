@@ -546,7 +546,6 @@ async fn update_rejects_invalid_key_metadata() {
         );
         for body in [
             serde_json::json!({"resource_tags":{"yrn:owner":"x"}}),
-            serde_json::json!({"name":"legacy"}),
             serde_json::json!({"unknown":1}),
         ] {
             request

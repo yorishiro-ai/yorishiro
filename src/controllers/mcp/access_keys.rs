@@ -34,6 +34,9 @@ pub(crate) struct UpdateAccessKeyArgs {
     pub resource_tags: std::collections::BTreeMap<String, Option<String>>,
     /// `false` disables the key so it no longer authenticates; `true` enables it again.
     pub enabled: Option<bool>,
+    #[serde(default)]
+    #[schemars(skip)]
+    pub name: Option<String>,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_access_keys)]
@@ -43,14 +46,15 @@ impl YorishiroMcpServer {
     )]
     pub(crate) async fn create_access_key(
         &self,
-        Parameters(args): Parameters<CreateAccessKeyRequest>,
+        Parameters(mut args): Parameters<CreateAccessKeyRequest>,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
+        let resource_tags = args.take_resource_tags();
         let created = IdentityAccessKeys::create_delegated_access_key(
             &self.app_context().db,
             &auth,
-            args.resource_tags,
+            resource_tags,
             args.lifetime,
         )
         .await;
@@ -89,6 +93,7 @@ impl YorishiroMcpServer {
         let change = UpdateAccessKeyRequest {
             resource_tags: args.resource_tags,
             enabled: args.enabled,
+            name: args.name,
         }
         .into_change();
         let result = IdentityAccessKeys::update_as(&ctx.db, &auth, args.access_key_id, change)

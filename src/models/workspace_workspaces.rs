@@ -444,9 +444,10 @@ pub(crate) async fn update_as(
     db: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
-    input: crate::dtos::workspaces::UpdateWorkspaceRequest,
+    mut input: crate::dtos::workspaces::UpdateWorkspaceRequest,
 ) -> Result<WorkspaceRecord, YorishiroError> {
     use sea_orm::ActiveValue::Set;
+    input.fold_legacy();
     let txn = crate::db::begin_write(db).await.internal()?;
     let workspace = get_workspace_in_tenant(&txn, actor.tenant_id, id).await?;
     if !input.max_entities.is_keep() {

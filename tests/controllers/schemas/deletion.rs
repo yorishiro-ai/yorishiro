@@ -85,7 +85,7 @@ async fn archived_schema_deletion_names_every_history_reference() {
         request.delete(&format!("/api/schemas/{}/versions/1", versions[0]))
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await
             .assert_status(StatusCode::NO_CONTENT);
-        let body = request.delete(&format!("/api/schemas/{}", versions[0]))
+        let body = request.delete(&format!("/api/schemas/{}?all_versions=true", versions[0]))
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
         body.assert_status(StatusCode::CONFLICT);
         assert!(body.text().contains("entity snapshots"), "{}", body.text());
@@ -129,7 +129,7 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
         response.assert_status(StatusCode::CONFLICT);
         assert!(response.text().contains("schema forks"), "{}", response.text());
         assert!(!response.text().contains(&destination.id.to_string()));
-        let body = request.delete(&format!("/api/schemas/{source_body}"))
+        let body = request.delete(&format!("/api/schemas/{source_body}?all_versions=true"))
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
         body.assert_status(StatusCode::CONFLICT);
         assert!(body.text().contains("schema forks"), "{}", body.text());
@@ -141,4 +141,37 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
         request.get(&format!("/api/workspaces/{}", tenant.workspace_id))
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::OK);
     }).await;
+}
+
+#[tokio::test]
+async fn deleting_a_schema_with_several_versions_requires_all_versions() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let definition =
+            json!({"name":"many","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
+        let id = create_schema_version(&request, &tenant.api_key, &definition).await;
+        create_schema_version(&request, &tenant.api_key, &definition).await;
+        request
+            .delete(&format!("/api/schemas/{id}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::CONFLICT);
+        request
+            .get(&format!("/api/schemas/{id}/versions/1"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status_ok();
+        request
+            .delete(&format!("/api/schemas/{id}?all_versions=true"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .get(&format!("/api/schemas/{id}/versions/1"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    })
+    .await;
 }

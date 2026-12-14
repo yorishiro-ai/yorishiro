@@ -71,7 +71,7 @@ pub use operations::{count, create, delete, get, list, update};
 pub use snapshots::undo_job;
 pub use snapshots::{delete_snapshot, snapshot};
 pub(crate) use validation::resolve_entity_type;
-pub use validation::validate_data;
+pub use validation::{validate_data, validate_stored_data};
 
 /// Reads a single entity with its embedding-sync token.
 pub(crate) async fn get_with_token(

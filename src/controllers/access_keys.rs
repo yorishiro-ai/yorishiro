@@ -30,12 +30,13 @@ pub(crate) fn render_grant(
 pub(crate) async fn create(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
-    Json(body): Json<CreateAccessKeyRequest>,
+    Json(mut body): Json<CreateAccessKeyRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
+    let resource_tags = body.take_resource_tags();
     let created = IdentityAccessKeys::create_delegated_access_key(
         &ctx.db,
         &auth,
-        body.resource_tags,
+        resource_tags,
         body.lifetime,
     )
     .await?;

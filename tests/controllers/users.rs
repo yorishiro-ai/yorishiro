@@ -114,11 +114,16 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
         }))
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        create(serde_json::json!({
+        // A legacy display name is folded into the `Name` tag.
+        let alias = create(serde_json::json!({
             "user_name":"display-alias","password":password,"display_name":"Alias",
         }))
-        .await
-        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        .await;
+        alias.assert_status(StatusCode::CREATED);
+        assert_eq!(
+            alias.json::<serde_json::Value>()["resource_tags"]["Name"],
+            "Alias"
+        );
 
         let listed = request
             .get("/api/users")

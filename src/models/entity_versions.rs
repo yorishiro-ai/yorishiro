@@ -13,7 +13,8 @@ use uuid::Uuid;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::{entity_entities as entities, entity_versions};
 use crate::models::entity_entities::{
-    EntityRecord, check_entity_quota, resolve_entity_type, update_if_token_matches, validate_data,
+    EntityRecord, check_entity_quota, resolve_entity_type, update_if_token_matches,
+    validate_stored_data,
 };
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 use crate::models::schema_schemas;
@@ -329,7 +330,7 @@ pub(crate) async fn restore(
     )
     .await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &entity.entity_type)?;
-    validate_data(entity_type_def, &selected.data)?;
+    validate_stored_data(entity_type_def, &selected.data, &selected.data)?;
 
     let mut active: entities::ActiveModel = entity.clone().into();
     let enabled = workspace_versioning == WorkspaceVersioning::Enabled;
