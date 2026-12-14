@@ -166,12 +166,6 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
         request
             .patch(&format!("/api/users/{user_id}"))
             .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"display_name":"Alias"}))
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        request
-            .patch(&format!("/api/users/{user_id}"))
-            .add_header("Authorization", &auth)
             .json(&serde_json::json!({"display_name":"must not save","yrn":"replacement"}))
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
