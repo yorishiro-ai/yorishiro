@@ -15,6 +15,7 @@ use loco_rs::{
 use sea_orm::sqlx::sqlite::SqliteConnectOptions;
 
 use crate::error::YorishiroError;
+use crate::models::entity_embeddings::MAX_EMBEDDING_DIMENSIONS;
 
 /// Production uses `production.yaml` or the embedded defaults, with environment overrides.
 pub fn load(environment: &Environment) -> Result<Config> {
@@ -132,8 +133,12 @@ fn validate_settings(config: &Config) -> Result<()> {
             "settings.mcp.allowed_hosts must not contain wildcard hosts".into(),
         ));
     }
-    if settings.embedding.dimensions == 0
-        || settings.embedding.local_max_sequence_length == 0
+    if !(1..=MAX_EMBEDDING_DIMENSIONS).contains(&settings.embedding.dimensions) {
+        return Err(Error::Message(format!(
+            "settings.embedding.dimensions must be between 1 and {MAX_EMBEDDING_DIMENSIONS}"
+        )));
+    }
+    if settings.embedding.local_max_sequence_length == 0
         || settings.rate_limit.auth_max_requests == 0
         || settings.rate_limit.auth_window_seconds == 0
         || settings.rate_limit.search_tokens_per_minute == 0
@@ -142,12 +147,25 @@ fn validate_settings(config: &Config) -> Result<()> {
         || settings.embedding.provider_concurrency == 0
     {
         return Err(Error::Message(
-            "embedding dimensions, provider concurrency, sequence length, rate limits, and database load guard durations must be greater than zero".into(),
+            "embedding provider concurrency, sequence length, rate limits, and database load guard durations must be greater than zero".into(),
         ));
     }
     if !(1..=120_000).contains(&settings.embedding.query_timeout_ms) {
         return Err(Error::Message(
             "settings.embedding.query_timeout_ms must be between 1 and 120000".into(),
+        ));
+    }
+    if config
+        .server
+        .middlewares
+        .timeout_request
+        .as_ref()
+        .is_some_and(|timeout| {
+            timeout.enable && timeout.timeout <= settings.embedding.query_timeout_ms
+        })
+    {
+        return Err(Error::Message(
+            "server.middlewares.timeout_request.timeout must exceed settings.embedding.query_timeout_ms".into(),
         ));
     }
     settings.limits.audit_cutoff()?;

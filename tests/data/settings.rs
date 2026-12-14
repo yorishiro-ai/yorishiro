@@ -85,6 +85,46 @@ fn embedding_query_timeout_defaults_and_validates() {
 }
 
 #[test]
+fn deployment_embedding_dimensions_must_fit_the_vector_limit() {
+    let mut config = config_for_timezone("UTC");
+    for dimensions in [1, 4096] {
+        config.settings.as_mut().unwrap()["embedding"]["dimensions"] = dimensions.into();
+        yorishiro::data::config::validate(&config).unwrap();
+    }
+    for dimensions in [0, 4097] {
+        config.settings.as_mut().unwrap()["embedding"]["dimensions"] = dimensions.into();
+        let error = yorishiro::data::config::validate(&config).unwrap_err();
+        assert!(error.to_string().contains("settings.embedding.dimensions"));
+    }
+}
+
+#[test]
+fn enabled_request_timeout_must_outlast_the_embedding_query_wait() {
+    use loco_rs::controller::middleware::timeout::TimeOut;
+
+    let mut config = config_for_timezone("UTC");
+    config.settings.as_mut().unwrap()["embedding"]["query_timeout_ms"] = 15_000.into();
+    config.server.middlewares.timeout_request = None;
+    yorishiro::data::config::validate(&config).unwrap();
+    for (enable, timeout, valid) in [
+        (false, 14_999, true),
+        (true, 14_999, false),
+        (true, 15_000, false),
+        (true, 15_001, true),
+    ] {
+        config.server.middlewares.timeout_request = Some(TimeOut { enable, timeout });
+        let result = yorishiro::data::config::validate(&config);
+        if valid {
+            result.unwrap();
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("server.middlewares.timeout_request.timeout"));
+            assert!(error.contains("settings.embedding.query_timeout_ms"));
+        }
+    }
+}
+
+#[test]
 fn dispatch_timing_is_validated_before_workers_start() {
     for timing in [
         serde_json::json!({}),
