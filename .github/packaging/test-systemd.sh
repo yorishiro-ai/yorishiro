@@ -396,10 +396,10 @@ EOF
   for unit in yorishiro yorishiro-worker yorishiro-jobs yorishiro-scheduler; do
     dir="/run/systemd/system/$unit.service.d"
     mkdir -p "$dir"
-    printf "[Service]\nExecStartPre=+/run/yorishiro-check-upgrade\n" >"$dir/check-upgrade.conf"
+    printf "[Service]\nExecStartPre=+/bin/sh /run/yorishiro-check-upgrade\n" >"$dir/check-upgrade.conf"
   done
 ' sh "${original_pids[@]}" || exit 1
-docker exec "$APP" "${upgrade_package[@]}" || exit 1
+docker exec "$APP" "${upgrade_package[@]}" || { dump_logs; exit 1; }
 for unit in "${units[@]}"; do
   if docker exec "$APP" sh -ec '
     systemctl is-active --quiet "$1"
@@ -425,7 +425,7 @@ echo 'SKIP_RESTART_ON_UPGRADE=true' | docker exec -i "$APP" tee /etc/yorishiro/u
 for unit in "${units[@]}"; do
   original_pids["$unit"]=$(docker exec "$APP" systemctl show "$unit" -p MainPID --value)
 done
-docker exec "$APP" "${upgrade_package[@]}" || exit 1
+docker exec "$APP" "${upgrade_package[@]}" || { dump_logs; exit 1; }
 for unit in "${units[@]}"; do
   if docker exec "$APP" sh -ec '
     systemctl is-active --quiet "$1"
