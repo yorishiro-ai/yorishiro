@@ -12,7 +12,7 @@ use crate::models::entity_entities;
 use crate::models::entity_relations::{self, CreateRelationInput};
 use crate::models::schema_schemas;
 
-use super::ExportRecord;
+use super::{ExportRecord, ExportedSchema};
 
 /// Outcome of a successful import: how many records of each kind were inserted.
 //
@@ -48,6 +48,87 @@ pub async fn import_jsonl(
     import_with_quota(conn, tenant_id, workspace_id, imported_by, reader, None).await
 }
 
+/// A line-level validation error that names the offending line.
+fn invalid_line(line_no: usize, message: &str, hint: &str) -> YorishiroError {
+    YorishiroError::ValidationFailed {
+        message: format!("line {line_no}: {message}"),
+        details: vec![],
+        hint: hint.into(),
+    }
+}
+
+/// The source schema body's fixed name, when a restored workspace may take it.
+///
+/// An existing destination body keeps its name, so a later version never asks to rename it,
+/// and a name already used in the tenant is left to the generated one.
+async fn imported_body_name<'a>(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    exported: Option<&'a str>,
+) -> Result<Option<&'a str>, YorishiroError> {
+    let Some(name) = exported else {
+        return Ok(None);
+    };
+    if crate::models::schema_bodies::workspace_schema_id(conn, workspace_id)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    Ok(
+        crate::models::schema_bodies::name_is_available(conn, tenant_id, name)
+            .await?
+            .then_some(name),
+    )
+}
+
+/// Re-creates one schema version, keeping the source body's fixed name when the workspace can take it.
+async fn import_schema(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    line_no: usize,
+    schema: ExportedSchema,
+    schema_versions: &mut HashMap<(Uuid, i32), (Uuid, i32)>,
+) -> Result<(), YorishiroError> {
+    let record = schema.record;
+    let source = (record.schema_body_id.unwrap_or(record.id), record.version);
+    if schema_versions.contains_key(&source) {
+        return Err(invalid_line(
+            line_no,
+            &format!(
+                "duplicate source schema ID {} version {}",
+                source.0, source.1
+            ),
+            "each source schema body ID and version may appear only once",
+        ));
+    }
+    let body_name = imported_body_name(
+        conn,
+        tenant_id,
+        workspace_id,
+        schema.schema_body_name.as_deref(),
+    )
+    .await?;
+    let (created, _) = schema_schemas::create_schema_with_status(
+        conn,
+        tenant_id,
+        workspace_id,
+        record.definition,
+        schema_schemas::SchemaOrigin::Inherit,
+        record.status,
+        body_name,
+    )
+    .await
+    .map_err(|err| annotate_line(line_no, err))?;
+    let body_id = created
+        .schema_body_id
+        .ok_or_else(|| YorishiroError::Internal("imported schema has no body".into()))?;
+    schema_versions.insert(source, (body_id, created.version));
+    Ok(())
+}
+
 pub(crate) async fn import_with_quota(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -79,32 +160,15 @@ pub(crate) async fn import_with_quota(
 
         match record {
             ExportRecord::Schema(schema) => {
-                let source = (schema.schema_body_id.unwrap_or(schema.id), schema.version);
-                if schema_versions.contains_key(&source) {
-                    return Err(YorishiroError::ValidationFailed {
-                        message: format!(
-                            "line {line_no}: duplicate source schema ID {} version {}",
-                            source.0, source.1
-                        ),
-                        details: vec![],
-                        hint: "each source schema body ID and version may appear only once".into(),
-                    });
-                }
-                let (created, _) = schema_schemas::create_schema_with_status(
+                import_schema(
                     conn,
                     tenant_id,
                     workspace_id,
-                    schema.definition,
-                    schema_schemas::SchemaOrigin::Inherit,
-                    schema.status,
-                    None,
+                    line_no,
+                    schema,
+                    &mut schema_versions,
                 )
-                .await
-                .map_err(|err| annotate_line(line_no, err))?;
-                let body_id = created.schema_body_id.ok_or_else(|| {
-                    YorishiroError::Internal("imported schema has no body".into())
-                })?;
-                schema_versions.insert(source, (body_id, created.version));
+                .await?;
                 result.schemas += 1;
             }
             ExportRecord::Entity(entity) => {

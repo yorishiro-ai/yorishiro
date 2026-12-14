@@ -686,3 +686,154 @@ async fn the_queue_payload_names_the_import_body_and_never_carries_it() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn importing_an_export_reuses_the_source_schema_name_when_it_is_free() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", source.api_key);
+        let created = request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "note",
+                "schema_name": "inventory",
+                "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
+            }))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let body_id = created.json::<Value>()["schema"]["schema_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let export = request
+            .get("/api/export")
+            .add_header("Authorization", &auth)
+            .await;
+        export.assert_status_ok();
+        assert!(
+            export.text().contains(r#""schema_body_name":"inventory""#),
+            "the export names the source schema body"
+        );
+        // Free the name by removing the source schema, as a move to another workspace would.
+        request
+            .delete(&format!("/api/schemas/{body_id}?all_versions=true"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+
+        let txn = ctx.db.begin().await.unwrap();
+        let destination =
+            yorishiro::models::tenancy::create_workspace(&txn, source.tenant_id, "restored", None)
+                .await
+                .unwrap();
+        txn.commit().await.unwrap();
+        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
+        let auth = format!("Bearer {key}");
+        let workspace = destination.id.to_string();
+        let accepted = request
+            .post("/api/import-jobs")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &workspace)
+            .text(export.text())
+            .await;
+        accepted.assert_status(StatusCode::ACCEPTED);
+        let id = accepted.json::<Value>()["import_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let path = format!("/api/import-jobs/{id}");
+        crate::requests::jobs::finish_via_api(&request, &ctx, id, &key, &path).await;
+
+        let schemas = request
+            .get("/api/schemas")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &workspace)
+            .await;
+        schemas.assert_status_ok();
+        let schemas: Vec<Value> = schemas.json();
+        let body_id = schemas[0]["schema_id"].as_str().unwrap();
+        let body = request
+            .get(&format!("/api/schemas/{body_id}"))
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &workspace)
+            .await;
+        body.assert_status_ok();
+        assert_eq!(body.json::<Value>()["name"], "inventory");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn importing_an_export_keeps_a_generated_name_when_the_source_name_is_taken() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", source.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "note",
+                "schema_name": "inventory",
+                "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let export = request
+            .get("/api/export")
+            .add_header("Authorization", &auth)
+            .await;
+        export.assert_status_ok();
+
+        let txn = ctx.db.begin().await.unwrap();
+        let destination =
+            yorishiro::models::tenancy::create_workspace(&txn, source.tenant_id, "restored", None)
+                .await
+                .unwrap();
+        txn.commit().await.unwrap();
+        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
+        let auth = format!("Bearer {key}");
+        let workspace = destination.id.to_string();
+        let accepted = request
+            .post("/api/import-jobs")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &workspace)
+            .text(export.text())
+            .await;
+        accepted.assert_status(StatusCode::ACCEPTED);
+        let id = accepted.json::<Value>()["import_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let path = format!("/api/import-jobs/{id}");
+        crate::requests::jobs::finish_via_api(&request, &ctx, id, &key, &path).await;
+
+        let schemas = request
+            .get("/api/schemas")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &workspace)
+            .await;
+        schemas.assert_status_ok();
+        let schemas: Vec<Value> = schemas.json();
+        let body_id = schemas[0]["schema_id"].as_str().unwrap();
+        let body = request
+            .get(&format!("/api/schemas/{body_id}"))
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &workspace)
+            .await;
+        body.assert_status_ok();
+        assert!(
+            body.json::<Value>()["name"]
+                .as_str()
+                .unwrap()
+                .starts_with("schema-")
+        );
+    })
+    .await;
+}

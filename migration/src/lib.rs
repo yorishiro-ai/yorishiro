@@ -30,6 +30,7 @@ mod m20261211_000026_embedding_results;
 mod m20261212_000027_schema_identity;
 mod m20261212_000028_entity_versioning;
 mod m20261212_000029_marketplace_schema_sources;
+mod m20261215_000030_schema_name_lookup;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -111,6 +112,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261212_000027_schema_identity::Migration),
             Box::new(m20261212_000028_entity_versioning::Migration),
             Box::new(m20261212_000029_marketplace_schema_sources::Migration),
+            Box::new(m20261215_000030_schema_name_lookup::Migration),
             // inject-above (do not remove this comment)
         ]
     }

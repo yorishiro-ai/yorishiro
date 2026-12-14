@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::{entity_entities, entity_relations, schema_schemas};
 
-use super::{EntityRecord, ExportRecord, MAX_JSONL_BYTES, MAX_JSONL_MIB};
+use super::{EntityRecord, ExportRecord, ExportedSchema, MAX_JSONL_BYTES, MAX_JSONL_MIB};
 
 pub(crate) const MAX_EXPORT_RECORDS: usize = 10_000;
 const PAGE_SIZE: u64 = 64;
@@ -19,9 +19,16 @@ pub(crate) async fn export_jsonl(
     workspace_id: Uuid,
 ) -> Result<String, YorishiroError> {
     use crate::models::_entities::{
-        entity_entities as entities, entity_relations as relations, schema_schemas as schemas,
+        entity_entities as entities, entity_relations as relations, schema_bodies,
+        schema_schemas as schemas,
     };
 
+    let schema_body_name = schema_bodies::Entity::find()
+        .filter(schema_bodies::Column::WorkspaceId.eq(workspace_id))
+        .one(conn)
+        .await
+        .internal()?
+        .map(|body| body.name);
     let mut output = ExportBuffer::default();
     let mut schema_pages = schema_schemas::Entity::find()
         .filter(schemas::Column::WorkspaceId.eq(workspace_id))
@@ -32,7 +39,10 @@ pub(crate) async fn export_jsonl(
         let Some(last) = rows.last() else { break };
         let next = (last.version, last.id);
         for row in rows {
-            output.append(&ExportRecord::Schema(row.try_into()?))?;
+            output.append(&ExportRecord::Schema(ExportedSchema {
+                record: row.try_into()?,
+                schema_body_name: schema_body_name.clone(),
+            }))?;
         }
         schema_pages.after(next);
     }
