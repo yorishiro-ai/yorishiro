@@ -178,7 +178,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Write a stored version back as the entity's newest state, validated against the workspace's active schema."
+        description = "Write a stored version back as the entity's newest state, validated against the schema version recorded in that stored version."
     )]
     pub(crate) async fn restore_entity_version(
         &self,

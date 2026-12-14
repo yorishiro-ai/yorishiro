@@ -292,7 +292,7 @@ pub(crate) async fn delete_version(
     Ok(())
 }
 
-/// Writes a chosen version back as the newest state, validated against the workspace's active schema.
+/// Writes a chosen version back as the newest state, validated against its recorded schema version.
 ///
 /// When enabled, the displaced live state stays in history so the restore is reversible.
 /// A delete marker never supplies a historical state, and restoring it never reuses a purged version number.
