@@ -30,8 +30,6 @@ use crate::error::{ResultExt, YorishiroError};
 use crate::models::entity_entities::EntityRecord;
 
 const DEFAULT_SEARCH_LIMIT: i64 = 10;
-pub(crate) const MIN_SEARCH_LIMIT: i64 = 1;
-pub(crate) const MAX_SEARCH_LIMIT: i64 = 200;
 /// Nearest candidates fetched before the content filter and the limit apply.
 const ANN_CANDIDATE_LIMIT: i64 = 1000;
 
@@ -356,7 +354,7 @@ pub async fn search_by_vector(
             .total_cmp(&b.distance.unwrap_or(f64::INFINITY))
             .then_with(|| a.entity.id.cmp(&b.entity.id))
     });
-    let limit = query.limit.clamp(MIN_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
+    let limit = std::cmp::max(query.limit, 1);
     rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     Ok(rows.into_iter().map(SearchRow::into_hit).collect())
 }

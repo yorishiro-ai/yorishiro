@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use axum::extract::{FromRef, FromRequestParts};
 use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
 use loco_rs::app::AppContext;
 
 use crate::controllers::middleware::auth;
@@ -44,23 +45,42 @@ pub(crate) fn search_token_limiter(
 
 pub struct AuthContext(pub access_keys::AuthContext);
 
+/// A request-scope validation error the MCP adapter reports as invalid parameters.
+#[derive(Clone)]
+pub(crate) struct InvalidAuthParameters(pub(crate) String);
+
+fn authentication_rejection(error: YorishiroError) -> Response {
+    let invalid_parameters = match &error {
+        YorishiroError::ValidationFailed { message, .. } => {
+            Some(InvalidAuthParameters(message.clone()))
+        }
+        _ => None,
+    };
+    let mut response = ApiError(error).into_response();
+    if let Some(parameters) = invalid_parameters {
+        response.extensions_mut().insert(parameters);
+    }
+    response
+}
+
 impl<S> FromRequestParts<S> for AuthContext
 where
     AppContext: FromRef<S>,
     S: Send + Sync,
 {
-    type Rejection = ApiError;
+    type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let presented_key = extract_credential(parts)?;
+        let presented_key = extract_credential(parts).map_err(IntoResponse::into_response)?;
 
         let app_ctx = AppContext::from_ref(state);
 
-        let headers = auth::header_pairs(&parts.headers).map_err(ApiError)?;
+        let headers = auth::header_pairs(&parts.headers).map_err(authentication_rejection)?;
         let ctx = auth::RequestAuth::new(&app_ctx)
             .authenticate(&presented_key, &headers)
             .await
-            .inspect_err(|err| log_auth_rejection(parts, err))?;
+            .inspect_err(|err| log_auth_rejection(parts, err))
+            .map_err(authentication_rejection)?;
 
         Ok(Self(ctx))
     }

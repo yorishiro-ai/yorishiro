@@ -27,8 +27,30 @@ pub(crate) struct UndoResponse {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct RecallParams {
+    /// Maximum number of relations to consider per node (defaults to 20).
+    limit: Option<i64>,
+    /// Include every field of neighboring entities (defaults to false).
+    full: Option<bool>,
+    /// Number of hops to traverse (defaults to 1, maximum 3).
+    depth: Option<i64>,
+}
+
+impl From<RecallParams> for crate::models::recall::RecallQuery {
+    fn from(params: RecallParams) -> Self {
+        let defaults = Self::default();
+        Self {
+            limit: params.limit.unwrap_or(defaults.limit),
+            full: params.full.unwrap_or(defaults.full),
+            depth: params.depth.unwrap_or(defaults.depth),
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateEntityRequest {
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub(crate) data: Value,
     /// The entity's `updated_at` as the client read it; a mismatch is refused with a conflict so a stale writer cannot clobber a newer write.
     #[serde(default)]
@@ -39,8 +61,11 @@ pub(crate) struct UpdateEntityRequest {
 pub struct ListEntitiesParams {
     pub entity_type: Option<String>,
     /// JSON-encoded containment filter, e.g. `{"status":"active"}`.
+    #[schemars(extend("x-yorishiro-json-query" = true))]
     pub filter: Option<String>,
     /// Restricts results to entities created against this schema version.
+    #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
+    #[schemars(with = "Option<i32>")]
     pub schema_version: Option<i32>,
     #[serde(flatten)]
     pub page: crate::dtos::common::PageParams,
@@ -70,7 +95,7 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct ReindexResponse {
-    /// The job ID assigned by the queue provider.
+    /// The ID of the queued migration job.
     pub(crate) migration_job_id: String,
 }
 

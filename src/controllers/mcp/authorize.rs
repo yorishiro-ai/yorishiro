@@ -43,20 +43,12 @@ pub(crate) async fn verify(ctx: &AppContext, parts: &Parts) -> Result<VerifyOutc
     let headers = auth::header_pairs(&parts.headers).map_err(header_error)?;
 
     match auth::RequestAuth::new(ctx)
-        .resolve(&presented_key, &headers)
+        .authenticate(&presented_key, &headers)
         .await
         .inspect_err(|error| {
             tracing::warn!(%error, "MCP request rejected during authentication");
         }) {
-        Ok(current) => {
-            crate::models::access_keys::Entity::touch_authenticated(ctx, &current)
-                .await
-                .map_err(crate::error::mcp_internal)?;
-            Ok(VerifyOutcome::Verified(current))
-        }
-        Err(err @ (YorishiroError::AccessDenied { .. } | YorishiroError::NotFound { .. })) => {
-            Ok(VerifyOutcome::Denied(err_to_tool_result(err)))
-        }
+        Ok(current) => Ok(VerifyOutcome::Verified(current)),
         Err(YorishiroError::Unauthenticated) => {
             crate::controllers::middleware::access_log::denied();
             Err(ErrorData::invalid_request("authentication failed", None))
@@ -64,6 +56,7 @@ pub(crate) async fn verify(ctx: &AppContext, parts: &Parts) -> Result<VerifyOutc
         Err(YorishiroError::ValidationFailed { message, .. }) => {
             Err(ErrorData::invalid_params(message, None))
         }
-        Err(err) => Err(crate::error::mcp_internal(err)),
+        Err(err @ YorishiroError::Internal(_)) => Err(crate::error::mcp_internal(err)),
+        Err(err) => Ok(VerifyOutcome::Denied(err_to_tool_result(err))),
     }
 }

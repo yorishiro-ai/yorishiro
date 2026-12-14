@@ -27,6 +27,8 @@ pub(crate) async fn search_entities(
 pub fn routes() -> Routes {
     Routes::new().tag("community").prefix("api/search").add(
         "/",
-        aide::axum::routing::get_with(search_entities, |op| op.id("SearchEntities")),
+        aide::axum::routing::get_with(search_entities, |op| {
+            super::mcp::document_tool(op.id("SearchEntities"), "search_entities", "Search entities by embedding similarity within one workspace. index.indexing indicates pending document embedding jobs; index.has_failed_embeddings indicates known unresolved document embedding failures.")
+        }),
     )
 }

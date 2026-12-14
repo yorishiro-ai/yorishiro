@@ -787,7 +787,8 @@ async fn disabling_the_request_id_layer_still_separates_requests() {
         &[("server.middlewares.request_id.enable", json!(false))],
         |request, ctx| async move {
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-            let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
+            let key = root_key(&ctx, &tenant).await;
+            let bearer = format!("Bearer {key}");
 
             for _ in 0..2 {
                 request
@@ -811,6 +812,35 @@ async fn disabling_the_request_id_layer_still_separates_requests() {
                 ids.iter().all(|id| !id.is_empty() && *id != "req-id-none"),
                 "a request id must still be assigned: {ids:?}"
             );
+
+            let session = crate::controllers::mcp::initialize(&request).await;
+            let result = crate::controllers::mcp::call_tool(
+                &request,
+                &session,
+                &key,
+                "list_entities",
+                json!({}),
+            )
+            .await;
+            assert_eq!(
+                crate::controllers::mcp::tool_result_json(&result),
+                json!([])
+            );
+            let tool = Entity::find()
+                .filter(Column::TenantId.eq(tenant.tenant_id))
+                .filter(Column::EventName.eq("list_entities"))
+                .filter(Column::Phase.eq("completed"))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .expect("the generated tool was audited");
+            let correlated = events_of(&ctx, &tool.request_id).await;
+            assert!(
+                correlated
+                    .iter()
+                    .any(|row| row.transport == "mcp_http" && row.event_name == "POST /mcp")
+            );
+            assert!(correlated.iter().all(|row| row.transport != "rest"));
         },
     )
     .await;

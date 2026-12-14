@@ -14,7 +14,6 @@ use crate::models::schema_schemas::metaschema::embedding_fields;
 use crate::models::schema_schemas::{self, SchemaRecord};
 
 pub(crate) const DEFAULT_RECALL_LIMIT: i64 = 20;
-const MAX_RECALL_LIMIT: i64 = 200;
 
 /// Default number of hops `recall_context` traverses when `depth` is omitted.
 pub(crate) const DEFAULT_RECALL_DEPTH: i64 = 1;
@@ -22,7 +21,7 @@ pub(crate) const DEFAULT_RECALL_DEPTH: i64 = 1;
 /// Upper bound on `depth`, clamped in `recall_context`, to prevent runaway fan-out queries on dense graphs.
 pub(crate) const MAX_RECALL_DEPTH: i64 = 3;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct RecallRelation {
     pub relation_type: String,
     pub direction: String,
@@ -32,7 +31,7 @@ pub struct RecallRelation {
     pub hop_distance: i32,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct RecallContext {
     /// The requested entity, always with its full `data`.
     pub entity: EntityRecord,
@@ -45,7 +44,7 @@ pub struct RecallContext {
 
 #[derive(Clone, Copy)]
 pub struct RecallQuery {
-    /// Per-node relation limit, clamped to `[1, MAX_RECALL_LIMIT]`.
+    /// Per-node relation limit, with a minimum of one.
     pub limit: i64,
     pub full: bool,
     /// Clamped to `[1, MAX_RECALL_DEPTH]`.
@@ -86,9 +85,9 @@ pub async fn recall_context(
     entity_id: Uuid,
     query: RecallQuery,
 ) -> Result<RecallContext, YorishiroError> {
-    let limit = query.limit.clamp(1, MAX_RECALL_LIMIT);
+    let limit = query.limit.max(1);
     let depth = query.depth.clamp(1, MAX_RECALL_DEPTH);
-    let neighbor_limit = usize::try_from(limit).internal()?;
+    let neighbor_limit = usize::try_from(limit).unwrap_or(usize::MAX);
     let full = query.full;
 
     let entity = entity_entities::get(conn, workspace_id, entity_id).await?;
@@ -103,8 +102,13 @@ pub async fn recall_context(
     for hop in 1..=depth {
         let mut next_frontier = Vec::new();
 
-        let mut by_pivot =
-            entity_relations::neighbors_batch(conn, workspace_id, &frontier, limit + 1).await?;
+        let mut by_pivot = entity_relations::neighbors_batch(
+            conn,
+            workspace_id,
+            &frontier,
+            limit.saturating_add(1),
+        )
+        .await?;
 
         for &source_id in &frontier {
             let Some(mut node_neighbors) = by_pivot.remove(&source_id) else {

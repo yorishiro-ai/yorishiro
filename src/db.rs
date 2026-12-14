@@ -469,16 +469,33 @@ pub fn require_min_sqlite_connections(max_connections: u32) -> Result<(), String
 /// That is sound because every caller locks, reads a count or existence check, then writes in the same transaction.
 /// SQLite allows one write transaction at a time, so a transaction committing after another has written gets `SQLITE_BUSY` and fails whole, which surfaces as a retryable error rather than an inconsistent write.
 pub async fn lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<(), DbErr> {
+    lock_transaction(conn, key, false).await
+}
+
+async fn lock_transaction(
+    conn: &impl ConnectionTrait,
+    key: &str,
+    shared: bool,
+) -> Result<(), DbErr> {
     if conn.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
         return Ok(());
     }
+    let sql = if shared {
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))"
+    } else {
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+    };
     conn.execute_raw(Statement::from_sql_and_values(
         sea_orm::DatabaseBackend::Postgres,
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        sql,
         [key.into()],
     ))
     .await?;
     Ok(())
+}
+
+fn tenant_membership_lock_key(tenant_id: Uuid) -> String {
+    format!("tenant-membership:{tenant_id}")
 }
 
 /// Serializes everything that changes who belongs to a tenant, what its keys and policies grant, and how a key becomes a session.
@@ -488,7 +505,7 @@ pub async fn lock_tenant_membership(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
 ) -> Result<(), DbErr> {
-    lock_for_update(conn, &format!("tenant-membership:{tenant_id}")).await
+    lock_for_update(conn, &tenant_membership_lock_key(tenant_id)).await
 }
 
 /// Held by every request that evaluates IAM.
@@ -499,16 +516,7 @@ pub async fn lock_tenant_membership_shared(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
 ) -> Result<(), DbErr> {
-    if conn.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
-        return Ok(());
-    }
-    conn.execute_raw(Statement::from_sql_and_values(
-        sea_orm::DatabaseBackend::Postgres,
-        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
-        [format!("tenant-membership:{tenant_id}").into()],
-    ))
-    .await?;
-    Ok(())
+    lock_transaction(conn, &tenant_membership_lock_key(tenant_id), true).await
 }
 
 /// The lock lasts until `conn`'s transaction ends.

@@ -404,7 +404,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             } else {
                 let queued = request.post("/api/migration-jobs/reindex")
                     .add_header("Authorization", format!("Bearer {}", attributed.plaintext)).await;
-                queued.assert_status_ok();
+                queued.assert_status(StatusCode::ACCEPTED);
                 queued.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap()
             };
             let before_workspace = yorishiro::models::workspace_workspaces::Entity::find_by_id(workspace).one(&ctx.db).await.unwrap().unwrap();
