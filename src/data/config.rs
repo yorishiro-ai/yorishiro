@@ -133,11 +133,7 @@ fn validate_settings(config: &Config) -> Result<()> {
             "settings.mcp.allowed_hosts must not contain wildcard hosts".into(),
         ));
     }
-    if !(1..=MAX_EMBEDDING_DIMENSIONS).contains(&settings.embedding.dimensions) {
-        return Err(Error::Message(format!(
-            "settings.embedding.dimensions must be between 1 and {MAX_EMBEDDING_DIMENSIONS}"
-        )));
-    }
+    validate_embedding(config, &settings.embedding)?;
     if settings.embedding.local_max_sequence_length == 0
         || settings.rate_limit.auth_max_requests == 0
         || settings.rate_limit.auth_window_seconds == 0
@@ -148,24 +144,6 @@ fn validate_settings(config: &Config) -> Result<()> {
     {
         return Err(Error::Message(
             "embedding provider concurrency, sequence length, rate limits, and database load guard durations must be greater than zero".into(),
-        ));
-    }
-    if !(1..=120_000).contains(&settings.embedding.query_timeout_ms) {
-        return Err(Error::Message(
-            "settings.embedding.query_timeout_ms must be between 1 and 120000".into(),
-        ));
-    }
-    if config
-        .server
-        .middlewares
-        .timeout_request
-        .as_ref()
-        .is_some_and(|timeout| {
-            timeout.enable && timeout.timeout <= settings.embedding.query_timeout_ms
-        })
-    {
-        return Err(Error::Message(
-            "server.middlewares.timeout_request.timeout must exceed settings.embedding.query_timeout_ms".into(),
         ));
     }
     settings.limits.audit_cutoff()?;
@@ -182,6 +160,31 @@ fn validate_settings(config: &Config) -> Result<()> {
     if Duration::from_secs(dispatch.claim_lease_seconds.into()) <= dispatch.enqueue_timeout() {
         return Err(Error::Message(
             "settings.dispatch.claim_lease_seconds must exceed enqueue_timeout_ms".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_embedding(config: &Config, embedding: &crate::data::settings::Embedding) -> Result<()> {
+    if !(1..=MAX_EMBEDDING_DIMENSIONS).contains(&embedding.dimensions) {
+        return Err(Error::Message(format!(
+            "settings.embedding.dimensions must be between 1 and {MAX_EMBEDDING_DIMENSIONS}"
+        )));
+    }
+    if !(1..=120_000).contains(&embedding.query_timeout_ms) {
+        return Err(Error::Message(
+            "settings.embedding.query_timeout_ms must be between 1 and 120000".into(),
+        ));
+    }
+    if config
+        .server
+        .middlewares
+        .timeout_request
+        .as_ref()
+        .is_some_and(|timeout| timeout.enable && timeout.timeout <= embedding.query_timeout_ms)
+    {
+        return Err(Error::Message(
+            "server.middlewares.timeout_request.timeout must exceed settings.embedding.query_timeout_ms".into(),
         ));
     }
     Ok(())
