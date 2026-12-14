@@ -14,6 +14,9 @@ inputs:
   docker-validation:
     description: Run Docker ownership checks here (CI runs them in parallel instead)
     default: 'true'
+  previous-release:
+    description: Published prerelease tag to install before testing the current EE packages
+    default: ''
 
 runs:
   using: composite
@@ -56,10 +59,29 @@ runs:
       shell: bash
       env:
         FILE_VERSION: ${{ inputs.file-version || inputs.version }}
+        PREVIOUS_RELEASE: ${{ inputs.previous-release }}
+        GH_TOKEN: ${{ github.token }}
       run: |
+        set -euo pipefail
         ./.github/packaging/test-install.sh "dist/yorishiro-ce-${FILE_VERSION}-amd64.deb"
-        ./.github/packaging/test-systemd.sh "dist/yorishiro-ee-${FILE_VERSION}-amd64.deb"
-        ./.github/packaging/test-systemd.sh "dist/yorishiro-ee-${FILE_VERSION}-amd64.rpm"
+        upgrade_dir=$(mktemp -d)
+        trap 'rm -r -- "$upgrade_dir"' EXIT
+        if [ -n "$PREVIOUS_RELEASE" ]; then
+          gh release download "$PREVIOUS_RELEASE" --dir "$upgrade_dir" \
+            --pattern "yorishiro-ee-${PREVIOUS_RELEASE}-amd64.deb" \
+            --pattern "yorishiro-ee-${PREVIOUS_RELEASE}-amd64.rpm" --pattern checksums.txt
+          (cd "$upgrade_dir" && sha256sum --check --ignore-missing checksums.txt)
+        fi
+        for ext in deb rpm; do
+          current="dist/yorishiro-ee-${FILE_VERSION}-amd64.$ext"
+          if [ -z "$PREVIOUS_RELEASE" ]; then
+            ./.github/packaging/test-systemd.sh "$current"
+          else
+            cp "$current" "$upgrade_dir/"
+            ./.github/packaging/test-systemd.sh "$upgrade_dir/${current##*/}" \
+              "$upgrade_dir/yorishiro-ee-${PREVIOUS_RELEASE}-amd64.$ext"
+          fi
+        done
 
     - name: Write release checksums
       shell: bash
