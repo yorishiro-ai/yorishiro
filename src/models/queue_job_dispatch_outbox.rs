@@ -166,7 +166,7 @@ pub async fn rearm(
     Ok(())
 }
 
-/// Dispatches ready for the relay to publish or expire after the retry cooldown.
+/// Dispatches ready to publish, including those whose worker lease has expired.
 pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroError> {
     use sea_orm::{
         JoinType,
@@ -186,6 +186,10 @@ pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroEr
     let retry_at = instant(Expr::col((lifecycle::Entity, lifecycle::Column::RetryAt)));
     let last_attempt = instant(Expr::col((outbox::Entity, outbox::Column::LastAttemptAt)));
     let claim_until = instant(Expr::col((outbox::Entity, outbox::Column::ClaimUntil)));
+    let worker_lease = instant(Expr::col((
+        lifecycle::Entity,
+        lifecycle::Column::LeaseUntil,
+    )));
     outbox::Entity::find()
         .join(
             JoinType::LeftJoin,
@@ -194,36 +198,43 @@ pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroEr
                 .to(lifecycle::Column::Id)
                 .into(),
         )
-        .filter(outbox::Column::PublishedAt.is_null())
         .filter(
-            Condition::all()
-                .add(lifecycle::Column::Id.is_not_null())
+            Condition::any()
                 .add(
-                    Condition::any()
-                        .add(lifecycle::Column::Status.eq(LifecycleStatus::Queued.as_db_str()))
+                    Condition::all()
+                        .add(outbox::Column::PublishedAt.is_null())
                         .add(
-                            Condition::all()
+                            outbox::Column::LastAttemptAt
+                                .is_null()
+                                .or(last_attempt.lte(instant(Expr::val(cooldown)))),
+                        )
+                        .add(
+                            Condition::any()
                                 .add(
                                     lifecycle::Column::Status
-                                        .eq(LifecycleStatus::Retrying.as_db_str()),
+                                        .eq(LifecycleStatus::Queued.as_db_str()),
                                 )
                                 .add(
-                                    Condition::any()
-                                        .add(lifecycle::Column::RetryAt.is_null())
-                                        .add(retry_at.lte(instant(Expr::val(now)))),
+                                    lifecycle::Column::Status
+                                        .eq(LifecycleStatus::Retrying.as_db_str())
+                                        .and(
+                                            lifecycle::Column::RetryAt
+                                                .is_null()
+                                                .or(retry_at.lte(instant(Expr::val(now)))),
+                                        ),
                                 ),
                         ),
+                )
+                .add(
+                    lifecycle::Column::Status
+                        .eq(LifecycleStatus::Running.as_db_str())
+                        .and(worker_lease.lte(instant(Expr::val(now)))),
                 ),
         )
         .filter(
             Condition::any()
                 .add(outbox::Column::ClaimUntil.is_null())
                 .add(claim_until.lte(instant(Expr::val(now)))),
-        )
-        .filter(
-            Condition::any()
-                .add(outbox::Column::LastAttemptAt.is_null())
-                .add(last_attempt.lte(instant(Expr::val(cooldown)))),
         )
         .order_by_asc(instant(Expr::col((
             lifecycle::Entity,
@@ -273,24 +284,43 @@ pub async fn claim_dispatch(
         return Ok(None);
     };
     let now = crate::data::time::now().fixed_offset();
-    let eligible = match LifecycleStatus::from_row(&lifecycle.status)? {
-        LifecycleStatus::Queued => true,
-        LifecycleStatus::Retrying => !lifecycle.retry_waiting(now),
+    let status = LifecycleStatus::from_row(&lifecycle.status)?;
+    let expired = status == LifecycleStatus::Running
+        && !super::queue_job_lifecycles::running_lease_is_live(lifecycle.lease_until, now);
+    let eligible = match status {
+        LifecycleStatus::Queued => row.published_at.is_none(),
+        LifecycleStatus::Retrying => row.published_at.is_none() && !lifecycle.retry_waiting(now),
+        LifecycleStatus::Running => expired,
         _ => false,
     };
     if !eligible
-        || row.published_at.is_some()
         || row.claim_until.is_some_and(|until| until > now)
-        || row
-            .last_attempt_at
-            .is_some_and(|at| at > now - chrono::Duration::seconds(RETRY_COOLDOWN_SECONDS))
+        || (!expired
+            && row
+                .last_attempt_at
+                .is_some_and(|at| at > now - chrono::Duration::seconds(RETRY_COOLDOWN_SECONDS)))
     {
         return Ok(None);
+    }
+    if expired {
+        // Invalidate the old attempt and claim its saved dispatch in the same transaction.
+        lifecycle::Entity::defer_for(
+            &txn,
+            lifecycle.id,
+            Some(lifecycle.attempt),
+            "worker lease expired before completion",
+            std::time::Duration::ZERO,
+        )
+        .await?;
     }
     let lease_until = now + chrono::Duration::seconds(lease_seconds);
     let dispatch = PendingDispatch::try_from((row, lifecycle))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     outbox::Entity::update_many()
+        .col_expr(
+            outbox::Column::PublishedAt,
+            Expr::val(None::<chrono::DateTime<chrono::FixedOffset>>),
+        )
         .col_expr(outbox::Column::LastAttemptAt, Expr::val(now))
         .col_expr(
             outbox::Column::ClaimToken,
