@@ -188,6 +188,56 @@ async fn accepted_enqueue_with_failed_provider_id_record_keeps_the_outbox_row() 
 }
 
 #[tokio::test]
+async fn relay_republishes_an_expired_attempt_after_delivery_is_lost() {
+    use yorishiro::models::queue_job_lifecycles::{Admission, Entity, LifecycleStatus};
+    use yorishiro::workers::dispatch::recover_pending;
+
+    if !crate::require_sqlite_backend() {
+        return;
+    }
+    with_sqlite_queue(|ctx, pool, workspace_id| async move {
+        embedding_sync::enqueue_for_class(&ctx, args_for(WorkerClass::Shared, workspace_id))
+            .await
+            .unwrap();
+        recover_pending(&ctx).await.unwrap();
+        let first = sqlt::get_jobs(&pool, None, None).await.unwrap();
+        assert_eq!(first.len(), 1);
+        let lifecycle = Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        let now = Utc::now().fixed_offset();
+        assert!(matches!(
+            Entity::start_at(&ctx.db, lifecycle.id, now).await.unwrap(),
+            Admission::Started { attempt: 1 }
+        ));
+        sqlt::clear(&pool).await.unwrap();
+        recover_pending(&ctx).await.unwrap();
+        assert!(sqlt::get_jobs(&pool, None, None).await.unwrap().is_empty());
+
+        let expired = Utc.timestamp_opt(1_000, 0).unwrap().fixed_offset();
+        let mut lifecycle = lifecycle.into_active_model();
+        lifecycle.lease_until = Set(Some(expired));
+        let id = lifecycle.update(&ctx.db).await.unwrap().id;
+        let (a, b) = tokio::join!(recover_pending(&ctx), recover_pending(&ctx));
+        a.unwrap();
+        b.unwrap();
+        let retried = sqlt::get_jobs(&pool, None, None).await.unwrap();
+        assert_eq!(retried.len(), 1);
+        assert_eq!(retried[0].data, first[0].data);
+        assert!(
+            Entity::finish(&ctx.db, id, Some(1), LifecycleStatus::Completed, None)
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            Entity::start_at(&ctx.db, id, Utc::now().fixed_offset())
+                .await
+                .unwrap(),
+            Admission::Started { attempt: 2 }
+        ));
+    })
+    .await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one queue consumer verifies competing delivery priorities and drains owned workers even when an assertion fails"
