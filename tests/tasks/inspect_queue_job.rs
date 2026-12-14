@@ -453,18 +453,7 @@ async fn a_replacement_worker_recovers_stalled_work_on_the_original_target() {
         assert_eq!(after_loss["state"], "queued");
         assert_eq!(after_loss["attempt"], 0);
 
-        yorishiro::workers::dispatch::recover_pending(&ctx)
-            .await
-            .unwrap();
-        let republished = inspect_output(&ctx, id).await;
-        assert_eq!(republished["state"], "retrying");
-        assert_eq!(republished["dispatch_target"], active["dispatch_target"]);
-        assert_eq!(
-            republished["first_admitted_at"],
-            active["first_admitted_at"]
-        );
-        assert!(republished["published_at"].is_string());
-        assert_ne!(republished["published_at"], active["published_at"]);
+        let republished = recover_expired_dispatch(&ctx, id, &active).await;
 
         // Return the old provider delivery as well; it must not admit another attempt.
         requeue_stopped_jobs(&ctx).await;
@@ -485,6 +474,22 @@ async fn a_replacement_worker_recovers_stalled_work_on_the_original_target() {
         assert_recovered_attempts_in_trail(&ctx, id, attempt).await;
     })
     .await;
+}
+
+async fn recover_expired_dispatch(ctx: &AppContext, id: Uuid, active: &Value) -> Value {
+    yorishiro::workers::dispatch::recover_pending(ctx)
+        .await
+        .unwrap();
+    let republished = inspect_output(ctx, id).await;
+    assert_eq!(republished["state"], "retrying");
+    assert_eq!(republished["dispatch_target"], active["dispatch_target"]);
+    assert_eq!(
+        republished["first_admitted_at"],
+        active["first_admitted_at"]
+    );
+    assert!(republished["published_at"].is_string());
+    assert_ne!(republished["published_at"], active["published_at"]);
+    republished
 }
 
 async fn assert_recovered_attempts_in_trail(ctx: &AppContext, id: Uuid, attempt: i32) {
