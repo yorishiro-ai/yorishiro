@@ -41,7 +41,7 @@ pub(crate) async fn workspace_for_actor(
     crate::models::iam::access::check_workspace_target(conn, actor, body.workspace_id).await
 }
 
-pub(super) async fn workspace_schema_id(
+pub(crate) async fn workspace_schema_id(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
 ) -> Result<Option<Uuid>, YorishiroError> {
@@ -85,6 +85,38 @@ pub(crate) async fn issue_version(
         .internal()?
         .or_not_found("schema body was not found")?;
     Ok((body_id, version))
+}
+
+/// Whether an import may reuse a fixed schema name in this tenant.
+pub(crate) async fn name_is_available(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    name: &str,
+) -> Result<bool, YorishiroError> {
+    if validate_name("schema", name, MAX_SCHEMA_NAME_CHARS).is_err() {
+        return Ok(false);
+    }
+    // Raw SQL on PostgreSQL: schema_bodies is isolated to the session's workspace, so a tenant-wide
+    // check must run through the SECURITY DEFINER function instead of the entity query.
+    if conn.get_database_backend() == sea_orm::DatabaseBackend::Postgres {
+        let row = conn
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Postgres,
+                "SELECT schema_body_name_taken($1, $2) AS taken",
+                [tenant_id.into(), name_key(name).into()],
+            ))
+            .await
+            .internal()?
+            .or_not_found("schema name lookup returned no row")?;
+        return Ok(!row.try_get::<bool>("", "taken").internal()?);
+    }
+    Entity::find()
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::NameKey.eq(name_key(name)))
+        .one(conn)
+        .await
+        .map(|row| row.is_none())
+        .internal()
 }
 
 /// Finds or creates the body under the workspace's schema version lock.

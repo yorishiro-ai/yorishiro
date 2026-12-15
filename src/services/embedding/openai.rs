@@ -11,6 +11,8 @@ use crate::error::{ResultExt, YorishiroError};
 
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(5);
 const MAX_RETRY_AFTER_SECONDS: u64 = 60;
+/// Enough of a rejected request's body to name the provider's reason without logging a whole page.
+const MAX_ERROR_BODY_BYTES: usize = 4 * 1024;
 
 #[derive(Clone)]
 pub struct OpenAiCompatibleConfig {
@@ -179,10 +181,15 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
 
         let status = response.status();
         if !status.is_success() {
-            tracing::warn!(provider_host = self.host(), model = %self.model, status = status.as_u16(), "embedding provider rejected a request");
             // A provider saying "too many requests" or "temporarily unavailable" is saying to come back, different from a request it will never accept.
             // Told apart here so the caller can wait instead of dropping the work.
-            if let Some(after) = retry_after(status.as_u16(), response.headers()) {
+            let retry = retry_after(status.as_u16(), response.headers());
+            // Read the body only for the log: the provider's reason (for example, an input that is too long) is not otherwise visible.
+            let detail = read_capped(response, MAX_ERROR_BODY_BYTES, &self.api_key)
+                .await
+                .map_or_default(|body| redact(&String::from_utf8_lossy(&body), &self.api_key));
+            tracing::warn!(provider_host = self.host(), model = %self.model, status = status.as_u16(), detail = %detail, "embedding provider rejected a request");
+            if let Some(after) = retry {
                 return Err(YorishiroError::ProviderBusy {
                     message: format!("embedding provider returned HTTP {status}"),
                     retry_after: after,
@@ -193,7 +200,6 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
             ));
         }
 
-        // Keep body consumption after status handling so provider error responses remain unread.
         let body = read_capped(response, MAX_RESPONSE_BYTES, &self.api_key).await?;
         let mut parsed: EmbeddingsResponse = serde_json::from_slice(&body).internal()?;
 
