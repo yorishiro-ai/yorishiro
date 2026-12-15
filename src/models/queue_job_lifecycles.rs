@@ -549,6 +549,97 @@ impl Entity {
         Ok(())
     }
 
+    /// Closes an in-flight delivery that failed before any attempt was admitted.
+    ///
+    /// The filter keeps a concurrent admitted attempt intact. A failed lifecycle stays claimable,
+    /// so a later provider retry can still run the job.
+    pub async fn fail_unadmitted(
+        db: &impl ConnectionTrait,
+        id: Uuid,
+        error: &str,
+    ) -> Result<(), DbErr> {
+        let now = crate::data::time::now();
+        let result = Self::update_many()
+            .col_expr(
+                Column::Status,
+                Expr::value(LifecycleStatus::Failed.as_db_str()),
+            )
+            .col_expr(Column::FailedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .col_expr(
+                Column::LeaseUntil,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(Column::Error, Expr::value(Some(error.to_owned())))
+            .filter(Column::Id.eq(id))
+            .filter(Column::Status.is_in([
+                LifecycleStatus::Queued.as_db_str(),
+                LifecycleStatus::Retrying.as_db_str(),
+            ]))
+            .filter(Column::AdmittedAt.is_null())
+            .exec(db)
+            .await?;
+        if result.rows_affected == 1 {
+            Self::record_outcome(db, id, LifecycleStatus::Failed, TrailNote::default()).await;
+        }
+        Ok(())
+    }
+
+    /// Published deliveries that have waited without admission long enough to check their provider job.
+    ///
+    /// The outbox republishes only unpublished or lease-expired work, so a delivery its provider
+    /// marked failed while the lifecycle was still queued would otherwise stay in flight forever.
+    /// `UpdatedAt` doubles as the check cooldown: [`Self::mark_delivery_checked`] ages it after a check.
+    pub async fn orphaned_deliveries(
+        db: &impl ConnectionTrait,
+        older_than: DateTimeWithTimeZone,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        use crate::models::_entities::queue_job_dispatch_outbox as outbox;
+        use sea_orm::{JoinType, QueryOrder};
+
+        let rows = outbox::Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                outbox::Entity::belongs_to(Self)
+                    .from(outbox::Column::LifecycleId)
+                    .to(Column::Id)
+                    .into(),
+            )
+            .filter(outbox::Column::PublishedAt.is_not_null())
+            .filter(outbox::Column::PublishedAt.lte(older_than))
+            .filter(Column::Status.is_in([
+                LifecycleStatus::Queued.as_db_str(),
+                LifecycleStatus::Retrying.as_db_str(),
+            ]))
+            .filter(Column::AdmittedAt.is_null())
+            .filter(Column::ProviderJobId.is_not_null())
+            .filter(Column::UpdatedAt.lte(older_than))
+            .order_by_asc(Column::EnqueueAt)
+            .limit(limit)
+            .select_only()
+            .column(Column::Id)
+            .column(Column::ProviderJobId)
+            .into_tuple::<(Uuid, Option<String>)>()
+            .all(db)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, provider_job_id)| provider_job_id.map(|provider| (id, provider)))
+            .collect())
+    }
+
+    /// Starts the cooldown of a delivery whose provider job was checked.
+    pub async fn mark_delivery_checked(db: &impl ConnectionTrait, id: Uuid) -> Result<(), DbErr> {
+        let now = crate::data::time::now();
+        Self::update_many()
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(id))
+            .exec(db)
+            .await
+            .map(|_| ())
+    }
+
     /// Appends a row that marks one attempt starting, so retries and reclaimed leases show in the trail.
     async fn record_attempt(db: &impl ConnectionTrait, id: Uuid, attempt: i32) {
         let recorded = match Self::find_by_id(id).one(db).await {

@@ -696,6 +696,73 @@ mod conflict {
     }
 
     #[tokio::test]
+    async fn failed_admission_closes_the_lifecycle() {
+        use sea_orm::ConnectionTrait;
+        use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+
+        boot_request::<App, _, _>(|request, ctx| async move {
+            let (workspace_id, entity_id) = seed(&request, &ctx).await;
+            yorishiro::workers::embedding_sync::enqueue_for_class(
+                &ctx,
+                EmbeddingSyncArgs {
+                    lifecycle_id: None,
+                    workspace_id,
+                    entity_id,
+                    worker_class: WorkerClass::Shared,
+                },
+            )
+            .await
+            .unwrap();
+            let delivery = outbox::Entity::find()
+                .filter(outbox::Column::WorkspaceId.eq(workspace_id))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap();
+            let id = delivery.id;
+            let args: EmbeddingSyncArgs = serde_json::from_value(delivery.payload).unwrap();
+            // Direct write (c): the trigger fails the admission update but leaves the close possible.
+            if ctx.db.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
+                ctx.db
+                    .execute_unprepared(
+                        "CREATE TRIGGER fail_admission BEFORE UPDATE OF status ON queue_job_lifecycles \
+                         WHEN NEW.status = 'running' BEGIN \
+                         SELECT RAISE(FAIL, 'test admission failure'); END",
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                ctx.db
+                    .execute_unprepared(
+                        "CREATE FUNCTION fail_admission() RETURNS trigger AS $$ \
+                         BEGIN IF NEW.status = 'running' THEN \
+                         RAISE EXCEPTION 'test admission failure'; END IF; \
+                         RETURN NEW; END; $$ LANGUAGE plpgsql",
+                    )
+                    .await
+                    .unwrap();
+                ctx.db
+                    .execute_unprepared(
+                        "CREATE TRIGGER fail_admission BEFORE UPDATE OF status ON queue_job_lifecycles \
+                         FOR EACH ROW EXECUTE FUNCTION fail_admission()",
+                    )
+                    .await
+                    .unwrap();
+            }
+
+            let worker = EmbeddingSyncWorker::build(&ctx);
+            assert!(worker.perform(args).await.is_err());
+
+            let row = Entity::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
+            assert_eq!(row.status, LifecycleStatus::Failed.as_db_str());
+            assert_eq!(row.attempt, 0);
+            assert!(row.admitted_at.is_none());
+            assert!(row.error.unwrap().contains("test admission failure"));
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn provider_failures_are_terminal_and_do_not_requeue() {
         use loco_rs::{app::Hooks, bgworker::JobStatus};
         for kind in [FailureKind::Busy, FailureKind::Unreachable] {
