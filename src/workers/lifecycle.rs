@@ -17,6 +17,14 @@ use crate::workers::target::WorkerTarget;
 
 const SATURATED: &str = "worker capacity saturated";
 
+/// Waits before each retry of an admission that hit a busy database.
+/// SQLite lock contention clears on its own, and a delivery that gives up leaves its lifecycle in flight.
+const CLAIM_RETRY_DELAYS: [std::time::Duration; 3] = [
+    std::time::Duration::from_millis(200),
+    std::time::Duration::from_millis(500),
+    std::time::Duration::from_secs(1),
+];
+
 pub(super) enum Start {
     Running {
         attempt: Attempt,
@@ -30,7 +38,30 @@ pub(super) enum Start {
 
 impl Start {
     pub(super) async fn claim(db: &DatabaseConnection, id: Uuid) -> Result<Self, DbErr> {
-        Ok(match Entity::start(db, id).await? {
+        let mut delays = CLAIM_RETRY_DELAYS.into_iter();
+        loop {
+            let error = match Entity::start(db, id).await {
+                Ok(admission) => return Ok(Self::from_admission(db, id, admission)),
+                Err(error) => error,
+            };
+            let Some(delay) = delays.next().filter(|_| is_transient(&error)) else {
+                // The provider marks this delivery failed and will not run it again,
+                // so nothing else would ever move its lifecycle out of in-flight.
+                close_failed_delivery(db, id, &error).await;
+                return Err(error);
+            };
+            tracing::warn!(
+                lifecycle_id = %id,
+                error = %error,
+                retry_in_ms = delay.as_millis(),
+                "queue admission hit a busy database; retrying"
+            );
+            tokio::time::sleep(delay).await;
+        }
+    }
+
+    fn from_admission(db: &DatabaseConnection, id: Uuid, admission: Admission) -> Self {
+        match admission {
             Admission::Started { attempt } | Admission::Recovered { attempt } => Self::Running {
                 attempt: Attempt {
                     id,
@@ -40,7 +71,32 @@ impl Start {
             },
             Admission::Duplicate { .. } | Admission::NotDue | Admission::Terminal => Self::Skip,
             Admission::Saturated { attempt } => Self::Saturated { attempt },
-        })
+        }
+    }
+}
+
+/// Whether a failed admission is worth retrying: the database was busy, not the request invalid.
+fn is_transient(error: &DbErr) -> bool {
+    let message = error.to_string().to_lowercase();
+    [
+        "database is locked",
+        "database table is locked",
+        "sqlite_busy",
+        "deadlock",
+        "could not serialize",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+async fn close_failed_delivery(db: &DatabaseConnection, id: Uuid, error: &DbErr) {
+    let diagnostic = format!("delivery failed before admission: {error}");
+    if let Err(note) = Entity::fail_unadmitted(db, id, &diagnostic).await {
+        tracing::warn!(
+            lifecycle_id = %id,
+            error = %note,
+            "could not close a delivery that failed before admission"
+        );
     }
 }
 

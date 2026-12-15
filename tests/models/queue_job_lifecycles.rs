@@ -202,3 +202,34 @@ async fn every_started_attempt_leaves_a_row_in_the_trail() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn closing_a_failed_delivery_leaves_an_admitted_attempt_running() {
+    crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
+        let db = ctx.db.clone();
+        let queued = uuid::Uuid::now_v7();
+        enqueue(&db, queued, None, &uuid::Uuid::now_v7().to_string()).await;
+        Entity::fail_unadmitted(&db, queued, "delivery failed")
+            .await
+            .unwrap();
+        let row = Entity::find_by_id(queued).one(&db).await.unwrap().unwrap();
+        assert_eq!(row.status, LifecycleStatus::Failed.as_db_str());
+        assert_eq!(row.error.as_deref(), Some("delivery failed"));
+
+        let admitted = uuid::Uuid::now_v7();
+        enqueue(&db, admitted, None, &uuid::Uuid::now_v7().to_string()).await;
+        let now = Utc.timestamp_opt(9_000, 0).single().unwrap().fixed_offset();
+        Entity::start_at(&db, admitted, now).await.unwrap();
+        Entity::fail_unadmitted(&db, admitted, "late delivery error")
+            .await
+            .unwrap();
+        let row = Entity::find_by_id(admitted)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.status, LifecycleStatus::Running.as_db_str());
+        assert_eq!(row.attempt, 1);
+    })
+    .await;
+}
