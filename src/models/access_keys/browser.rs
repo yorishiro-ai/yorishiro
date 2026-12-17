@@ -57,7 +57,7 @@ impl Entity {
         code: &str,
         verifier: &str,
         oauth_binding: Option<&str>,
-    ) -> Result<CreatedTenantAccessKey, YorishiroError> {
+    ) -> Result<(CreatedTenantAccessKey, Option<String>), YorishiroError> {
         let valid_verifier = if oauth_binding.is_some() {
             (43..=128).contains(&verifier.len())
                 && verifier
@@ -137,8 +137,22 @@ impl Entity {
             }),
         )
         .await?;
+        let refresh = match oauth_binding {
+            Some(binding) => Some(
+                Self::issue_refresh(
+                    &txn,
+                    pending.tenant_id,
+                    user_id,
+                    session.id,
+                    super::refresh::client_of(binding),
+                    Self::new_refresh_expiry(),
+                )
+                .await?,
+            ),
+            None => None,
+        };
         txn.commit().await.internal()?;
-        Ok(session)
+        Ok((session, refresh))
     }
 }
 
@@ -158,7 +172,7 @@ async fn active_browser(txn: &DatabaseTransaction, id: Uuid) -> Result<Model, Yo
         .ok_or(YorishiroError::Unauthenticated)
 }
 
-async fn lock(
+pub(super) async fn lock(
     db: &DatabaseConnection,
     tenant_id: Uuid,
 ) -> Result<DatabaseTransaction, YorishiroError> {

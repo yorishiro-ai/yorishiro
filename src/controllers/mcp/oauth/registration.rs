@@ -33,7 +33,7 @@ pub(super) async fn register(
         || body
             .grant_types
             .as_deref()
-            .is_some_and(|types| types != ["authorization_code"])
+            .is_some_and(|types| !valid_grant_types(types))
         || body
             .response_types
             .as_deref()
@@ -54,11 +54,19 @@ pub(super) async fn register(
             "client_id": id,
             "redirect_uris": body.redirect_uris,
             "token_endpoint_auth_method": "none",
-            "grant_types": ["authorization_code"],
+            "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
         })),
     )
         .into_response())
+}
+
+/// A client must use the authorization code grant and may also ask to refresh.
+fn valid_grant_types(types: &[String]) -> bool {
+    types.iter().any(|kind| kind == "authorization_code")
+        && types
+            .iter()
+            .all(|kind| matches!(kind.as_str(), "authorization_code" | "refresh_token"))
 }
 
 fn valid_redirect(raw: &str) -> bool {

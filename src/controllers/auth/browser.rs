@@ -77,7 +77,8 @@ pub(super) async fn exchange(
     State(ctx): State<AppContext>,
     Json(body): Json<Exchange>,
 ) -> Result<(HeaderMap, Json<CliTokenResponse>), ApiError> {
-    let session = Entity::redeem_browser_code(&ctx.db, &body.code, &body.verifier, None).await?;
+    let (session, _) =
+        Entity::redeem_browser_code(&ctx.db, &body.code, &body.verifier, None).await?;
     Ok((
         super::credential_response_headers(),
         Json(CliTokenResponse {

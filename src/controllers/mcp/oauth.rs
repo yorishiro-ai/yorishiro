@@ -134,6 +134,16 @@ impl OAuth {
         router.nest("/mcp", transport).merge(oauth)
     }
 
+    async fn client_exists(&self, client_id: &str) -> Result<bool, YorishiroError> {
+        if self.clients.contains_key(client_id) {
+            return Ok(true);
+        }
+        if !self.dynamic_registration {
+            return Ok(false);
+        }
+        mcp_oauth_clients::Model::exists(&self.ctx.db, client_id).await
+    }
+
     async fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
         // A client's redirect is matched exactly against its registration.
         let matches = if let Some(registered) = self.clients.get(client_id) {
@@ -174,7 +184,7 @@ async fn authorization_server(State(oauth): State<Arc<OAuth>>) -> Json<serde_jso
         "authorization_endpoint": format!("{}/auth/mcp/authorize", oauth.origin),
         "token_endpoint": format!("{}/auth/mcp/token", oauth.origin),
         "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
     });
@@ -293,42 +303,71 @@ async fn approve(
 #[derive(serde::Deserialize)]
 struct TokenRequest {
     grant_type: String,
-    code: String,
-    code_verifier: String,
+    code: Option<String>,
+    code_verifier: Option<String>,
+    refresh_token: Option<String>,
     client_id: String,
-    redirect_uri: String,
+    redirect_uri: Option<String>,
+}
+
+fn token_response(access: &str, refresh: Option<&str>, expires_in: u32) -> Response {
+    (
+        super::super::auth::credential_response_headers(),
+        Json(json!({
+            "access_token": access,
+            "token_type": "Bearer",
+            "expires_in": expires_in,
+            "refresh_token": refresh,
+        })),
+    )
+        .into_response()
 }
 
 async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) -> Response {
-    if body.grant_type != "authorization_code" {
-        return (
-            StatusCode::BAD_REQUEST,
-            super::super::auth::credential_response_headers(),
-            Json(json!({ "error": "unsupported_grant_type" })),
-        )
-            .into_response();
-    }
-    let result = async {
-        let binding = oauth.binding(&body.client_id, &body.redirect_uri).await?;
-        Entity::redeem_browser_code(
-            &oauth.ctx.db,
-            &body.code,
-            &body.code_verifier,
-            Some(&binding),
-        )
-        .await
-    }
-    .await;
+    let result = match body.grant_type.as_str() {
+        "authorization_code" => {
+            async {
+                let (Some(code), Some(verifier), Some(redirect)) = (
+                    body.code.as_deref(),
+                    body.code_verifier.as_deref(),
+                    body.redirect_uri.as_deref(),
+                ) else {
+                    return Err(YorishiroError::Unauthenticated);
+                };
+                let binding = oauth.binding(&body.client_id, redirect).await?;
+                let (session, refresh) =
+                    Entity::redeem_browser_code(&oauth.ctx.db, code, verifier, Some(&binding))
+                        .await?;
+                Ok((session.plaintext, refresh, CLIENT_SESSION_SECONDS))
+            }
+            .await
+        }
+        "refresh_token" => {
+            async {
+                let token = body
+                    .refresh_token
+                    .as_deref()
+                    .ok_or(YorishiroError::Unauthenticated)?;
+                if !oauth.client_exists(&body.client_id).await? {
+                    return Err(YorishiroError::Unauthenticated);
+                }
+                let (session, next, seconds) =
+                    Entity::refresh_mcp_session(&oauth.ctx.db, token, &body.client_id).await?;
+                Ok((session.plaintext, Some(next), seconds))
+            }
+            .await
+        }
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                super::super::auth::credential_response_headers(),
+                Json(json!({ "error": "unsupported_grant_type" })),
+            )
+                .into_response();
+        }
+    };
     match result {
-        Ok(session) => (
-            super::super::auth::credential_response_headers(),
-            Json(json!({
-                "access_token": session.plaintext,
-                "token_type": "Bearer",
-                "expires_in": CLIENT_SESSION_SECONDS,
-            })),
-        )
-            .into_response(),
+        Ok((access, refresh, seconds)) => token_response(&access, refresh.as_deref(), seconds),
         Err(YorishiroError::Internal(error)) => {
             ApiError(YorishiroError::Internal(error)).into_response()
         }
