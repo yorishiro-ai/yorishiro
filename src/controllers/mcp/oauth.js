@@ -21,12 +21,13 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   button.disabled = true;
   try {
-    await post("/auth/web/tenant/login", Object.fromEntries(new FormData(form)));
+    const login = await post("/auth/web/tenant/login", Object.fromEntries(new FormData(form)));
     const { redirect } = await post("/auth/mcp/approve", {
       client_id: params.get("client_id"),
       redirect_uri: params.get("redirect_uri"),
       code_challenge: params.get("code_challenge"),
       state: params.get("state"),
+      user_id: login.user_id,
     });
     location.assign(redirect);
   } catch {

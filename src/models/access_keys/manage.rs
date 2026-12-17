@@ -23,21 +23,26 @@ impl Entity {
             .await
             .internal()?
             .filter(|key| {
-                [
+                let sign_in = [
                     super::CredentialKind::Temporary,
                     super::CredentialKind::WebSession,
                     super::CredentialKind::McpOAuth,
                 ]
                 .iter()
-                .any(|kind| key.kind == kind.as_db_str())
-                    && matches!(
-                        key.session_source.as_deref(),
-                        Some(
+                .any(|kind| key.kind == kind.as_db_str());
+                // Sessions issued before sources were recorded can still sign out.
+                let source = key.session_source.as_deref().map_or_else(
+                    || key.kind == super::CredentialKind::Temporary.as_db_str(),
+                    |source| {
+                        matches!(
+                            source,
                             super::SessionSource::PASSWORD
                                 | super::SessionSource::BROWSER
                                 | super::SessionSource::MCP_OAUTH
                         )
-                    )
+                    },
+                );
+                sign_in && source
             })
             .ok_or(YorishiroError::Unauthenticated)?;
         Self::delete_for_tenant(&txn, current.tenant_id, session.id).await?;

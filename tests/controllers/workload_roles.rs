@@ -9,7 +9,6 @@ use yorishiro::App;
 use yorishiro::models::access_keys;
 
 use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
-use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
 const ISSUER: &str = "https://workloads.example.org";
@@ -42,7 +41,12 @@ fn identity_provider() -> (EncodingKey, String) {
 )]
 async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions() {
     let (signing_key, public_key) = identity_provider();
-    boot_request::<App, _, _>(|request, ctx| async move {
+    // Several deliberate exchanges run within one rate window.
+    let overrides = [(
+        "settings.rate_limit.auth_max_requests",
+        serde_json::json!(30),
+    )];
+    crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let root = format!("Bearer {}", tenant.api_key);
         let sibling = request
@@ -113,6 +117,14 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
                 .await
                 .assert_status(StatusCode::UNAUTHORIZED);
         }
+        // RFC 7519 allows the single audience to be the one-element array form.
+        let array_audience = encode(
+            &Header::new(Algorithm::RS256),
+            &json!({"iss":ISSUER, "aud":[AUDIENCE], "sub":SUBJECT, "exp":now + 300}),
+            &signing_key,
+        )
+        .unwrap();
+        exchange(&array_audience).await.assert_status_ok();
         let first = exchange(&assertion(ISSUER, AUDIENCE, SUBJECT, now + 300)).await;
         first.assert_status_ok();
         assert_eq!(first.headers()["cache-control"], "no-store");

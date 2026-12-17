@@ -162,9 +162,9 @@ impl Model {
 
     fn verify(&self, assertion: &str) -> Result<i64, YorishiroError> {
         #[derive(serde::Deserialize)]
+        // `aud` is validated by `Validation::set_audience`, which accepts the string and array forms.
         struct Claims {
             exp: i64,
-            aud: String,
             nbf: Option<i64>,
         }
         let mut validation = Validation::new(Algorithm::RS256);
@@ -178,10 +178,9 @@ impl Model {
         let claims = decode::<Claims>(assertion, &key, &validation)
             .map_err(|_| YorishiroError::Unauthenticated)?
             .claims;
-        if claims.aud != self.audience
-            || claims
-                .nbf
-                .is_some_and(|nbf| nbf > crate::data::time::now().timestamp())
+        if claims
+            .nbf
+            .is_some_and(|nbf| nbf > crate::data::time::now().timestamp())
         {
             return Err(YorishiroError::Unauthenticated);
         }

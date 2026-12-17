@@ -80,23 +80,48 @@ impl OAuth {
             state.origin
         );
         // With OAuth on, a request that names neither a credential nor a session is challenged so a client can discover how to sign in.
+        // An expired or invalid MCP session is challenged here too: a JSON-RPC error inside a 200 would not start the client's reauthorization.
+        let app = state.ctx.clone();
         let transport = transport.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let challenge = challenge.clone();
+                let app = app.clone();
                 async move {
                     let headers = request.headers();
-                    if headers.contains_key(header::AUTHORIZATION)
-                        || headers.contains_key("mcp-session-id")
-                    {
-                        return next.run(request).await;
+                    let token = headers
+                        .get(header::AUTHORIZATION)
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.strip_prefix("Bearer "))
+                        .filter(|token| token.starts_with("YSMC"))
+                        .map(str::to_owned);
+                    let pairs = header_pairs(headers).unwrap_or_default();
+                    let named = headers.contains_key(header::AUTHORIZATION)
+                        || headers.contains_key("mcp-session-id");
+                    if let Some(token) = token {
+                        let allowed = match app
+                            .shared_store
+                            .get::<Arc<dyn crate::controllers::middleware::auth::Authenticator>>()
+                        {
+                            Some(authenticator) => authenticator
+                                .authenticate(
+                                    &app,
+                                    &crate::models::access_keys::PresentedCredential::Bearer(
+                                        &token,
+                                    )
+                                    .for_mcp(),
+                                    &pairs,
+                                )
+                                .await
+                                .is_ok(),
+                            None => false,
+                        };
+                        if !allowed {
+                            return challenge_response(&challenge);
+                        }
+                    } else if !named {
+                        return challenge_response(&challenge);
                     }
-                    let mut response = StatusCode::UNAUTHORIZED.into_response();
-                    if let Ok(value) = HeaderValue::from_str(&challenge) {
-                        response
-                            .headers_mut()
-                            .insert(header::WWW_AUTHENTICATE, value);
-                    }
-                    response
+                    next.run(request).await
                 }
             },
         ));
@@ -104,11 +129,22 @@ impl OAuth {
     }
 
     fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
+        // A client's redirect is matched exactly against its registration.
         if self.clients.get(client_id).map(String::as_str) != Some(redirect_uri) {
             return Err(YorishiroError::Unauthenticated);
         }
         Ok(format!("{client_id}\n{redirect_uri}"))
     }
+}
+
+fn challenge_response(challenge: &str) -> Response {
+    let mut response = StatusCode::UNAUTHORIZED.into_response();
+    if let Ok(value) = HeaderValue::from_str(challenge) {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, value);
+    }
+    response
 }
 
 async fn protected_resource(State(oauth): State<Arc<OAuth>>) -> Json<serde_json::Value> {
@@ -137,16 +173,50 @@ struct AuthorizeQuery {
     client_id: String,
     redirect_uri: String,
     code_challenge_method: String,
+    state: Option<String>,
+}
+
+/// RFC 6749 §4.1.2.1: once the client and redirect are validated, authorization errors go back through the redirect.
+fn authorization_error(redirect_uri: &str, error: &str, state: Option<&str>) -> Response {
+    let Ok(mut redirect) = reqwest::Url::parse(redirect_uri) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    {
+        let mut query = redirect.query_pairs_mut();
+        query.append_pair("error", error);
+        if let Some(state) = state {
+            query.append_pair("state", state);
+        }
+    }
+    let mut response = StatusCode::FOUND.into_response();
+    if let Ok(value) = HeaderValue::from_str(redirect.as_str()) {
+        response.headers_mut().insert(header::LOCATION, value);
+    }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 async fn authorize(
     State(oauth): State<Arc<OAuth>>,
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, ApiError> {
-    if query.response_type != "code" || query.code_challenge_method != "S256" {
-        return Err(YorishiroError::Unauthenticated.into());
-    }
     oauth.binding(&query.client_id, &query.redirect_uri)?;
+    if query.response_type != "code" {
+        return Ok(authorization_error(
+            &query.redirect_uri,
+            "unsupported_response_type",
+            query.state.as_deref(),
+        ));
+    }
+    if query.code_challenge_method != "S256" {
+        return Ok(authorization_error(
+            &query.redirect_uri,
+            "invalid_request",
+            query.state.as_deref(),
+        ));
+    }
     let mut headers = super::super::auth::credential_response_headers();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -174,6 +244,8 @@ struct Approval {
     redirect_uri: String,
     code_challenge: String,
     state: Option<String>,
+    /// The user the page signed in as; a cookie replaced by another sign-in must not approve this code.
+    user_id: uuid::Uuid,
 }
 
 async fn approve(
@@ -187,6 +259,9 @@ async fn approve(
     let actor = RequestAuth::new(&oauth.ctx)
         .resolve(&cookie, &header_pairs(&headers)?)
         .await?;
+    if actor.user_id != Some(body.user_id) {
+        return Err(YorishiroError::Unauthenticated.into());
+    }
     let code =
         Entity::approve_browser_code(&oauth.ctx.db, &actor, &body.code_challenge, Some(&binding))
             .await?;
@@ -215,10 +290,15 @@ struct TokenRequest {
 }
 
 async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) -> Response {
+    if body.grant_type != "authorization_code" {
+        return (
+            StatusCode::BAD_REQUEST,
+            super::super::auth::credential_response_headers(),
+            Json(json!({ "error": "unsupported_grant_type" })),
+        )
+            .into_response();
+    }
     let result = async {
-        if body.grant_type != "authorization_code" {
-            return Err(YorishiroError::Unauthenticated);
-        }
         let binding = oauth.binding(&body.client_id, &body.redirect_uri)?;
         Entity::redeem_browser_code(
             &oauth.ctx.db,

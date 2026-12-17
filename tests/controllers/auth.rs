@@ -209,13 +209,14 @@ async fn logout_revokes_only_the_presented_password_session_without_iam_grants()
         let legacy = format!("Bearer {}", issue_tenant_key(&ctx, tenant.tenant_id, member.id).await);
         let logout = |auth: &str| request.post("/auth/logout").add_header("Authorization", auth);
         let identity = |auth: &str| request.get("/api/caller-identity").add_header("Authorization", auth);
-        logout(&legacy).await.assert_status(StatusCode::UNAUTHORIZED);
+        // A sign-in issued before sources were recorded can still revoke itself.
+        logout(&legacy).await.assert_status(StatusCode::NO_CONTENT);
+        identity(&legacy).await.assert_status(StatusCode::UNAUTHORIZED);
         identity(&first).await.assert_status_ok();
         logout(&first).await.assert_status(StatusCode::NO_CONTENT);
         identity(&first).await.assert_status(StatusCode::UNAUTHORIZED);
         logout(&first).await.assert_status(StatusCode::UNAUTHORIZED);
         identity(&second).await.assert_status_ok();
-        identity(&legacy).await.assert_status_ok();
     }).await;
 }
 #[tokio::test]
@@ -328,11 +329,17 @@ async fn web_sessions_require_same_origin_and_logout_revokes_only_the_presented_
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks browser approval, exchange, expiry, sign-out and a legacy session"
+)]
 async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_keys() {
     use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
     use aws_lc_rs::digest::{SHA256, digest};
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
+    };
     use serde_json::{Value, json};
     use yorishiro::models::_entities::access_keys;
 
@@ -366,7 +373,7 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         let authorize = |session: &str, verifier: &str| {
             let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
             request.post("/auth/cli/approve").add_header("Cookie", session)
-                .json(&json!({"challenge":challenge}))
+                .json(&json!({"challenge":challenge,"user_id":user_id}))
         };
         let exchange = |code: &str, verifier: &str| request.post("/auth/cli/token")
             .json(&json!({"code":code,"verifier":verifier}));
@@ -379,6 +386,11 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         authorize(&first_cookie, &verifier).add_header("Sec-Fetch-Site", "cross-site")
             .await.assert_status(StatusCode::FORBIDDEN);
         authorize(&root_cookie, &verifier).add_header("Sec-Fetch-Site", "same-origin")
+            .await.assert_status(StatusCode::UNAUTHORIZED);
+        // The approval is bound to the user the page signed in as, not just the cookie.
+        request.post("/auth/cli/approve").add_header("Cookie", &first_cookie)
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({"challenge":URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes())),"user_id":uuid::Uuid::new_v4()}))
             .await.assert_status(StatusCode::UNAUTHORIZED);
         let approved = authorize(&first_cookie, &verifier).add_header("Sec-Fetch-Site", "same-origin").await;
         approved.assert_status_ok();
@@ -433,6 +445,22 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         request.post("/auth/web/logout").add_header("Sec-Fetch-Site", "same-origin")
             .add_header("Cookie", &second_cookie).await.assert_status(StatusCode::NO_CONTENT);
         exchange(pending["code"].as_str().unwrap(), &verifier).await.assert_status(StatusCode::UNAUTHORIZED);
+
+        // A session issued before sources were recorded can still sign out.
+        let legacy = request.post("/auth/tenant/login")
+            .json(&json!({"tenant_id":tenant_id,"user_name":member["user_name"],"password":member["password"]}))
+            .await.json::<Value>()["access_key"].as_str().unwrap().to_owned();
+        let user = uuid::Uuid::parse_str(user_id.as_str().unwrap()).unwrap();
+        let row = access_keys::Entity::find().filter(access_keys::Column::UserId.eq(user))
+            .filter(access_keys::Column::Kind.eq("temporary"))
+            .order_by_desc(access_keys::Column::CreatedAt).one(&ctx.db).await.unwrap().unwrap();
+        let mut row: access_keys::ActiveModel = row.into();
+        row.session_source = Set(None);
+        row.update(&ctx.db).await.unwrap();
+        request.post("/auth/logout").add_header("Authorization", format!("Bearer {legacy}"))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {legacy}"))
+            .await.assert_status(StatusCode::UNAUTHORIZED);
     }).await;
 }
 
@@ -489,6 +517,13 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         request.get("/auth/mcp/authorize.js").await.assert_status_ok();
         request.get(&query("other-client", redirect)).await.assert_status(StatusCode::UNAUTHORIZED);
         request.get(&query("mcp-client", "http://127.0.0.1:1/evil")).await.assert_status(StatusCode::UNAUTHORIZED);
+        // A validated client and redirect receive authorization errors, with state, through the redirect.
+        let unsupported = request.get(&format!(
+            "/auth/mcp/authorize?response_type=token&client_id=mcp-client&redirect_uri={redirect}&code_challenge={challenge}&code_challenge_method=S256&state=xyz")).await;
+        unsupported.assert_status(StatusCode::FOUND);
+        let location = unsupported.headers()["location"].to_str().unwrap();
+        assert!(location.starts_with(redirect), "{location}");
+        assert!(location.contains("error=unsupported_response_type") && location.contains("state=xyz"), "{location}");
 
         let login = request.post("/auth/web/tenant/login").add_header("Sec-Fetch-Site", "same-origin")
             .json(&json!({"tenant_id":tenant_id,"user_name":member["user_name"],"password":member["password"]})).await;
@@ -496,8 +531,12 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let session = cookie(login.headers());
         let approve = |client: &str, uri: &str| request.post("/auth/mcp/approve")
             .add_header("Cookie", &session).add_header("Sec-Fetch-Site", "same-origin")
-            .json(&json!({"client_id":client,"redirect_uri":uri,"code_challenge":challenge,"state":"xyz"}));
+            .json(&json!({"client_id":client,"redirect_uri":uri,"code_challenge":challenge,"state":"xyz","user_id":user_id}));
         approve("mcp-client", "http://127.0.0.1:1/evil").await.assert_status(StatusCode::UNAUTHORIZED);
+        request.post("/auth/mcp/approve").add_header("Cookie", &session)
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({"client_id":"mcp-client","redirect_uri":redirect,"code_challenge":challenge,"state":"xyz","user_id":uuid::Uuid::new_v4()}))
+            .await.assert_status(StatusCode::UNAUTHORIZED);
         let approved = approve("mcp-client", redirect).await;
         approved.assert_status_ok();
         let location = reqwest::Url::parse(approved.json::<Value>()["redirect"].as_str().unwrap()).unwrap();
@@ -511,6 +550,11 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
             ("client_id","mcp-client"),("redirect_uri",uri)]);
         token(&code, &URL_SAFE_NO_PAD.encode([42; 32]), redirect).await.assert_status(StatusCode::BAD_REQUEST);
         token(&code, &verifier, "http://127.0.0.1:1/evil").await.assert_status(StatusCode::BAD_REQUEST);
+        let refresh = request.post("/auth/mcp/token").form(&[
+            ("grant_type","refresh_token"),("code","unused"),("code_verifier","unused"),
+            ("client_id","mcp-client"),("redirect_uri",redirect)]).await;
+        refresh.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(refresh.json::<Value>()["error"], "unsupported_grant_type");
         let issued = token(&code, &verifier, redirect).await;
         issued.assert_status_ok();
         assert_eq!(issued.headers()["cache-control"], "no-store");
@@ -540,8 +584,11 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let mut expired: access_keys::ActiveModel = row.into();
         expired.expires_at = Set(Some((chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset()));
         expired.update(&ctx.db).await.unwrap();
-        let expired = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
-        assert_eq!(expired["error"]["message"], "authentication failed");
+        // An expired token gets the OAuth challenge (401), not a JSON-RPC error inside a 200.
+        let expired = request.post("/mcp").add_header("Authorization", format!("Bearer {access}"))
+            .json(&json!({"jsonrpc":"2.0","id":9,"method":"initialize"})).await;
+        expired.assert_status(StatusCode::UNAUTHORIZED);
+        assert!(expired.headers()["www-authenticate"].to_str().unwrap().starts_with("Bearer resource_metadata="));
 
         // Re-authorize, then sign out of just this MCP session.
         let again = approve("mcp-client", redirect).await.json::<Value>();
@@ -554,8 +601,10 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         assert_eq!(tool_result_json(&ok)["user_id"], user_id);
         request.post("/auth/logout").add_header("Authorization", format!("Bearer {second}"))
             .await.assert_status(StatusCode::NO_CONTENT);
-        let revoked = call_tool(&request, &mcp, second, "get_caller_identity", json!({})).await;
-        assert_eq!(revoked["error"]["message"], "authentication failed");
+        let revoked = request.post("/mcp").add_header("MCP-Session-Id", &mcp)
+            .add_header("Authorization", format!("Bearer {second}"))
+            .json(&json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_caller_identity","arguments":{}}})).await;
+        revoked.assert_status(StatusCode::UNAUTHORIZED);
     }).await;
 }
 

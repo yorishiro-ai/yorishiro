@@ -115,6 +115,8 @@ impl Entity {
             + chrono::Duration::seconds(i64::from(CLIENT_SESSION_SECONDS)))
         .fixed_offset();
         if Self::delete_by_id(pending.id)
+            // The code may expire between the active check and this delete.
+            .filter(Column::ExpiresAt.gt(crate::data::time::now().fixed_offset()))
             .exec(&txn)
             .await
             .internal()?

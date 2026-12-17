@@ -16,6 +16,8 @@ use crate::models::access_keys::{CLIENT_SESSION_SECONDS, Entity};
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub(super) struct Approval {
     challenge: String,
+    /// The user the page signed in as; a cookie replaced by another sign-in must not approve this code.
+    user_id: uuid::Uuid,
 }
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
@@ -69,6 +71,9 @@ pub(super) async fn approve(
     let actor = RequestAuth::new(&ctx)
         .resolve(&cookie, &header_pairs(&headers)?)
         .await?;
+    if actor.user_id != Some(body.user_id) {
+        return Err(YorishiroError::Unauthenticated.into());
+    }
     let code = Entity::approve_browser_code(&ctx.db, &actor, &body.challenge, None).await?;
     Ok((
         super::credential_response_headers(),

@@ -24,8 +24,8 @@ if (challenge && /^[A-Za-z0-9_-]{43}$/.test(challenge)) {
     event.preventDefault();
     button.disabled = true;
     try {
-      await post("../web/tenant/login", Object.fromEntries(new FormData(form)));
-      const { code } = await post("./approve", { challenge });
+      const login = await post("../web/tenant/login", Object.fromEntries(new FormData(form)));
+      const { code } = await post("./approve", { challenge, user_id: login.user_id });
       document.querySelector("#code").value = code;
       document.querySelector("#result").hidden = false;
       form.hidden = true;

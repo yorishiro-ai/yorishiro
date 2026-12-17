@@ -160,7 +160,7 @@ impl Entity {
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
         if issuer_key.kind == CredentialKind::McpOAuth.as_db_str() {
-            return Err(long_term_requires_iam_user());
+            return Err(mcp_oauth_cannot_mint());
         }
         let now = crate::data::time::now();
         let mut expires_at = lifetime
@@ -232,6 +232,13 @@ impl Entity {
             created_at: inserted.created_at,
             plaintext,
         })
+    }
+}
+
+fn mcp_oauth_cannot_mint() -> YorishiroError {
+    YorishiroError::AccessDenied {
+        message: "an MCP OAuth session cannot create a long-term access key".into(),
+        hint: "sign in with a password or an existing access key to create one".into(),
     }
 }
 
