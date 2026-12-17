@@ -101,6 +101,7 @@ impl RouteMounts {
             .guard_credentials("/auth/cli/token")
             .guard_credentials("/auth/mcp/approve")
             .guard_credentials("/auth/mcp/token")
+            .guard_credentials("/auth/mcp/register")
             .guard_credentials("/auth/token")
             .guard_credentials("/auth/workload/token")
             .guard_credentials("/setup");

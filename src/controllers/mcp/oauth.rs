@@ -20,6 +20,9 @@ use crate::controllers::middleware::auth::{
 use crate::data::settings::McpOAuth;
 use crate::error::YorishiroError;
 use crate::models::access_keys::{CLIENT_SESSION_SECONDS, Entity};
+use crate::models::mcp_oauth_clients;
+
+mod registration;
 
 /// Marks a REST request issued by an MCP tool, which may carry an MCP-only session.
 #[derive(Clone)]
@@ -29,6 +32,7 @@ pub(super) struct OAuth {
     ctx: AppContext,
     origin: String,
     clients: BTreeMap<String, String>,
+    dynamic_registration: bool,
 }
 
 impl OAuth {
@@ -52,12 +56,13 @@ impl OAuth {
             ctx,
             origin: origin.origin().ascii_serialization(),
             clients: settings.clients,
+            dynamic_registration: settings.dynamic_registration,
         })
     }
 
     pub(super) fn mount(self, router: Router, transport: Router) -> Router {
         let state = Arc::new(self);
-        let oauth = Router::new()
+        let mut oauth = Router::new()
             .route(
                 "/.well-known/oauth-protected-resource",
                 get(protected_resource),
@@ -73,8 +78,11 @@ impl OAuth {
             .route("/auth/mcp/authorize", get(authorize))
             .route("/auth/mcp/authorize.js", get(script))
             .route("/auth/mcp/approve", post(approve))
-            .route("/auth/mcp/token", post(token))
-            .with_state(Arc::clone(&state));
+            .route("/auth/mcp/token", post(token));
+        if state.dynamic_registration {
+            oauth = oauth.route("/auth/mcp/register", post(registration::register));
+        }
+        let oauth = oauth.with_state(Arc::clone(&state));
         let challenge = format!(
             "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
             state.origin
@@ -126,9 +134,16 @@ impl OAuth {
         router.nest("/mcp", transport).merge(oauth)
     }
 
-    fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
+    async fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
         // A client's redirect is matched exactly against its registration.
-        if self.clients.get(client_id).map(String::as_str) != Some(redirect_uri) {
+        let matches = if let Some(registered) = self.clients.get(client_id) {
+            registered == redirect_uri
+        } else if self.dynamic_registration {
+            mcp_oauth_clients::Model::matches(&self.ctx.db, client_id, redirect_uri).await?
+        } else {
+            false
+        };
+        if !matches {
             return Err(YorishiroError::Unauthenticated);
         }
         Ok(format!("{client_id}\n{redirect_uri}"))
@@ -154,7 +169,7 @@ async fn protected_resource(State(oauth): State<Arc<OAuth>>) -> Json<serde_json:
 }
 
 async fn authorization_server(State(oauth): State<Arc<OAuth>>) -> Json<serde_json::Value> {
-    Json(json!({
+    let mut metadata = json!({
         "issuer": oauth.origin,
         "authorization_endpoint": format!("{}/auth/mcp/authorize", oauth.origin),
         "token_endpoint": format!("{}/auth/mcp/token", oauth.origin),
@@ -162,7 +177,11 @@ async fn authorization_server(State(oauth): State<Arc<OAuth>>) -> Json<serde_jso
         "grant_types_supported": ["authorization_code"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
-    }))
+    });
+    if oauth.dynamic_registration {
+        metadata["registration_endpoint"] = json!(format!("{}/auth/mcp/register", oauth.origin));
+    }
+    Json(metadata)
 }
 
 #[derive(serde::Deserialize)]
@@ -200,7 +219,7 @@ async fn authorize(
     State(oauth): State<Arc<OAuth>>,
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, ApiError> {
-    oauth.binding(&query.client_id, &query.redirect_uri)?;
+    oauth.binding(&query.client_id, &query.redirect_uri).await?;
     if query.response_type != "code" {
         return Ok(authorization_error(
             &query.redirect_uri,
@@ -252,7 +271,7 @@ async fn approve(
     Json(body): Json<Approval>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), ApiError> {
     require_same_origin(&headers)?;
-    let binding = oauth.binding(&body.client_id, &body.redirect_uri)?;
+    let binding = oauth.binding(&body.client_id, &body.redirect_uri).await?;
     let cookie = web_session_cookie(&headers).ok_or(YorishiroError::Unauthenticated)?;
     let actor = RequestAuth::new(&oauth.ctx)
         .resolve(&cookie, &header_pairs(&headers)?)
@@ -297,7 +316,7 @@ async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) 
             .into_response();
     }
     let result = async {
-        let binding = oauth.binding(&body.client_id, &body.redirect_uri)?;
+        let binding = oauth.binding(&body.client_id, &body.redirect_uri).await?;
         Entity::redeem_browser_code(
             &oauth.ctx.db,
             &body.code,

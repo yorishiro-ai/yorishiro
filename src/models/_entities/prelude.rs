@@ -23,6 +23,7 @@ pub use super::iam_user_policy_attachments::Entity as IamUserPolicyAttachments;
 pub use super::iam_workload_roles::Entity as IamWorkloadRoles;
 pub use super::import_staging::Entity as ImportStaging;
 pub use super::job_results::Entity as JobResults;
+pub use super::mcp_oauth_clients::Entity as McpOauthClients;
 pub use super::query_embedding_requests::Entity as QueryEmbeddingRequests;
 pub use super::queue_job_dispatch_outbox::Entity as QueueJobDispatchOutbox;
 pub use super::queue_job_lifecycles::Entity as QueueJobLifecycles;

@@ -25,6 +25,7 @@ pub mod iam_user_policy_attachments;
 pub mod iam_workload_roles;
 pub mod import_staging;
 pub mod job_results;
+pub mod mcp_oauth_clients;
 pub mod query_embedding_requests;
 pub mod queue_job_dispatch_outbox;
 pub mod queue_job_lifecycles;

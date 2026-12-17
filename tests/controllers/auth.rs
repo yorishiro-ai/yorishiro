@@ -472,9 +472,35 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
 }
 
 #[tokio::test]
+async fn mcp_dynamic_registration_is_disabled_by_default() {
+    use serde_json::{Value, json};
+
+    let overrides = [(
+        "settings.mcp.oauth",
+        json!({
+            "origin":"https://yorishiro.example", "clients":{}
+        }),
+    )];
+    boot_request_with::<App, _, _>(&overrides, |request, _ctx| async move {
+        let metadata = request.get("/.well-known/oauth-authorization-server").await;
+        metadata.assert_status_ok();
+        assert!(
+            metadata
+                .json::<Value>()
+                .get("registration_endpoint")
+                .is_none()
+        );
+        request.post("/auth/mcp/register").json(&json!({
+            "redirect_uris":["http://127.0.0.1:8765/callback"], "token_endpoint_auth_method":"none"
+        })).await.assert_status(StatusCode::NOT_FOUND);
+    })
+    .await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "one scenario walks discovery, authorization, use, expiry and sign-out"
+    reason = "one scenario walks discovery, registration, authorization, use, expiry and sign-out"
 )]
 async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
     use crate::controllers::mcp::{call_tool, initialize_with_bearer, tool_result_json};
@@ -489,7 +515,7 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         ("settings.rate_limit.auth_max_requests", json!(60)),
         (
             "settings.mcp.oauth",
-            json!({"origin":"https://yorishiro.example","clients":{"mcp-client":redirect}}),
+            json!({"origin":"https://yorishiro.example","clients":{"mcp-client":redirect},"dynamic_registration":true}),
         ),
     ];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
@@ -513,6 +539,18 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let server = request.get("/.well-known/oauth-authorization-server").await.json::<Value>();
         assert_eq!(server["token_endpoint"], "https://yorishiro.example/auth/mcp/token");
         assert_eq!(server["code_challenge_methods_supported"], json!(["S256"]));
+        assert_eq!(server["registration_endpoint"], "https://yorishiro.example/auth/mcp/register");
+        let register = |uri: &str| request.post("/auth/mcp/register").json(&json!({
+            "redirect_uris":[uri], "token_endpoint_auth_method":"none"
+        }));
+        let rejected = register("http://client.example/callback").await;
+        rejected.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(rejected.json::<Value>()["error"], "invalid_redirect_uri");
+        let registered = register(redirect).await;
+        registered.assert_status(StatusCode::CREATED);
+        let registered = registered.json::<Value>();
+        assert!(registered.get("client_secret").is_none());
+        let dynamic_client = registered["client_id"].as_str().unwrap();
 
         let verifier = URL_SAFE_NO_PAD.encode([41; 32]);
         let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
@@ -552,9 +590,10 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         assert!(location.as_str().starts_with(redirect));
         let code = pairs["code"].clone();
 
-        let token = |code: &str, verifier: &str, uri: &str| request.post("/auth/mcp/token").form(&[
+        let token_for = |client: &str, code: &str, verifier: &str, uri: &str| request.post("/auth/mcp/token").form(&[
             ("grant_type","authorization_code"),("code",code),("code_verifier",verifier),
-            ("client_id","mcp-client"),("redirect_uri",uri)]);
+            ("client_id",client),("redirect_uri",uri)]);
+        let token = |code: &str, verifier: &str, uri: &str| token_for("mcp-client", code, verifier, uri);
         token(&code, &URL_SAFE_NO_PAD.encode([42; 32]), redirect).await.assert_status(StatusCode::BAD_REQUEST);
         token(&code, &verifier, "http://127.0.0.1:1/evil").await.assert_status(StatusCode::BAD_REQUEST);
         let refresh = request.post("/auth/mcp/token").form(&[
@@ -598,10 +637,13 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         assert!(expired.headers()["www-authenticate"].to_str().unwrap().starts_with("Bearer resource_metadata="));
 
         // Re-authorize, then sign out of just this MCP session.
-        let again = approve("mcp-client", redirect).await.json::<Value>();
+        request.get(&query(dynamic_client, redirect)).await.assert_status_ok();
+        approve(dynamic_client, "http://127.0.0.1:8765/other").await.assert_status(StatusCode::UNAUTHORIZED);
+        let again = approve(dynamic_client, redirect).await.json::<Value>();
         let again = reqwest::Url::parse(again["redirect"].as_str().unwrap()).unwrap()
             .query_pairs().find(|(k, _)| k == "code").unwrap().1.into_owned();
-        let second = token(&again, &verifier, redirect).await.json::<Value>();
+        token(&again, &verifier, redirect).await.assert_status(StatusCode::BAD_REQUEST);
+        let second = token_for(dynamic_client, &again, &verifier, redirect).await.json::<Value>();
         let second = second["access_token"].as_str().unwrap();
         assert_ne!(second, access);
         let ok = call_tool(&request, &mcp, second, "get_caller_identity", json!({})).await;
