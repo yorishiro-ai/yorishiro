@@ -53,14 +53,28 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/workload-roles")
         .add(
             "/",
-            aide::axum::routing::post_with(create, |op| op.id("CreateWorkloadRole")),
+            aide::axum::routing::post_with(create, |op| {
+                super::mcp::document_tool(
+                    op.id("CreateWorkloadRole"),
+                    "create_workload_role",
+                    "Create a workload role: a pinned OIDC trust and a workspace-scoped IAM policy for short-lived sessions.",
+                )
+            }),
         )
         .add(
             "/",
-            aide::axum::routing::get_with(list, |op| op.id("ListWorkloadRoles")),
+            aide::axum::routing::get_with(list, |op| {
+                super::mcp::document_tool(op.id("ListWorkloadRoles"), "list_workload_roles", "List workload roles.")
+            }),
         )
         .add(
             "/{role_id}",
-            aide::axum::routing::delete_with(delete, |op| op.id("DeleteWorkloadRole")),
+            aide::axum::routing::delete_with(delete, |op| {
+                super::mcp::document_tool(
+                    op.id("DeleteWorkloadRole"),
+                    "delete_workload_role",
+                    "Delete a workload role and revoke its outstanding sessions.",
+                )
+            }),
         )
 }
