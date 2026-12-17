@@ -208,6 +208,7 @@ const fn default_max_tenants() -> i32 {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Mcp {
+    pub(crate) oauth: Option<McpOAuth>,
     /// Comma-separated Host authorities accepted in addition to loopback and the bind address.
     pub(crate) allowed_hosts: Option<String>,
     /// Seconds between keep-alive pings on an event stream, so a proxy does not close an idle one. Zero sends none.
@@ -219,11 +220,20 @@ pub(crate) struct Mcp {
 impl Default for Mcp {
     fn default() -> Self {
         Self {
+            oauth: None,
             allowed_hosts: None,
             sse_keep_alive_seconds: 15,
             session_idle_seconds: 300,
         }
     }
+}
+
+/// Statically registered public clients for MCP authorization. Off when omitted.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct McpOAuth {
+    pub(crate) origin: String,
+    pub(crate) clients: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Deserialize)]

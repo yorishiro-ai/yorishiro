@@ -8,6 +8,7 @@ mod export;
 mod groups;
 mod iam;
 mod import;
+mod oauth;
 mod policies;
 pub(crate) mod policy;
 mod prompts;
@@ -40,6 +41,7 @@ use rmcp::{ServerHandler, tool_handler};
 use crate::controllers::middleware::auth;
 use crate::error::YorishiroError;
 use crate::models::access_keys::AuthContext;
+pub(crate) use oauth::McpRestRequest;
 
 pub(crate) use authorize::VerifyOutcome;
 pub use policy::{McpToolPolicy, McpToolSet};
@@ -176,6 +178,9 @@ where
         .config
         .settings::<crate::data::settings::Settings>()
         .expect("invalid MCP configuration");
+    let oauth = settings.mcp.oauth.map(|settings| {
+        oauth::OAuth::new(ctx.clone(), settings).expect("invalid MCP OAuth configuration")
+    });
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = seconds(settings.mcp.session_idle_seconds);
     let mcp_service = StreamableHttpService::new(
@@ -184,7 +189,11 @@ where
         transport_config,
     );
 
-    router.nest("/mcp", Router::new().fallback_service(mcp_service))
+    let transport = Router::new().fallback_service(mcp_service);
+    match oauth {
+        Some(oauth) => oauth.mount(router, transport),
+        None => router.nest("/mcp", transport),
+    }
 }
 
 /// Derives MCP HTTP security settings from the server's shared network configuration.

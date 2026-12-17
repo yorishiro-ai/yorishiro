@@ -49,7 +49,8 @@ pub struct TenantLoginRequest {
     pub tenant_id: Uuid,
     pub user_name: String,
     pub password: String,
-    /// Session lifetime in seconds (900 to 129600, defaults to 43200).
+    /// Requested lifetime in seconds (900 to 129600).
+    /// Defaults to the user's configured lifetime or 43200, and cannot exceed a configured lifetime.
     pub duration_seconds: Option<u32>,
 }
 
@@ -63,4 +64,19 @@ pub struct LoginResponse {
     pub tenant_id: Uuid,
     pub user_id: Uuid,
     pub expires_in: u32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebTenantLoginRequest {
+    pub(crate) tenant_id: Uuid,
+    pub(crate) user_name: String,
+    pub(crate) password: String,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct WebLoginResponse {
+    pub(crate) tenant_id: Uuid,
+    pub(crate) user_id: Uuid,
+    pub(crate) expires_in: u32,
 }

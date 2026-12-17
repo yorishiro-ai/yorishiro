@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::_entities::{tenant_memberships, workspace_workspaces};
+use crate::models::access_keys::SessionSource;
 use crate::models::iam::policy::Resource;
 
 pub(crate) struct SetupAccount {
@@ -36,8 +37,15 @@ pub async fn issue_login_key(
     expected_password_hash: Option<&str>,
     expected_tenant: Option<Uuid>,
 ) -> Result<(crate::models::access_keys::CreatedTenantAccessKey, Uuid), YorishiroError> {
-    let (key, tenant, _) =
-        issue_login_session(db, user_id, expected_password_hash, expected_tenant, None).await?;
+    let (key, tenant, _) = issue_login_session(
+        db,
+        user_id,
+        expected_password_hash,
+        expected_tenant,
+        None,
+        expected_password_hash.map(|_| SessionSource::Password),
+    )
+    .await?;
     Ok((key, tenant))
 }
 
@@ -47,6 +55,7 @@ pub(crate) async fn issue_login_session(
     expected_password_hash: Option<&str>,
     expected_tenant: Option<Uuid>,
     requested_seconds: Option<u32>,
+    source: Option<SessionSource>,
 ) -> Result<
     (
         crate::models::access_keys::CreatedTenantAccessKey,
@@ -100,13 +109,21 @@ pub(crate) async fn issue_login_session(
     let seconds = if is_root {
         crate::models::access_keys::ROOT_SESSION_SECONDS
     } else {
-        crate::models::access_keys::session_seconds(requested_seconds)?
+        let configured = user
+            .session_seconds
+            .map(u32::try_from)
+            .transpose()
+            .internal()?;
+        let requested =
+            crate::models::access_keys::session_seconds(requested_seconds.or(configured))?;
+        configured.map_or(requested, |limit| requested.min(limit))
     };
     let expires_at =
         (crate::data::time::now() + chrono::Duration::seconds(i64::from(seconds))).fixed_offset();
-    let key =
-        crate::models::access_keys::Entity::create_login_key(&txn, tenant_id, user_id, expires_at)
-            .await?;
+    let key = crate::models::access_keys::Entity::create_login_key(
+        &txn, tenant_id, user_id, expires_at, source,
+    )
+    .await?;
     txn.commit().await.internal()?;
     // The key is already issued, so a trail failure here is logged and the completed row carries the identity.
     if let Err(error) = crate::controllers::middleware::access_log::authenticated(

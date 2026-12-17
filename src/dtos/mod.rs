@@ -17,4 +17,5 @@ pub mod setup;
 pub(crate) mod template_library;
 pub(crate) mod tenants;
 pub(crate) mod users;
+pub(crate) mod workload_roles;
 pub mod workspaces;

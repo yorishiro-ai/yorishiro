@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authorize Yorishiro MCP access</title>
+<main>
+  <h1>Authorize Yorishiro MCP access</h1>
+  <p>Only continue if you started this from your own MCP client. Access lasts 15 minutes.</p>
+  <form id="login">
+    <p><label>Tenant ID <input name="tenant_id" required></label></p>
+    <p><label>User name <input name="user_name" autocomplete="username" required></label></p>
+    <p><label>Password <input name="password" type="password" autocomplete="current-password" required></label></p>
+    <button>Sign in and authorize</button>
+  </form>
+  <p id="status" role="status"></p>
+</main>
+<script src="/auth/mcp/authorize.js"></script>
+</html>

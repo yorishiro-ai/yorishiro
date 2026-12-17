@@ -5,19 +5,54 @@ use crate::models::_entities::access_keys::Column;
 use super::{
     AccessKeyLifetime, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
     CreatedAccessKey, CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity,
-    EntityTrait, Model, PaginatorTrait, QueryFilter, ResultExt, Uuid, YorishiroError, hash_key,
+    EntityTrait, Model, PaginatorTrait, QueryFilter, ResultExt, SessionSource, Uuid,
+    YorishiroError, hash_key,
 };
 
 impl Entity {
+    pub(crate) async fn create_workload_key(
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        role_id: Uuid,
+        expires_at: chrono::DateTime<chrono::FixedOffset>,
+    ) -> Result<CreatedTenantAccessKey, YorishiroError> {
+        let prefix = format!("YSWR{}", loco_rs::hash::random_string(16));
+        let plaintext = format!("{prefix}_{}", loco_rs::hash::random_string(48));
+        let key = ActiveModel {
+            tenant_id: ActiveValue::Set(tenant_id),
+            key_hash: ActiveValue::Set(hash_key(&plaintext)),
+            key_prefix: ActiveValue::Set(prefix),
+            kind: ActiveValue::Set(CredentialKind::WorkloadSession.as_db_str().into()),
+            expires_at: ActiveValue::Set(Some(expires_at)),
+            session_source: ActiveValue::Set(Some("workload_oidc".into())),
+            workload_role_id: ActiveValue::Set(Some(role_id)),
+            ..Default::default()
+        }
+        .insert(txn)
+        .await
+        .internal()?;
+        Ok(CreatedTenantAccessKey {
+            id: key.id,
+            plaintext,
+        })
+    }
+
     pub(crate) async fn create_login_key(
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         user_id: Uuid,
         expires_at: chrono::DateTime<chrono::FixedOffset>,
+        source: Option<SessionSource>,
     ) -> Result<CreatedTenantAccessKey, YorishiroError> {
         crate::models::iam::access::require_key_attribution(txn, tenant_id, Some(user_id)).await?;
-        let prefix = format!("YSIA{}", loco_rs::hash::random_string(16));
+        let (kind, marker) = match source {
+            Some(SessionSource::WebPassword) => (CredentialKind::WebSession, "YSWS"),
+            Some(SessionSource::McpOAuth(_)) => (CredentialKind::McpOAuth, "YSMC"),
+            _ => (CredentialKind::Temporary, "YSIA"),
+        };
+        let prefix = format!("{marker}{}", loco_rs::hash::random_string(16));
         let plaintext = format!("{prefix}_{}", loco_rs::hash::random_string(48));
+        let (source, issuer) = source.map(SessionSource::into_columns).unzip();
         let inserted = ActiveModel {
             tenant_id: ActiveValue::Set(tenant_id),
             user_id: ActiveValue::Set(Some(user_id)),
@@ -26,8 +61,10 @@ impl Entity {
             resource_tags: ActiveValue::Set(
                 serde_json::json!({ crate::models::resource_tags::NAME: "login" }),
             ),
-            kind: ActiveValue::Set(CredentialKind::Temporary.as_db_str().into()),
+            kind: ActiveValue::Set(kind.as_db_str().into()),
             expires_at: ActiveValue::Set(Some(expires_at)),
+            session_source: ActiveValue::Set(source.map(str::to_owned)),
+            session_issuer_key_id: ActiveValue::Set(issuer.flatten()),
             ..Default::default()
         }
         .insert(txn)
@@ -75,7 +112,14 @@ impl Entity {
         if seconds < 900 {
             return Err(YorishiroError::Unauthenticated);
         }
-        let token = Self::create_login_key(&txn, key.tenant_id, user_id, expires_at).await?;
+        let token = Self::create_login_key(
+            &txn,
+            key.tenant_id,
+            user_id,
+            expires_at,
+            Some(SessionSource::AccessKey(key.id)),
+        )
+        .await?;
         txn.commit().await.internal()?;
         Ok((token, seconds))
     }
@@ -115,13 +159,18 @@ impl Entity {
             .await
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
+        if issuer_key.kind == CredentialKind::McpOAuth.as_db_str() {
+            return Err(mcp_oauth_cannot_mint());
+        }
         let now = crate::data::time::now();
         let mut expires_at = lifetime
             .duration()
             .map(|duration| (now + duration).fixed_offset());
         // A login session proves the caller is signed in now; it does not bound the keys that person may create.
         // A long-term key stands in for its owner, so it cannot mint a key that outlasts it.
-        let bounded_by_issuer = issuer_key.kind != CredentialKind::Temporary.as_db_str();
+        let bounded_by_issuer = ![CredentialKind::Temporary, CredentialKind::WebSession]
+            .iter()
+            .any(|kind| issuer_key.kind == kind.as_db_str());
         if let Some(limit) = issuer_key.expires_at.filter(|_| bounded_by_issuer) {
             if expires_at.is_some_and(|expiry| expiry > limit) {
                 return Err(YorishiroError::AccessDenied {
@@ -183,6 +232,13 @@ impl Entity {
             created_at: inserted.created_at,
             plaintext,
         })
+    }
+}
+
+fn mcp_oauth_cannot_mint() -> YorishiroError {
+    YorishiroError::AccessDenied {
+        message: "an MCP OAuth session cannot create a long-term access key".into(),
+        hint: "sign in with a password or an existing access key to create one".into(),
     }
 }
 

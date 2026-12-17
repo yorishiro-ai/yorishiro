@@ -1,7 +1,10 @@
 //! Serves the generated `OpenAPI` document and Swagger UI.
 
 use aide::{
-    openapi::{Info, OAuth2Flow, OAuth2Flows, OpenApi, Parameter, ReferenceOr, SecurityScheme},
+    openapi::{
+        ApiKeyLocation, Info, OAuth2Flow, OAuth2Flows, OpenApi, Parameter, ReferenceOr,
+        SecurityScheme,
+    },
     transform::TransformOpenApi,
 };
 use axum::{Json, Router, routing::get};
@@ -53,8 +56,17 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
             "session_bearer",
             SecurityScheme::Http {
                 scheme: "bearer".into(),
-                bearer_format: Some("YSIA".into()),
-                description: Some("Use a temporary token returned by login or the token endpoint.".into()),
+                bearer_format: Some("YSIA or YSWR".into()),
+                description: Some("Use a temporary token returned by login or a token endpoint.".into()),
+                extensions: [].into(),
+            },
+        )
+        .security_scheme(
+            "web_session",
+            SecurityScheme::ApiKey {
+                location: ApiKeyLocation::Cookie,
+                name: crate::controllers::middleware::auth::WEB_SESSION_COOKIE.into(),
+                description: Some("Browser-only cookie issued by the Web login endpoints. Requires same-origin HTTPS requests.".into()),
                 extensions: [].into(),
             },
         )

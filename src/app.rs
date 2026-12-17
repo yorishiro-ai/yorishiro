@@ -95,7 +95,14 @@ impl RouteMounts {
             .guard_credentials("/auth/signup")
             .guard_credentials("/auth/root/login")
             .guard_credentials("/auth/tenant/login")
+            .guard_credentials("/auth/web/root/login")
+            .guard_credentials("/auth/web/tenant/login")
+            .guard_credentials("/auth/cli/approve")
+            .guard_credentials("/auth/cli/token")
+            .guard_credentials("/auth/mcp/approve")
+            .guard_credentials("/auth/mcp/token")
             .guard_credentials("/auth/token")
+            .guard_credentials("/auth/workload/token")
             .guard_credentials("/setup");
 
         mounts.mount(controllers::access_keys::routes());
@@ -106,6 +113,7 @@ impl RouteMounts {
         mounts.mount(controllers::import::routes());
         mounts.mount(controllers::iam::routes());
         mounts.mount(controllers::groups::routes());
+        mounts.mount(controllers::workload_roles::routes());
         mounts.mount(controllers::policies::routes());
         mounts.mount(controllers::tenants::routes());
         mounts.mount(controllers::relations::routes());

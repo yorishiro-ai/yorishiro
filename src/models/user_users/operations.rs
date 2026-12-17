@@ -185,26 +185,52 @@ pub async fn delete_by_operator(
     Ok(outcome)
 }
 
-/// Applies a partial tag update to a user of `tenant_id`.
-pub(crate) async fn update_resource_tags(
+/// Applies a partial profile update to a user of `tenant_id`.
+pub(crate) async fn update_user(
     conn: &sea_orm::DatabaseTransaction,
     tenant_id: uuid::Uuid,
     user_id: uuid::Uuid,
     changes: BTreeMap<String, Option<String>>,
+    session_seconds: Option<i32>,
 ) -> Result<Model, YorishiroError> {
     // SQLite's write transaction already serializes writers; PostgreSQL needs a per-user lock before reading the map.
     crate::db::lock_for_update(conn, &format!("user-resource-tags:{user_id}"))
         .await
         .internal()?;
     let mut user = find_in_tenant(conn, tenant_id, user_id).await?;
-    crate::models::resource_tags::apply_changes(
-        &mut user.resource_tags,
-        changes,
-        crate::models::resource_tags::Keys::IgnoreCase,
-    )?;
-    let tags = std::mem::take(&mut user.resource_tags);
+    let tags = if changes.is_empty() {
+        None
+    } else {
+        crate::models::resource_tags::apply_changes(
+            &mut user.resource_tags,
+            changes,
+            crate::models::resource_tags::Keys::IgnoreCase,
+        )?;
+        Some(std::mem::take(&mut user.resource_tags))
+    };
+    if let Some(seconds) = session_seconds {
+        if user.tenant_id != Some(tenant_id) {
+            return Err(YorishiroError::Conflict {
+                message: "tenant root sign-in lifetime is fixed".into(),
+            });
+        }
+        if !u32::try_from(seconds).is_ok_and(|seconds| {
+            crate::models::access_keys::SESSION_SECONDS_RANGE.contains(&seconds)
+        }) {
+            return Err(YorishiroError::ValidationFailed {
+                message: "session_seconds must be between 900 and 129600".into(),
+                details: vec![],
+                hint: "choose a lifetime between 15 minutes and 36 hours".into(),
+            });
+        }
+    }
     let mut active: ActiveModel = user.into();
-    active.resource_tags = ActiveValue::Set(tags);
+    if let Some(tags) = tags {
+        active.resource_tags = ActiveValue::Set(tags);
+    }
+    if session_seconds.is_some() {
+        active.session_seconds = ActiveValue::Set(session_seconds);
+    }
     active
         .update(conn)
         .await

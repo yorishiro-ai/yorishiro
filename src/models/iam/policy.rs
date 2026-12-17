@@ -178,6 +178,9 @@ actions! {
     CreateAccessKey: Iam, Write, Tenant;
     UpdateAccessKey: Iam, Write, Tenant;
     DeleteAccessKey: Iam, Write, Tenant;
+    CreateWorkloadRole: Iam, PermissionsManagement, Tenant;
+    ListWorkloadRoles: Iam, List, Tenant;
+    DeleteWorkloadRole: Iam, PermissionsManagement, Tenant;
     SimulatePrincipalPolicy: Iam, Read, Tenant;
     ListApiEvents: Audit, List, Tenant;
     GetTenant: Tenant, Read, Tenant;

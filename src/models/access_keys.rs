@@ -1,8 +1,34 @@
 //! access key model: key shapes and the authenticated context, with issuing, authentication and management in the submodules.
 
 mod authenticate;
+mod browser;
 mod issue;
 mod manage;
+
+pub(crate) use browser::CLIENT_SESSION_SECONDS;
+
+pub(crate) enum SessionSource {
+    Password,
+    WebPassword,
+    AccessKey(Uuid),
+    Browser(Uuid),
+    McpOAuth(Uuid),
+}
+
+impl SessionSource {
+    const PASSWORD: &str = "password";
+    const BROWSER: &str = "browser";
+    const MCP_OAUTH: &str = "mcp_oauth";
+
+    const fn into_columns(self) -> (&'static str, Option<Uuid>) {
+        match self {
+            Self::Password | Self::WebPassword => (Self::PASSWORD, None),
+            Self::AccessKey(id) => ("access_key", Some(id)),
+            Self::Browser(id) => (Self::BROWSER, Some(id)),
+            Self::McpOAuth(id) => (Self::MCP_OAUTH, Some(id)),
+        }
+    }
+}
 
 use aws_lc_rs::digest::{SHA256, digest};
 use sea_orm::entity::prelude::*;
@@ -16,10 +42,11 @@ const KEY_PREFIX_LENGTH: usize = 12;
 const KEY_SECRET_LENGTH: usize = 48;
 pub(crate) const DEFAULT_SESSION_SECONDS: u32 = 12 * 3600;
 pub(crate) const ROOT_SESSION_SECONDS: u32 = 3600;
+pub(crate) const SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> = 900..=129_600;
 
 pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroError> {
     let seconds = requested.unwrap_or(DEFAULT_SESSION_SECONDS);
-    if (900..=129_600).contains(&seconds) {
+    if SESSION_SECONDS_RANGE.contains(&seconds) {
         return Ok(seconds);
     }
     Err(YorishiroError::ValidationFailed {
@@ -33,16 +60,30 @@ pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroEr
 pub enum PresentedCredential<'a> {
     Bearer(&'a str),
     Basic(String),
+    WebSession(&'a str),
+    McpOAuth(&'a str),
 }
 
 impl PresentedCredential<'_> {
+    pub(crate) fn for_mcp(self) -> Self {
+        match self {
+            Self::Bearer(value) if value.starts_with("YSMC") => Self::McpOAuth(value),
+            other => other,
+        }
+    }
+
     fn hash_and_kind(&self) -> (Vec<u8>, CredentialKind) {
         match self {
             Self::Bearer(value) if value.starts_with("YSIA") => {
                 (hash_key(value), CredentialKind::Temporary)
             }
+            Self::Bearer(value) if value.starts_with("YSWR") => {
+                (hash_key(value), CredentialKind::WorkloadSession)
+            }
             Self::Bearer(value) => (hash_key(value), CredentialKind::Legacy),
             Self::Basic(value) => (hash_key(value), CredentialKind::LongTerm),
+            Self::WebSession(value) => (hash_key(value), CredentialKind::WebSession),
+            Self::McpOAuth(value) => (hash_key(value), CredentialKind::McpOAuth),
         }
     }
 }
@@ -53,6 +94,10 @@ db_enum! {
         Legacy = "legacy",
         LongTerm = "long_term",
         Temporary = "temporary",
+        WebSession = "web_session",
+        WorkloadSession = "workload_session",
+        BrowserCode = "browser_code",
+        McpOAuth = "mcp_oauth",
     }
 }
 

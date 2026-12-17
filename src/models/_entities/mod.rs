@@ -22,6 +22,7 @@ pub mod iam_policies;
 pub mod iam_policy_versions;
 pub mod iam_tenant_roots;
 pub mod iam_user_policy_attachments;
+pub mod iam_workload_roles;
 pub mod import_staging;
 pub mod job_results;
 pub mod query_embedding_requests;

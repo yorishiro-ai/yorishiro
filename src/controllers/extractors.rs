@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use axum::extract::{FromRef, FromRequestParts};
+use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use loco_rs::app::AppContext;
@@ -24,7 +25,16 @@ fn log_auth_rejection(parts: &Parts, err: &YorishiroError) {
 }
 
 fn extract_credential(parts: &Parts) -> Result<access_keys::PresentedCredential<'_>, ApiError> {
-    auth::extract_credential(&parts.headers).ok_or_else(|| {
+    let credential = if parts.headers.contains_key(AUTHORIZATION) {
+        auth::extract_credential(&parts.headers)
+    } else {
+        let credential = auth::web_session_cookie(&parts.headers);
+        if credential.is_some() {
+            auth::require_same_origin(&parts.headers)?;
+        }
+        credential
+    };
+    credential.ok_or_else(|| {
         let err = YorishiroError::Unauthenticated;
         log_auth_rejection(parts, &err);
         ApiError(err)
@@ -72,6 +82,15 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let presented_key = extract_credential(parts).map_err(IntoResponse::into_response)?;
+        let presented_key = if parts
+            .extensions
+            .get::<crate::controllers::mcp::McpRestRequest>()
+            .is_some()
+        {
+            presented_key.for_mcp()
+        } else {
+            presented_key
+        };
 
         let app_ctx = AppContext::from_ref(state);
 
@@ -90,7 +109,13 @@ pub(crate) fn document_authentication(
     _: &mut aide::generate::GenContext,
     operation: &mut aide::openapi::Operation,
 ) {
-    for scheme in ["session_bearer", "oauth2", "basic", "bearer_auth"] {
+    for scheme in [
+        "session_bearer",
+        "oauth2",
+        "basic",
+        "bearer_auth",
+        "web_session",
+    ] {
         let requirement = std::iter::once((scheme.to_owned(), Vec::new())).collect();
         if !operation.security.contains(&requirement) {
             operation.security.push(requirement);
