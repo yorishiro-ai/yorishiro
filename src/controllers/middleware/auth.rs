@@ -19,14 +19,30 @@ use uuid::Uuid;
 pub(crate) const WEB_SESSION_COOKIE: &str = "__Host-yorishiro-session";
 
 pub(crate) fn require_same_origin(headers: &HeaderMap) -> Result<(), YorishiroError> {
+    let denied = || YorishiroError::AccessDenied {
+        message: "browser sessions require a same-origin request".into(),
+        hint: "open the Web UI on the same HTTPS origin as the API".into(),
+    };
+    // Browsers send Origin on cross-origin requests and on same-origin non-GET requests;
+    // when it is present it must name the Host the request was sent to (OWASP CSRF defense in depth).
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let authority = origin
+            .to_str()
+            .ok()
+            .and_then(|origin| origin.split_once("://"))
+            .map(|(_, authority)| authority.trim_end_matches('/'));
+        let host = headers
+            .get(header::HOST)
+            .and_then(|value| value.to_str().ok());
+        if authority.is_none() || authority != host {
+            return Err(denied());
+        }
+    }
     let mut site = headers.get_all("sec-fetch-site").iter();
     if site.next().is_some_and(|value| value == "same-origin") && site.next().is_none() {
         return Ok(());
     }
-    Err(YorishiroError::AccessDenied {
-        message: "browser sessions require a same-origin request".into(),
-        hint: "open the Web UI on the same HTTPS origin as the API".into(),
-    })
+    Err(denied())
 }
 
 pub(crate) fn web_session_cookie(headers: &HeaderMap) -> Option<PresentedCredential<'_>> {

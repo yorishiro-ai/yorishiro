@@ -278,6 +278,13 @@ async fn web_sessions_require_same_origin_and_logout_revokes_only_the_presented_
         let root_login = || request.post("/auth/web/root/login").json(&root);
         root_login().await.assert_status(StatusCode::FORBIDDEN);
         root_login().add_header("Sec-Fetch-Site", "cross-site").await.assert_status(StatusCode::FORBIDDEN);
+        // A present Origin must match Host, whatever Sec-Fetch-Site says.
+        root_login().add_header("Sec-Fetch-Site", "same-origin")
+            .add_header("Origin", "https://evil.example").add_header("Host", "example.test")
+            .await.assert_status(StatusCode::FORBIDDEN);
+        root_login().add_header("Sec-Fetch-Site", "same-origin")
+            .add_header("Origin", "https://example.test").add_header("Host", "example.test")
+            .await.assert_status_ok();
         let root_login = || root_login().add_header("Sec-Fetch-Site", "same-origin");
         let signed_in = root_login().await;
         signed_in.assert_status_ok();
