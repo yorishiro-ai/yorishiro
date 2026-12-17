@@ -234,18 +234,11 @@ async fn authorize(
             query.state.as_deref(),
         ));
     }
-    let mut headers = super::super::auth::credential_response_headers();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
-        ),
-    );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    Ok((headers, Html(include_str!("oauth.html"))).into_response())
+    Ok((
+        super::super::auth::sign_in_page_headers(),
+        Html(include_str!("oauth.html")),
+    )
+        .into_response())
 }
 
 async fn script() -> ([(header::HeaderName, &'static str); 1], &'static str) {
