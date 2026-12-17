@@ -6,20 +6,20 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "iam_workload_roles")]
 pub struct Model {
-    #[sea_orm(column_type = "Text")]
-    pub public_key_pem: String,
-    pub created_at: DateTimeWithTimeZone,
-    #[sea_orm(column_type = "Text")]
-    pub policy: String,
-    #[sea_orm(column_type = "Text")]
-    pub issuer: String,
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    pub audience: String,
     pub tenant_id: Uuid,
     #[sea_orm(column_type = "Text")]
+    pub issuer: String,
+    #[sea_orm(column_type = "Text")]
+    pub audience: String,
+    #[sea_orm(column_type = "Text")]
     pub subject: String,
+    #[sea_orm(column_type = "Text")]
+    pub public_key_pem: String,
+    #[sea_orm(column_type = "Text")]
+    pub policy: String,
+    pub created_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
