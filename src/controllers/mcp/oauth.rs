@@ -310,13 +310,13 @@ struct TokenRequest {
     redirect_uri: Option<String>,
 }
 
-fn token_response(access: &str, refresh: Option<&str>) -> Response {
+fn token_response(access: &str, refresh: Option<&str>, expires_in: u32) -> Response {
     (
         super::super::auth::credential_response_headers(),
         Json(json!({
             "access_token": access,
             "token_type": "Bearer",
-            "expires_in": CLIENT_SESSION_SECONDS,
+            "expires_in": expires_in,
             "refresh_token": refresh,
         })),
     )
@@ -338,7 +338,7 @@ async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) 
                 let (session, refresh) =
                     Entity::redeem_browser_code(&oauth.ctx.db, code, verifier, Some(&binding))
                         .await?;
-                Ok((session.plaintext, refresh))
+                Ok((session.plaintext, refresh, CLIENT_SESSION_SECONDS))
             }
             .await
         }
@@ -351,9 +351,9 @@ async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) 
                 if !oauth.client_exists(&body.client_id).await? {
                     return Err(YorishiroError::Unauthenticated);
                 }
-                let (session, next) =
+                let (session, next, seconds) =
                     Entity::refresh_mcp_session(&oauth.ctx.db, token, &body.client_id).await?;
-                Ok((session.plaintext, Some(next)))
+                Ok((session.plaintext, Some(next), seconds))
             }
             .await
         }
@@ -367,7 +367,7 @@ async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) 
         }
     };
     match result {
-        Ok((access, refresh)) => token_response(&access, refresh.as_deref()),
+        Ok((access, refresh, seconds)) => token_response(&access, refresh.as_deref(), seconds),
         Err(YorishiroError::Internal(error)) => {
             ApiError(YorishiroError::Internal(error)).into_response()
         }

@@ -691,6 +691,21 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         request.post("/mcp").add_header("Authorization", format!("Bearer {rotated_access}"))
             .json(&json!({"jsonrpc":"2.0","id":11,"method":"initialize"}))
             .await.assert_status(StatusCode::UNAUTHORIZED);
+        // Signing out after a refresh still signs out and stops renewal.
+        let before = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
+        let renewed = grant(before["refresh_token"].as_str().unwrap(), "mcp-client").await.json::<Value>();
+        request.post("/auth/logout").add_header("Authorization", format!("Bearer {}", renewed["access_token"].as_str().unwrap()))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        grant(renewed["refresh_token"].as_str().unwrap(), "mcp-client").await.assert_status(StatusCode::BAD_REQUEST);
+        // A refresh near its expiry returns the access token's real lifetime.
+        let near = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
+        for row in access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter().filter(|row| row.kind == "mcp_refresh" && row.revoked_at.is_none()) {
+            let mut active: access_keys::ActiveModel = row.into();
+            active.expires_at = Set(Some((chrono::Utc::now() + chrono::Duration::seconds(60)).fixed_offset()));
+            active.update(&ctx.db).await.unwrap();
+        }
+        let short = grant(near["refresh_token"].as_str().unwrap(), "mcp-client").await.json::<Value>();
+        assert!(short["expires_in"].as_u64().unwrap() <= 60, "{short}");
         // Signing out stops the session from being renewed.
         let signed_in = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
         let renewable = signed_in["refresh_token"].as_str().unwrap();

@@ -77,12 +77,12 @@ impl Entity {
         Ok(())
     }
 
-    /// Exchanges a refresh token for a new session and the next refresh token.
+    /// Exchanges a refresh token for a new session, the next refresh token and the session's remaining seconds.
     pub(crate) async fn refresh_mcp_session(
         db: &DatabaseConnection,
         token: &str,
         client_id: &str,
-    ) -> Result<(CreatedTenantAccessKey, String), YorishiroError> {
+    ) -> Result<(CreatedTenantAccessKey, String, u32), YorishiroError> {
         if token.len() != 48 || !token.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             return Err(YorishiroError::Unauthenticated);
         }
@@ -150,6 +150,7 @@ impl Entity {
         let next = Self::issue_refresh(&txn, row.tenant_id, user_id, row.id, client_id, expires_at)
             .await?;
         txn.commit().await.internal()?;
-        Ok((session, next))
+        let seconds = u32::try_from((session_expiry - now).num_seconds()).unwrap_or(0);
+        Ok((session, next, seconds))
     }
 }

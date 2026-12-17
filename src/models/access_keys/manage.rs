@@ -45,7 +45,9 @@ impl Entity {
                 sign_in && source
             })
             .ok_or(YorishiroError::Unauthenticated)?;
+        Self::delete_for_tenant(&txn, current.tenant_id, session.id).await?;
         // A signed-out MCP session must not be renewed from its refresh token.
+        // The session itself is already gone, so it may also be a descendant.
         if session.kind == super::CredentialKind::McpOAuth.as_db_str() {
             Self::delete_descendants(&txn, session.id).await?;
             if let Some(issuer) = session.session_issuer_key_id {
@@ -59,7 +61,6 @@ impl Entity {
                 }
             }
         }
-        Self::delete_for_tenant(&txn, current.tenant_id, session.id).await?;
         txn.commit().await.internal()
     }
 
