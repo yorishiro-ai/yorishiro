@@ -44,6 +44,7 @@ pub mod iam_policy_versions;
 pub mod iam_tenant_roots;
 pub mod iam_user_policy_attachments;
 pub(crate) mod iam_workload_roles;
+pub(crate) mod mcp_oauth_clients;
 
 // Schemas, forks and the template library.
 pub(crate) mod schema_bodies;

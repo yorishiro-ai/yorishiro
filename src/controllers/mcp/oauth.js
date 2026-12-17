@@ -4,6 +4,9 @@ const params = new URLSearchParams(location.search);
 const form = document.querySelector("#login");
 const status = document.querySelector("#status");
 const button = form.querySelector("button");
+const destination = params.get("redirect_uri");
+document.querySelector("#callback").textContent = `Authorization sends a one-time code to ${destination}. Continue only if you trust this destination.`;
+form.hidden = false;
 
 async function post(path, data) {
   const response = await fetch(path, {

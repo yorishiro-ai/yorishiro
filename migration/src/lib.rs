@@ -34,6 +34,7 @@ mod m20261215_000030_schema_name_lookup;
 mod m20261217_000031_session_issuance;
 mod m20261217_000032_user_session_seconds;
 mod m20261217_000033_iam_workload_roles;
+mod m20261217_000034_mcp_oauth_clients;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -119,6 +120,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261217_000031_session_issuance::Migration),
             Box::new(m20261217_000032_user_session_seconds::Migration),
             Box::new(m20261217_000033_iam_workload_roles::Migration),
+            Box::new(m20261217_000034_mcp_oauth_clients::Migration),
             // inject-above (do not remove this comment)
         ]
     }

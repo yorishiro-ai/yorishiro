@@ -228,12 +228,14 @@ impl Default for Mcp {
     }
 }
 
-/// Statically registered public clients for MCP authorization. Off when omitted.
+/// Public clients for MCP authorization. Off when omitted.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct McpOAuth {
     pub(crate) origin: String,
     pub(crate) clients: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) dynamic_registration: bool,
 }
 
 #[derive(Clone, Deserialize)]
