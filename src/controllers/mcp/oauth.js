@@ -5,7 +5,8 @@ const form = document.querySelector("#login");
 const status = document.querySelector("#status");
 const button = form.querySelector("button");
 const callback = new URL(params.get("redirect_uri"));
-document.querySelector("#callback").textContent = `Authorization sends a one-time code to ${callback.origin}. Continue only if you trust this destination.`;
+const destination = callback.origin === "null" ? `${callback.protocol}//${callback.host}` : callback.origin;
+document.querySelector("#callback").textContent = `Authorization sends a one-time code to ${destination}. Continue only if you trust this destination.`;
 form.hidden = false;
 
 async function post(path, data) {
