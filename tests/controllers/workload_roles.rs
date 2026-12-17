@@ -111,6 +111,8 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
             assertion(ISSUER, "another-audience", SUBJECT, now + 300),
             assertion(ISSUER, AUDIENCE, "other-subject", now + 300),
             assertion(ISSUER, AUDIENCE, SUBJECT, now - 1),
+            // A captured assertion must not stay replayable for long.
+            assertion(ISSUER, AUDIENCE, SUBJECT, now + 7200),
             "not-a-signed-assertion".into(),
         ] {
             exchange(&rejected)

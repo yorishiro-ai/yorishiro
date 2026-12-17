@@ -22,6 +22,8 @@ pub(crate) struct Trust {
 }
 
 const SESSION_SECONDS: u32 = 900;
+/// The longest remaining validity an assertion may have when it is exchanged.
+const MAX_ASSERTION_SECONDS: i64 = 3600;
 
 impl Model {
     pub(crate) async fn create_as(
@@ -147,7 +149,9 @@ impl Model {
             return Err(YorishiroError::Unauthenticated);
         }
         let now = crate::data::time::now();
-        if assertion_expiry <= now.timestamp() {
+        let remaining = assertion_expiry - now.timestamp();
+        // A captured assertion can be replayed until it expires, so an issuer cannot hand out a long-lived one.
+        if !(1..=MAX_ASSERTION_SECONDS).contains(&remaining) {
             return Err(YorishiroError::Unauthenticated);
         }
         let expires_at =
