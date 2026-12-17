@@ -104,16 +104,16 @@ impl OAuth {
                         else {
                             return challenge_response(&challenge);
                         };
-                        // Only an unusable credential starts reauthorization; the tool layer reports header and internal errors.
-                        if let Err(YorishiroError::Unauthenticated) = authenticator
+                        let outcome = authenticator
                             .authenticate(
                                 &app,
                                 &crate::models::access_keys::PresentedCredential::Bearer(&token)
                                     .for_mcp(),
                                 &pairs,
                             )
-                            .await
-                        {
+                            .await;
+                        // Only an unusable credential starts reauthorization; the tool layer reports header and internal errors.
+                        if matches!(outcome, Err(YorishiroError::Unauthenticated)) {
                             return challenge_response(&challenge);
                         }
                     } else if !named {
