@@ -1,4 +1,9 @@
+//! Adds what temporary credentials need: issuance records, workload roles,
+//! an optional per-user session lifetime and MCP OAuth clients.
+
 use sea_orm_migration::prelude::*;
+
+use super::helpers::{created_at, json_col, uuid_col, uuid_pk};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -10,7 +15,6 @@ impl MigrationTrait for Migration {
     }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        use super::helpers::{created_at, uuid_col, uuid_pk};
         manager
             .create_table(
                 Table::create()
@@ -36,14 +40,23 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(Alias::new("access_keys"))
-                    .add_column(uuid_col(manager, Alias::new("workload_role_id")))
-                    .to_owned(),
-            )
-            .await?;
+        // One statement per column: SQLite allows a single ADD COLUMN per ALTER.
+        for column in [
+            ColumnDef::new(Alias::new("session_source"))
+                .string()
+                .to_owned(),
+            uuid_col(manager, Alias::new("session_issuer_key_id")),
+            uuid_col(manager, Alias::new("workload_role_id")),
+        ] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new("access_keys"))
+                        .add_column(column)
+                        .to_owned(),
+                )
+                .await?;
+        }
         manager
             .create_index(
                 Index::create()
@@ -52,10 +65,44 @@ impl MigrationTrait for Migration {
                     .col(Alias::new("workload_role_id"))
                     .to_owned(),
             )
+            .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("user_users"))
+                    .add_column(ColumnDef::new(Alias::new("session_seconds")).integer())
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_table(
+                Table::create()
+                    .table(Alias::new("mcp_oauth_clients"))
+                    .col(uuid_pk(manager))
+                    .col(json_col(manager, Alias::new("redirect_uris")).not_null())
+                    .col(created_at(manager))
+                    .to_owned(),
+            )
             .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .drop_table(
+                Table::drop()
+                    .table(Alias::new("mcp_oauth_clients"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("user_users"))
+                    .drop_column(Alias::new("session_seconds"))
+                    .to_owned(),
+            )
+            .await?;
+        // Keys issued through a workload role cannot outlive the role.
         manager
             .exec_stmt(
                 Query::delete()
@@ -72,14 +119,20 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(Alias::new("access_keys"))
-                    .drop_column(Alias::new("workload_role_id"))
-                    .to_owned(),
-            )
-            .await?;
+        for column in [
+            "workload_role_id",
+            "session_issuer_key_id",
+            "session_source",
+        ] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new("access_keys"))
+                        .drop_column(Alias::new(column))
+                        .to_owned(),
+                )
+                .await?;
+        }
         manager
             .drop_table(
                 Table::drop()
