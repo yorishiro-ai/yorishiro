@@ -4,8 +4,7 @@ const params = new URLSearchParams(location.search);
 const form = document.querySelector("#login");
 const status = document.querySelector("#status");
 const button = form.querySelector("button");
-const callback = new URL(params.get("redirect_uri"));
-const destination = callback.origin === "null" ? `${callback.protocol}//${callback.host}` : callback.origin;
+const destination = params.get("redirect_uri");
 document.querySelector("#callback").textContent = `Authorization sends a one-time code to ${destination}. Continue only if you trust this destination.`;
 form.hidden = false;
 
