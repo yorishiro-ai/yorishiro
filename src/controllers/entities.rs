@@ -318,7 +318,7 @@ pub fn migration_routes() -> Routes {
         .add(
             "/fill-defaults",
             aide::axum::routing::post_with(fill_defaults, |op| {
-                super::mcp::document_tool(op.id("FillEntityDefaults"), "fill_entity_defaults", "Enqueue a job to fill absent required fields and take undo snapshots. Completed counts appear in the audit log.")
+                super::mcp::document_tool(op.id("FillEntityDefaults"), "fill_entity_defaults", "Enqueue a job to fill absent required fields and bring entities to the active schema version, taking undo snapshots. Completed counts appear in the audit log.")
             }),
         )
 }

@@ -109,16 +109,26 @@ async fn validate_relation_type(
     )
     .await?;
 
-    let relation_def = schema
-        .definition
-        .relation_types
-        .get(relation_type)
-        .ok_or_else(|| YorishiroError::RelationTypeMismatch {
-            message: format!(
-                "relation_type '{relation_type}' is not defined in schema '{}'",
-                schema.definition.name
-            ),
-        })?;
+    let Some(relation_def) = schema.definition.relation_types.get(relation_type) else {
+        // Existing relations keep the version they were made under, so a new relation is the
+        // place where a stale entity shows up. Say which versions are involved and how to move.
+        let active =
+            crate::models::schema_schemas::get_workspace_schema(conn, workspace_id).await?;
+        let message = if source.schema_version == active.version {
+            format!(
+                "relation_type '{relation_type}' is not defined in schema '{}' at schema version {}",
+                schema.definition.name, source.schema_version
+            )
+        } else {
+            format!(
+                "relation_type '{relation_type}' is not defined in schema '{}' at the source \
+                 entity's schema version {} (active version is {}); run the fill-defaults \
+                 migration (fill_entity_defaults) to bring the entity to the active version",
+                schema.definition.name, source.schema_version, active.version
+            )
+        };
+        return Err(YorishiroError::RelationTypeMismatch { message });
+    };
 
     if relation_def.source != source.entity_type || relation_def.target != target.entity_type {
         return Err(YorishiroError::RelationTypeMismatch {

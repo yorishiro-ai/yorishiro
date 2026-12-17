@@ -27,7 +27,7 @@ async fn embedding_dispatches(
 }
 
 #[tokio::test]
-async fn undo_does_not_restore_entities_a_fill_job_never_changed() {
+async fn undo_does_not_restore_an_edit_made_after_a_fill_migrated_the_entity() {
     fill_does_not_snapshot_unmodified_entities(false).await;
 }
 
@@ -39,6 +39,10 @@ async fn fill_does_not_overwrite_an_edit_after_reading_the_entity() {
 #[expect(
     clippy::future_not_send,
     reason = "the request harness runs on the current thread"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one setup covers both the concurrent edit and the edit made after migration"
 )]
 async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
     use axum::http::StatusCode;
@@ -132,11 +136,35 @@ async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
             .add_header("Authorization", &auth)
             .await;
         assert_eq!(response.json::<Value>()["data"], edited);
-        request
+        let undo = request
             .post(&format!("/api/migration-jobs/{fill_id}:undo"))
             .add_header("Authorization", &auth)
-            .await
-            .assert_status(StatusCode::NOT_FOUND);
+            .await;
+        if edit_during_fill {
+            // The entity changed between reading and snapshotting, so nothing was written or snapshotted.
+            undo.assert_status(StatusCode::NOT_FOUND);
+        } else {
+            // The fill migrated the entity and snapshotted it, but the later edit must not be overwritten.
+            undo.assert_status(StatusCode::ACCEPTED);
+            let undo_id = undo.json::<Value>()["migration_job_id"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let undo_path = format!("/api/migration-jobs/{undo_id}");
+            finish_via_api(&request, &ctx, undo_id, &tenant.api_key, &undo_path).await;
+            let report = request
+                .get(&undo_path)
+                .add_header("Authorization", &auth)
+                .await
+                .json::<Value>();
+            assert_eq!(report["result"]["changed_since_job"], 1);
+            let response = request
+                .get(&entity_path)
+                .add_header("Authorization", &auth)
+                .await;
+            assert_eq!(response.json::<Value>()["data"], edited);
+        }
     })
     .await;
 }
@@ -622,6 +650,133 @@ async fn an_entity_the_active_version_rejects_is_left_as_it_is() {
         assert_eq!(job["result"]["entities_updated"], 0, "{job}");
         assert_eq!(job["result"]["entities_skipped"], 1, "{job}");
         assert_eq!(job["result"]["fields_filled"], 0, "{job}");
+    })
+    .await;
+}
+
+/// A schema change that only adds a relation type leaves existing entities valid but behind.
+/// The fill migration must move them, or the new relation type can never be used on them.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one schema history goes from a rejected relation through the migration to a created relation"
+)]
+async fn a_behind_but_valid_entity_migrates_and_can_use_a_new_relation_type() {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    use yorishiro::models::{entity_entities, entity_relations, schema_schemas};
+
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = crate::requests::fixtures::TestTenant::create(
+            &request,
+            &ctx,
+            crate::requests::fixtures::TenantArgs::default(),
+        )
+        .await;
+        let key = format!("Bearer {}", tenant.api_key);
+        let definition = |relation_types: serde_json::Value| {
+            serde_json::from_value(json!({
+                "name": "note",
+                "entity_types": {
+                    "note": {"fields": {"title": {"type": "string", "required": true}}},
+                    "project": {"fields": {"title": {"type": "string", "required": true}}}
+                },
+                "relation_types": relation_types
+            }))
+            .unwrap()
+        };
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            definition(json!({})),
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
+        let note = entity_entities::create(
+            &ctx.db,
+            tenant.workspace_id,
+            entity_entities::CreateEntityInput {
+                entity_type: "note".into(),
+                data: json!({"title": "note"}),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let project = entity_entities::create(
+            &ctx.db,
+            tenant.workspace_id,
+            entity_entities::CreateEntityInput {
+                entity_type: "project".into(),
+                data: json!({"title": "project"}),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        schema_schemas::create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            definition(json!({"note_for": {"source": "note", "target": "project"}})),
+            schema_schemas::SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
+
+        let relation = || entity_relations::CreateRelationInput {
+            source_id: note.id,
+            target_id: project.id,
+            relation_type: "note_for".into(),
+            properties: json!({}),
+        };
+        // The error names the versions involved and the migration that moves the entity.
+        let Err(error) = entity_relations::create(&ctx.db, tenant.workspace_id, relation()).await
+        else {
+            panic!("the new relation type must not apply to a behind entity");
+        };
+        let message = error.to_string();
+        assert!(message.contains("schema version 1"), "{message}");
+        assert!(message.contains("active version is 2"), "{message}");
+        assert!(message.contains("fill_entity_defaults"), "{message}");
+
+        let preview = entity_entities::migration_dry_run(&ctx.db, tenant.workspace_id)
+            .await
+            .unwrap();
+        assert_eq!(preview.behind_but_valid, 2);
+        assert_eq!(preview.needs_values, 0);
+
+        let response = request
+            .post("/api/migration-jobs/fill-defaults")
+            .add_header("Authorization", &key)
+            .await;
+        response.assert_status(StatusCode::ACCEPTED);
+        let job_id = response.json::<serde_json::Value>()["migration_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        finish_via_api(
+            &request,
+            &ctx,
+            job_id,
+            &tenant.api_key,
+            &format!("/api/migration-jobs/{job_id}"),
+        )
+        .await;
+
+        for (id, title) in [(note.id, "note"), (project.id, "project")] {
+            let migrated = entity_entities::get(&ctx.db, tenant.workspace_id, id)
+                .await
+                .unwrap();
+            assert_eq!(migrated.schema_version, 2);
+            assert_eq!(migrated.data, json!({"title": title}));
+        }
+        entity_relations::create(&ctx.db, tenant.workspace_id, relation())
+            .await
+            .expect("the new relation type applies after the migration");
     })
     .await;
 }
