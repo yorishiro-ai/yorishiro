@@ -1,0 +1,252 @@
+//! MCP authorization: OAuth 2.1 authorization-code flow with PKCE for statically registered public clients.
+//!
+//! The sign-in and one-time code reuse the browser approval model; the token is a short-lived `YSMC` session usable only on MCP.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::extract::{Form, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use loco_rs::app::AppContext;
+use serde_json::json;
+
+use crate::controllers::ApiError;
+use crate::controllers::middleware::auth::{
+    RequestAuth, header_pairs, require_same_origin, web_session_cookie,
+};
+use crate::data::settings::McpOAuth;
+use crate::error::YorishiroError;
+use crate::models::access_keys::{CLIENT_SESSION_SECONDS, Entity};
+
+/// Marks a REST request issued by an MCP tool, which may carry an MCP-only session.
+#[derive(Clone)]
+pub(crate) struct McpRestRequest;
+
+pub(super) struct OAuth {
+    ctx: AppContext,
+    origin: String,
+    clients: BTreeMap<String, String>,
+}
+
+impl OAuth {
+    pub(super) fn new(ctx: AppContext, settings: McpOAuth) -> Result<Self, String> {
+        let origin = reqwest::Url::parse(&settings.origin).map_err(|e| e.to_string())?;
+        if !matches!(origin.scheme(), "https" | "http")
+            || origin.path() != "/"
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return Err("settings.mcp.oauth.origin must be an origin".into());
+        }
+        for redirect in settings.clients.values() {
+            let url = reqwest::Url::parse(redirect).map_err(|e| e.to_string())?;
+            let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+            if url.fragment().is_some() || !(url.scheme() == "https" || loopback) {
+                return Err("redirect URIs must be HTTPS or loopback".into());
+            }
+        }
+        Ok(Self {
+            ctx,
+            origin: origin.origin().ascii_serialization(),
+            clients: settings.clients,
+        })
+    }
+
+    pub(super) fn mount(self, router: Router, transport: Router) -> Router {
+        let state = Arc::new(self);
+        let oauth = Router::new()
+            .route(
+                "/.well-known/oauth-protected-resource",
+                get(protected_resource),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                get(protected_resource),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server",
+                get(authorization_server),
+            )
+            .route("/auth/mcp/authorize", get(authorize))
+            .route("/auth/mcp/authorize.js", get(script))
+            .route("/auth/mcp/approve", post(approve))
+            .route("/auth/mcp/token", post(token))
+            .with_state(Arc::clone(&state));
+        let challenge = format!(
+            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
+            state.origin
+        );
+        // With OAuth on, a request that names neither a credential nor a session is challenged so a client can discover how to sign in.
+        let transport = transport.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let challenge = challenge.clone();
+                async move {
+                    let headers = request.headers();
+                    if headers.contains_key(header::AUTHORIZATION)
+                        || headers.contains_key("mcp-session-id")
+                    {
+                        return next.run(request).await;
+                    }
+                    let mut response = StatusCode::UNAUTHORIZED.into_response();
+                    if let Ok(value) = HeaderValue::from_str(&challenge) {
+                        response
+                            .headers_mut()
+                            .insert(header::WWW_AUTHENTICATE, value);
+                    }
+                    response
+                }
+            },
+        ));
+        router.nest("/mcp", transport).merge(oauth)
+    }
+
+    fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
+        if self.clients.get(client_id).map(String::as_str) != Some(redirect_uri) {
+            return Err(YorishiroError::Unauthenticated);
+        }
+        Ok(format!("{client_id}\n{redirect_uri}"))
+    }
+}
+
+async fn protected_resource(State(oauth): State<Arc<OAuth>>) -> Json<serde_json::Value> {
+    Json(json!({
+        "resource": format!("{}/mcp", oauth.origin),
+        "authorization_servers": [oauth.origin],
+        "bearer_methods_supported": ["header"],
+    }))
+}
+
+async fn authorization_server(State(oauth): State<Arc<OAuth>>) -> Json<serde_json::Value> {
+    Json(json!({
+        "issuer": oauth.origin,
+        "authorization_endpoint": format!("{}/auth/mcp/authorize", oauth.origin),
+        "token_endpoint": format!("{}/auth/mcp/token", oauth.origin),
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct AuthorizeQuery {
+    response_type: String,
+    client_id: String,
+    redirect_uri: String,
+    code_challenge_method: String,
+}
+
+async fn authorize(
+    State(oauth): State<Arc<OAuth>>,
+    Query(query): Query<AuthorizeQuery>,
+) -> Result<Response, ApiError> {
+    if query.response_type != "code" || query.code_challenge_method != "S256" {
+        return Err(YorishiroError::Unauthenticated.into());
+    }
+    oauth.binding(&query.client_id, &query.redirect_uri)?;
+    let mut headers = super::super::auth::credential_response_headers();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+        ),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    Ok((headers, Html(include_str!("oauth.html"))).into_response())
+}
+
+async fn script() -> ([(header::HeaderName, &'static str); 1], &'static str) {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("oauth.js"),
+    )
+}
+
+#[derive(serde::Deserialize)]
+struct Approval {
+    client_id: String,
+    redirect_uri: String,
+    code_challenge: String,
+    state: Option<String>,
+}
+
+async fn approve(
+    State(oauth): State<Arc<OAuth>>,
+    headers: HeaderMap,
+    Json(body): Json<Approval>,
+) -> Result<(HeaderMap, Json<serde_json::Value>), ApiError> {
+    require_same_origin(&headers)?;
+    let binding = oauth.binding(&body.client_id, &body.redirect_uri)?;
+    let cookie = web_session_cookie(&headers).ok_or(YorishiroError::Unauthenticated)?;
+    let actor = RequestAuth::new(&oauth.ctx)
+        .resolve(&cookie, &header_pairs(&headers)?)
+        .await?;
+    let code =
+        Entity::approve_browser_code(&oauth.ctx.db, &actor, &body.code_challenge, Some(&binding))
+            .await?;
+    let mut redirect =
+        reqwest::Url::parse(&body.redirect_uri).map_err(|_| YorishiroError::Unauthenticated)?;
+    {
+        let mut query = redirect.query_pairs_mut();
+        query.append_pair("code", &code);
+        if let Some(state) = body.state.as_deref() {
+            query.append_pair("state", state);
+        }
+    }
+    Ok((
+        super::super::auth::credential_response_headers(),
+        Json(json!({ "redirect": redirect.as_str() })),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct TokenRequest {
+    grant_type: String,
+    code: String,
+    code_verifier: String,
+    client_id: String,
+    redirect_uri: String,
+}
+
+async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) -> Response {
+    let result = async {
+        if body.grant_type != "authorization_code" {
+            return Err(YorishiroError::Unauthenticated);
+        }
+        let binding = oauth.binding(&body.client_id, &body.redirect_uri)?;
+        Entity::redeem_browser_code(
+            &oauth.ctx.db,
+            &body.code,
+            &body.code_verifier,
+            Some(&binding),
+        )
+        .await
+    }
+    .await;
+    match result {
+        Ok(session) => (
+            super::super::auth::credential_response_headers(),
+            Json(json!({
+                "access_token": session.plaintext,
+                "token_type": "Bearer",
+                "expires_in": CLIENT_SESSION_SECONDS,
+            })),
+        )
+            .into_response(),
+        Err(YorishiroError::Internal(error)) => {
+            ApiError(YorishiroError::Internal(error)).into_response()
+        }
+        Err(_) => (
+            StatusCode::BAD_REQUEST,
+            super::super::auth::credential_response_headers(),
+            Json(json!({ "error": "invalid_grant" })),
+        )
+            .into_response(),
+    }
+}

@@ -6,23 +6,27 @@ use crate::controllers::Created;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{
-    HeaderMap, HeaderValue,
+    HeaderMap, HeaderValue, StatusCode,
     header::{CACHE_CONTROL, PRAGMA},
 };
 use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
+use crate::controllers::middleware::auth::{RequestAuth, extract_credential};
 use crate::controllers::openapi::Routes;
 use crate::data::tenant_policy::TenantCap;
 use crate::dtos::auth::{
     LoginResponse, RootLoginRequest, SignupRequest, SignupResponse, TenantLoginRequest,
+    WebLoginResponse,
 };
+use crate::dtos::workload_roles::{WorkloadTokenRequest, WorkloadTokenResponse};
 use crate::error::YorishiroError;
+use crate::models::access_keys::{CreatedTenantAccessKey, SessionSource};
 use crate::models::{tenancy, user_users};
 
 type LoginResult = (HeaderMap, Json<LoginResponse>);
 
-fn credential_response_headers() -> HeaderMap {
+pub(crate) fn credential_response_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
@@ -80,16 +84,12 @@ async fn finish_login(
     expected_tenant: Option<uuid::Uuid>,
     duration_seconds: Option<u32>,
 ) -> Result<LoginResult, ApiError> {
-    let hash = user
-        .password_hash
-        .as_deref()
-        .ok_or(YorishiroError::Unauthenticated)?;
-    let (created, tenant_id, expires_in) = tenancy::issue_login_session(
-        &ctx.db,
-        user.id,
-        Some(hash),
+    let (created, tenant_id, expires_in) = issue_password_session(
+        ctx,
+        &user,
         expected_tenant,
         duration_seconds,
+        SessionSource::Password,
     )
     .await?;
     Ok((
@@ -99,6 +99,60 @@ async fn finish_login(
             access_key_id: created.id,
             tenant_id,
             user_id: user.id,
+            expires_in,
+        }),
+    ))
+}
+
+async fn issue_password_session(
+    ctx: &AppContext,
+    user: &user_users::Model,
+    expected_tenant: Option<uuid::Uuid>,
+    duration_seconds: Option<u32>,
+    source: SessionSource,
+) -> Result<(CreatedTenantAccessKey, uuid::Uuid, u32), ApiError> {
+    let hash = user
+        .password_hash
+        .as_deref()
+        .ok_or(YorishiroError::Unauthenticated)?;
+    Ok(tenancy::issue_login_session(
+        &ctx.db,
+        user.id,
+        Some(hash),
+        expected_tenant,
+        duration_seconds,
+        Some(source),
+    )
+    .await?)
+}
+
+async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    let Some(key @ crate::models::access_keys::PresentedCredential::Bearer(_)) =
+        extract_credential(&headers)
+    else {
+        return Err(YorishiroError::Unauthenticated.into());
+    };
+    let headers = crate::controllers::middleware::auth::header_pairs(&headers)?;
+    let actor = RequestAuth::new(&ctx)
+        .resolve(&key.for_mcp(), &headers)
+        .await?;
+    crate::models::access_keys::Entity::logout(&ctx.db, &actor).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn workload_token(
+    State(ctx): State<AppContext>,
+    Json(body): Json<WorkloadTokenRequest>,
+) -> Result<(HeaderMap, Json<WorkloadTokenResponse>), ApiError> {
+    let (session, expires_in) =
+        crate::models::iam_workload_roles::Model::exchange(&ctx.db, body.role_id, &body.assertion)
+            .await?;
+    Ok((
+        credential_response_headers(),
+        Json(WorkloadTokenResponse {
+            access_token: session.plaintext,
+            session_id: session.id,
+            token_type: "Bearer",
             expires_in,
         }),
     ))
@@ -125,6 +179,70 @@ pub fn routes() -> Routes {
             }),
         )
         .add(
+            "/logout",
+            aide::axum::routing::post_with(logout, |op| {
+                op.id("Logout")
+                    .description(
+                        "Revoke the current password or browser-authorized sign-in. Send its YSIA as a Bearer token.",
+                    )
+                    .security_requirement("session_bearer")
+                    .response::<204, ()>()
+            }),
+        )
+        .add(
+            "/cli/login",
+            aide::axum::routing::get_with(browser::page, |op| op.id("CliBrowserLogin")),
+        )
+        .add(
+            "/cli/login.js",
+            aide::axum::routing::get(browser::script),
+        )
+        .add(
+            "/cli/approve",
+            aide::axum::routing::post_with(browser::approve, |op| {
+                op.id("ApproveCliLogin").security_requirement("web_session")
+            }),
+        )
+        .add(
+            "/cli/token",
+            aide::axum::routing::post_with(browser::exchange, |op| op.id("ExchangeCliLoginCode")),
+        )
+        .add(
+            "/web/root/login",
+            aide::axum::routing::post_with(web::root_login, |op| {
+                op.id("WebRootLogin")
+                    .description(web::LOGIN_DESCRIPTION)
+                    .response::<200, Json<WebLoginResponse>>()
+            }),
+        )
+        .add(
+            "/web/tenant/login",
+            aide::axum::routing::post_with(web::tenant_login, |op| {
+                op.id("WebTenantLogin")
+                    .description(web::LOGIN_DESCRIPTION)
+                    .response::<200, Json<WebLoginResponse>>()
+            }),
+        )
+        .add(
+            "/web/logout",
+            aide::axum::routing::post_with(web::logout, |op| {
+                op.id("WebLogout")
+                    .description("Revoke the current browser session and clear its cookie.")
+                    .security_requirement("web_session")
+                    .response::<204, ()>()
+            }),
+        )
+        .add(
+            "/workload/token",
+            aide::axum::routing::post_with(workload_token, |op| {
+                op.id("ExchangeWorkloadToken")
+                    .description(
+                        "Exchange an RS256 OIDC assertion for a 15-minute workspace role session.",
+                    )
+                    .response::<200, Json<WorkloadTokenResponse>>()
+            }),
+        )
+        .add(
             "/token",
             aide::axum::routing::post_with(token::exchange, |op| {
                 op.id("ExchangeAccessToken")
@@ -133,4 +251,6 @@ pub fn routes() -> Routes {
         )
 }
 
+pub(crate) mod browser;
 mod token;
+mod web;

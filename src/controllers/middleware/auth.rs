@@ -7,6 +7,7 @@ use crate::error::OptionExt;
 use std::sync::Arc;
 
 use axum::http::HeaderMap;
+use axum::http::header;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use loco_rs::app::AppContext;
 use loco_rs::prelude::async_trait;
@@ -15,9 +16,40 @@ use crate::error::YorishiroError;
 use crate::models::access_keys::{AuthContext, Entity, PresentedCredential, WORKSPACE_HEADER};
 use uuid::Uuid;
 
+pub(crate) const WEB_SESSION_COOKIE: &str = "__Host-yorishiro-session";
+
+pub(crate) fn require_same_origin(headers: &HeaderMap) -> Result<(), YorishiroError> {
+    let mut site = headers.get_all("sec-fetch-site").iter();
+    if site.next().is_some_and(|value| value == "same-origin") && site.next().is_none() {
+        return Ok(());
+    }
+    Err(YorishiroError::AccessDenied {
+        message: "browser sessions require a same-origin request".into(),
+        hint: "open the Web UI on the same HTTPS origin as the API".into(),
+    })
+}
+
+pub(crate) fn web_session_cookie(headers: &HeaderMap) -> Option<PresentedCredential<'_>> {
+    let mut sessions = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|item| item.trim().split_once('='))
+        .filter_map(|(name, secret)| (name == WEB_SESSION_COOKIE).then_some(secret));
+    let secret = sessions.next()?;
+    if secret.is_empty() || sessions.next().is_some() {
+        return None;
+    }
+    Some(PresentedCredential::WebSession(secret))
+}
+
 pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>, YorishiroError> {
     let mut pairs = Vec::new();
     for (name, value) in headers {
+        if name == header::COOKIE {
+            continue;
+        }
         match value.to_str() {
             Ok(value) => pairs.push((name.as_str().to_owned(), value.to_owned())),
             Err(_) if name == "x-tenant-id" || name == WORKSPACE_HEADER => {
@@ -34,7 +66,7 @@ pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>,
 }
 
 pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredential<'_>> {
-    let mut values = headers.get_all(axum::http::header::AUTHORIZATION).iter();
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
     let value = values.next()?.to_str().ok()?;
     if values.next().is_some() {
         return None;

@@ -158,6 +158,43 @@ pub(crate) async fn initialize(request: &TestServer) -> String {
     clippy::future_not_send,
     reason = "test harness supports thread-local HTTP futures"
 )]
+pub(crate) async fn initialize_with_bearer(request: &TestServer, bearer: &str) -> String {
+    let response = request
+        .post("/mcp")
+        .add_header("Accept", "application/json, text/event-stream")
+        .add_header("Authorization", format!("Bearer {bearer}"))
+        .json(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                "clientInfo": {"name": "yorishiro-test", "version": "1.0"}}
+        }))
+        .await;
+    assert_eq!(
+        response.status_code(),
+        StatusCode::OK,
+        "response: {}",
+        response.text()
+    );
+    let session = response.headers()["mcp-session-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    request
+        .post("/mcp")
+        .add_header("Accept", "application/json, text/event-stream")
+        .add_header("Authorization", format!("Bearer {bearer}"))
+        .add_header("MCP-Session-Id", session.clone())
+        .add_header("MCP-Protocol-Version", "2025-03-26")
+        .json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+    session
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures"
+)]
 pub(crate) async fn initialize_with_request_id_layer(
     request: &TestServer,
     enabled: bool,

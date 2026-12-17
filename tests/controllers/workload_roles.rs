@@ -1,0 +1,211 @@
+use axum::http::StatusCode;
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+use yorishiro::App;
+use yorishiro::models::access_keys;
+
+use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
+use crate::requests::boot_request;
+use crate::requests::fixtures::{TenantArgs, TestTenant};
+
+const ISSUER: &str = "https://workloads.example.org";
+const AUDIENCE: &str = "yorishiro-test";
+const SUBJECT: &str = "project:example:main";
+
+fn identity_provider() -> (EncodingKey, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let private_key = dir.path().join("workload.pem");
+    let generated = std::process::Command::new("openssl")
+        .args(["genpkey", "-algorithm", "RSA", "-out"])
+        .arg(&private_key)
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let public = std::process::Command::new("openssl")
+        .args(["pkey", "-pubout", "-in"])
+        .arg(&private_key)
+        .output()
+        .unwrap();
+    assert!(public.status.success());
+    let key = EncodingKey::from_rsa_pem(&std::fs::read(private_key).unwrap()).unwrap();
+    (key, String::from_utf8(public.stdout).unwrap())
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies one workload lifecycle through both public transports"
+)]
+async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions() {
+    let (signing_key, public_key) = identity_provider();
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let root = format!("Bearer {}", tenant.api_key);
+        let sibling = request
+            .post("/api/workspaces")
+            .add_header("Authorization", &root)
+            .json(&json!({"resource_tags":{"Name":"excluded"}}))
+            .await;
+        sibling.assert_status(StatusCode::CREATED);
+        let sibling_id = sibling.json::<Value>()["workspace_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let role_request = json!({
+            "issuer": ISSUER,
+            "audience": AUDIENCE,
+            "subject": SUBJECT,
+            "public_key_pem": public_key,
+            "policy": {"Version":"2012-10-17","Statement":[
+                {"Effect":"Allow","Action":"workspace:GetWorkspace",
+                 "Resource":format!("yrn:workspace:{}:{}", tenant.tenant_id, tenant.workspace_id)},
+                {"Effect":"Allow","Action":"iam:CreateAccessKey",
+                 "Resource":format!("yrn:tenant:{}", tenant.tenant_id)}
+            ]}
+        });
+        let role = request
+            .post("/api/workload-roles")
+            .add_header("Authorization", &root)
+            .json(&role_request)
+            .await;
+        role.assert_status(StatusCode::CREATED);
+        let role_id = role.json::<Value>()["role_id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            access_keys::Entity::find()
+                .filter(
+                    yorishiro::models::_entities::access_keys::Column::TenantId
+                        .eq(tenant.tenant_id)
+                )
+                .filter(yorishiro::models::_entities::access_keys::Column::Kind.eq("long_term"))
+                .count(&ctx.db)
+                .await
+                .unwrap(),
+            0
+        );
+        let now = chrono::Utc::now().timestamp();
+        let assertion = |issuer: &str, audience: &str, subject: &str, expires: i64| {
+            encode(
+                &Header::new(Algorithm::RS256),
+                &json!({
+                    "iss":issuer, "aud":audience, "sub":subject, "exp":expires
+                }),
+                &signing_key,
+            )
+            .unwrap()
+        };
+        let exchange = |assertion: &str| {
+            request
+                .post("/auth/workload/token")
+                .json(&json!({"role_id":role_id,"assertion":assertion}))
+        };
+        for rejected in [
+            assertion("https://other.example.org", AUDIENCE, SUBJECT, now + 300),
+            assertion(ISSUER, "another-audience", SUBJECT, now + 300),
+            assertion(ISSUER, AUDIENCE, "other-subject", now + 300),
+            assertion(ISSUER, AUDIENCE, SUBJECT, now - 1),
+            "not-a-signed-assertion".into(),
+        ] {
+            exchange(&rejected)
+                .await
+                .assert_status(StatusCode::UNAUTHORIZED);
+        }
+        let first = exchange(&assertion(ISSUER, AUDIENCE, SUBJECT, now + 300)).await;
+        first.assert_status_ok();
+        assert_eq!(first.headers()["cache-control"], "no-store");
+        let first = first.json::<Value>();
+        let first_key = first["access_token"].as_str().unwrap();
+        assert!(first_key.starts_with("YSWR"));
+        assert_eq!(first["expires_in"], 900);
+        let identity = |key: &str| {
+            request
+                .get("/api/caller-identity")
+                .add_header("Authorization", format!("Bearer {key}"))
+        };
+        let current = identity(first_key).await;
+        current.assert_status_ok();
+        assert_eq!(current.json::<Value>()["workload_role_id"], role_id);
+
+        let workspace = |id: &str, key: &str| {
+            request
+                .get(&format!("/api/workspaces/{id}"))
+                .add_header("Authorization", format!("Bearer {key}"))
+        };
+        let allowed_id = tenant.workspace_id.to_string();
+        workspace(&allowed_id, first_key).await.assert_status_ok();
+        let denied = workspace(&sibling_id, first_key).await;
+        assert!(matches!(
+            denied.status_code(),
+            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+        ));
+        request
+            .post("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {first_key}"))
+            .json(&json!({}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        let mcp = initialize(&request).await;
+        let allowed = call_tool(
+            &request,
+            &mcp,
+            first_key,
+            "get_workspace",
+            json!({"workspace_id":allowed_id}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&allowed)["workspace_id"], allowed_id);
+        let rejected = call_tool(
+            &request,
+            &mcp,
+            first_key,
+            "get_workspace",
+            json!({"workspace_id":sibling_id}),
+        )
+        .await;
+        assert_eq!(rejected["result"]["isError"], true);
+
+        let session_id = Uuid::parse_str(first["session_id"].as_str().unwrap()).unwrap();
+        let row = access_keys::Entity::find_by_id(session_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.workload_role_id,
+            Some(Uuid::parse_str(&role_id).unwrap())
+        );
+        let mut row: access_keys::ActiveModel = row.into();
+        row.expires_at = Set(Some(
+            (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset(),
+        ));
+        row.update(&ctx.db).await.unwrap();
+        identity(first_key)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+
+        let fresh = assertion(ISSUER, AUDIENCE, SUBJECT, now + 600);
+        let renewed = exchange(&fresh).await;
+        renewed.assert_status_ok();
+        let renewed = renewed.json::<Value>();
+        let new_key = renewed["access_token"].as_str().unwrap();
+        assert_ne!(new_key, first_key);
+        workspace(&allowed_id, new_key).await.assert_status_ok();
+        request
+            .delete(&format!("/api/workload-roles/{role_id}"))
+            .add_header("Authorization", &root)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        identity(new_key)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+        let revoked = call_tool(&request, &mcp, new_key, "get_caller_identity", json!({})).await;
+        assert_eq!(revoked["error"]["message"], "authentication failed");
+        exchange(&fresh)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    })
+    .await;
+}

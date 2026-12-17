@@ -16,4 +16,5 @@ mod setup;
 mod template_library;
 mod tenants;
 mod users;
+mod workload_roles;
 mod workspaces;

@@ -9,11 +9,52 @@ use super::{
 };
 
 impl Entity {
+    pub(crate) async fn logout(
+        db: &DatabaseConnection,
+        actor: &AuthContext,
+    ) -> Result<(), YorishiroError> {
+        let txn = crate::db::begin_write(db).await.internal()?;
+        crate::db::lock_tenant_membership(&txn, actor.tenant_id)
+            .await
+            .internal()?;
+        let current = Model::current_context(&txn, actor).await?;
+        let session = Self::find_by_id(current.access_key_id)
+            .one(&txn)
+            .await
+            .internal()?
+            .filter(|key| {
+                [
+                    super::CredentialKind::Temporary,
+                    super::CredentialKind::WebSession,
+                    super::CredentialKind::McpOAuth,
+                ]
+                .iter()
+                .any(|kind| key.kind == kind.as_db_str())
+                    && matches!(
+                        key.session_source.as_deref(),
+                        Some(
+                            super::SessionSource::PASSWORD
+                                | super::SessionSource::BROWSER
+                                | super::SessionSource::MCP_OAUTH
+                        )
+                    )
+            })
+            .ok_or(YorishiroError::Unauthenticated)?;
+        Self::delete_for_tenant(&txn, current.tenant_id, session.id).await?;
+        txn.commit().await.internal()
+    }
+
     pub(crate) async fn purge_expired_sessions(
         db: &DatabaseConnection,
     ) -> Result<(), YorishiroError> {
         Self::delete_many()
-            .filter(Column::Kind.eq(super::CredentialKind::Temporary.as_db_str()))
+            .filter(Column::Kind.is_in([
+                super::CredentialKind::Temporary.as_db_str(),
+                super::CredentialKind::WebSession.as_db_str(),
+                super::CredentialKind::WorkloadSession.as_db_str(),
+                super::CredentialKind::BrowserCode.as_db_str(),
+                super::CredentialKind::McpOAuth.as_db_str(),
+            ]))
             .filter(Column::ExpiresAt.lte(crate::data::time::now().fixed_offset()))
             .exec(db)
             .await
@@ -46,6 +87,7 @@ impl Entity {
     ) -> Result<Vec<Model>, YorishiroError> {
         Self::find()
             .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Kind.ne(super::CredentialKind::BrowserCode.as_db_str()))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(conn)

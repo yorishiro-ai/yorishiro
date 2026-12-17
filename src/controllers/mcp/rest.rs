@@ -323,6 +323,7 @@ impl RestOperation {
             Body::empty()
         };
         let mut request = builder.body(body).map_err(mcp_internal)?;
+        request.extensions_mut().insert(super::McpRestRequest);
         if let Some(id) = access_log::request_id(&parts.extensions) {
             request.headers_mut().insert(
                 "x-request-id",

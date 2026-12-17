@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approve Yorishiro CLI sign-in</title>
+<main>
+  <h1>Approve Yorishiro CLI sign-in</h1>
+  <p>Only continue if you opened this link from your own terminal. Return the one-time code to that same terminal.</p>
+  <form id="login" hidden>
+    <p><label>Tenant ID <input name="tenant_id" required></label></p>
+    <p><label>User name <input name="user_name" autocomplete="username" required></label></p>
+    <p><label>Password <input name="password" type="password" autocomplete="current-password" required></label></p>
+    <button>Sign in and approve</button>
+  </form>
+  <p id="status" role="status">Open the link printed by your client to sign in.</p>
+  <p id="result" hidden><label>One-time code <input id="code" readonly></label></p>
+</main>
+<script src="./login.js"></script>
+</html>

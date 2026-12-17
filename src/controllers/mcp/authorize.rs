@@ -13,10 +13,12 @@ pub(crate) enum VerifyOutcome {
 fn extract_credential(
     parts: &Parts,
 ) -> Result<crate::models::access_keys::PresentedCredential<'_>, ErrorData> {
-    auth::extract_credential(&parts.headers).ok_or_else(|| {
-        crate::controllers::middleware::access_log::denied();
-        ErrorData::invalid_request("missing or malformed Authorization header", None)
-    })
+    auth::extract_credential(&parts.headers)
+        .map(crate::models::access_keys::PresentedCredential::for_mcp)
+        .ok_or_else(|| {
+            crate::controllers::middleware::access_log::denied();
+            ErrorData::invalid_request("missing or malformed Authorization header", None)
+        })
 }
 
 pub(super) fn header_error(error: YorishiroError) -> ErrorData {
@@ -34,7 +36,9 @@ pub(super) async fn attribute_public_request(ctx: &AppContext, parts: &Parts) {
     };
     if let Ok(headers) = auth::header_pairs(&parts.headers) {
         // Public methods still work anonymously if the supplied credential cannot be resolved.
-        let _ = auth::RequestAuth::new(ctx).resolve(&key, &headers).await;
+        let _ = auth::RequestAuth::new(ctx)
+            .resolve(&key.for_mcp(), &headers)
+            .await;
     }
 }
 

@@ -40,7 +40,7 @@ const MANAGED_POLICY_IDS: [(&str, Uuid, Uuid); 5] = [
     (
         READ_ONLY_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0003),
-        uuid::uuid!("546ea7f5-b7ee-4670-8549-f7fe6bfe806e"),
+        uuid::uuid!("25691c00-0517-4283-bcaa-0432ccf1babe"),
     ),
     (
         WORKSPACE_VIEWER_ACCESS,

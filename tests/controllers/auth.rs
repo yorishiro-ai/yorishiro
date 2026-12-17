@@ -51,22 +51,514 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         denied.assert_status(StatusCode::UNAUTHORIZED);
         assert_eq!(denied.json::<Value>()["error"], "invalid_client");
         let pair = &key["credentials"];
-        let form = json!({"grant_type":"client_credentials", "duration_seconds":900,
+        let explicit_credentials = json!({"grant_type":"client_credentials", "duration_seconds":900,
             "client_id":pair["YORISHIRO_ACCESS_KEY_ID"],
             "client_secret":pair["YORISHIRO_SECRET_ACCESS_KEY"]});
-        let token = request.post("/auth/token").form(&form).await;
+        let token = request
+            .post("/auth/token")
+            .form(&explicit_credentials)
+            .await;
         token.assert_status_ok();
         assert_eq!(token.json::<Value>()["expires_in"], 900);
         let duplicate = request
             .post("/auth/token")
             .add_header("Authorization", &basic)
-            .form(&form)
+            .form(&explicit_credentials)
             .await;
         duplicate.assert_status(StatusCode::BAD_REQUEST);
         assert_eq!(duplicate.json::<Value>()["error"], "invalid_request");
     })
     .await;
 }
+
+#[tokio::test]
+async fn exchanged_tokens_follow_user_state_independently_of_the_issuing_key() {
+    use crate::requests::fixtures::{
+        TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
+    };
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    use serde_json::{Value, json};
+    use yorishiro::models::_entities::access_keys::{Column, Entity};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
+        let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
+        let key = request
+            .post("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {issuer}"))
+            .json(&json!({"resource_tags":{"Name":"client"}}))
+            .await;
+        key.assert_status(StatusCode::CREATED);
+        let key = key.json::<Value>();
+        let basic = basic_authorization(&key);
+        let form = json!({"grant_type":"client_credentials"});
+        let exchange = || {
+            request
+                .post("/auth/token")
+                .add_header("Authorization", &basic)
+                .form(&form)
+        };
+        let token = exchange().await;
+        token.assert_status_ok();
+        let token = token.json::<Value>();
+        let bearer = format!("Bearer {}", token["access_token"].as_str().unwrap());
+        let key_id: uuid::Uuid = key["access_key_id"].as_str().unwrap().parse().unwrap();
+        let children = Entity::find()
+            .filter(Column::SessionIssuerKeyId.eq(key_id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].session_source.as_deref(), Some("access_key"));
+        for auth in [&bearer, &basic] {
+            request
+                .post("/auth/logout")
+                .add_header("Authorization", auth)
+                .await
+                .assert_status(StatusCode::UNAUTHORIZED);
+        }
+
+        let root_key = issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let root = format!("Bearer {root_key}");
+        let admin =
+            yorishiro::models::iam::builtin::managed_policy_id("AdministratorAccess").unwrap();
+        request
+            .get("/api/groups")
+            .add_header("Authorization", &bearer)
+            .await
+            .assert_status_ok();
+        request
+            .delete(&format!("/api/users/{user}/policies/{admin}"))
+            .add_header("Authorization", &root)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .get("/api/groups")
+            .add_header("Authorization", &bearer)
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        request
+            .get("/api/caller-identity")
+            .add_header("Authorization", &bearer)
+            .await
+            .assert_status_ok();
+
+        let key_path = format!("/api/access-keys/{key_id}");
+        request
+            .patch(&key_path)
+            .add_header("Authorization", &root)
+            .json(&json!({"enabled":false}))
+            .await
+            .assert_status_ok();
+        // Recording the issuer does not change the legacy exchange's revocation contract.
+        let child_identity = || {
+            request
+                .get("/api/caller-identity")
+                .add_header("Authorization", &bearer)
+        };
+        child_identity().await.assert_status_ok();
+        exchange().await.assert_status(StatusCode::UNAUTHORIZED);
+        request
+            .delete(&key_path)
+            .add_header("Authorization", &root)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        child_identity().await.assert_status_ok();
+        exchange().await.assert_status(StatusCode::UNAUTHORIZED);
+
+        request
+            .delete(&format!("/api/users/{user}"))
+            .add_header("Authorization", &root)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        child_identity()
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn logout_revokes_only_the_presented_password_session_without_iam_grants() {
+    use crate::requests::fixtures::{TenantArgs, TestTenant, create_member, issue_tenant_key};
+    use sea_orm::EntityTrait;
+    use serde_json::{Value, json};
+    use yorishiro::models::access_keys::Entity;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let member = create_member(&request, &ctx, tenant.tenant_id, "member").await;
+        let login = || {
+            request.post("/auth/tenant/login").json(&json!({
+                "tenant_id":tenant.tenant_id,"user_name":member.user_name,"password":"hunter2-hunter2"
+            }))
+        };
+        let first = login().await;
+        let second = login().await;
+        first.assert_status_ok();
+        second.assert_status_ok();
+        let first = first.json::<Value>();
+        let second = second.json::<Value>();
+        let session_id: uuid::Uuid = first["access_key_id"].as_str().unwrap().parse().unwrap();
+        let row = Entity::find_by_id(session_id).one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(row.session_source.as_deref(), Some("password"));
+        assert_eq!(row.session_issuer_key_id, None);
+        let first = format!("Bearer {}", first["access_key"].as_str().unwrap());
+        let second = format!("Bearer {}", second["access_key"].as_str().unwrap());
+        let legacy = format!("Bearer {}", issue_tenant_key(&ctx, tenant.tenant_id, member.id).await);
+        let logout = |auth: &str| request.post("/auth/logout").add_header("Authorization", auth);
+        let identity = |auth: &str| request.get("/api/caller-identity").add_header("Authorization", auth);
+        logout(&legacy).await.assert_status(StatusCode::UNAUTHORIZED);
+        identity(&first).await.assert_status_ok();
+        logout(&first).await.assert_status(StatusCode::NO_CONTENT);
+        identity(&first).await.assert_status(StatusCode::UNAUTHORIZED);
+        logout(&first).await.assert_status(StatusCode::UNAUTHORIZED);
+        identity(&second).await.assert_status_ok();
+        identity(&legacy).await.assert_status_ok();
+    }).await;
+}
+#[tokio::test]
+async fn administrator_sets_the_lifetime_of_future_password_sessions() {
+    use crate::requests::fixtures::{TenantArgs, TestTenant, issue_tenant_key};
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let root = format!("Bearer {}", issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await);
+        let create = |session_seconds: i32| {
+            request.post("/api/users").add_header("Authorization", &root).json(&json!({
+                "user_name":"duration-user","password":"a-test-user-password","session_seconds":session_seconds
+            }))
+        };
+        create(899).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let created = create(7_200).await;
+        created.assert_status(StatusCode::CREATED);
+        let created = created.json::<Value>();
+        assert_eq!(created["session_seconds"], 7_200);
+        let user_path = format!("/api/users/{}", created["user_id"].as_str().unwrap());
+        let login = |requested: Option<u32>| {
+            request.post("/auth/tenant/login").json(&json!({
+                "tenant_id":tenant.tenant_id,"user_name":"duration-user",
+                "password":"a-test-user-password","duration_seconds":requested
+            }))
+        };
+        let signed_in = login(None).await;
+        signed_in.assert_status_ok();
+        let signed_in = signed_in.json::<Value>();
+        assert_eq!(signed_in["expires_in"], 7_200);
+        let bearer = format!("Bearer {}", signed_in["access_key"].as_str().unwrap());
+        let edit = |auth: &str, session_seconds: i32| {
+            request.patch(&user_path).add_header("Authorization", auth)
+                .json(&json!({"session_seconds":session_seconds}))
+        };
+        edit(&bearer, 9_000).await.assert_status(StatusCode::FORBIDDEN);
+        edit(&root, 129_601).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let updated = edit(&root, 1_800).await;
+        updated.assert_status_ok();
+        assert_eq!(updated.json::<Value>()["session_seconds"], 1_800);
+        for (requested, expected) in [(None, 1_800), (Some(7_200), 1_800), (Some(900), 900)] {
+            let logged_in = login(requested).await;
+            logged_in.assert_status_ok();
+            assert_eq!(logged_in.json::<Value>()["expires_in"], expected);
+        }
+        request.get("/api/caller-identity").add_header("Authorization", &bearer)
+            .await.assert_status_ok();
+    }).await;
+}
+
+#[tokio::test]
+async fn web_sessions_require_same_origin_and_logout_revokes_only_the_presented_cookie() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, _ctx| async move {
+        let root = json!({"email":"web-root@example.com","password":"web-root-password"});
+        request.post("/auth/signup").json(&root).await.assert_status(StatusCode::CREATED);
+        let root_login = || request.post("/auth/web/root/login").json(&root);
+        root_login().await.assert_status(StatusCode::FORBIDDEN);
+        root_login().add_header("Sec-Fetch-Site", "cross-site").await.assert_status(StatusCode::FORBIDDEN);
+        let root_login = || root_login().add_header("Sec-Fetch-Site", "same-origin");
+        let signed_in = root_login().await;
+        signed_in.assert_status_ok();
+        assert_eq!(signed_in.headers()["cache-control"], "no-store");
+        let set_cookie = signed_in.headers()["set-cookie"].to_str().unwrap();
+        assert!(set_cookie.starts_with("__Host-yorishiro-session=YSWS"));
+        assert!(set_cookie.ends_with("; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600"));
+        let root_cookie = set_cookie.split(';').next().unwrap().to_owned();
+        let signed_in = signed_in.json::<Value>();
+        assert_eq!(signed_in["expires_in"], 3_600);
+        assert!(signed_in.get("access_key").is_none());
+
+        let create = || request.post("/api/users").add_header("Cookie", &root_cookie).json(&json!({
+            "user_name":"web-member","password":"web-member-password","session_seconds":1800
+        }));
+        create().add_header("Sec-Fetch-Site", "same-site").await.assert_status(StatusCode::FORBIDDEN);
+        create().await.assert_status(StatusCode::FORBIDDEN);
+        create().add_header("Sec-Fetch-Site", "same-origin").await.assert_status(StatusCode::CREATED);
+        let tenant_login = || request.post("/auth/web/tenant/login").add_header("Sec-Fetch-Site", "same-origin").json(&json!({
+            "tenant_id":signed_in["tenant_id"],"user_name":"web-member","password":"web-member-password"
+        }));
+        let first = tenant_login().await;
+        let second = tenant_login().await;
+        first.assert_status_ok();
+        second.assert_status_ok();
+        let first_cookie = first.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let second_cookie = second.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap();
+        assert_ne!(first_cookie, second_cookie);
+        assert_eq!(first.json::<Value>()["expires_in"], 1_800);
+        let identity = |cookie: &str| request.get("/api/caller-identity")
+            .add_header("Sec-Fetch-Site", "same-origin").add_header("Cookie", cookie);
+        identity(&first_cookie).await.assert_status_ok();
+        identity(&first_cookie).add_header("Authorization", "Bearer invalid")
+            .await.assert_status(StatusCode::UNAUTHORIZED);
+        let raw_cookie = first_cookie.split_once('=').unwrap().1;
+        request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {raw_cookie}"))
+            .await.assert_status(StatusCode::UNAUTHORIZED);
+        let logout = || request.post("/auth/web/logout").add_header("Cookie", &first_cookie);
+        logout().add_header("Sec-Fetch-Site", "cross-site").await.assert_status(StatusCode::FORBIDDEN);
+        identity(&first_cookie).await.assert_status_ok();
+        let logged_out = logout().add_header("Sec-Fetch-Site", "same-origin").await;
+        logged_out.assert_status(StatusCode::NO_CONTENT);
+        assert_eq!(logged_out.headers()["set-cookie"],
+            "__Host-yorishiro-session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0");
+        identity(&first_cookie).await.assert_status(StatusCode::UNAUTHORIZED);
+        identity(second_cookie).await.assert_status_ok();
+        identity(&root_cookie).await.assert_status_ok();
+    }).await;
+}
+
+#[tokio::test]
+async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_keys() {
+    use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
+    use aws_lc_rs::digest::{SHA256, digest};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use serde_json::{Value, json};
+    use yorishiro::models::_entities::access_keys;
+
+    // Exercise multiple sign-ins and deliberate failures without waiting for the rate window.
+    let overrides = [("settings.rate_limit.auth_max_requests", json!(30))];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let root = json!({"email":"client-root@example.com","password":"client-root-password"});
+        let signup = request.post("/auth/signup").json(&root).await;
+        signup.assert_status(StatusCode::CREATED);
+        let tenant_id = signup.json::<Value>()["tenant_id"].clone();
+        let browser_root = request.post("/auth/web/root/login")
+            .add_header("Sec-Fetch-Site", "same-origin").json(&root).await;
+        browser_root.assert_status_ok();
+        let cookie = |headers: &axum::http::HeaderMap| {
+            headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned()
+        };
+        let root_cookie = cookie(browser_root.headers());
+        let member = json!({"user_name":"client-member","password":"client-member-password"});
+        let created = request.post("/api/users").add_header("Cookie", &root_cookie)
+            .add_header("Sec-Fetch-Site", "same-origin").json(&member).await;
+        created.assert_status(StatusCode::CREATED);
+        let user_id = created.json::<Value>()["user_id"].clone();
+
+        let page = request.get("/auth/cli/login").await;
+        page.assert_status_ok();
+        assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("frame-ancestors 'none'"));
+        request.get("/auth/cli/login.js").await.assert_status_ok();
+        let login = || request.post("/auth/web/tenant/login")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({"tenant_id":tenant_id,"user_name":member["user_name"],"password":member["password"]}));
+        let authorize = |session: &str, verifier: &str| {
+            let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
+            request.post("/auth/cli/approve").add_header("Cookie", session)
+                .json(&json!({"challenge":challenge}))
+        };
+        let exchange = |code: &str, verifier: &str| request.post("/auth/cli/token")
+            .json(&json!({"code":code,"verifier":verifier}));
+        let verifier = URL_SAFE_NO_PAD.encode([17; 32]);
+        let different_verifier = URL_SAFE_NO_PAD.encode([31; 32]);
+
+        let first_login = login().await;
+        first_login.assert_status_ok();
+        let first_cookie = cookie(first_login.headers());
+        authorize(&first_cookie, &verifier).add_header("Sec-Fetch-Site", "cross-site")
+            .await.assert_status(StatusCode::FORBIDDEN);
+        authorize(&root_cookie, &verifier).add_header("Sec-Fetch-Site", "same-origin")
+            .await.assert_status(StatusCode::UNAUTHORIZED);
+        let approved = authorize(&first_cookie, &verifier).add_header("Sec-Fetch-Site", "same-origin").await;
+        approved.assert_status_ok();
+        assert_eq!(approved.headers()["cache-control"], "no-store");
+        let approved = approved.json::<Value>();
+        let code = approved["code"].as_str().unwrap();
+        exchange(code, &different_verifier).await.assert_status(StatusCode::UNAUTHORIZED);
+        let first = exchange(code, &verifier).await;
+        first.assert_status_ok();
+        assert_eq!(first.headers()["cache-control"], "no-store");
+        let first = first.json::<Value>();
+        assert_eq!(first["expires_in"], 900);
+        exchange(code, &verifier).await.assert_status(StatusCode::UNAUTHORIZED);
+        let first_key = first["access_token"].as_str().unwrap();
+        let identity = |key: &str| request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {key}"));
+        assert_eq!(identity(first_key).await.json::<Value>()["user_id"], user_id);
+        let mcp = initialize(&request).await;
+        let caller = call_tool(&request, &mcp, first_key, "get_caller_identity", json!({})).await;
+        assert_eq!(tool_result_json(&caller)["user_id"], user_id);
+
+        let first_id = uuid::Uuid::parse_str(first["session_id"].as_str().unwrap()).unwrap();
+        let row = access_keys::Entity::find_by_id(first_id).one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(row.session_source.as_deref(), Some("browser"));
+        assert!(row.session_issuer_key_id.is_some());
+        let mut row: access_keys::ActiveModel = row.into();
+        row.expires_at = Set(Some((chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset()));
+        row.update(&ctx.db).await.unwrap();
+        identity(first_key).await.assert_status(StatusCode::UNAUTHORIZED);
+
+        let second_login = login().await;
+        second_login.assert_status_ok();
+        let second_cookie = cookie(second_login.headers());
+        let approved = authorize(&second_cookie, &different_verifier)
+            .add_header("Sec-Fetch-Site", "same-origin").await;
+        approved.assert_status_ok();
+        let approved = approved.json::<Value>();
+        let code = approved["code"].as_str().unwrap();
+        let second = exchange(code, &different_verifier).await;
+        second.assert_status_ok();
+        let second = second.json::<Value>();
+        let second_key = second["access_token"].as_str().unwrap();
+        assert_ne!(first_key, second_key);
+        identity(second_key).await.assert_status_ok();
+        request.post("/auth/logout").add_header("Authorization", format!("Bearer {second_key}"))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        identity(second_key).await.assert_status(StatusCode::UNAUTHORIZED);
+        let revoked = call_tool(&request, &mcp, second_key, "get_caller_identity", json!({})).await;
+        assert_eq!(revoked["error"]["message"], "authentication failed");
+        let pending = authorize(&second_cookie, &verifier).add_header("Sec-Fetch-Site", "same-origin").await;
+        pending.assert_status_ok();
+        let pending = pending.json::<Value>();
+        request.post("/auth/web/logout").add_header("Sec-Fetch-Site", "same-origin")
+            .add_header("Cookie", &second_cookie).await.assert_status(StatusCode::NO_CONTENT);
+        exchange(pending["code"].as_str().unwrap(), &verifier).await.assert_status(StatusCode::UNAUTHORIZED);
+    }).await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks discovery, authorization, use, expiry and sign-out"
+)]
+async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
+    use crate::controllers::mcp::{call_tool, initialize_with_bearer, tool_result_json};
+    use aws_lc_rs::digest::{SHA256, digest};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use serde_json::{Value, json};
+    use yorishiro::models::_entities::access_keys;
+
+    let redirect = "http://127.0.0.1:8765/callback";
+    let overrides = [
+        ("settings.rate_limit.auth_max_requests", json!(60)),
+        (
+            "settings.mcp.oauth",
+            json!({"origin":"https://yorishiro.example","clients":{"mcp-client":redirect}}),
+        ),
+    ];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let root = json!({"email":"oauth-root@example.com","password":"oauth-root-password"});
+        let signup = request.post("/auth/signup").json(&root).await;
+        signup.assert_status(StatusCode::CREATED);
+        let tenant_id = signup.json::<Value>()["tenant_id"].clone();
+        let root_login = request.post("/auth/web/root/login")
+            .add_header("Sec-Fetch-Site", "same-origin").json(&root).await;
+        let cookie = |headers: &axum::http::HeaderMap| {
+            headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned()
+        };
+        let member = json!({"user_name":"oauth-member","password":"oauth-member-password"});
+        let created = request.post("/api/users").add_header("Cookie", cookie(root_login.headers()))
+            .add_header("Sec-Fetch-Site", "same-origin").json(&member).await;
+        created.assert_status(StatusCode::CREATED);
+        let user_id = created.json::<Value>()["user_id"].clone();
+
+        let resource = request.get("/.well-known/oauth-protected-resource").await.json::<Value>();
+        assert_eq!(resource["resource"], "https://yorishiro.example/mcp");
+        let server = request.get("/.well-known/oauth-authorization-server").await.json::<Value>();
+        assert_eq!(server["token_endpoint"], "https://yorishiro.example/auth/mcp/token");
+        assert_eq!(server["code_challenge_methods_supported"], json!(["S256"]));
+
+        let verifier = URL_SAFE_NO_PAD.encode([41; 32]);
+        let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
+        let query = |client: &str, uri: &str| format!(
+            "/auth/mcp/authorize?response_type=code&client_id={client}&redirect_uri={uri}&code_challenge={challenge}&code_challenge_method=S256&state=xyz");
+        let page = request.get(&query("mcp-client", redirect)).await;
+        page.assert_status_ok();
+        assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("frame-ancestors 'none'"));
+        request.get("/auth/mcp/authorize.js").await.assert_status_ok();
+        request.get(&query("other-client", redirect)).await.assert_status(StatusCode::UNAUTHORIZED);
+        request.get(&query("mcp-client", "http://127.0.0.1:1/evil")).await.assert_status(StatusCode::UNAUTHORIZED);
+
+        let login = request.post("/auth/web/tenant/login").add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({"tenant_id":tenant_id,"user_name":member["user_name"],"password":member["password"]})).await;
+        login.assert_status_ok();
+        let session = cookie(login.headers());
+        let approve = |client: &str, uri: &str| request.post("/auth/mcp/approve")
+            .add_header("Cookie", &session).add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({"client_id":client,"redirect_uri":uri,"code_challenge":challenge,"state":"xyz"}));
+        approve("mcp-client", "http://127.0.0.1:1/evil").await.assert_status(StatusCode::UNAUTHORIZED);
+        let approved = approve("mcp-client", redirect).await;
+        approved.assert_status_ok();
+        let location = reqwest::Url::parse(approved.json::<Value>()["redirect"].as_str().unwrap()).unwrap();
+        let pairs: std::collections::HashMap<_, _> = location.query_pairs().into_owned().collect();
+        assert_eq!(pairs["state"], "xyz");
+        assert!(location.as_str().starts_with(redirect));
+        let code = pairs["code"].clone();
+
+        let token = |code: &str, verifier: &str, uri: &str| request.post("/auth/mcp/token").form(&[
+            ("grant_type","authorization_code"),("code",code),("code_verifier",verifier),
+            ("client_id","mcp-client"),("redirect_uri",uri)]);
+        token(&code, &URL_SAFE_NO_PAD.encode([42; 32]), redirect).await.assert_status(StatusCode::BAD_REQUEST);
+        token(&code, &verifier, "http://127.0.0.1:1/evil").await.assert_status(StatusCode::BAD_REQUEST);
+        let issued = token(&code, &verifier, redirect).await;
+        issued.assert_status_ok();
+        assert_eq!(issued.headers()["cache-control"], "no-store");
+        let issued = issued.json::<Value>();
+        assert_eq!(issued["token_type"], "Bearer");
+        assert_eq!(issued["expires_in"], 900);
+        token(&code, &verifier, redirect).await.assert_status(StatusCode::BAD_REQUEST);
+        let access = issued["access_token"].as_str().unwrap();
+        assert!(access.starts_with("YSMC"));
+
+        let challenge_response = request.post("/mcp").json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize"})).await;
+        challenge_response.assert_status(StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            challenge_response.headers()["www-authenticate"],
+            "Bearer resource_metadata=\"https://yorishiro.example/.well-known/oauth-protected-resource/mcp\""
+        );
+        let mcp = initialize_with_bearer(&request, access).await;
+        let caller = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
+        assert_eq!(tool_result_json(&caller)["user_id"], user_id);
+        // The MCP session is not a general REST credential.
+        request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {access}"))
+            .await.assert_status(StatusCode::UNAUTHORIZED);
+
+        let row = access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
+            .find(|row| row.kind == "mcp_oauth").unwrap();
+        assert_eq!(row.session_source.as_deref(), Some("mcp_oauth"));
+        let mut expired: access_keys::ActiveModel = row.into();
+        expired.expires_at = Set(Some((chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset()));
+        expired.update(&ctx.db).await.unwrap();
+        let expired = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
+        assert_eq!(expired["error"]["message"], "authentication failed");
+
+        // Re-authorize, then sign out of just this MCP session.
+        let again = approve("mcp-client", redirect).await.json::<Value>();
+        let again = reqwest::Url::parse(again["redirect"].as_str().unwrap()).unwrap()
+            .query_pairs().find(|(k, _)| k == "code").unwrap().1.into_owned();
+        let second = token(&again, &verifier, redirect).await.json::<Value>();
+        let second = second["access_token"].as_str().unwrap();
+        assert_ne!(second, access);
+        let ok = call_tool(&request, &mcp, second, "get_caller_identity", json!({})).await;
+        assert_eq!(tool_result_json(&ok)["user_id"], user_id);
+        request.post("/auth/logout").add_header("Authorization", format!("Bearer {second}"))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        let revoked = call_tool(&request, &mcp, second, "get_caller_identity", json!({})).await;
+        assert_eq!(revoked["error"]["message"], "authentication failed");
+    }).await;
+}
+
 #[tokio::test]
 async fn signup_without_invite_creates_its_own_tenant() {
     boot_request::<App, _, _>(|request, _ctx| async move {
@@ -103,6 +595,7 @@ async fn signup_without_invite_creates_its_own_tenant() {
         assert_eq!(login_response.status_code(), StatusCode::OK);
         let login = login_response.json::<serde_json::Value>();
         assert_eq!(login["tenant_id"], signup_body["tenant_id"]);
+        assert_eq!(login["expires_in"], 3_600);
         assert!(login.get("workspace_id").is_none());
         let workspaces = request
             .get("/api/workspaces")

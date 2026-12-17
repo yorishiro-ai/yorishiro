@@ -6,14 +6,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "tenant_tenants")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
-    pub id: Uuid,
-    pub max_workspaces: Option<i32>,
-    pub created_at: DateTimeWithTimeZone,
-    pub disabled_at: Option<DateTimeWithTimeZone>,
-    pub delete_scheduled_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "JsonBinary")]
     pub resource_tags: Json,
+    pub max_workspaces: Option<i32>,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub delete_scheduled_at: Option<DateTimeWithTimeZone>,
+    pub disabled_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -32,6 +32,8 @@ pub enum Relation {
     IamGroups,
     #[sea_orm(has_many = "super::iam_policies::Entity")]
     IamPolicies,
+    #[sea_orm(has_many = "super::iam_workload_roles::Entity")]
+    IamWorkloadRoles,
     #[sea_orm(has_many = "super::import_staging::Entity")]
     ImportStaging,
     #[sea_orm(has_many = "super::job_results::Entity")]
@@ -93,6 +95,12 @@ impl Related<super::iam_groups::Entity> for Entity {
 impl Related<super::iam_policies::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::IamPolicies.def()
+    }
+}
+
+impl Related<super::iam_workload_roles::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::IamWorkloadRoles.def()
     }
 }
 

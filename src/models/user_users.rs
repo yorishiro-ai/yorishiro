@@ -8,7 +8,7 @@ pub use operations::create_user;
 pub use operations::delete_by_operator;
 pub use operations::reset_root_password_by_operator;
 pub(crate) use operations::{create_tenant_user, reset_tenant_password};
-pub(crate) use operations::{find_in_tenant, update_resource_tags};
+pub(crate) use operations::{find_in_tenant, update_user};
 pub(crate) use operations::{verify_login, verify_tenant_login};
 
 impl Model {

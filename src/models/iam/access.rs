@@ -276,6 +276,7 @@ pub(crate) struct IamEvaluation<'a> {
     policies: Vec<crate::models::iam::policy::Policy>,
     policy_names: Vec<String>,
     policy_ids: Vec<Uuid>,
+    workload_role: bool,
 }
 
 /// Rejects a caller that neither is the tenant root nor holds `AdministratorAccess`.
@@ -469,6 +470,27 @@ impl<'a> IamEvaluation<'a> {
             .await
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
+        if let Some(role_id) = key.workload_role_id {
+            let role = crate::models::iam_workload_roles::Entity::find_by_id(role_id)
+                .one(txn)
+                .await
+                .internal()?
+                .filter(|role| role.tenant_id == current.tenant_id)
+                .ok_or(YorishiroError::Unauthenticated)?;
+            return Ok(Self {
+                txn,
+                current,
+                root: false,
+                policies: vec![crate::models::iam::policy::Policy::parse(
+                    &role.policy,
+                    role.tenant_id,
+                    |tenant, _| tenant == role.tenant_id,
+                )?],
+                policy_names: vec![format!("workload role {role_id}")],
+                policy_ids: Vec::new(),
+                workload_role: true,
+            });
+        }
         let user_id = current.user_id.ok_or(YorishiroError::Unauthenticated)?;
         let root = key.has_root_principal(txn).await?;
         let effective = if root {
@@ -492,6 +514,7 @@ impl<'a> IamEvaluation<'a> {
             policies,
             policy_names,
             policy_ids,
+            workload_role: false,
         })
     }
 
@@ -535,6 +558,12 @@ impl<'a> IamEvaluation<'a> {
         tenant_owns_workspace: bool,
     ) -> Result<(), YorishiroError> {
         use crate::models::iam::policy::{Decision, Policy, Resource};
+        if self.workload_role && matches!(target, Resource::Tenant { .. }) {
+            return Err(YorishiroError::AccessDenied {
+                message: "workload roles can only access workspace resources".into(),
+                hint: "use an IAM user for tenant operations".into(),
+            });
+        }
         if !action.applies_to(target) {
             return Err(YorishiroError::Unauthenticated);
         }
@@ -627,6 +656,7 @@ pub struct AccessIdentity {
     pub workspace_name: Option<String>,
     pub tenant_name: Option<String>,
     pub tenant_root: bool,
+    pub workload_role_id: Option<Uuid>,
 }
 
 /// Resolves names and the target workspace after revalidating the credential and membership.
@@ -674,6 +704,7 @@ pub async fn identity(
         tenant_name: crate::models::resource_tags::display_name(&tenant.resource_tags)
             .map(str::to_owned),
         tenant_root,
+        workload_role_id: key.workload_role_id,
     })
 }
 
