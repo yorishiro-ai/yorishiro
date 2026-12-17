@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, header};
 use axum::response::Html;
 use loco_rs::app::AppContext;
 
@@ -40,18 +40,10 @@ pub(super) struct CliTokenResponse {
 }
 
 pub(crate) async fn page() -> (HeaderMap, Html<&'static str>) {
-    let mut headers = super::credential_response_headers();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
-        ),
-    );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    (headers, Html(include_str!("browser.html")))
+    (
+        super::sign_in_page_headers(),
+        Html(include_str!("browser.html")),
+    )
 }
 
 pub(super) async fn script() -> ([(header::HeaderName, &'static str); 1], &'static str) {

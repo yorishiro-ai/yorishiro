@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{
     HeaderMap, HeaderValue, StatusCode,
-    header::{CACHE_CONTROL, PRAGMA},
+    header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, PRAGMA, REFERRER_POLICY},
 };
 use loco_rs::app::AppContext;
 
@@ -30,6 +30,19 @@ pub(crate) fn credential_response_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    headers
+}
+
+/// Headers for the pages that collect a password and hand a one-time code to a client.
+pub(crate) fn sign_in_page_headers() -> HeaderMap {
+    let mut headers = credential_response_headers();
+    headers.insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+        ),
+    );
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     headers
 }
 
