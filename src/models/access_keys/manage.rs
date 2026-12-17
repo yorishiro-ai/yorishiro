@@ -45,6 +45,20 @@ impl Entity {
                 sign_in && source
             })
             .ok_or(YorishiroError::Unauthenticated)?;
+        // A signed-out MCP session must not be renewed from its refresh token.
+        if session.kind == super::CredentialKind::McpOAuth.as_db_str() {
+            Self::delete_descendants(&txn, session.id).await?;
+            if let Some(issuer) = session.session_issuer_key_id {
+                let refresh = Self::find_by_id(issuer)
+                    .filter(Column::Kind.eq(super::CredentialKind::McpRefresh.as_db_str()))
+                    .one(&txn)
+                    .await
+                    .internal()?;
+                if let Some(refresh) = refresh {
+                    Self::delete_descendants(&txn, refresh.id).await?;
+                }
+            }
+        }
         Self::delete_for_tenant(&txn, current.tenant_id, session.id).await?;
         txn.commit().await.internal()
     }
@@ -59,6 +73,7 @@ impl Entity {
                 super::CredentialKind::WorkloadSession.as_db_str(),
                 super::CredentialKind::BrowserCode.as_db_str(),
                 super::CredentialKind::McpOAuth.as_db_str(),
+                super::CredentialKind::McpRefresh.as_db_str(),
             ]))
             .filter(Column::ExpiresAt.lte(crate::data::time::now().fixed_offset()))
             .exec(db)
@@ -92,7 +107,10 @@ impl Entity {
     ) -> Result<Vec<Model>, YorishiroError> {
         Self::find()
             .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::Kind.ne(super::CredentialKind::BrowserCode.as_db_str()))
+            .filter(Column::Kind.is_not_in([
+                super::CredentialKind::BrowserCode.as_db_str(),
+                super::CredentialKind::McpRefresh.as_db_str(),
+            ]))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(conn)

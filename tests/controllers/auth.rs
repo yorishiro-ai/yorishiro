@@ -546,6 +546,14 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let rejected = register("http://client.example/callback").await;
         rejected.assert_status(StatusCode::BAD_REQUEST);
         assert_eq!(rejected.json::<Value>()["error"], "invalid_redirect_uri");
+        let refresh_only = request.post("/auth/mcp/register").json(&json!({
+            "redirect_uris":[redirect], "token_endpoint_auth_method":"none", "grant_types":["refresh_token"]
+        })).await;
+        refresh_only.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(refresh_only.json::<Value>()["error"], "invalid_client_metadata");
+        request.post("/auth/mcp/register").json(&json!({
+            "redirect_uris":[redirect], "token_endpoint_auth_method":"none", "grant_types":["authorization_code","refresh_token"]
+        })).await.assert_status(StatusCode::CREATED);
         let registered = register(redirect).await;
         registered.assert_status(StatusCode::CREATED);
         let registered = registered.json::<Value>();
@@ -596,11 +604,15 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let token = |code: &str, verifier: &str, uri: &str| token_for("mcp-client", code, verifier, uri);
         token(&code, &URL_SAFE_NO_PAD.encode([42; 32]), redirect).await.assert_status(StatusCode::BAD_REQUEST);
         token(&code, &verifier, "http://127.0.0.1:1/evil").await.assert_status(StatusCode::BAD_REQUEST);
-        let refresh = request.post("/auth/mcp/token").form(&[
-            ("grant_type","refresh_token"),("code","unused"),("code_verifier","unused"),
-            ("client_id","mcp-client"),("redirect_uri",redirect)]).await;
-        refresh.assert_status(StatusCode::BAD_REQUEST);
-        assert_eq!(refresh.json::<Value>()["error"], "unsupported_grant_type");
+        let unsupported_grant = request.post("/auth/mcp/token").form(&[
+            ("grant_type","password"),("client_id","mcp-client")]).await;
+        unsupported_grant.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(unsupported_grant.json::<Value>()["error"], "unsupported_grant_type");
+        let grant = |refresh: &str, client: &str| request.post("/auth/mcp/token").form(&[
+            ("grant_type","refresh_token"),("refresh_token",refresh),("client_id",client)]);
+        let unknown = grant(&"a".repeat(48), "mcp-client").await;
+        unknown.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(unknown.json::<Value>()["error"], "invalid_grant");
         let issued = token(&code, &verifier, redirect).await;
         issued.assert_status_ok();
         assert_eq!(issued.headers()["cache-control"], "no-store");
@@ -654,6 +666,42 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
             .add_header("Authorization", format!("Bearer {second}"))
             .json(&json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"get_caller_identity","arguments":{}}})).await;
         revoked.assert_status(StatusCode::UNAUTHORIZED);
+
+        // Refresh tokens rotate, belong to one client, and revoke what they issued when reused.
+        let fresh_code = || async {
+            let value = approve("mcp-client", redirect).await.json::<Value>();
+            reqwest::Url::parse(value["redirect"].as_str().unwrap()).unwrap()
+                .query_pairs().find(|(key, _)| key == "code").unwrap().1.into_owned()
+        };
+        let first = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
+        let first_refresh = first["refresh_token"].as_str().unwrap().to_owned();
+        grant(&first_refresh, dynamic_client).await.assert_status(StatusCode::BAD_REQUEST);
+        let rotated = grant(&first_refresh, "mcp-client").await;
+        rotated.assert_status_ok();
+        let rotated = rotated.json::<Value>();
+        let rotated_access = rotated["access_token"].as_str().unwrap();
+        let rotated_refresh = rotated["refresh_token"].as_str().unwrap();
+        assert!(rotated_access.starts_with("YSMC") && rotated_access != first["access_token"].as_str().unwrap());
+        assert_ne!(rotated_refresh, first_refresh);
+        let live = call_tool(&request, &mcp, rotated_access, "get_caller_identity", json!({})).await;
+        assert_eq!(tool_result_json(&live)["user_id"], user_id);
+        // Reusing a spent token revokes everything issued from it.
+        grant(&first_refresh, "mcp-client").await.assert_status(StatusCode::BAD_REQUEST);
+        grant(rotated_refresh, "mcp-client").await.assert_status(StatusCode::BAD_REQUEST);
+        request.post("/mcp").add_header("Authorization", format!("Bearer {rotated_access}"))
+            .json(&json!({"jsonrpc":"2.0","id":11,"method":"initialize"}))
+            .await.assert_status(StatusCode::UNAUTHORIZED);
+        // Signing out stops the session from being renewed.
+        let signed_in = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
+        let renewable = signed_in["refresh_token"].as_str().unwrap();
+        request.post("/auth/logout").add_header("Authorization", format!("Bearer {}", signed_in["access_token"].as_str().unwrap()))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        grant(renewable, "mcp-client").await.assert_status(StatusCode::BAD_REQUEST);
+        // A refresh token is not a key, and the key list does not show it.
+        let listed = access_keys::Entity::find().all(&ctx.db).await.unwrap();
+        assert!(listed.iter().all(|row| row.kind != "mcp_refresh" || row.key_prefix == "mcp-refresh"));
+        request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {first_refresh}"))
+            .await.assert_status(StatusCode::UNAUTHORIZED);
     }).await;
 }
 

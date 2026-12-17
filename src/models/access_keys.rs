@@ -4,6 +4,7 @@ mod authenticate;
 mod browser;
 mod issue;
 mod manage;
+mod refresh;
 
 pub(crate) use browser::CLIENT_SESSION_SECONDS;
 
@@ -98,6 +99,7 @@ db_enum! {
         WorkloadSession = "workload_session",
         BrowserCode = "browser_code",
         McpOAuth = "mcp_oauth",
+        McpRefresh = "mcp_refresh",
     }
 }
 

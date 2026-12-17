@@ -24,18 +24,32 @@ impl Model {
         Ok(row.id)
     }
 
+    pub(crate) async fn exists(
+        db: &DatabaseConnection,
+        client_id: &str,
+    ) -> Result<bool, YorishiroError> {
+        Ok(Self::find_registered(db, client_id).await?.is_some())
+    }
+
+    async fn find_registered(
+        db: &DatabaseConnection,
+        client_id: &str,
+    ) -> Result<Option<Self>, YorishiroError> {
+        let Some(id) = Uuid::parse_str(client_id)
+            .ok()
+            .filter(|id| id.to_string() == client_id)
+        else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id).one(db).await.internal()
+    }
+
     pub(crate) async fn matches(
         db: &DatabaseConnection,
         client_id: &str,
         redirect_uri: &str,
     ) -> Result<bool, YorishiroError> {
-        let Some(id) = Uuid::parse_str(client_id)
-            .ok()
-            .filter(|id| id.to_string() == client_id)
-        else {
-            return Ok(false);
-        };
-        let Some(row) = Entity::find_by_id(id).one(db).await.internal()? else {
+        let Some(row) = Self::find_registered(db, client_id).await? else {
             return Ok(false);
         };
         let registered: Vec<String> = serde_json::from_value(row.redirect_uris).internal()?;
