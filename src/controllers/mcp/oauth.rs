@@ -98,25 +98,27 @@ impl OAuth {
                     let named = headers.contains_key(header::AUTHORIZATION)
                         || headers.contains_key("mcp-session-id");
                     if let Some(token) = token {
-                        let allowed = match app
+                        let Some(authenticator) = app
                             .shared_store
                             .get::<Arc<dyn crate::controllers::middleware::auth::Authenticator>>()
-                        {
-                            Some(authenticator) => authenticator
-                                .authenticate(
-                                    &app,
-                                    &crate::models::access_keys::PresentedCredential::Bearer(
-                                        &token,
-                                    )
-                                    .for_mcp(),
-                                    &pairs,
-                                )
-                                .await
-                                .is_ok(),
-                            None => false,
-                        };
-                        if !allowed {
+                        else {
                             return challenge_response(&challenge);
+                        };
+                        match authenticator
+                            .authenticate(
+                                &app,
+                                &crate::models::access_keys::PresentedCredential::Bearer(&token)
+                                    .for_mcp(),
+                                &pairs,
+                            )
+                            .await
+                        {
+                            Ok(_) => {}
+                            // Only an unusable credential starts reauthorization; the tool layer reports header and internal errors.
+                            Err(YorishiroError::Unauthenticated) => {
+                                return challenge_response(&challenge);
+                            }
+                            Err(_) => {}
                         }
                     } else if !named {
                         return challenge_response(&challenge);
