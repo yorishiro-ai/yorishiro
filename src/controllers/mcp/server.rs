@@ -339,7 +339,7 @@ impl ServerHandler for YorishiroMcpServer {
             .with_server_info(server_info())
             .with_instructions(
             "Yorishiro is a multi-tenant knowledge store with user-defined schemas. \
-             Every tool call requires authentication via the `Authorization` header: `Bearer <key>` for a temporary (`YSIA...`, `YSWR...`) or legacy (`ysr_...`) key, \
+             Every tool call requires authentication via the `Authorization` header: `Bearer <key>` for a temporary (`YSIA...`) or legacy (`ysr_...`) key, \
              and HTTP Basic with the key ID as username and the secret as password for a long-term (`YKIA...`) key. \
              For interactive access, `yorishiro login https://<server>` obtains a 15-minute Bearer token through browser sign-in. \
              IAM policies decide which operations a key's user or workload role may perform. \

@@ -97,7 +97,6 @@ impl Entity {
             .filter(Column::Kind.is_in([
                 super::CredentialKind::Temporary.as_db_str(),
                 super::CredentialKind::WebSession.as_db_str(),
-                super::CredentialKind::WorkloadSession.as_db_str(),
                 super::CredentialKind::BrowserCode.as_db_str(),
                 super::CredentialKind::McpOAuth.as_db_str(),
                 super::CredentialKind::RestOAuth.as_db_str(),
