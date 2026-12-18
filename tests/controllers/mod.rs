@@ -10,6 +10,7 @@ pub(crate) mod mcp;
 mod middleware;
 mod openapi;
 mod policies;
+mod relations;
 mod schemas;
 mod search;
 mod setup;

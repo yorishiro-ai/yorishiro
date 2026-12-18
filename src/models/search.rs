@@ -242,6 +242,7 @@ fn scoped_search(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
                 Column::EntityType,
                 Column::Version,
                 Column::Data,
+                Column::Provenance,
                 Column::CreatedAt,
                 Column::UpdatedAt,
                 Column::CreatedBy,

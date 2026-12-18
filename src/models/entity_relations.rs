@@ -1,7 +1,9 @@
 //! Relation model: records and operations, with each relation type validated against the schema of its source entity.
 
 use crate::error::OptionExt;
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use sea_orm::entity::prelude::*;
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, Query};
 use sea_orm::{ActiveValue, FromQueryResult, QueryOrder, QuerySelect, Statement};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,10 +20,22 @@ db_enum! {
         Active = "active",
         Deprecated = "deprecated",
         Archived = "archived",
+        Reference = "reference",
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+db_enum! {
+    /// Why a relation was demoted to reference-only. Only the kind is stored, not free text.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum DemotionReason {
+        EvidenceUnavailable = "evidence_unavailable",
+        SourceChanged = "source_changed",
+        VerificationFailed = "verification_failed",
+        Other = "other",
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RelationRecord {
     #[serde(rename = "relation_id")]
     pub id: Uuid,
@@ -31,27 +45,197 @@ pub struct RelationRecord {
     pub relation_type: String,
     pub properties: Value,
     pub status: RelationStatus,
-    pub created_at: chrono::DateTime<chrono::FixedOffset>,
+    pub created_at: DateTime<FixedOffset>,
+    /// The referenced target entity's version when the reference was recorded or refreshed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_version: Option<i32>,
+    /// The referenced target entity's `updated_at` when the reference was recorded or refreshed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_updated_at: Option<DateTime<FixedOffset>>,
+    /// When the reference snapshot was recorded or last refreshed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referenced_at: Option<DateTime<FixedOffset>>,
+    /// True when the referenced target entity changed after the recorded snapshot.
+    #[serde(default)]
+    pub stale: bool,
+    /// The user who last verified this relation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_by: Option<Uuid>,
+    /// How the relation was verified against its source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_method: Option<String>,
+    /// When the relation was last verified; stamped by the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_at: Option<DateTime<FixedOffset>>,
+    /// When the relation should be doubted or reverified again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubt_after: Option<NaiveDate>,
+    /// Why the relation was demoted to `reference`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub demotion_reason: Option<DemotionReason>,
+    /// When the relation was demoted to `reference`; stamped by the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub demoted_at: Option<DateTime<FixedOffset>>,
 }
 
-impl TryFrom<Model> for RelationRecord {
-    type Error = YorishiroError;
+/// Stored reference and verification metadata, preserved on import.
+#[derive(Clone, Default)]
+pub(crate) struct RelationStamps {
+    pub reference_version: Option<i32>,
+    pub reference_updated_at: Option<DateTime<FixedOffset>>,
+    pub referenced_at: Option<DateTime<FixedOffset>>,
+    /// Whether the exported reference was already stale when it was recorded.
+    pub stale: bool,
+    pub verified_by: Option<Uuid>,
+    pub verification_method: Option<String>,
+    pub verified_at: Option<DateTime<FixedOffset>>,
+    pub doubt_after: Option<NaiveDate>,
+    pub demotion_reason: Option<DemotionReason>,
+    pub demoted_at: Option<DateTime<FixedOffset>>,
+}
 
-    fn try_from(model: Model) -> Result<Self, Self::Error> {
-        let status = RelationStatus::from_db_str(&model.status).ok_or_else(|| {
-            YorishiroError::Internal(format!("unknown relation status: {}", model.status).into())
-        })?;
-        Ok(Self {
-            id: model.id,
-            workspace_id: model.workspace_id,
-            source_id: model.source_id,
-            target_id: model.target_id,
-            relation_type: model.relation_type,
-            properties: model.properties,
-            status,
-            created_at: model.created_at,
-        })
+impl From<&RelationRecord> for RelationStamps {
+    fn from(record: &RelationRecord) -> Self {
+        Self {
+            reference_version: record.reference_version,
+            reference_updated_at: record.reference_updated_at,
+            referenced_at: record.referenced_at,
+            stale: record.stale,
+            verified_by: record.verified_by,
+            verification_method: record.verification_method.clone(),
+            verified_at: record.verified_at,
+            doubt_after: record.doubt_after,
+            demotion_reason: record.demotion_reason,
+            demoted_at: record.demoted_at,
+        }
     }
+}
+
+fn parse_status(model: &Model) -> Result<RelationStatus, YorishiroError> {
+    RelationStatus::from_db_str(&model.status).ok_or_else(|| {
+        YorishiroError::Internal(format!("unknown relation status: {}", model.status).into())
+    })
+}
+
+fn parse_demotion_reason(model: &Model) -> Result<Option<DemotionReason>, YorishiroError> {
+    model
+        .demotion_reason
+        .as_deref()
+        .map(|raw| {
+            DemotionReason::from_db_str(raw).ok_or_else(|| {
+                YorishiroError::Internal(format!("unknown demotion reason: {raw}").into())
+            })
+        })
+        .transpose()
+}
+
+fn target_is_stale(model: &Model, target: Option<(i32, DateTime<FixedOffset>)>) -> bool {
+    let (Some(reference_version), Some(reference_updated_at)) =
+        (model.reference_version, model.reference_updated_at)
+    else {
+        return false;
+    };
+    let Some((version, updated_at)) = target else {
+        return true;
+    };
+    version != reference_version
+        || updated_at.with_timezone(&Utc) != reference_updated_at.with_timezone(&Utc)
+}
+
+fn into_record(
+    model: Model,
+    target: Option<(i32, DateTime<FixedOffset>)>,
+) -> Result<RelationRecord, YorishiroError> {
+    let status = parse_status(&model)?;
+    let demotion_reason = parse_demotion_reason(&model)?;
+    let stale = target_is_stale(&model, target);
+    Ok(RelationRecord {
+        id: model.id,
+        workspace_id: model.workspace_id,
+        source_id: model.source_id,
+        target_id: model.target_id,
+        relation_type: model.relation_type,
+        properties: model.properties,
+        status,
+        created_at: model.created_at,
+        reference_version: model.reference_version,
+        reference_updated_at: model.reference_updated_at,
+        referenced_at: model.referenced_at,
+        stale,
+        verified_by: model.verified_by,
+        verification_method: model.verification_method,
+        verified_at: model.verified_at,
+        doubt_after: model.doubt_after,
+        demotion_reason,
+        demoted_at: model.demoted_at,
+    })
+}
+
+#[derive(FromQueryResult)]
+struct TargetStateRow {
+    id: Uuid,
+    version: i32,
+    updated_at: DateTime<FixedOffset>,
+}
+
+async fn target_state(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    target_id: Uuid,
+) -> Result<Option<(i32, DateTime<FixedOffset>)>, YorishiroError> {
+    use crate::models::_entities::entity_entities::{Column, Entity as Entities};
+    let row = Entities::find()
+        .select_only()
+        .columns([Column::Id, Column::Version, Column::UpdatedAt])
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::Id.eq(target_id))
+        .into_model::<TargetStateRow>()
+        .one(conn)
+        .await
+        .internal()?;
+    Ok(row.map(|row| (row.version, row.updated_at)))
+}
+
+async fn target_states_for_workspaces(
+    conn: &impl ConnectionTrait,
+    workspaces: &[Uuid],
+    target_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, (i32, DateTime<FixedOffset>)>, YorishiroError> {
+    use crate::models::_entities::entity_entities::{Column, Entity as Entities};
+
+    if target_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = Entities::find()
+        .select_only()
+        .columns([Column::Id, Column::Version, Column::UpdatedAt])
+        .filter(Column::WorkspaceId.is_in(workspaces.iter().copied()))
+        .filter(Column::Id.is_in(target_ids.iter().copied()))
+        .into_model::<TargetStateRow>()
+        .all(conn)
+        .await
+        .internal()?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id, (row.version, row.updated_at)))
+        .collect())
+}
+
+/// Converts stored relation rows for export, computing staleness from the target's current state.
+pub(crate) async fn records_for_export(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    models: Vec<Model>,
+) -> Result<Vec<RelationRecord>, YorishiroError> {
+    let target_ids: Vec<Uuid> = models.iter().map(|model| model.target_id).collect();
+    let states = target_states_for_workspaces(conn, &[workspace_id], &target_ids).await?;
+    models
+        .into_iter()
+        .map(|model| {
+            let target = states.get(&model.target_id).copied();
+            into_record(model, target)
+        })
+        .collect()
 }
 
 crate::models::stamped::stamped_behavior!(id, created);
@@ -76,9 +260,17 @@ pub struct CreateRelationInput {
     pub properties: Value,
 }
 
-pub(crate) struct SetRelationStatusInput {
+pub(crate) struct UpdateRelationInput {
     pub id: Uuid,
-    pub status: RelationStatus,
+    pub status: Option<RelationStatus>,
+    /// Records a fresh verification stamp using the authenticated actor and server time.
+    pub verification_method: Option<String>,
+    /// When the relation should next be doubted or checked.
+    pub doubt_after: Option<NaiveDate>,
+    /// Required when demoting to `reference`; stored as a closed kind.
+    pub demotion_reason: Option<DemotionReason>,
+    /// Captures the target's current version and `updated_at` as the reference snapshot.
+    pub refresh_reference: Option<bool>,
 }
 
 #[derive(Default)]
@@ -89,6 +281,8 @@ pub struct ListRelationsQuery {
     /// Restricts the listing to one state.
     /// `None` lists every state, so a caller that does not pass `status` sees deprecated and archived relations along with every other state.
     pub status: Option<RelationStatus>,
+    /// Restricts the listing to relations whose referenced target changed since the recorded snapshot (`true`) or not (`false`).
+    pub stale: Option<bool>,
     pub page: crate::models::pagination::ListParams,
 }
 
@@ -143,20 +337,29 @@ async fn validate_relation_type(
     Ok(())
 }
 
-/// Creates a new relation: verifies both the source and target entities exist and that `relation_type` matches the metaschema's source/target constraint, then persists it.
+/// Creates a new relation: verifies both the source and target entities exist and that `relation_type` matches the metaschema's source/target constraint, records a reference snapshot of the target, then persists it.
 pub async fn create(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     input: CreateRelationInput,
 ) -> Result<RelationRecord, YorishiroError> {
-    create_with_status(conn, workspace_id, input, RelationStatus::Active).await
+    create_with_stamps(
+        conn,
+        workspace_id,
+        input,
+        RelationStatus::Active,
+        RelationStamps::default(),
+    )
+    .await
 }
 
-pub(crate) async fn create_with_status(
+/// Creates a relation while preserving exported reference/verification stamps.
+pub(crate) async fn create_with_stamps(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     input: CreateRelationInput,
     status: RelationStatus,
+    stamps: RelationStamps,
 ) -> Result<RelationRecord, YorishiroError> {
     // Both endpoints are locked before they are read, in id order so two relations between the same
     // pair cannot deadlock. A delete marks an endpoint under the same lock, so it cannot slip in between
@@ -174,10 +377,32 @@ pub(crate) async fn create_with_status(
     let target = entity_entities::get(conn, workspace_id, input.target_id).await?;
     validate_relation_type(conn, workspace_id, &source, &target, &input.relation_type).await?;
 
-    let properties = if input.properties.is_null() {
+    let properties = if Value::is_null(&input.properties) {
         json!({})
     } else {
         input.properties
+    };
+
+    // A new relation records what its target looked like at creation unless an import carries its own snapshot.
+    // A fresh exported snapshot is rebound to the imported target's identity; an already stale one keeps its old
+    // snapshot so that stale relations stay stale after import.
+    let has_snapshot = stamps.reference_version.is_some() || stamps.reference_updated_at.is_some();
+    let snapshot_created = !has_snapshot;
+    let recapture = snapshot_created || !stamps.stale;
+    let reference_version = if recapture {
+        Some(target.version)
+    } else {
+        stamps.reference_version
+    };
+    let reference_updated_at = if recapture {
+        Some(target.updated_at.into())
+    } else {
+        stamps.reference_updated_at
+    };
+    let referenced_at = if snapshot_created {
+        Some(crate::data::time::now().into())
+    } else {
+        stamps.referenced_at
     };
 
     let active = ActiveModel {
@@ -187,29 +412,39 @@ pub(crate) async fn create_with_status(
         relation_type: ActiveValue::Set(input.relation_type.clone()),
         properties: ActiveValue::Set(properties),
         status: ActiveValue::Set(status.as_db_str().to_string()),
+        reference_version: ActiveValue::Set(reference_version),
+        reference_updated_at: ActiveValue::Set(reference_updated_at),
+        referenced_at: ActiveValue::Set(referenced_at),
+        verified_by: ActiveValue::Set(stamps.verified_by),
+        verification_method: ActiveValue::Set(stamps.verification_method),
+        verified_at: ActiveValue::Set(stamps.verified_at),
+        doubt_after: ActiveValue::Set(stamps.doubt_after),
+        demotion_reason: ActiveValue::Set(
+            stamps
+                .demotion_reason
+                .map(|reason| reason.as_db_str().to_string()),
+        ),
+        demoted_at: ActiveValue::Set(stamps.demoted_at),
         ..Default::default()
     };
-    active
-        .insert(conn)
-        .await
-        .map_err(|err| {
-            if YorishiroError::is_foreign_key_violation(&err) {
-                // Another transaction deleted an endpoint between the existence check and the insert.
-                YorishiroError::not_found(format!(
-                    "source '{}' or target '{}' no longer exists",
-                    input.source_id, input.target_id
-                ))
-            } else {
-                YorishiroError::conflict_on_unique(
-                    err,
-                    format!(
-                        "relation '{}' between '{}' and '{}' already exists",
-                        input.relation_type, input.source_id, input.target_id
-                    ),
-                )
-            }
-        })
-        .and_then(TryInto::try_into)
+    let saved = active.insert(conn).await.map_err(|err| {
+        if YorishiroError::is_foreign_key_violation(&err) {
+            // Another transaction deleted an endpoint between the existence check and the insert.
+            YorishiroError::not_found(format!(
+                "source '{}' or target '{}' no longer exists",
+                input.source_id, input.target_id
+            ))
+        } else {
+            YorishiroError::conflict_on_unique(
+                err,
+                format!(
+                    "relation '{}' between '{}' and '{}' already exists",
+                    input.relation_type, input.source_id, input.target_id
+                ),
+            )
+        }
+    })?;
+    into_record(saved, Some((target.version, target.updated_at.into())))
 }
 
 pub(crate) async fn get(
@@ -219,41 +454,128 @@ pub(crate) async fn get(
 ) -> Result<RelationRecord, YorishiroError> {
     use crate::models::_entities::entity_relations::Column;
 
-    Entity::find()
+    let row = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::Id.eq(id))
         .one(conn)
         .await
         .internal()?
-        .or_not_found(format!("relation '{id}' was not found"))
-        .and_then(TryInto::try_into)
+        .or_not_found(format!("relation '{id}' was not found"))?;
+    let target = target_state(conn, workspace_id, row.target_id).await?;
+    into_record(row, target)
 }
 
-/// Moves a relation to another state.
-/// Retiring a relation this way keeps the record that it existed, which deleting it does not; traversal stops following it either way.
+fn validation_error(message: impl Into<String>, hint: impl Into<String>) -> YorishiroError {
+    YorishiroError::ValidationFailed {
+        message: message.into(),
+        details: vec![],
+        hint: hint.into(),
+    }
+}
+
+/// Updates a relation's status, verification stamp, doubt date, reference snapshot, or demotion to reference.
+/// Retiring a relation keeps the record that it existed, which deleting it does not; traversal stops following non-active relations either way.
 pub(crate) async fn set_status(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    input: SetRelationStatusInput,
+    actor_user_id: Option<Uuid>,
+    input: UpdateRelationInput,
 ) -> Result<RelationRecord, YorishiroError> {
-    let existing = get(conn, workspace_id, input.id).await?;
+    use crate::models::_entities::entity_relations::Column;
 
-    let active = ActiveModel {
-        id: ActiveValue::Unchanged(existing.id),
-        status: ActiveValue::Set(input.status.as_db_str().to_string()),
+    if input.status.is_none()
+        && input.verification_method.is_none()
+        && input.doubt_after.is_none()
+        && input.demotion_reason.is_none()
+        && input.refresh_reference != Some(true)
+    {
+        return Err(validation_error(
+            "provide at least one relation update",
+            "send status, verification_method, doubt_after, demotion_reason, or refresh_reference",
+        ));
+    }
+
+    let existing_model = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::Id.eq(input.id))
+        .one(conn)
+        .await
+        .internal()?
+        .or_not_found(format!("relation '{}' was not found", input.id))?;
+    let existing_record = {
+        let target = target_state(conn, workspace_id, existing_model.target_id).await?;
+        into_record(existing_model.clone(), target)?
+    };
+    let effective_status = input.status.unwrap_or(existing_record.status);
+
+    if input.demotion_reason.is_some() && effective_status != RelationStatus::Reference {
+        return Err(validation_error(
+            "demotion_reason is only recorded when status is 'reference'",
+            "set status to 'reference' with a demotion_reason kind",
+        ));
+    }
+    let existing_reason = existing_record.demotion_reason;
+    if effective_status == RelationStatus::Reference
+        && input.demotion_reason.is_none()
+        && existing_reason.is_none()
+    {
+        return Err(validation_error(
+            "demoting a relation to reference requires a demotion_reason kind",
+            "provide evidence_unavailable, source_changed, verification_failed, or other",
+        ));
+    }
+
+    let now: DateTime<FixedOffset> = crate::data::time::now().into();
+    let mut active = ActiveModel {
+        id: ActiveValue::Unchanged(input.id),
         ..Default::default()
     };
-    // A delete between `get` and this update surfaces as `RecordNotUpdated`, which maps to the same 404 as `get`.
-    active
-        .update(conn)
-        .await
-        .map_err(|err| {
-            YorishiroError::not_found_on_missing(
-                err,
-                format!("relation '{}' was not found", input.id),
-            )
-        })
-        .and_then(TryInto::try_into)
+    if let Some(status) = input.status {
+        active.status = ActiveValue::Set(status.as_db_str().to_string());
+    }
+    if let Some(method) = input.verification_method {
+        let method = method.trim();
+        if method.is_empty() {
+            return Err(validation_error(
+                "verification_method must not be empty",
+                "pass how the relation was checked, or omit it to leave the verification stamp unchanged",
+            ));
+        }
+        active.verification_method = ActiveValue::Set(Some(method.to_string()));
+        active.verified_by = ActiveValue::Set(actor_user_id);
+        active.verified_at = ActiveValue::Set(Some(now));
+    }
+    if let Some(doubt_after) = input.doubt_after {
+        active.doubt_after = ActiveValue::Set(Some(doubt_after));
+    }
+    if effective_status == RelationStatus::Reference {
+        if let Some(reason) = input.demotion_reason {
+            active.demotion_reason = ActiveValue::Set(Some(reason.as_db_str().to_string()));
+        }
+        if existing_record.status != RelationStatus::Reference
+            || existing_record.demoted_at.is_none()
+        {
+            active.demoted_at = ActiveValue::Set(Some(now));
+        }
+    }
+    let refreshed_target = if input.refresh_reference == Some(true) {
+        let target = entity_entities::get(conn, workspace_id, existing_model.target_id).await?;
+        active.reference_version = ActiveValue::Set(Some(target.version));
+        active.reference_updated_at = ActiveValue::Set(Some(target.updated_at.into()));
+        active.referenced_at = ActiveValue::Set(Some(now));
+        Some((target.version, target.updated_at.into()))
+    } else {
+        None
+    };
+
+    let saved = active.update(conn).await.map_err(|err| {
+        YorishiroError::not_found_on_missing(err, format!("relation '{}' was not found", input.id))
+    })?;
+    let target = match refreshed_target {
+        Some(target) => Some(target),
+        None => target_state(conn, workspace_id, saved.target_id).await?,
+    };
+    into_record(saved, target)
 }
 
 pub async fn delete(
@@ -317,16 +639,61 @@ async fn list_workspaces(
     if let Some(status) = query.status {
         select = select.filter(Column::Status.eq(status.as_db_str()));
     }
+    if let Some(stale) = query.stale {
+        use crate::models::_entities::entity_entities as target;
+        let fresh = Query::select()
+            .expr(Expr::val(1))
+            .from(target::Entity)
+            .and_where(
+                Expr::col((target::Entity, target::Column::Id))
+                    .eq(Expr::col((Entity, Column::TargetId))),
+            )
+            .and_where(
+                Expr::col((target::Entity, target::Column::WorkspaceId))
+                    .eq(Expr::col((Entity, Column::WorkspaceId))),
+            )
+            .and_where(
+                Expr::col((target::Entity, target::Column::Version))
+                    .eq(Expr::col((Entity, Column::ReferenceVersion))),
+            )
+            .and_where(
+                Expr::col((target::Entity, target::Column::UpdatedAt))
+                    .eq(Expr::col((Entity, Column::ReferenceUpdatedAt))),
+            )
+            .to_owned();
+        let has_reference = Condition::all()
+            .add(Column::ReferenceVersion.is_not_null())
+            .add(Column::ReferenceUpdatedAt.is_not_null());
+        if stale {
+            select = select
+                .filter(has_reference)
+                .filter(Expr::exists(fresh).not());
+        } else {
+            select = select.filter(
+                Condition::any()
+                    .add(Column::ReferenceVersion.is_null())
+                    .add(Column::ReferenceUpdatedAt.is_null())
+                    .add(Expr::exists(fresh)),
+            );
+        }
+    }
 
-    select
+    let rows = select
         .order_by_desc(Column::CreatedAt)
         .order_by_desc(Column::Id)
         .limit(query.page.limit())
         .offset(query.page.offset())
         .all(conn)
         .await
-        .internal()
-        .and_then(|rows| rows.into_iter().map(TryInto::try_into).collect())
+        .internal()?;
+    let target_ids: Vec<Uuid> = rows.iter().map(|row| row.target_id).collect();
+    let by_target = target_states_for_workspaces(conn, workspaces, &target_ids).await?;
+    rows.into_iter()
+        .map(|row| {
+            let target = by_target.get(&row.target_id).copied();
+            into_record(row, target)
+        })
+        .collect()
 }
 
 /// Counts how many relations a workspace holds, for workspace-detail summaries.
@@ -440,6 +807,7 @@ fn neighbor_branch(
         (entity::Column::EntityType, "entity_entity_type"),
         (entity::Column::Version, "entity_version"),
         (entity::Column::Data, "entity_data"),
+        (entity::Column::Provenance, "entity_provenance"),
         (entity::Column::CreatedAt, "entity_created_at"),
         (entity::Column::UpdatedAt, "entity_updated_at"),
         (entity::Column::CreatedBy, "entity_created_by"),
@@ -621,7 +989,7 @@ pub(crate) async fn delete_for_actor(
 pub(crate) async fn set_status_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
-    input: SetRelationStatusInput,
+    input: UpdateRelationInput,
 ) -> Result<RelationRecord, YorishiroError> {
     let id = input.id;
     crate::models::iam::session::WorkspaceSession::run(
@@ -629,7 +997,15 @@ pub(crate) async fn set_status_for_actor(
         actor,
         crate::models::iam::access::WorkspaceTarget::Relation(id),
         Some(crate::models::iam::policy::Action::UpdateRelation),
-        async |session| set_status(session.txn(), session.workspace_id()?, input).await,
+        async |session| {
+            set_status(
+                session.txn(),
+                session.workspace_id()?,
+                session.ctx.user_id,
+                input,
+            )
+            .await
+        },
     )
     .await
 }

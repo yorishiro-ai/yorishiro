@@ -258,6 +258,7 @@ async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
             &ctx.db,
             setup.workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: serde_json::json!({ "title": "before" }),
             },
@@ -269,6 +270,7 @@ async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
             &ctx.db,
             setup.workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: serde_json::json!({ "title": "also before" }),
             },
@@ -290,6 +292,7 @@ async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
             &ctx.db,
             setup.workspace_id,
             entity_entities::UpdateEntityInput {
+                provenance: None,
                 id: survivor.id,
                 data: serde_json::json!({ "title": "overwritten" }),
                 updated_by: None,

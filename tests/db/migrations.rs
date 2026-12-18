@@ -1195,3 +1195,129 @@ async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_le
     })
     .await;
 }
+
+async fn verify_memory_provenance_migration(uri: &str) {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let db = Database::connect(uri).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let backend = db.get_database_backend();
+    let columns = async |table: &str| -> Vec<String> {
+        let sql = if backend == DbBackend::Postgres {
+            format!(
+                "SELECT column_name AS name FROM information_schema.columns \
+                 WHERE table_schema = current_schema() AND table_name = '{table}'"
+            )
+        } else {
+            format!("SELECT name FROM pragma_table_info('{table}')")
+        };
+        db.query_all_raw(Statement::from_string(backend, sql))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.try_get::<String>("", "name").unwrap())
+            .collect()
+    };
+    let has_reference_check = async || -> bool {
+        let sql = if backend == DbBackend::Postgres {
+            "SELECT pg_get_constraintdef(oid) AS sql FROM pg_constraint \
+             WHERE conname = 'content_relations_status_check'"
+                .to_owned()
+        } else {
+            "SELECT sql FROM sqlite_master \
+             WHERE type = 'table' AND name = 'entity_relations'"
+                .to_owned()
+        };
+        db.query_all_raw(Statement::from_string(backend, sql))
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| {
+                row.try_get::<String>("", "sql")
+                    .unwrap()
+                    .contains("reference")
+            })
+    };
+
+    assert!(
+        columns("entity_entities")
+            .await
+            .iter()
+            .any(|name| name == "provenance")
+    );
+    let relation_columns = columns("entity_relations").await;
+    for column in [
+        "reference_version",
+        "reference_updated_at",
+        "referenced_at",
+        "verified_by",
+        "verification_method",
+        "verified_at",
+        "doubt_after",
+        "demotion_reason",
+        "demoted_at",
+    ] {
+        assert!(
+            relation_columns.iter().any(|name| name == column),
+            "{column}"
+        );
+    }
+    assert!(has_reference_check().await);
+
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert!(
+        !columns("entity_entities")
+            .await
+            .iter()
+            .any(|name| name == "provenance")
+    );
+    assert!(
+        !columns("entity_relations")
+            .await
+            .iter()
+            .any(|name| name == "reference_version")
+    );
+    assert!(!has_reference_check().await);
+
+    Migrator::up(&db, None).await.unwrap();
+    assert!(
+        columns("entity_entities")
+            .await
+            .iter()
+            .any(|name| name == "provenance")
+    );
+    assert!(
+        columns("entity_relations")
+            .await
+            .iter()
+            .any(|name| name == "reference_version")
+    );
+    assert!(has_reference_check().await);
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn memory_provenance_migration_round_trips_on_both_backends() {
+    let _environment = crate::EnvironmentRead::enter();
+    if crate::require_sqlite_backend() {
+        yorishiro::db::register_sqlite_extensions();
+        let directory = tempfile::tempdir().unwrap();
+        let uri = format!(
+            "sqlite://{}?mode=rwc",
+            directory.path().join("memory-provenance.sqlite").display()
+        );
+        verify_memory_provenance_migration(&uri).await;
+    } else {
+        let config = App::load_config(&loco_rs::environment::Environment::Test)
+            .await
+            .unwrap();
+        let uri = crate::requests::postgres::create(&config.database.uri).await;
+        let outcome = std::panic::AssertUnwindSafe(verify_memory_provenance_migration(&uri))
+            .catch_unwind()
+            .await;
+        crate::requests::postgres::drop(&uri).await;
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}

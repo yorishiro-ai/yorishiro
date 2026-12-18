@@ -13,6 +13,9 @@ pub struct CreateEntityRequest {
     pub entity_type: String,
     /// Entity body (JSON object) conforming to the schema's `fields` definition.
     pub data: Value,
+    /// Optional provenance metadata: origin kind, usable scope, invalidating events, and unseen scopes with reasons.
+    #[serde(default)]
+    pub provenance: Option<entity_entities::EntityProvenance>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -52,6 +55,9 @@ impl From<RecallParams> for crate::models::recall::RecallQuery {
 pub(crate) struct UpdateEntityRequest {
     #[schemars(with = "serde_json::Map<String, Value>")]
     pub(crate) data: Value,
+    /// Replaces provenance metadata when present; omitted keeps the stored metadata.
+    #[serde(default)]
+    pub(crate) provenance: Option<entity_entities::EntityProvenance>,
     /// The entity's `updated_at` as the client read it; a mismatch is refused with a conflict so a stale writer cannot clobber a newer write.
     #[serde(default)]
     pub(crate) expected_updated_at: Option<DateTime<Utc>>,
@@ -83,6 +89,7 @@ impl From<CreateEntityRequest> for entity_entities::CreateEntityInput {
         Self {
             entity_type: request.entity_type,
             data: request.data,
+            provenance: request.provenance,
         }
     }
 }

@@ -18,6 +18,7 @@ mod validation;
 
 use crate::models::_entities::entity_entities::Column;
 pub use crate::models::_entities::entity_entities::{ActiveModel, Entity, Model};
+use crate::models::db_enum::db_enum;
 use crate::models::schema_schemas::metaschema;
 
 /// Written by hand because the generated `Model` carries `embedding_sync_token`, which the entity hardening script treats as secret-bearing and therefore strips `Debug` from.
@@ -32,6 +33,7 @@ impl std::fmt::Debug for Model {
             .field("schema_version", &self.schema_version)
             .field("entity_type", &self.entity_type)
             .field("data", &self.data)
+            .field("provenance", &self.provenance)
             .field("created_by", &self.created_by)
             .field("updated_by", &self.updated_by)
             .field("created_at", &self.created_at)
@@ -218,6 +220,44 @@ pub(crate) async fn touch_content_revision(
     Ok(())
 }
 
+db_enum! {
+    /// How a stored record came to exist: researched, decided, or absent.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ProvenanceOriginKind {
+        Researched = "researched",
+        Decided = "decided",
+        Absent = "absent",
+    }
+}
+
+/// A scope that was not seen or not checked, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnverifiedScope {
+    pub scope: String,
+    pub reason: String,
+}
+
+/// Provenance attached to an entity when callers need to know how far a record can be used
+/// and what remains unverified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntityProvenance {
+    pub origin_kind: ProvenanceOriginKind,
+    /// Scope in which the record may be used; omitted when unrestricted or unstated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usable_scope: Option<String>,
+    /// Events that should remove or revisit this provenance when they happen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invalidating_events: Vec<String>,
+    /// Scopes not seen or not checked, each with its reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unverified_scopes: Vec<UnverifiedScope>,
+}
+
+// `EntityRecord` reads this column directly from query results.
+impl sea_orm::TryGetableFromJson for EntityProvenance {}
+
 /// A stored entity.
 /// `created_by`/`updated_by` are absent for entities touched by an unattributed access key.
 //
@@ -235,6 +275,9 @@ pub struct EntityRecord {
     pub version: i32,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub data: Value,
+    /// Provenance metadata describing origin, usable scope, invalidating events and unseen scopes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<EntityProvenance>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub created_by: Option<Uuid>,
@@ -251,6 +294,9 @@ impl From<Model> for EntityRecord {
             entity_type: row.entity_type,
             version: row.version,
             data: row.data,
+            provenance: row
+                .provenance
+                .and_then(|value| serde_json::from_value(value).ok()),
             created_at: row.created_at.into(),
             updated_at: row.updated_at.into(),
             created_by: row.created_by,
@@ -262,12 +308,15 @@ impl From<Model> for EntityRecord {
 pub struct CreateEntityInput {
     pub entity_type: String,
     pub data: Value,
+    pub provenance: Option<EntityProvenance>,
 }
 
 pub struct UpdateEntityInput {
     pub id: Uuid,
     pub data: Value,
     pub updated_by: Option<Uuid>,
+    /// Replaces provenance when present; omitted keeps the stored metadata.
+    pub provenance: Option<EntityProvenance>,
     /// The `updated_at` the client read before editing; a mismatch is a conflict, so a stale writer cannot clobber a newer write.
     pub expected_updated_at: Option<DateTime<Utc>>,
 }

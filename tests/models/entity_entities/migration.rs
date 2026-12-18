@@ -46,6 +46,7 @@ async fn migration_diagnostics_inspect_each_stored_body_and_nested_required_fiel
                 &ctx.db,
                 fixture.workspace_id,
                 entity_entities::CreateEntityInput {
+                    provenance: None,
                     entity_type: "note".into(),
                     data: valid,
                 },
@@ -85,6 +86,7 @@ async fn migration_diagnostics_inspect_each_stored_body_and_nested_required_fiel
             &ctx.db,
             fixture.workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: serde_json::json!({"title":"current", "category":"general"}),
             },

@@ -51,6 +51,7 @@ pub(crate) async fn update_entity(
         &actor,
         entity_id,
         body.data,
+        body.provenance,
         body.expected_updated_at,
     )
     .await?;
@@ -239,7 +240,7 @@ pub fn routes() -> Routes {
         .add(
             "/{entity_id}",
             aide::axum::routing::put_with(update_entity, |op| {
-                super::mcp::document_tool(op.id("UpdateEntity"), "update_entity", "Replace an entity's data. Pass expected_updated_at from a prior read to prevent overwriting a concurrent update.")
+                super::mcp::document_tool(op.id("UpdateEntity"), "update_entity", "Replace an entity's data. Pass provenance to replace provenance metadata, or omit it to keep the stored metadata. Pass expected_updated_at from a prior read to prevent overwriting a concurrent update.")
             }),
         )
         .add(

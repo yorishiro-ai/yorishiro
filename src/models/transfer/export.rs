@@ -69,8 +69,9 @@ pub(crate) async fn export_jsonl(
         let rows = relation_pages.all(conn).await.internal()?;
         let Some(last) = rows.last() else { break };
         let next = last.id;
-        for row in rows {
-            output.append(&ExportRecord::Relation(row.try_into()?))?;
+        let records = entity_relations::records_for_export(conn, workspace_id, rows).await?;
+        for record in records {
+            output.append(&ExportRecord::Relation(record))?;
         }
         relation_pages.after(next);
     }

@@ -56,6 +56,7 @@ async fn insert_entity(
         &ctx.db,
         workspace_id,
         entity_entities::CreateEntityInput {
+            provenance: None,
             entity_type: "note".into(),
             data: serde_json::json!({ "title": title }),
         },

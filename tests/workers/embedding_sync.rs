@@ -491,6 +491,7 @@ mod conflict {
             &ctx.db,
             workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: serde_json::json!({ "title": "original" }),
             },
@@ -547,6 +548,7 @@ mod conflict {
             &ctx.db,
             workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "plain".into(),
                 data: serde_json::json!({ "title": "not embedded" }),
             },
@@ -833,6 +835,7 @@ mod conflict {
                 &ctx.db,
                 workspace_id,
                 entity_entities::CreateEntityInput {
+                    provenance: None,
                     entity_type: "note".into(),
                     data: serde_json::json!({"title":"second"}),
                 },
@@ -845,6 +848,7 @@ mod conflict {
                 &ctx.db,
                 workspace_id,
                 entity_entities::CreateEntityInput {
+                    provenance: None,
                     entity_type: "note".into(),
                     data: serde_json::json!({"title":"third"}),
                 },
@@ -1318,6 +1322,7 @@ mod conflict {
             &harness.ctx.db,
             workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: serde_json::json!({"title":"second"}),
             },
@@ -1729,6 +1734,7 @@ mod conflict {
                         &ctx.db,
                         workspace_id,
                         entity_entities::UpdateEntityInput {
+                            provenance: None,
                             id: entity_id,
                             data: serde_json::json!({"title":"changed while embedding"}),
                             updated_by: None,
