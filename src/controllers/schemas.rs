@@ -16,6 +16,8 @@ use crate::dtos::schemas::{
 };
 use crate::models::schema_schemas::{self, SchemaBodyRecord, SchemaRecord, SchemaSummary};
 
+pub(crate) const CREATE_SCHEMA_DESCRIPTION: &str = "Create the workspace's schema or activate its next version and archive the previous active version. Supply a definition or a template from your library. Fork a marketplace template into your library first.";
+
 pub(crate) async fn delete_schema(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -152,7 +154,7 @@ pub fn routes() -> Routes {
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_schema, |op| op.id("CreateSchema").description("Give the workspace its schema or add a version to it: a workspace has one schema, so a definition or library template becomes its next version. Fork a marketplace template into your library first.")),
+            aide::axum::routing::post_with(create_schema, |op| op.id("CreateSchema").description(CREATE_SCHEMA_DESCRIPTION)),
         )
         .add(
             "/active",

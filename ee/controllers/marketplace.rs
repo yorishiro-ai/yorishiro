@@ -13,6 +13,8 @@ use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
 use uuid::Uuid;
 
+pub(crate) const SUBMIT_REVIEW_DESCRIPTION: &str = "Create or replace your review of a template.";
+
 use crate::dtos::common::TemplateIdPath;
 use crate::edition::ee::dtos::marketplace::{
     ForkParams, ForkResponse, MarketplaceVersionPath, PublishVersionRequest as PublishVersionInput,
@@ -182,7 +184,7 @@ pub fn routes() -> Routes {
             "/{template_id}/reviews",
             aide::axum::routing::post_with(submit_review, |op| {
                 op.id("CreateMarketplaceReview")
-                    .description("Create or replace your review of a template.")
+                    .description(SUBMIT_REVIEW_DESCRIPTION)
             }),
         )
         .add(

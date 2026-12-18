@@ -8,7 +8,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::iam::policy::{AccessLevel, Action, Policy, Service, VERSION};
+use crate::models::iam::policy::{Action, Policy, Service, VERSION};
 
 pub(crate) const ADMINISTRATOR_ACCESS: &str = "AdministratorAccess";
 pub(crate) const POWER_USER_ACCESS: &str = "PowerUserAccess";
@@ -127,9 +127,7 @@ pub(crate) fn managed_document(name: &str) -> Option<serde_json::Value> {
         READ_ONLY_ACCESS => {
             let reads: Vec<String> = Action::ALL
                 .iter()
-                .filter(|action| {
-                    matches!(action.access_level(), AccessLevel::List | AccessLevel::Read)
-                })
+                .filter(|action| action.is_read_only())
                 .map(|action| action.qualified())
                 .collect();
             json!({"Effect": "Allow", "Action": reads, "Resource": "*"})
@@ -138,8 +136,7 @@ pub(crate) fn managed_document(name: &str) -> Option<serde_json::Value> {
             let reads: Vec<String> = Action::ALL
                 .iter()
                 .filter(|action| {
-                    WORKSPACE_DATA_SERVICES.contains(&action.service())
-                        && matches!(action.access_level(), AccessLevel::List | AccessLevel::Read)
+                    WORKSPACE_DATA_SERVICES.contains(&action.service()) && action.is_read_only()
                 })
                 .map(|action| action.qualified())
                 .collect();
@@ -149,9 +146,7 @@ pub(crate) fn managed_document(name: &str) -> Option<serde_json::Value> {
             let work: Vec<String> = Action::ALL
                 .iter()
                 .filter(|action| match action.service() {
-                    Service::Workspace => {
-                        matches!(action.access_level(), AccessLevel::List | AccessLevel::Read)
-                    }
+                    Service::Workspace => action.is_read_only(),
                     service => WORKSPACE_DATA_SERVICES.contains(&service),
                 })
                 .map(|action| action.qualified())

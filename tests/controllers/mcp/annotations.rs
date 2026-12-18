@@ -1,13 +1,14 @@
 use serde_json::{Value, json};
 use yorishiro::App;
-use yorishiro::models::iam::policy::{AccessLevel, Action};
+use yorishiro::controllers::mcp::tool_name_for_operation;
+use yorishiro::models::iam::policy::Action;
 
 use crate::requests::{
     boot_request,
     fixtures::{TenantArgs, TestTenant},
 };
 
-use super::{initialize, mcp_call, tool_inventory};
+use super::{documented_operations, initialize, mcp_call, tool_inventory};
 
 #[tokio::test]
 async fn advertised_tool_annotations_agree_with_rest_actions() {
@@ -27,6 +28,9 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
         .await;
         let tools = tool_inventory(&listed);
         let spec = request.get("/docs/openapi.json").await.json::<Value>();
+        let actions: std::collections::HashMap<_, _> = documented_operations(&spec)
+            .filter_map(|(id, _)| Some((tool_name_for_operation(id), Action::from_name(id)?)))
+            .collect();
         let mut matched = 0;
         for tool in tools {
             let name = tool["name"].as_str().unwrap();
@@ -35,34 +39,33 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
             for hint in ["readOnlyHint", "destructiveHint", "idempotentHint"] {
                 assert!(annotations[hint].is_boolean(), "{name}: {hint}");
             }
-            let id: String = name
-                .split('_')
-                .map(|word| {
-                    let (first, rest) = word.split_at(1);
-                    first.to_ascii_uppercase() + rest
-                })
-                .collect();
-            if let Some(action) = Action::from_name(&id)
-                && spec["paths"].as_object().unwrap().values().any(|path| {
-                    path.as_object()
-                        .unwrap()
-                        .values()
-                        .any(|operation| operation["operationId"] == id)
-                })
-            {
+            // openWorldHint is left at the specification's default unless a tool proves otherwise.
+            assert!(
+                annotations
+                    .get("openWorldHint")
+                    .is_none_or(Value::is_boolean),
+                "{name}: openWorldHint"
+            );
+            if let Some(action) = actions.get(name) {
                 matched += 1;
-                assert_eq!(
-                    annotations["readOnlyHint"],
-                    matches!(action.access_level(), AccessLevel::List | AccessLevel::Read),
-                    "{name}"
-                );
+                assert_eq!(annotations["readOnlyHint"], action.is_read_only(), "{name}");
             }
         }
         assert!(matched > 30, "only {matched} REST operations matched");
+        let search = tools
+            .iter()
+            .find(|tool| tool["name"] == "search_entities")
+            .unwrap();
+        assert_ne!(search["annotations"]["openWorldHint"], false);
         for (name, read_only, destructive, idempotent) in [
             ("preview_migration", true, false, true),
             ("simulate_principal_policy", true, false, true),
             ("create_access_key", false, false, false),
+            ("create_entity", false, false, false),
+            ("create_policy_version", false, true, false),
+            ("create_schema", false, true, false),
+            #[cfg(feature = "enterprise")]
+            ("create_marketplace_review", false, true, false),
             ("undo_migration_job", false, true, false),
             ("disable_tenant", false, true, false),
             #[cfg(feature = "enterprise")]

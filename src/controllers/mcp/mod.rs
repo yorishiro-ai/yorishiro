@@ -44,7 +44,7 @@ use crate::models::access_keys::AuthContext;
 pub(crate) use oauth::McpRestRequest;
 
 pub(crate) use authorize::VerifyOutcome;
-pub use policy::{McpToolPolicy, McpToolSet};
+pub use policy::{McpToolPolicy, McpToolSet, tool_name_for_operation};
 pub(crate) use rest::document_tool;
 pub use server::YorishiroMcpServer;
 

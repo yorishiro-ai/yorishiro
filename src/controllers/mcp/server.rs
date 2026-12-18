@@ -137,9 +137,9 @@ impl YorishiroMcpServer {
         let supports_cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
+        // rmcp lists tools sorted by name, which the cursor's binary search relies on.
         let mut tools = self.tool_router.list_all();
         tools.retain(|tool| self.tool_policy.allows(&self.ctx, tool.name.as_ref()));
-        tools.sort_unstable_by(|left, right| left.name.cmp(&right.name));
         let start = match cursor {
             Some(cursor) => {
                 let name = cursor.strip_prefix("tools:").unwrap_or_default();

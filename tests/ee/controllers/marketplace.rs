@@ -533,6 +533,24 @@ async fn publish_list_fork_and_review_round_trip() {
             review.text()
         );
 
+        let replaced = crate::controllers::mcp::call_tool(
+            &request,
+            &session,
+            &forker.api_key,
+            "create_marketplace_review",
+            json!({"template_id": template_id, "rating": 5, "comment": "updated through MCP"}),
+        )
+        .await;
+        let replaced = crate::controllers::mcp::tool_result_json(&replaced);
+        assert_eq!(replaced["review_id"], review.json::<serde_json::Value>()["review_id"]);
+        let listed = request
+            .get(&format!("/api/marketplace/{template_id}/reviews"))
+            .add_header("Authorization", format!("Bearer {}", owner.api_key))
+            .await;
+        listed.assert_status_ok();
+        assert_eq!(listed.json::<Vec<serde_json::Value>>(), vec![replaced.clone()]);
+        assert_eq!(replaced["comment"], "updated through MCP");
+
         let listing_with_review_body = listings(&request, &owner.api_key).await;
         let reviewed = listing_with_review_body
             .iter()

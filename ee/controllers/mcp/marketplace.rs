@@ -59,8 +59,8 @@ pub(crate) struct PublishArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReviewArgs {
     template_id: Uuid,
-    rating: i16,
-    comment: Option<String>,
+    #[serde(flatten)]
+    review: marketplace::SubmitReviewRequest,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -188,7 +188,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(description = "Create or replace your review of a template.")]
+    #[tool(description = crate::edition::ee::controllers::marketplace::SUBMIT_REVIEW_DESCRIPTION)]
     pub(crate) async fn create_marketplace_review(
         &self,
         Parameters(input): Parameters<ReviewArgs>,
@@ -196,16 +196,8 @@ impl YorishiroMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let actor = verified!(self, parts);
         render(
-            marketplace::submit_review(
-                self.app_context(),
-                &actor,
-                input.template_id,
-                marketplace::SubmitReviewRequest {
-                    rating: input.rating,
-                    comment: input.comment,
-                },
-            )
-            .await,
+            marketplace::submit_review(self.app_context(), &actor, input.template_id, input.review)
+                .await,
         )
     }
 

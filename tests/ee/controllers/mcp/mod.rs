@@ -11,7 +11,7 @@ pub(crate) use crate::controllers::mcp::{
 
 use std::collections::HashSet;
 
-use yorishiro::controllers::mcp::community_tool_router;
+use yorishiro::controllers::mcp::{community_tool_router, tool_name_for_operation};
 use yorishiro::edition::ee::controllers::mcp::tool_router;
 use yorishiro::models::iam::policy::{Action, Service};
 
@@ -61,13 +61,7 @@ async fn tool_names_match_the_policy_action_catalog() {
             if action.service() == Service::Compute {
                 continue; // Compute actions currently authorize model operations only.
             }
-            let mut tool = String::new();
-            for (index, ch) in action.name().chars().enumerate() {
-                if index != 0 && ch.is_ascii_uppercase() {
-                    tool.push('_');
-                }
-                tool.push(ch.to_ascii_lowercase());
-            }
+            let tool = tool_name_for_operation(action.name());
             assert!(expected.insert(tool), "duplicate tool name for {action:?}");
         }
         expected.insert("get_caller_identity".to_owned());
