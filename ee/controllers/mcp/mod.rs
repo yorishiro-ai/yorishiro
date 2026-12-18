@@ -20,28 +20,31 @@ use crate::models::iam::policy::Service;
 
 struct ManagementToolPolicy;
 
+/// Enterprise tools that select a workspace like the community ones do.
+const ENTERPRISE_WORKSPACE_SELECTION_TOOLS: &[&str] = &[
+    "apply_schema_merge",
+    "create_schema_fork",
+    "delete_schema_fork",
+    "delete_workspace_embedding_provider",
+    "delete_workspace_entity_columns",
+    "delete_workspace_worker_class",
+    "get_schema_fork",
+    "get_workspace_embedding_provider",
+    "get_workspace_worker_class",
+    "list_schema_forks",
+    "list_schema_upstream_changes",
+    "list_workspace_entity_columns",
+    "preview_schema_merge",
+    "update_schema_fork",
+    "update_workspace_embedding_provider",
+    "update_workspace_entity_columns",
+    "update_workspace_worker_class",
+];
+
 impl McpToolPolicy for ManagementToolPolicy {
     fn accepts_workspace_selection(&self, name: &str) -> bool {
         crate::controllers::mcp::policy::workspace_selection_tool(name)
-            || matches!(
-                name,
-                |"create_schema_fork"| "delete_workspace_embedding_provider"
-                    | "delete_schema_fork"
-                    | "get_workspace_embedding_provider"
-                    | "get_schema_fork"
-                    | "get_workspace_worker_class"
-                    | "list_workspace_entity_columns"
-                    | "list_schema_forks"
-                    | "list_schema_upstream_changes"
-                    | "apply_schema_merge"
-                    | "preview_schema_merge"
-                    | "delete_workspace_entity_columns"
-                    | "delete_workspace_worker_class"
-                    | "update_workspace_embedding_provider"
-                    | "update_workspace_entity_columns"
-                    | "update_workspace_worker_class"
-                    | "update_schema_fork"
-            )
+            || ENTERPRISE_WORKSPACE_SELECTION_TOOLS.contains(&name)
     }
 
     fn allows(&self, ctx: &loco_rs::app::AppContext, name: &str) -> bool {

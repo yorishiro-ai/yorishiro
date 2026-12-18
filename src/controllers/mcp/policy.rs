@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::LazyLock};
 
 use rmcp::model::ToolAnnotations;
 
-use crate::models::iam::policy::{AccessLevel, Action};
+use crate::models::iam::policy::Action;
 
 use super::{
     AppContext, Arc, ToolRouter, YorishiroMcpServer, community_tool_router, compose_tool_routers,
@@ -20,57 +20,59 @@ pub trait McpToolPolicy: Send + Sync {
     }
 }
 
+/// Tools that take the workspace selector when their schema does not already declare one.
+const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
+    "archive_schema",
+    "create_access_key",
+    "create_entity",
+    "create_import_job",
+    "create_relation",
+    "create_schema",
+    "delete_entity",
+    "delete_entity_version",
+    "delete_relation",
+    "delete_schema",
+    "export_workspace",
+    "fill_entity_defaults",
+    "get_active_schema",
+    "get_caller_identity",
+    "get_entity",
+    "get_entity_drift",
+    "get_entity_type_json_schema",
+    "get_entity_version",
+    "get_group",
+    "get_import_job",
+    "get_migration_job",
+    "get_policy",
+    "get_policy_version",
+    "get_relation",
+    "get_schema",
+    "get_schema_version",
+    "list_api_events",
+    "list_attached_group_policies",
+    "list_attached_user_policies",
+    "list_entities",
+    "list_entity_versions",
+    "list_groups",
+    "list_groups_for_user",
+    "list_policies",
+    "list_policy_versions",
+    "list_relations",
+    "list_schema_versions",
+    "list_schemas",
+    "preview_migration",
+    "recall_entity_context",
+    "reindex_workspace",
+    "restore_entity_version",
+    "search_entities",
+    "undo_migration_job",
+    "update_entity",
+    "update_relation",
+    "update_schema",
+];
+
 pub(crate) fn workspace_selection_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "archive_schema"
-            | "create_access_key"
-            | "create_entity"
-            | "create_relation"
-            | "create_schema"
-            | "delete_entity"
-            | "delete_relation"
-            | "delete_schema"
-            | "export_workspace"
-            | "fill_entity_defaults"
-            | "get_active_schema"
-            | "get_entity"
-            | "get_entity_drift"
-            | "get_entity_type_json_schema"
-            | "get_group"
-            | "get_policy"
-            | "get_policy_version"
-            | "get_relation"
-            | "get_schema"
-            | "get_schema_version"
-            | "get_import_job"
-            | "create_import_job"
-            | "list_attached_group_policies"
-            | "list_attached_user_policies"
-            | "list_entities"
-            | "list_groups"
-            | "list_groups_for_user"
-            | "list_api_events"
-            | "list_policies"
-            | "list_policy_versions"
-            | "list_relations"
-            | "list_schemas"
-            | "list_schema_versions"
-            | "preview_migration"
-            | "get_migration_job"
-            | "recall_entity_context"
-            | "reindex_workspace"
-            | "search_entities"
-            | "update_relation"
-            | "update_schema"
-            | "undo_migration_job"
-            | "update_entity"
-            | "get_caller_identity"
-            | "list_entity_versions"
-            | "get_entity_version"
-            | "delete_entity_version"
-            | "restore_entity_version"
-    )
+    WORKSPACE_SELECTION_TOOLS.contains(&name)
 }
 
 pub(crate) struct AllowAllTools;
@@ -126,31 +128,33 @@ impl McpToolSet {
     }
 }
 
-// Unknown tools fail closed in read-only mode; scope alone cannot distinguish reads from IAM writes.
 fn read_only_tool(name: &str) -> bool {
-    name == "get_caller_identity"
-        || action_for_tool(name).is_some_and(|action| {
-            matches!(action.access_level(), AccessLevel::List | AccessLevel::Read)
-        })
+    // Unknown tools fail closed as writes; scope alone cannot distinguish reads from IAM writes.
+    name == "get_caller_identity" || action_for_tool(name).is_some_and(Action::is_read_only)
+}
+
+/// Whether performing the action adds state without replacing or removing any.
+const fn is_additive(action: Action) -> bool {
+    matches!(
+        action,
+        Action::CreateAccessKey
+            | Action::CreateEntity
+            | Action::CreateGroup
+            | Action::CreateImportJob
+            | Action::CreatePolicy
+            | Action::CreateRelation
+            | Action::CreateSchemaFork
+            | Action::CreateTemplateLibraryItem
+            | Action::CreateUser
+            | Action::CreateWorkloadRole
+            | Action::CreateWorkspace
+            | Action::ForkMarketplaceTemplate
+            | Action::ForkTemplateLibraryItem
+    )
 }
 
 pub(super) fn tool_annotations(name: &str, read_only: bool) -> ToolAnnotations {
-    let additive = matches!(
-        action_for_tool(name),
-        Some(
-            Action::CreateUser
-                | Action::CreateGroup
-                | Action::CreatePolicy
-                | Action::CreateAccessKey
-                | Action::CreateWorkspace
-                | Action::CreateRelation
-                | Action::CreateImportJob
-                | Action::CreateSchemaFork
-                | Action::CreateTemplateLibraryItem
-                | Action::ForkTemplateLibraryItem
-                | Action::ForkMarketplaceTemplate
-        )
-    );
+    let additive = action_for_tool(name).is_some_and(is_additive);
     let title = name
         .split('_')
         .map(|word| match word {
@@ -174,16 +178,7 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         Action::ALL
             .iter()
             .copied()
-            .map(|action| {
-                let mut name = String::new();
-                for ch in action.name().chars() {
-                    if ch.is_ascii_uppercase() && !name.is_empty() {
-                        name.push('_');
-                    }
-                    name.push(ch.to_ascii_lowercase());
-                }
-                (name, action)
-            })
+            .map(|action| (tool_name_for_operation(action.name()), action))
             .collect()
     });
     match name {
@@ -191,4 +186,17 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "list_schema_versions" => Some(Action::ListSchemas),
         _ => ACTIONS.get(name).copied(),
     }
+}
+
+/// Converts a `PascalCase` operation ID or IAM action name to its conventional MCP tool name.
+#[must_use]
+pub fn tool_name_for_operation(operation: &str) -> String {
+    let mut name = String::new();
+    for ch in operation.chars() {
+        if ch.is_ascii_uppercase() && !name.is_empty() {
+            name.push('_');
+        }
+        name.push(ch.to_ascii_lowercase());
+    }
+    name
 }

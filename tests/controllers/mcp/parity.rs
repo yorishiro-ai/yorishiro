@@ -1,12 +1,13 @@
 use serde_json::{Value, json};
 use yorishiro::App;
+use yorishiro::controllers::mcp::tool_name_for_operation;
 
 use crate::requests::{
     boot_request,
     fixtures::{TenantArgs, TestTenant},
 };
 
-use super::{initialize, mcp_call, tool_inventory};
+use super::{documented_operations, initialize, mcp_call, tool_inventory};
 
 /// REST operations that are not tools, each with the reason. Everything else is reachable from both entrances.
 const REST_ONLY: &[(&str, &str)] = &[
@@ -76,15 +77,6 @@ const DESCRIPTION_DIFFERS: &[(&str, &str)] = &[
     ),
 ];
 
-fn pascal(name: &str) -> String {
-    name.split('_')
-        .map(|word| {
-            let (first, rest) = word.split_at(1);
-            first.to_ascii_uppercase() + rest
-        })
-        .collect()
-}
-
 #[tokio::test]
 async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -103,28 +95,20 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
         .await;
         let tools = tool_inventory(&listed);
         let spec = request.get("/docs/openapi.json").await.json::<Value>();
-        let mut operations = std::collections::BTreeMap::new();
-        for path in spec["paths"].as_object().unwrap().values() {
-            for operation in path.as_object().unwrap().values() {
-                if let Some(id) = operation["operationId"].as_str() {
-                    operations.insert(
-                        id.to_owned(),
-                        operation["description"].as_str().map(str::to_owned),
-                    );
-                }
-            }
-        }
+        let operations: std::collections::BTreeMap<_, _> = documented_operations(&spec)
+            .map(|(id, operation)| (tool_name_for_operation(id), (id, operation)))
+            .collect();
         let mut problems = Vec::new();
         let mut paired = std::collections::BTreeSet::new();
         for tool in tools {
             let name = tool["name"].as_str().unwrap();
-            let id = pascal(name);
-            match operations.get(&id) {
-                None => problems.push(format!("tool {name} has no REST operation {id}")),
-                Some(description) => {
+            match operations.get(name) {
+                None => problems.push(format!("tool {name} has no REST operation")),
+                Some(&(id, operation)) => {
                     paired.insert(id);
+                    let description = operation["description"].as_str();
                     let differs = DESCRIPTION_DIFFERS.iter().any(|(tool, _)| *tool == name);
-                    if differs != (description.as_deref() != tool["description"].as_str()) {
+                    if differs != (description != tool["description"].as_str()) {
                         problems.push(format!(
                             "{name}: REST {description:?} / MCP {:?}",
                             tool["description"].as_str()
@@ -133,8 +117,8 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
                 }
             }
         }
-        for id in operations.keys() {
-            let allowed = REST_ONLY.iter().any(|(rest_only, _)| rest_only == id);
+        for &(id, _) in operations.values() {
+            let allowed = REST_ONLY.iter().any(|(rest_only, _)| *rest_only == id);
             if !paired.contains(id) && !allowed {
                 problems.push(format!(
                     "REST operation {id} has no MCP tool and is not listed as REST only"

@@ -162,22 +162,18 @@ async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        let mut body = Value::Null;
-        for name in ["first", "second"] {
-            let created = request.post("/api/schemas").add_header("Authorization", &auth)
-                .json(&json!({"name":name,"entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}))
-                .await;
-            created.assert_status(StatusCode::CREATED);
-            let id = created.json::<Value>()["schema"]["schema_id"].clone();
-            assert!(id.is_string());
-            if body.is_null() {
-                body = id;
-            } else {
-                assert_eq!(body, id);
-            }
-        }
-        let path = format!("/api/schemas/{}", body.as_str().unwrap());
         let session = initialize(&request).await;
+        let definition = |name| json!({"name":name,"entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
+        let created = request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&definition("first")).await;
+        created.assert_status(StatusCode::CREATED);
+        let body = created.json::<Value>()["schema"]["schema_id"].clone();
+        let created = call_tool(&request, &session, &tenant.api_key, "create_schema",
+            json!({"definition": definition("second")})).await;
+        let second = &created["result"]["structuredContent"]["schema"];
+        assert_eq!(second["schema_id"], body, "{created}");
+        assert_eq!(second["status"], "active", "{created}");
+        let path = format!("/api/schemas/{}", body.as_str().unwrap());
         let rest_body = request.get(&path).add_header("Authorization", &auth).await;
         rest_body.assert_status_ok();
         let record = rest_body.json::<Value>();

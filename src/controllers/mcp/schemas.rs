@@ -14,6 +14,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{YorishiroMcpServer, ok_json};
+use crate::controllers::schemas::CREATE_SCHEMA_DESCRIPTION;
 use crate::dtos::common::SchemaIdPath;
 use crate::dtos::schemas::{CreateSchemaSource, SchemaVersionPath};
 use crate::models::schema_schemas;
@@ -205,9 +206,7 @@ impl YorishiroMcpServer {
         )
     }
 
-    #[tool(
-        description = "Give the workspace its schema or add a version to it: a workspace has one schema, so a definition or library template becomes its next version. Fork a marketplace template into your library first."
-    )]
+    #[tool(description = CREATE_SCHEMA_DESCRIPTION)]
     pub async fn create_schema(
         &self,
         Parameters(args): Parameters<CreateSchemaArgs>,

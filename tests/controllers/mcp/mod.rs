@@ -160,36 +160,7 @@ pub(crate) async fn initialize(request: &TestServer) -> String {
     reason = "test harness supports thread-local HTTP futures"
 )]
 pub(crate) async fn initialize_with_bearer(request: &TestServer, bearer: &str) -> String {
-    let response = request
-        .post("/mcp")
-        .add_header("Accept", "application/json, text/event-stream")
-        .add_header("Authorization", format!("Bearer {bearer}"))
-        .json(&json!({
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"protocolVersion": "2025-03-26", "capabilities": {},
-                "clientInfo": {"name": "yorishiro-test", "version": "1.0"}}
-        }))
-        .await;
-    assert_eq!(
-        response.status_code(),
-        StatusCode::OK,
-        "response: {}",
-        response.text()
-    );
-    let session = response.headers()["mcp-session-id"]
-        .to_str()
-        .unwrap()
-        .to_owned();
-    request
-        .post("/mcp")
-        .add_header("Accept", "application/json, text/event-stream")
-        .add_header("Authorization", format!("Bearer {bearer}"))
-        .add_header("MCP-Session-Id", session.clone())
-        .add_header("MCP-Protocol-Version", "2025-03-26")
-        .json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
-        .await
-        .assert_status(StatusCode::ACCEPTED);
-    session
+    initialize_session(request, Some(bearer), None).await
 }
 
 #[expect(
@@ -200,10 +171,34 @@ pub(crate) async fn initialize_with_request_id_layer(
     request: &TestServer,
     enabled: bool,
 ) -> String {
-    let response = request
-        .post("/mcp")
-        .add_header("Accept", "application/json, text/event-stream")
-        .add_header("x-request-id", "mcp-initialize-test")
+    initialize_session(request, None, Some(enabled)).await
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "the test server uses thread-local HTTP futures"
+)]
+async fn initialize_session(
+    request: &TestServer,
+    bearer: Option<&str>,
+    request_id_layer: Option<bool>,
+) -> String {
+    let post = || {
+        let post = request
+            .post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream");
+        match bearer {
+            Some(bearer) => post.add_header("Authorization", format!("Bearer {bearer}")),
+            None => post,
+        }
+    };
+    let initialize = post();
+    let initialize = if request_id_layer.is_some() {
+        initialize.add_header("x-request-id", "mcp-initialize-test")
+    } else {
+        initialize
+    };
+    let response = initialize
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -221,13 +216,15 @@ pub(crate) async fn initialize_with_request_id_layer(
         "response: {}",
         response.text()
     );
-    assert_eq!(
-        response
-            .headers()
-            .get("x-request-id")
-            .map(|id| id.to_str().unwrap()),
-        enabled.then_some("mcp-initialize-test")
-    );
+    if let Some(enabled) = request_id_layer {
+        assert_eq!(
+            response
+                .headers()
+                .get("x-request-id")
+                .map(|id| id.to_str().unwrap()),
+            enabled.then_some("mcp-initialize-test")
+        );
+    }
     let _ = rpc_body(&response.text());
     let session = response
         .headers()
@@ -237,9 +234,7 @@ pub(crate) async fn initialize_with_request_id_layer(
         .expect("MCP session id is text")
         .to_owned();
 
-    let response = request
-        .post("/mcp")
-        .add_header("Accept", "application/json, text/event-stream")
+    let response = post()
         .add_header("MCP-Session-Id", session.clone())
         .add_header("MCP-Protocol-Version", "2025-03-26")
         .json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
@@ -370,6 +365,15 @@ pub(crate) fn tool_inventory(response: &Value) -> &[Value] {
     response["result"]["tools"]
         .as_array()
         .expect("tools/list result")
+}
+
+fn documented_operations(spec: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    spec["paths"]
+        .as_object()
+        .expect("OpenAPI paths")
+        .values()
+        .flat_map(|path| path.as_object().expect("OpenAPI path item").values())
+        .filter_map(|operation| Some((operation["operationId"].as_str()?, operation)))
 }
 
 pub(crate) fn tool_result_json(response: &Value) -> Value {

@@ -269,6 +269,11 @@ actions! {
 }
 
 impl Action {
+    #[must_use]
+    pub const fn is_read_only(self) -> bool {
+        matches!(self.access_level(), AccessLevel::List | AccessLevel::Read)
+    }
+
     /// The name a policy document uses, such as `iam:CreateGroup`.
     #[must_use]
     pub fn qualified(self) -> String {
