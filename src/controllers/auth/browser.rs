@@ -11,7 +11,7 @@ use crate::controllers::middleware::auth::{
     RequestAuth, header_pairs, require_same_origin, web_session_cookie,
 };
 use crate::error::YorishiroError;
-use crate::models::access_keys::{CLIENT_SESSION_SECONDS, Entity};
+use crate::models::access_keys::Entity;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub(super) struct Approval {
@@ -77,7 +77,7 @@ pub(super) async fn exchange(
     State(ctx): State<AppContext>,
     Json(body): Json<Exchange>,
 ) -> Result<(HeaderMap, Json<CliTokenResponse>), ApiError> {
-    let (session, _) =
+    let (session, _, expires_in) =
         Entity::redeem_browser_code(&ctx.db, &body.code, &body.verifier, None).await?;
     Ok((
         super::credential_response_headers(),
@@ -85,7 +85,7 @@ pub(super) async fn exchange(
             access_token: session.plaintext,
             session_id: session.id,
             token_type: "Bearer",
-            expires_in: CLIENT_SESSION_SECONDS,
+            expires_in,
         }),
     ))
 }

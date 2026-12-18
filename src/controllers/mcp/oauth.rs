@@ -19,7 +19,7 @@ use crate::controllers::middleware::auth::{
 };
 use crate::data::settings::McpOAuth;
 use crate::error::YorishiroError;
-use crate::models::access_keys::{CLIENT_SESSION_SECONDS, Entity};
+use crate::models::access_keys::Entity;
 use crate::models::mcp_oauth_clients;
 
 mod registration;
@@ -335,10 +335,10 @@ async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) 
                     return Err(YorishiroError::Unauthenticated);
                 };
                 let binding = oauth.binding(&body.client_id, redirect).await?;
-                let (session, refresh) =
+                let (session, refresh, seconds) =
                     Entity::redeem_browser_code(&oauth.ctx.db, code, verifier, Some(&binding))
                         .await?;
-                Ok((session.plaintext, refresh, CLIENT_SESSION_SECONDS))
+                Ok((session.plaintext, refresh, seconds))
             }
             .await
         }

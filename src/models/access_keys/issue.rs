@@ -16,25 +16,19 @@ impl Entity {
         role_id: Uuid,
         expires_at: chrono::DateTime<chrono::FixedOffset>,
     ) -> Result<CreatedTenantAccessKey, YorishiroError> {
-        let prefix = format!("YSWR{}", loco_rs::hash::random_string(16));
-        let plaintext = format!("{prefix}_{}", loco_rs::hash::random_string(48));
-        let key = ActiveModel {
-            tenant_id: ActiveValue::Set(tenant_id),
-            key_hash: ActiveValue::Set(hash_key(&plaintext)),
-            key_prefix: ActiveValue::Set(prefix),
-            kind: ActiveValue::Set(CredentialKind::WorkloadSession.as_db_str().into()),
-            expires_at: ActiveValue::Set(Some(expires_at)),
-            session_source: ActiveValue::Set(Some("workload_oidc".into())),
-            workload_role_id: ActiveValue::Set(Some(role_id)),
-            ..Default::default()
-        }
-        .insert(txn)
+        insert_session(
+            txn,
+            ActiveModel {
+                tenant_id: ActiveValue::Set(tenant_id),
+                session_source: ActiveValue::Set(Some("workload_oidc".into())),
+                workload_role_id: ActiveValue::Set(Some(role_id)),
+                ..Default::default()
+            },
+            CredentialKind::WorkloadSession,
+            "YSWR",
+            expires_at,
+        )
         .await
-        .internal()?;
-        Ok(CreatedTenantAccessKey {
-            id: key.id,
-            plaintext,
-        })
     }
 
     pub(crate) async fn create_login_key(
@@ -50,30 +44,24 @@ impl Entity {
             Some(SessionSource::McpOAuth(_)) => (CredentialKind::McpOAuth, "YSMC"),
             _ => (CredentialKind::Temporary, "YSIA"),
         };
-        let prefix = format!("{marker}{}", loco_rs::hash::random_string(16));
-        let plaintext = format!("{prefix}_{}", loco_rs::hash::random_string(48));
         let (source, issuer) = source.map(SessionSource::into_columns).unzip();
-        let inserted = ActiveModel {
-            tenant_id: ActiveValue::Set(tenant_id),
-            user_id: ActiveValue::Set(Some(user_id)),
-            key_hash: ActiveValue::Set(hash_key(&plaintext)),
-            key_prefix: ActiveValue::Set(prefix),
-            resource_tags: ActiveValue::Set(
-                serde_json::json!({ crate::models::resource_tags::NAME: "login" }),
-            ),
-            kind: ActiveValue::Set(kind.as_db_str().into()),
-            expires_at: ActiveValue::Set(Some(expires_at)),
-            session_source: ActiveValue::Set(source.map(str::to_owned)),
-            session_issuer_key_id: ActiveValue::Set(issuer.flatten()),
-            ..Default::default()
-        }
-        .insert(txn)
+        insert_session(
+            txn,
+            ActiveModel {
+                tenant_id: ActiveValue::Set(tenant_id),
+                user_id: ActiveValue::Set(Some(user_id)),
+                resource_tags: ActiveValue::Set(
+                    serde_json::json!({ crate::models::resource_tags::NAME: "login" }),
+                ),
+                session_source: ActiveValue::Set(source.map(str::to_owned)),
+                session_issuer_key_id: ActiveValue::Set(issuer.flatten()),
+                ..Default::default()
+            },
+            kind,
+            marker,
+            expires_at,
+        )
         .await
-        .internal()?;
-        Ok(CreatedTenantAccessKey {
-            id: inserted.id,
-            plaintext,
-        })
     }
 
     pub(crate) async fn exchange_long_term_key(
@@ -98,27 +86,22 @@ impl Entity {
             })
             .ok_or(YorishiroError::Unauthenticated)?;
         let user_id = key.user_id.ok_or(YorishiroError::Unauthenticated)?;
-        if key.has_root_principal(&txn).await? {
-            return Err(YorishiroError::Unauthenticated);
-        }
-        let now = crate::data::time::now();
-        let limit = crate::models::user_users::Entity::find_by_id(user_id)
+        let user = crate::models::user_users::Entity::find_by_id(user_id)
             .one(&txn)
             .await
             .internal()?
-            .and_then(|user| user.session_seconds)
-            .map(u32::try_from)
-            .transpose()
-            .internal()?;
-        let seconds = super::session_seconds(requested_seconds.or(limit))?;
-        let seconds = limit.map_or(seconds, |limit| seconds.min(limit));
-        let expires_at = (now + chrono::Duration::seconds(i64::from(seconds))).fixed_offset();
-        let expires_at = key
-            .expires_at
-            .map_or(expires_at, |limit| expires_at.min(limit));
-        let seconds =
-            u32::try_from(expires_at.signed_duration_since(now).num_seconds()).unwrap_or(0);
-        if seconds < 900 {
+            .ok_or(YorishiroError::Unauthenticated)?;
+        let seconds = super::user_session_seconds(
+            requested_seconds,
+            user.session_seconds,
+            key.has_root_principal(&txn).await?,
+        )?;
+        let (expires_at, seconds) = super::session_expiry(
+            crate::data::time::now().fixed_offset(),
+            seconds,
+            key.expires_at,
+        );
+        if seconds < *super::SESSION_SECONDS_RANGE.start() {
             return Err(YorishiroError::Unauthenticated);
         }
         let token = Self::create_login_key(
@@ -134,7 +117,7 @@ impl Entity {
     }
 
     /// Issues a long-term key for an IAM user.
-    /// A long-term issuer's lifetime bounds the new key; a login session's does not.
+    /// A delegated credential's lifetime bounds the new key. A direct login session's does not.
     pub(crate) async fn create_delegated_access_key(
         db: &DatabaseConnection,
         issuer: &AuthContext,
@@ -175,12 +158,11 @@ impl Entity {
         let mut expires_at = lifetime
             .duration()
             .map(|duration| (now + duration).fixed_offset());
-        // A login session proves the caller is signed in now; it does not bound the keys that person may create.
-        // A long-term key stands in for its owner, so it cannot mint a key that outlasts it.
-        let bounded_by_issuer = ![CredentialKind::Temporary, CredentialKind::WebSession]
-            .iter()
-            .any(|kind| issuer_key.kind == kind.as_db_str());
-        if let Some(limit) = issuer_key.expires_at.filter(|_| bounded_by_issuer) {
+        // Source-less temporary credentials issued before session sources also represent direct sign-in.
+        let source = issuer_key.session_source.as_deref();
+        let direct_login = source == Some(SessionSource::PASSWORD)
+            || (source.is_none() && issuer_key.kind == CredentialKind::Temporary.as_db_str());
+        if let Some(limit) = issuer_key.expires_at.filter(|_| !direct_login) {
             if expires_at.is_some_and(|expiry| expiry > limit) {
                 return Err(YorishiroError::AccessDenied {
                     message: "requested expiry exceeds the issuing key's lifetime".into(),
@@ -242,6 +224,26 @@ impl Entity {
             plaintext,
         })
     }
+}
+
+async fn insert_session(
+    txn: &sea_orm::DatabaseTransaction,
+    mut key: ActiveModel,
+    kind: CredentialKind,
+    marker: &str,
+    expires_at: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<CreatedTenantAccessKey, YorishiroError> {
+    let prefix = format!("{marker}{}", loco_rs::hash::random_string(16));
+    let plaintext = format!("{prefix}_{}", loco_rs::hash::random_string(48));
+    key.key_hash = ActiveValue::Set(hash_key(&plaintext));
+    key.key_prefix = ActiveValue::Set(prefix);
+    key.kind = ActiveValue::Set(kind.as_db_str().into());
+    key.expires_at = ActiveValue::Set(Some(expires_at));
+    let key = key.insert(txn).await.internal()?;
+    Ok(CreatedTenantAccessKey {
+        id: key.id,
+        plaintext,
+    })
 }
 
 fn mcp_oauth_cannot_mint() -> YorishiroError {

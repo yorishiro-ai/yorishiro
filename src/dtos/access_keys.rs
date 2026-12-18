@@ -11,8 +11,9 @@ pub(crate) struct CreateAccessKeyRequest {
     /// Tags for the new key; `Name` is its display name.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, String>,
-    /// Days the key stays valid (1 to 36600), or `"unlimited"` (default), which inherits any expiry of the issuing long-term key.
-    /// A key issued with a long-term key cannot outlast it; one issued from a login session can.
+    /// Days the key stays valid (1 to 36600), or `"unlimited"` (default).
+    /// A delegated credential bounds the new key's expiry. With `"unlimited"` the new key inherits that expiry.
+    /// Direct sign-in does not impose this bound.
     #[serde(default)]
     pub(crate) lifetime: crate::models::access_keys::AccessKeyLifetime,
     /// Legacy display name; sent as the `Name` tag instead.

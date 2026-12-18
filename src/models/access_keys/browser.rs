@@ -12,7 +12,6 @@ use super::{
 };
 
 const CODE_SECONDS: i64 = 120;
-pub(crate) const CLIENT_SESSION_SECONDS: u32 = 900;
 
 impl Entity {
     pub(crate) async fn approve_browser_code(
@@ -57,25 +56,11 @@ impl Entity {
         code: &str,
         verifier: &str,
         oauth_binding: Option<&str>,
-    ) -> Result<(CreatedTenantAccessKey, Option<String>), YorishiroError> {
-        let valid_verifier = if oauth_binding.is_some() {
-            (43..=128).contains(&verifier.len())
-                && verifier
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte))
-        } else {
-            valid_secret(verifier)
-        };
-        if !valid_verifier
-            || code.len() != 48
-            || !code.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        {
-            return Err(YorishiroError::Unauthenticated);
-        }
-        let challenge = URL_SAFE_NO_PAD.encode(hash_key(verifier));
+    ) -> Result<(CreatedTenantAccessKey, Option<String>, u32), YorishiroError> {
+        let hash = redemption_hash(code, verifier, oauth_binding)?;
         let pending = Self::find()
             .filter(Column::Kind.eq(CredentialKind::BrowserCode.as_db_str()))
-            .filter(Column::KeyHash.eq(code_hash(&challenge, code, oauth_binding)))
+            .filter(Column::KeyHash.eq(hash))
             .one(db)
             .await
             .internal()?
@@ -111,9 +96,24 @@ impl Entity {
             },
         )
         .await?;
-        let expiry = (crate::data::time::now()
-            + chrono::Duration::seconds(i64::from(CLIENT_SESSION_SECONDS)))
-        .fixed_offset();
+        let now = crate::data::time::now().fixed_offset();
+        let parent_expiry = browser.expires_at.ok_or(YorishiroError::Unauthenticated)?;
+        let oauth = if let Some(binding) = oauth_binding {
+            let expires_at = Self::new_refresh_expiry(&txn, user_id, now)
+                .await?
+                .min(parent_expiry);
+            Some((super::refresh::client_of(binding), expires_at))
+        } else {
+            None
+        };
+        let (expiry, seconds) = super::session_expiry(
+            now,
+            super::CLIENT_SESSION_SECONDS,
+            Some(oauth.map_or(parent_expiry, |(_, expires_at)| expires_at)),
+        );
+        if seconds == 0 {
+            return Err(YorishiroError::Unauthenticated);
+        }
         if Self::delete_by_id(pending.id)
             // The code may expire between the active check and this delete.
             .filter(Column::ExpiresAt.gt(crate::data::time::now().fixed_offset()))
@@ -137,23 +137,44 @@ impl Entity {
             }),
         )
         .await?;
-        let refresh = match oauth_binding {
-            Some(binding) => Some(
+        let refresh = match oauth {
+            Some((client, expires_at)) => Some(
                 Self::issue_refresh(
                     &txn,
                     pending.tenant_id,
                     user_id,
                     session.id,
-                    super::refresh::client_of(binding),
-                    Self::new_refresh_expiry(&txn, user_id).await?,
+                    client,
+                    expires_at,
                 )
                 .await?,
             ),
             None => None,
         };
         txn.commit().await.internal()?;
-        Ok((session, refresh))
+        Ok((session, refresh, seconds))
     }
+}
+
+fn redemption_hash(
+    code: &str,
+    verifier: &str,
+    oauth_binding: Option<&str>,
+) -> Result<Vec<u8>, YorishiroError> {
+    let valid_verifier = if oauth_binding.is_some() {
+        (43..=128).contains(&verifier.len())
+            && verifier
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte))
+    } else {
+        valid_secret(verifier)
+    };
+    if !valid_verifier || code.len() != 48 || !code.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Err(YorishiroError::Unauthenticated);
+    }
+    let challenge = URL_SAFE_NO_PAD.encode(hash_key(verifier));
+    Ok(code_hash(&challenge, code, oauth_binding))
 }
 
 fn code_hash(challenge: &str, code: &str, oauth_binding: Option<&str>) -> Vec<u8> {
