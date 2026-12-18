@@ -24,8 +24,9 @@ impl Entity {
                 workload_role_id: ActiveValue::Set(Some(role_id)),
                 ..Default::default()
             },
-            CredentialKind::WorkloadSession,
-            "YSWR",
+            // A workload session is an ordinary temporary session; `workload_role_id` is its principal.
+            CredentialKind::Temporary,
+            "YSIA",
             expires_at,
         )
         .await

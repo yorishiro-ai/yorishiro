@@ -130,9 +130,6 @@ impl PresentedCredential<'_> {
             Self::Bearer(value) if value.starts_with("YSIA") => {
                 (hash_key(value), CredentialKind::Temporary)
             }
-            Self::Bearer(value) if value.starts_with("YSWR") => {
-                (hash_key(value), CredentialKind::WorkloadSession)
-            }
             Self::Bearer(value) => (hash_key(value), CredentialKind::Legacy),
             Self::Basic(value) => (hash_key(value), CredentialKind::LongTerm),
             Self::WebSession(value) => (hash_key(value), CredentialKind::WebSession),
@@ -149,7 +146,6 @@ db_enum! {
         LongTerm = "long_term",
         Temporary = "temporary",
         WebSession = "web_session",
-        WorkloadSession = "workload_session",
         BrowserCode = "browser_code",
         McpOAuth = "mcp_oauth",
         RestOAuth = "rest_oauth",
@@ -224,7 +220,7 @@ pub struct KeyGrant {
     pub tenant_id: Uuid,
     pub user_id: Option<Uuid>,
     pub identity_kind: &'static str,
-    /// How the credential works: `long_term`, `temporary`, `web_session`, `workload_session`, `mcp_oauth`, `rest_oauth` or `legacy`.
+    /// How the credential works: `long_term`, `temporary`, `web_session`, `mcp_oauth`, `rest_oauth` or `legacy`.
     pub credential_kind: String,
     /// How a session was obtained, such as `password`, `access_key` or `workload_oidc`; absent for long-term keys.
     pub session_source: Option<String>,

@@ -56,7 +56,7 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
             "session_bearer",
             SecurityScheme::Http {
                 scheme: "bearer".into(),
-                bearer_format: Some("YSIA or YSWR".into()),
+                bearer_format: Some("YSIA".into()),
                 description: Some("Use a temporary token returned by login or a token endpoint.".into()),
                 extensions: [].into(),
             },
