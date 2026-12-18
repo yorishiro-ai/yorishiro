@@ -4,6 +4,10 @@ use axum::http::StatusCode;
 use yorishiro::App;
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exchange is followed through to the key list, the caller identity and a rejected re-exchange"
+)]
 async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
@@ -38,6 +42,30 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         let access_token = token["access_token"].as_str().unwrap();
         assert!(access_token.starts_with("YSIA"));
         let bearer = format!("Bearer {access_token}");
+        // The key list says which long-term key a temporary key came from.
+        let listed = request
+            .get("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {issuer}"))
+            .await;
+        listed.assert_status_ok();
+        let listed = listed.json::<Value>();
+        let temporary = listed["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| {
+                entry["credential_kind"] == "temporary" && entry["session_source"] == "access_key"
+            })
+            .unwrap_or_else(|| panic!("the exchanged key is listed in {listed}"));
+        assert_eq!(temporary["session_issuer_key_id"], key["access_key_id"]);
+        let long_term = listed["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["access_key_id"] == key["access_key_id"])
+            .unwrap();
+        assert_eq!(long_term["credential_kind"], "long_term");
+        assert!(long_term["session_issuer_key_id"].is_null());
         request
             .get("/api/caller-identity")
             .add_header("Authorization", &bearer)
