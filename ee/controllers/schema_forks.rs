@@ -101,7 +101,7 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{fork_id}",
-            aide::axum::routing::patch_with(update, |op| op.id("UpdateSchemaFork").description("Edit a schema fork by supplying a complete definition, or explicitly follow its upstream source with action=follow. Following refuses to discard local edits unless force is true.")),
+            aide::axum::routing::patch_with(update, |op| op.id("UpdateSchemaFork").description("Edit a schema fork by supplying a complete definition. To follow its upstream source, use POST /api/schema-forks/{fork_id}/follow.")),
         )
         .add(
             "/{fork_id}/follow",

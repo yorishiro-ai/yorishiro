@@ -64,6 +64,18 @@ const REST_ONLY: &[(&str, &str)] = &[
     ("post_api_stripe_webhook", "called by Stripe"),
 ];
 
+/// Tools whose REST description differs on purpose, because one MCP tool takes an argument that REST splits into another operation.
+const DESCRIPTION_DIFFERS: &[(&str, &str)] = &[
+    (
+        "delete_schema",
+        "REST deletes a body; one version is DeleteSchemaVersion",
+    ),
+    (
+        "update_schema_fork",
+        "REST edits a definition; following is FollowSchemaFork",
+    ),
+];
+
 fn pascal(name: &str) -> String {
     name.split('_')
         .map(|word| {
@@ -111,7 +123,8 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
                 None => problems.push(format!("tool {name} has no REST operation {id}")),
                 Some(description) => {
                     paired.insert(id);
-                    if description.as_deref() != tool["description"].as_str() {
+                    let differs = DESCRIPTION_DIFFERS.iter().any(|(tool, _)| *tool == name);
+                    if differs != (description.as_deref() != tool["description"].as_str()) {
                         problems.push(format!(
                             "{name}: REST {description:?} / MCP {:?}",
                             tool["description"].as_str()

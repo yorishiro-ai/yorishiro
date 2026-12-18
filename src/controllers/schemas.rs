@@ -188,7 +188,7 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{schema_id}",
-            aide::axum::routing::delete_with(delete_schema, |op| op.id("DeleteSchema").description("Delete only the specified archived version, or the schema body with every version when `all_versions` is true (a body with one version needs no flag). Refuses when entities, undo snapshots, or forks still reference it.")),
+            aide::axum::routing::delete_with(delete_schema, |op| op.id("DeleteSchema").description("Delete the schema body with every version when `all_versions` is true (a body with one version needs no flag). To delete one archived version, use DELETE /api/schemas/{schema_id}/versions/{version}. Refuses when entities, undo snapshots, or forks still reference it.")),
         )
         .add(
             "/active/entity-types/{entity_type}/json-schema",

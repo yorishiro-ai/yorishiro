@@ -128,7 +128,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Get one version of a policy; a managed policy has one virtual version whose id is the policy id"
+        description = "Get one version of a policy; a managed policy has one virtual version, whose id is the policy's default_version_id or an id from its version list"
     )]
     pub(crate) async fn get_policy_version(
         &self,

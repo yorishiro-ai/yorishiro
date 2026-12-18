@@ -185,7 +185,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{policy_id}/versions/{version_id}",
-            aide::axum::routing::get_with(get_policy_version, |op| op.id("GetPolicyVersion").description("Get one version of a policy; a managed policy has one virtual version whose id is the policy id")),
+            aide::axum::routing::get_with(get_policy_version, |op| op.id("GetPolicyVersion").description("Get one version of a policy; a managed policy has one virtual version, whose id is the policy's default_version_id or an id from its version list")),
         )
         .add(
             "/{policy_id}/versions/{version_id}",
