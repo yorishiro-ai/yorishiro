@@ -100,6 +100,15 @@ fn diff_fields(
         if !old_field.required && new_field.required {
             reasons.push(format!("field '{path}.{field_name}' became required"));
         }
+        if !old_field.required
+            && !new_field.required
+            && new_field.required_when.is_some()
+            && old_field.required_when != new_field.required_when
+        {
+            reasons.push(format!(
+                "field '{path}.{field_name}' has a new requirement condition"
+            ));
+        }
 
         if let (Some(old_items), Some(new_items)) = (&old_field.items, &new_field.items) {
             if old_items.r#type != new_items.r#type {
@@ -177,7 +186,9 @@ fn diff_fields(
     }
 
     for (field_name, new_field) in new_fields {
-        if !old_fields.contains_key(field_name) && new_field.required {
+        if !old_fields.contains_key(field_name)
+            && (new_field.required || new_field.required_when.is_some())
+        {
             reasons.push(format!(
                 "new field '{path}.{field_name}' was added as required"
             ));

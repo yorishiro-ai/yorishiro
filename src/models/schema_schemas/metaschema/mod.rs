@@ -11,6 +11,7 @@ pub use projection::entity_type_to_json_schema;
 pub use types::ArrayItemType;
 pub use types::{
     ArrayItems, EntityTypeDef, FieldDef, FieldTypeName, MetaSchemaDefinition, RelationTypeDef,
+    RequiredWhen,
 };
 pub use validate::validate_definition;
 pub use versioning::{VersioningDiff, diff};

@@ -14,11 +14,20 @@ pub fn entity_type_to_json_schema(entity_type: &EntityTypeDef) -> Value {
 fn properties_to_json_schema(fields: &BTreeMap<String, FieldDef>) -> Map<String, Value> {
     let mut properties = Map::new();
     let mut required = Vec::new();
+    let mut conditions = Vec::new();
 
     for (field_name, field) in fields {
         properties.insert(field_name.clone(), field_to_json_schema(field));
         if field.required {
             required.push(Value::String(field_name.clone()));
+        } else if let Some(rule) = &field.required_when {
+            conditions.push(json!({
+                "if": {
+                    "required": [&rule.field],
+                    "properties": { (&rule.field): { "const": &rule.equals } }
+                },
+                "then": { "required": [field_name] }
+            }));
         }
     }
 
@@ -30,6 +39,9 @@ fn properties_to_json_schema(fields: &BTreeMap<String, FieldDef>) -> Map<String,
 
     if !required.is_empty() {
         schema.insert("required".into(), Value::Array(required));
+    }
+    if !conditions.is_empty() {
+        schema.insert("allOf".into(), Value::Array(conditions));
     }
 
     schema

@@ -145,7 +145,7 @@ fn missing_fields_in_value(
                     pointer
                 },
                 r#type: definition.r#type,
-                required: definition.required,
+                required: definition.is_required_in(object),
             }),
             Some(value) => {
                 if let Some(properties) = &definition.properties {
@@ -317,6 +317,17 @@ fn fill_fields_in_value(
             }
             count += 1;
         }
+    }
+
+    // A filled field can trigger another condition in the same object.
+    while let Some((name, value)) = fields.iter().find_map(|(name, field)| {
+        if obj.contains_key(name) || !field.is_required_in(obj) {
+            return None;
+        }
+        field.default.as_ref().map(|value| (name, value))
+    }) {
+        obj.insert(name.clone(), value.clone());
+        count += 1;
     }
 
     count
