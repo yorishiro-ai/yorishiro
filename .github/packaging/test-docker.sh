@@ -14,7 +14,7 @@ grep -q '^queue:' "$repo/config/production.yaml"
 grep -q '^workers:' "$repo/config/production.yaml"
 
 if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
-  # Compose sets only what it must decide. Every other setting reaches all four roles through .env.
+  # Compose sets only what it must decide, and the pool sizes of the three background roles. Every other setting reaches all four roles through .env.
   project=$(mktemp -d)
   printf 'DB_AUTO_MIGRATE=false\nYORISHIRO_ALLOWED_ORIGINS=["https://app.example.invalid"]\n' >"$project/.env"
   empty=$(mktemp -d)
@@ -32,6 +32,7 @@ import sys
 
 core = {"BINDING", "DATABASE_URL", "HOST", "PORT", "QUEUE_URL", "YORISHIRO_QUEUE_KIND", "YORISHIRO_TIMEZONE"}
 dotenv = {"DB_AUTO_MIGRATE": "false", "YORISHIRO_ALLOWED_ORIGINS": "[\"https://app.example.invalid\"]"}
+pools = {"app": None, "worker": "5", "jobs": "5", "scheduler": "2"}
 decoder = json.JSONDecoder()
 text = sys.stdin.read().lstrip()
 defaults, end = decoder.raw_decode(text)
@@ -44,7 +45,9 @@ for config, with_dotenv in ((defaults, False), (configured, True)):
         assert "build" not in services[role]
         env = services[role]["environment"]
         assert env["BINDING"] == "0.0.0.0"
-        assert set(env) == core | (set(dotenv) if with_dotenv else set()), (role, sorted(env))
+        pool = {"DB_MAX_CONNECTIONS"} if pools[role] else set()
+        assert set(env) == core | pool | (set(dotenv) if with_dotenv else set()), (role, sorted(env))
+        assert env.get("DB_MAX_CONNECTIONS") == pools[role], role
         for key, value in dotenv.items():
             assert env.get(key) == (value if with_dotenv else None), (role, key)
     port = 5252 if with_dotenv else 5150
@@ -81,8 +84,11 @@ for role in {"worker", "jobs"}:
 assert set(services["scheduler"]["depends_on"]) == {"app"}
 assert any(mount["source"] == "pgdata" for mount in services["db"]["volumes"])
 core = {"BINDING", "DATABASE_URL", "HOST", "PORT", "QUEUE_URL", "YORISHIRO_QUEUE_KIND", "YORISHIRO_TIMEZONE"}
-for role in ("app", "worker", "jobs", "scheduler"):
-    assert set(services[role]["environment"]) == core, (role, sorted(services[role]["environment"]))
+pools = {"app": None, "worker": "5", "jobs": "5", "scheduler": "2"}
+for role, pool in pools.items():
+    env = services[role]["environment"]
+    assert set(env) == core | ({"DB_MAX_CONNECTIONS"} if pool else set()), (role, sorted(env))
+    assert env.get("DB_MAX_CONNECTIONS") == pool, role
 '
 fi
 
