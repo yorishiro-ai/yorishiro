@@ -614,19 +614,52 @@ pub(crate) async fn list_for_actor(
     Ok(records)
 }
 
+/// A listed relation with its target's current state, read by the same statement as the stale filter.
+#[derive(FromQueryResult)]
+struct RelationListRow {
+    #[sea_orm(nested)]
+    relation: Model,
+    target_version: Option<i32>,
+    target_updated_at: Option<DateTime<FixedOffset>>,
+}
+
 async fn list_workspaces(
     conn: &impl ConnectionTrait,
     workspaces: &[Uuid],
     tenant_id: Uuid,
     query: ListRelationsQuery,
 ) -> Result<Vec<RelationRecord>, YorishiroError> {
+    use crate::models::_entities::entity_entities as target;
     use crate::models::_entities::entity_relations::Column;
+
+    // The target's state is selected rather than fetched afterwards, so the stale filter and the
+    // `stale` flag of each returned record read the same snapshot.
+    let target_column = |column: target::Column| {
+        let mut subquery = Query::select();
+        subquery
+            .expr(Expr::col((target::Entity, column)))
+            .from(target::Entity)
+            .and_where(
+                Expr::col((target::Entity, target::Column::Id))
+                    .eq(Expr::col((Entity, Column::TargetId))),
+            )
+            .and_where(
+                Expr::col((target::Entity, target::Column::WorkspaceId))
+                    .eq(Expr::col((Entity, Column::WorkspaceId))),
+            );
+        Expr::from(subquery)
+    };
 
     let mut select = Entity::find()
         .filter(Column::WorkspaceId.is_in(workspaces.iter().copied()))
         .filter(Column::WorkspaceId.in_subquery(
             crate::models::workspace_workspaces::ids_for_tenant(tenant_id),
-        ));
+        ))
+        .column_as(target_column(target::Column::Version), "target_version")
+        .column_as(
+            target_column(target::Column::UpdatedAt),
+            "target_updated_at",
+        );
     if let Some(source_id) = query.source_id {
         select = select.filter(Column::SourceId.eq(source_id));
     }
@@ -640,7 +673,6 @@ async fn list_workspaces(
         select = select.filter(Column::Status.eq(status.as_db_str()));
     }
     if let Some(stale) = query.stale {
-        use crate::models::_entities::entity_entities as target;
         let fresh = Query::select()
             .expr(Expr::val(1))
             .from(target::Entity)
@@ -683,15 +715,14 @@ async fn list_workspaces(
         .order_by_desc(Column::Id)
         .limit(query.page.limit())
         .offset(query.page.offset())
+        .into_model::<RelationListRow>()
         .all(conn)
         .await
         .internal()?;
-    let target_ids: Vec<Uuid> = rows.iter().map(|row| row.target_id).collect();
-    let by_target = target_states_for_workspaces(conn, workspaces, &target_ids).await?;
     rows.into_iter()
         .map(|row| {
-            let target = by_target.get(&row.target_id).copied();
-            into_record(row, target)
+            let target = row.target_version.zip(row.target_updated_at);
+            into_record(row.relation, target)
         })
         .collect()
 }
