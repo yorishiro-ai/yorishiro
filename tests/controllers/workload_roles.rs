@@ -213,6 +213,8 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         identity(first_key)
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
+        let expired = call_tool(&request, &mcp, first_key, "get_caller_identity", json!({})).await;
+        assert_eq!(expired["error"]["message"], "authentication failed");
 
         let fresh = assertion(ISSUER, AUDIENCE, SUBJECT, now + 600);
         let renewed = exchange(&fresh).await;
@@ -221,6 +223,10 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         let new_key = renewed["access_token"].as_str().unwrap();
         assert_ne!(new_key, first_key);
         workspace(&allowed_id, new_key).await.assert_status_ok();
+        let renewed = call_tool(
+            &request, &mcp, new_key, "get_workspace", json!({"workspace_id":allowed_id}),
+        ).await;
+        assert_eq!(tool_result_json(&renewed)["workspace_id"], allowed_id);
         request
             .delete(&format!("/api/workload-roles/{role_id}"))
             .add_header("Authorization", &root)

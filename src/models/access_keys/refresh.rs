@@ -1,4 +1,4 @@
-//! Rotating refresh tokens for MCP OAuth clients.
+//! Rotating refresh tokens for OAuth clients.
 //!
 //! A refresh token is a row of its own kind, found by a hash that also covers the client, so it cannot be presented as a key or by another client.
 //! Each use marks it revoked and issues the next token with the same absolute expiry.
@@ -10,14 +10,17 @@ use crate::models::_entities::access_keys::Column;
 
 use super::{
     ActiveModel, ActiveModelTrait, AuthContext, ColumnTrait, CreatedTenantAccessKey,
-    CredentialKind, DatabaseConnection, Entity, EntityTrait, Model, QueryFilter, ResultExt,
-    SessionSource, Uuid, YorishiroError, browser, hash_key,
+    CredentialKind, DatabaseConnection, Entity, EntityTrait, Model, OAuthAudience, QueryFilter,
+    ResultExt, Uuid, YorishiroError, browser, hash_key,
 };
 
 const REFRESH_SECONDS: i64 = 30 * 24 * 3600;
 
-fn refresh_hash(token: &str, client_id: &str) -> Vec<u8> {
-    hash_key(&format!("{token}:{client_id}"))
+fn refresh_hash(token: &str, client_id: &str, audience: OAuthAudience) -> Vec<u8> {
+    match audience {
+        OAuthAudience::Mcp => hash_key(&format!("{token}:{client_id}")),
+        OAuthAudience::Rest => hash_key(&format!("rest:{token}:{client_id}")),
+    }
 }
 
 /// The client a code binding was made for.
@@ -32,13 +35,14 @@ impl Entity {
         user_id: Uuid,
         parent_id: Uuid,
         client_id: &str,
+        audience: OAuthAudience,
         expires_at: chrono::DateTime<chrono::FixedOffset>,
     ) -> Result<String, YorishiroError> {
         let token = loco_rs::hash::random_string(48);
         ActiveModel {
             tenant_id: Set(tenant_id),
             user_id: Set(Some(user_id)),
-            key_hash: Set(refresh_hash(&token, client_id)),
+            key_hash: Set(refresh_hash(&token, client_id, audience)),
             key_prefix: Set("mcp-refresh".into()),
             kind: Set(CredentialKind::McpRefresh.as_db_str().into()),
             expires_at: Set(Some(expires_at)),
@@ -91,15 +95,16 @@ impl Entity {
     }
 
     /// Exchanges a refresh token for a new session, the next refresh token and the session's remaining seconds.
-    pub(crate) async fn refresh_mcp_session(
+    pub(crate) async fn refresh_oauth_session(
         db: &DatabaseConnection,
         token: &str,
         client_id: &str,
+        audience: OAuthAudience,
     ) -> Result<(CreatedTenantAccessKey, String, u32), YorishiroError> {
         if token.len() != 48 || !token.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             return Err(YorishiroError::Unauthenticated);
         }
-        let hash = refresh_hash(token, client_id);
+        let hash = refresh_hash(token, client_id, audience);
         let found = Self::find()
             .filter(Column::Kind.eq(CredentialKind::McpRefresh.as_db_str()))
             .filter(Column::KeyHash.eq(hash))
@@ -159,11 +164,19 @@ impl Entity {
             row.tenant_id,
             user_id,
             session_expiry,
-            Some(SessionSource::McpOAuth(row.id)),
+            Some(audience.source(row.id)),
         )
         .await?;
-        let next = Self::issue_refresh(&txn, row.tenant_id, user_id, row.id, client_id, expires_at)
-            .await?;
+        let next = Self::issue_refresh(
+            &txn,
+            row.tenant_id,
+            user_id,
+            row.id,
+            client_id,
+            audience,
+            expires_at,
+        )
+        .await?;
         txn.commit().await.internal()?;
         Ok((session, next, seconds))
     }

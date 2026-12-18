@@ -590,8 +590,99 @@ async fn mcp_dynamic_registration_is_disabled_by_default() {
         request.post("/auth/mcp/register").json(&json!({
             "redirect_uris":["http://127.0.0.1:8765/callback"], "token_endpoint_auth_method":"none"
         })).await.assert_status(StatusCode::NOT_FOUND);
+        request.post("/auth/rest/register").json(&json!({
+            "redirect_uris":["http://127.0.0.1:8765/callback"], "token_endpoint_auth_method":"none"
+        })).await.assert_status(StatusCode::NOT_FOUND);
     })
     .await;
+}
+
+#[tokio::test]
+async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
+    use crate::controllers::mcp::{call_tool, initialize_with_bearer};
+    use crate::requests::fixtures::{TenantArgs, TestTenant, create_member};
+    use aws_lc_rs::digest::{SHA256, digest};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use serde_json::{Value, json};
+    use yorishiro::models::_entities::access_keys;
+
+    let redirect = "http://127.0.0.1:8765/callback";
+    let overrides = [
+        ("settings.rate_limit.auth_max_requests", json!(40)),
+        (
+            "settings.mcp.oauth",
+            json!({"origin":"https://yorishiro.example","clients":{},"dynamic_registration":true}),
+        ),
+    ];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let user = create_member(&request, &ctx, tenant.tenant_id, "rest-oauth").await;
+        let registered = request.post("/auth/rest/register").json(&json!({
+            "redirect_uris":[redirect], "token_endpoint_auth_method":"none"
+        })).await;
+        registered.assert_status(StatusCode::CREATED);
+        let registered = registered.json::<Value>();
+        let client = registered["client_id"].as_str().unwrap();
+        let verifier = URL_SAFE_NO_PAD.encode([12; 32]);
+        let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
+        request.get(&format!("/auth/rest/authorize?response_type=code&client_id={client}&redirect_uri={redirect}&code_challenge_method=S256&code_challenge={challenge}"))
+            .await.assert_status_ok();
+        let authorize = || async {
+            let login = request.post("/auth/web/tenant/login").add_header("Sec-Fetch-Site", "same-origin")
+                .json(&json!({"tenant_id":tenant.tenant_id,"user_name":user.user_name,"password":"hunter2-hunter2"})).await;
+            login.assert_status_ok();
+            let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap();
+            let approved = request.post("/auth/rest/approve")
+                .add_header("Cookie", cookie).add_header("Sec-Fetch-Site", "same-origin")
+                .json(&json!({"client_id":client,"redirect_uri":redirect,"code_challenge":challenge,"user_id":user.id})).await;
+            approved.assert_status_ok();
+            let body = approved.json::<Value>();
+            reqwest::Url::parse(body["redirect"].as_str().unwrap()).unwrap()
+                .query_pairs().find(|(name, _)| name == "code").unwrap().1.into_owned()
+        };
+        let redeem = |audience: &str, code: &str| request.post(&format!("/auth/{audience}/token")).form(&[
+            ("grant_type","authorization_code"),("client_id",client),("redirect_uri",redirect),
+            ("code",code),("code_verifier",&verifier),
+        ]);
+        let refresh = |audience: &str, token: &str| request.post(&format!("/auth/{audience}/token")).form(&[
+            ("grant_type","refresh_token"),("client_id",client),("refresh_token",token),
+        ]);
+        let code = authorize().await;
+        redeem("mcp", &code).await.assert_status(StatusCode::BAD_REQUEST);
+        let first = redeem("rest", &code).await;
+        first.assert_status_ok();
+        let first = first.json::<Value>();
+        let access = first["access_token"].as_str().unwrap();
+        assert!(access.starts_with("YSRA"));
+        let rest = |token: &str| request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {token}"));
+        assert_eq!(rest(access).await.json::<Value>()["user_id"], user.id.to_string());
+        let mcp = initialize_with_bearer(&request, access).await;
+        let rejected = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
+        assert_eq!(rejected["error"]["message"], "authentication failed");
+        let token = first["refresh_token"].as_str().unwrap();
+        refresh("mcp", token).await.assert_status(StatusCode::BAD_REQUEST);
+        let next = refresh("rest", token).await;
+        next.assert_status_ok();
+        let next = next.json::<Value>();
+        assert_ne!(first["access_token"], next["access_token"]);
+        assert_ne!(first["refresh_token"], next["refresh_token"]);
+        rest(next["access_token"].as_str().unwrap()).await.assert_status_ok();
+        for row in access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
+            .filter(|key| key.kind == "mcp_refresh" && key.revoked_at.is_none())
+        {
+            let mut key: access_keys::ActiveModel = row.into();
+            key.expires_at = Set(Some((chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset()));
+            key.update(&ctx.db).await.unwrap();
+        }
+        refresh("rest", next["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::BAD_REQUEST);
+        let signed_in = redeem("rest", &authorize().await).await;
+        signed_in.assert_status_ok();
+        let signed_in = signed_in.json::<Value>();
+        request.post("/auth/logout").add_header("Authorization", format!("Bearer {}", signed_in["access_token"].as_str().unwrap()))
+            .await.assert_status(StatusCode::NO_CONTENT);
+        refresh("rest", signed_in["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::BAD_REQUEST);
+    }).await;
 }
 
 #[tokio::test]

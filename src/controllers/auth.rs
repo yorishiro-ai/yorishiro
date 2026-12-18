@@ -140,14 +140,19 @@ async fn issue_password_session(
 }
 
 async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
-    let Some(key @ crate::models::access_keys::PresentedCredential::Bearer(_)) =
-        extract_credential(&headers)
-    else {
+    use crate::models::access_keys::PresentedCredential::{Bearer, RestOAuth};
+    let Some(key @ (Bearer(_) | RestOAuth(_))) = extract_credential(&headers) else {
         return Err(YorishiroError::Unauthenticated.into());
     };
     let headers = crate::controllers::middleware::auth::header_pairs(&headers)?;
     let actor = RequestAuth::new(&ctx)
-        .resolve(&key.for_mcp(), &headers)
+        .resolve(
+            &match key {
+                Bearer(_) => key.for_mcp(),
+                _ => key,
+            },
+            &headers,
+        )
         .await?;
     crate::models::access_keys::Entity::logout(&ctx.db, &actor).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -196,7 +201,7 @@ pub fn routes() -> Routes {
             aide::axum::routing::post_with(logout, |op| {
                 op.id("Logout")
                     .description(
-                        "Revoke the current password or browser-authorized sign-in. Send its YSIA as a Bearer token.",
+                        "Revoke the current password or browser-authorized sign-in. Send its access token as a Bearer token.",
                     )
                     .security_requirement("session_bearer")
                     .response::<204, ()>()

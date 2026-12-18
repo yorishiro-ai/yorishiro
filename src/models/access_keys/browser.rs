@@ -7,8 +7,8 @@ use crate::models::_entities::access_keys::Column;
 
 use super::{
     ActiveModel, ActiveModelTrait, AuthContext, ColumnTrait, CreatedTenantAccessKey,
-    CredentialKind, DatabaseConnection, Entity, EntityTrait, Model, QueryFilter, ResultExt,
-    SessionSource, Uuid, YorishiroError, hash_key,
+    CredentialKind, DatabaseConnection, Entity, EntityTrait, Model, OAuthAudience, QueryFilter,
+    ResultExt, SessionSource, Uuid, YorishiroError, hash_key,
 };
 
 const CODE_SECONDS: i64 = 120;
@@ -18,7 +18,7 @@ impl Entity {
         db: &DatabaseConnection,
         actor: &AuthContext,
         challenge: &str,
-        oauth_binding: Option<&str>,
+        oauth_binding: Option<(&str, OAuthAudience)>,
     ) -> Result<String, YorishiroError> {
         if !valid_secret(challenge) {
             return Err(YorishiroError::Unauthenticated);
@@ -55,7 +55,7 @@ impl Entity {
         db: &DatabaseConnection,
         code: &str,
         verifier: &str,
-        oauth_binding: Option<&str>,
+        oauth_binding: Option<(&str, OAuthAudience)>,
     ) -> Result<(CreatedTenantAccessKey, Option<String>, u32), YorishiroError> {
         let hash = redemption_hash(code, verifier, oauth_binding)?;
         let pending = Self::find()
@@ -98,18 +98,18 @@ impl Entity {
         .await?;
         let now = crate::data::time::now().fixed_offset();
         let parent_expiry = browser.expires_at.ok_or(YorishiroError::Unauthenticated)?;
-        let oauth = if let Some(binding) = oauth_binding {
+        let oauth = if let Some((binding, audience)) = oauth_binding {
             let expires_at = Self::new_refresh_expiry(&txn, user_id, now)
                 .await?
                 .min(parent_expiry);
-            Some((super::refresh::client_of(binding), expires_at))
+            Some((super::refresh::client_of(binding), audience, expires_at))
         } else {
             None
         };
         let (expiry, seconds) = super::session_expiry(
             now,
             super::CLIENT_SESSION_SECONDS,
-            Some(oauth.map_or(parent_expiry, |(_, expires_at)| expires_at)),
+            Some(oauth.map_or(parent_expiry, |(_, _, expires_at)| expires_at)),
         );
         if seconds == 0 {
             return Err(YorishiroError::Unauthenticated);
@@ -130,21 +130,22 @@ impl Entity {
             pending.tenant_id,
             user_id,
             expiry,
-            Some(if oauth_binding.is_some() {
-                SessionSource::McpOAuth(browser.id)
-            } else {
-                SessionSource::Browser(browser.id)
-            }),
+            Some(
+                oauth_binding.map_or(SessionSource::Browser(browser.id), |(_, audience)| {
+                    audience.source(browser.id)
+                }),
+            ),
         )
         .await?;
         let refresh = match oauth {
-            Some((client, expires_at)) => Some(
+            Some((client, audience, expires_at)) => Some(
                 Self::issue_refresh(
                     &txn,
                     pending.tenant_id,
                     user_id,
                     session.id,
                     client,
+                    audience,
                     expires_at,
                 )
                 .await?,
@@ -159,7 +160,7 @@ impl Entity {
 fn redemption_hash(
     code: &str,
     verifier: &str,
-    oauth_binding: Option<&str>,
+    oauth_binding: Option<(&str, OAuthAudience)>,
 ) -> Result<Vec<u8>, YorishiroError> {
     let valid_verifier = if oauth_binding.is_some() {
         (43..=128).contains(&verifier.len())
@@ -177,11 +178,14 @@ fn redemption_hash(
     Ok(code_hash(&challenge, code, oauth_binding))
 }
 
-fn code_hash(challenge: &str, code: &str, oauth_binding: Option<&str>) -> Vec<u8> {
-    oauth_binding.map_or_else(
-        || hash_key(&format!("{challenge}:{code}")),
-        |binding| hash_key(&format!("{challenge}:{code}:{binding}")),
-    )
+fn code_hash(challenge: &str, code: &str, oauth_binding: Option<(&str, OAuthAudience)>) -> Vec<u8> {
+    match oauth_binding {
+        None => hash_key(&format!("{challenge}:{code}")),
+        Some((binding, OAuthAudience::Mcp)) => hash_key(&format!("{challenge}:{code}:{binding}")),
+        Some((binding, OAuthAudience::Rest)) => {
+            hash_key(&format!("rest:{challenge}:{code}:{binding}"))
+        }
+    }
 }
 
 async fn active_browser(txn: &DatabaseTransaction, id: Uuid) -> Result<Model, YorishiroError> {

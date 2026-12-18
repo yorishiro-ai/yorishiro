@@ -12,12 +12,18 @@ pub(crate) enum SessionSource {
     AccessKey(Uuid),
     Browser(Uuid),
     McpOAuth(Uuid),
+    RestOAuth(Uuid),
 }
 
 impl SessionSource {
     const PASSWORD: &str = "password";
     const BROWSER: &str = "browser";
     const MCP_OAUTH: &str = "mcp_oauth";
+    const REST_OAUTH: &str = "rest_oauth";
+
+    fn is_oauth(source: Option<&str>) -> bool {
+        matches!(source, Some(Self::MCP_OAUTH | Self::REST_OAUTH))
+    }
 
     const fn into_columns(self) -> (&'static str, Option<Uuid>) {
         match self {
@@ -25,6 +31,22 @@ impl SessionSource {
             Self::AccessKey(id) => ("access_key", Some(id)),
             Self::Browser(id) => (Self::BROWSER, Some(id)),
             Self::McpOAuth(id) => (Self::MCP_OAUTH, Some(id)),
+            Self::RestOAuth(id) => (Self::REST_OAUTH, Some(id)),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum OAuthAudience {
+    Mcp,
+    Rest,
+}
+
+impl OAuthAudience {
+    const fn source(self, issuer: Uuid) -> SessionSource {
+        match self {
+            Self::Mcp => SessionSource::McpOAuth(issuer),
+            Self::Rest => SessionSource::RestOAuth(issuer),
         }
     }
 }
@@ -91,12 +113,14 @@ pub enum PresentedCredential<'a> {
     Basic(String),
     WebSession(&'a str),
     McpOAuth(&'a str),
+    RestOAuth(&'a str),
 }
 
 impl PresentedCredential<'_> {
     pub(crate) fn for_mcp(self) -> Self {
         match self {
             Self::Bearer(value) if value.starts_with("YSMC") => Self::McpOAuth(value),
+            Self::RestOAuth(value) => Self::Bearer(value),
             other => other,
         }
     }
@@ -113,6 +137,7 @@ impl PresentedCredential<'_> {
             Self::Basic(value) => (hash_key(value), CredentialKind::LongTerm),
             Self::WebSession(value) => (hash_key(value), CredentialKind::WebSession),
             Self::McpOAuth(value) => (hash_key(value), CredentialKind::McpOAuth),
+            Self::RestOAuth(value) => (hash_key(value), CredentialKind::RestOAuth),
         }
     }
 }
@@ -127,6 +152,7 @@ db_enum! {
         WorkloadSession = "workload_session",
         BrowserCode = "browser_code",
         McpOAuth = "mcp_oauth",
+        RestOAuth = "rest_oauth",
         McpRefresh = "mcp_refresh",
     }
 }
@@ -198,7 +224,7 @@ pub struct KeyGrant {
     pub tenant_id: Uuid,
     pub user_id: Option<Uuid>,
     pub identity_kind: &'static str,
-    /// How the credential works: `long_term`, `temporary`, `web_session`, `workload_session`, `mcp_oauth` or `legacy`.
+    /// How the credential works: `long_term`, `temporary`, `web_session`, `workload_session`, `mcp_oauth`, `rest_oauth` or `legacy`.
     pub credential_kind: String,
     /// How a session was obtained, such as `password`, `access_key` or `workload_oidc`; absent for long-term keys.
     pub session_source: Option<String>,
