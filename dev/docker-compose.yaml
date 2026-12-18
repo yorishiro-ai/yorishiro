@@ -6,6 +6,17 @@
 
 name: yorishiro-dev
 
+x-yorishiro-environment: &yorishiro-environment
+  DATABASE_URL: postgres://yorishiro:yorishiro@db:5432/yorishiro
+  # Select Redis explicitly rather than the database-backed queue default.
+  YORISHIRO_QUEUE_KIND: Redis
+  QUEUE_URL: redis://redis:6379
+  HOST: ${HOST:-http://localhost}
+  PORT: ${PORT:-5150}
+  YORISHIRO_TIMEZONE: ${YORISHIRO_TIMEZONE:-UTC}
+  # Published ports require listening beyond the container loopback interface.
+  BINDING: 0.0.0.0
+
 x-yorishiro: &yorishiro
   image: ${IMAGE:-yorishiro}:${TAG:-local}
   build:
@@ -21,16 +32,7 @@ x-yorishiro: &yorishiro
   # Put a complete production.yaml in ./operator-config, relative to this file.
   # volumes:
   #   - ./operator-config:/app/config:ro
-  environment:
-    DATABASE_URL: postgres://yorishiro:yorishiro@db:5432/yorishiro
-    # Select Redis explicitly rather than the database-backed queue default.
-    YORISHIRO_QUEUE_KIND: Redis
-    QUEUE_URL: redis://redis:6379
-    HOST: ${HOST:-http://localhost}
-    PORT: ${PORT:-5150}
-    YORISHIRO_TIMEZONE: ${YORISHIRO_TIMEZONE:-UTC}
-    # Published ports require listening beyond the container loopback interface.
-    BINDING: 0.0.0.0
+  environment: *yorishiro-environment
 
 x-consumer: &consumer
   <<: *yorishiro
@@ -84,17 +86,29 @@ services:
 
   worker:
     <<: *consumer
+    # Pool sizes keep every process within PostgreSQL's default max_connections; the server keeps the 10 from config/production.yaml.
+    environment:
+      <<: *yorishiro-environment
+      DB_MAX_CONNECTIONS: "5"
     # To serve others, list them after `--worker=`, separated by commas (`worker-target:official`, `worker-target:tenant:<tenant-id>`), or add a service for them.
     command: ["start", "--worker=worker-target:shared"]
     # Mount ./models:/app/models:ro with models/<short_id>/{model.safetensors,tokenizer.json} to avoid downloads.
 
   jobs:
     <<: *consumer
+    # Pool sizes keep every process within PostgreSQL's default max_connections; the server keeps the 10 from config/production.yaml.
+    environment:
+      <<: *yorishiro-environment
+      DB_MAX_CONNECTIONS: "5"
     # To serve other targets, list job-target:official or job-target:tenant:<tenant-id> after --worker=, separated by commas.
     command: ["start", "--worker=job-target:shared"]
 
   scheduler:
     <<: *yorishiro
+    # Pool sizes keep every process within PostgreSQL's default max_connections; the server keeps the 10 from config/production.yaml.
+    environment:
+      <<: *yorishiro-environment
+      DB_MAX_CONNECTIONS: "2"
     command: ["scheduler"]
     healthcheck:
       disable: true

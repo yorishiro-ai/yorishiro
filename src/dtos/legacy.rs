@@ -1,7 +1,6 @@
-//! Request fields that 20261210-1 clients still send, folded into their current form.
+//! Display-name and `replace_max_*` request fields, folded into their current form.
 //!
-//! Each field is hidden from the `OpenAPI` and MCP schemas and used to be rejected as unknown.
-//! Remove this module and its fields in the release after the one that ships it.
+//! Each field is hidden from the `OpenAPI` and MCP schemas, and a request that sends one logs a warning.
 
 use std::collections::BTreeMap;
 

@@ -227,7 +227,7 @@ async fn deletion_blockers(
 /// One version of a workspace's schema.
 #[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SchemaRecord {
-    // Imports also accept legacy exports whose schema_id held the version row's UUID.
+    // Imports also accept exports whose schema_id holds the version row's UUID.
     #[serde(skip_serializing, rename(deserialize = "schema_id"), alias = "id")]
     #[schemars(skip)]
     pub id: Uuid,
@@ -736,7 +736,7 @@ async fn delete_body(
         .all(conn)
         .await
         .internal()?;
-    // An older client deleted one archived version with this call, so a body with several versions needs an explicit request.
+    // Deleting every version of a schema is never implied: a body with several versions needs an explicit request.
     if versions.len() > 1 && !all_versions {
         return Err(YorishiroError::Conflict {
             message: format!(

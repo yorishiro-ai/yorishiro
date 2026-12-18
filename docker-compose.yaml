@@ -1,6 +1,15 @@
 # Set TAG to a published image tag and DATABASE_URL to the PostgreSQL URL.
 # Any other setting is a variable named in config/production.yaml, where its default is written. Put the ones you change in .env.
 # The server handles REST and MCP. The two workers consume different jobs, and the scheduler runs periodic tasks.
+x-yorishiro-environment: &yorishiro-environment
+  DATABASE_URL: ${DATABASE_URL:?Set the production PostgreSQL connection URL}
+  YORISHIRO_QUEUE_KIND: Redis
+  QUEUE_URL: redis://redis:6379
+  HOST: ${HOST:-http://localhost}
+  PORT: ${PORT:-5150}
+  YORISHIRO_TIMEZONE: ${YORISHIRO_TIMEZONE:-UTC}
+  BINDING: 0.0.0.0
+
 x-yorishiro: &yorishiro
   image: ghcr.io/yorishiro-ai/yorishiro:${TAG:?Set TAG to a published release tag}-${EDITION:-ee}
   restart: unless-stopped
@@ -11,14 +20,7 @@ x-yorishiro: &yorishiro
   # Put a complete production.yaml in ./operator-config.
   # volumes: &yorishiro-config
   #   - ./operator-config:/app/config:ro
-  environment:
-    DATABASE_URL: ${DATABASE_URL:?Set the production PostgreSQL connection URL}
-    YORISHIRO_QUEUE_KIND: Redis
-    QUEUE_URL: redis://redis:6379
-    HOST: ${HOST:-http://localhost}
-    PORT: ${PORT:-5150}
-    YORISHIRO_TIMEZONE: ${YORISHIRO_TIMEZONE:-UTC}
-    BINDING: 0.0.0.0
+  environment: *yorishiro-environment
 
 services:
   redis:
@@ -43,6 +45,10 @@ services:
 
   worker:
     <<: *yorishiro
+    # Pool sizes keep every process within PostgreSQL's default max_connections; the server keeps the 10 from config/production.yaml.
+    environment:
+      <<: *yorishiro-environment
+      DB_MAX_CONNECTIONS: "5"
     # Longer than the 5-minute job lease, so a stop lets running jobs finish.
     stop_grace_period: 330s
     command: ["start", "--worker=worker-target:shared"]
@@ -58,6 +64,10 @@ services:
 
   jobs:
     <<: *yorishiro
+    # Pool sizes keep every process within PostgreSQL's default max_connections; the server keeps the 10 from config/production.yaml.
+    environment:
+      <<: *yorishiro-environment
+      DB_MAX_CONNECTIONS: "5"
     # Longer than the 5-minute job lease, so a stop lets running jobs finish.
     stop_grace_period: 330s
     command: ["start", "--worker=job-target:shared"]
@@ -69,6 +79,10 @@ services:
 
   scheduler:
     <<: *yorishiro
+    # Pool sizes keep every process within PostgreSQL's default max_connections; the server keeps the 10 from config/production.yaml.
+    environment:
+      <<: *yorishiro-environment
+      DB_MAX_CONNECTIONS: "2"
     command: ["scheduler"]
     healthcheck:
       disable: true

@@ -14,7 +14,7 @@ pub(crate) struct UserRecord {
     pub(crate) tenant_id: Uuid,
     pub(crate) email: Option<String>,
     pub(crate) user_name: Option<String>,
-    /// Administrator-set password sign-in lifetime in seconds. Null uses the legacy login defaults.
+    /// Administrator-set password sign-in lifetime in seconds. Null uses the default of 12 hours, or 1 hour for the root user.
     pub(crate) session_seconds: Option<i32>,
     #[schemars(with = "BTreeMap<String, String>")]
     pub(crate) resource_tags: serde_json::Value,
@@ -47,7 +47,7 @@ pub(crate) struct CreateUserRequest {
     pub(crate) user_name: String,
     /// At least 12 characters.
     pub(crate) password: String,
-    /// Password sign-in lifetime in seconds, from 900 to 129600. Omit to use the legacy login defaults.
+    /// Password sign-in lifetime in seconds, from 900 to 129600. Omit to use the default of 12 hours, or 1 hour for the root user.
     pub(crate) session_seconds: Option<i32>,
     /// Tags for the new user; `Name` is its display name.
     #[serde(default)]

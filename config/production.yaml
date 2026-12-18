@@ -73,12 +73,14 @@ server:
       timeout: <%= get_env(name="YORISHIRO_REQUEST_TIMEOUT_MS", default="150000") %>
 
 # Run `cargo loco scheduler` in a dedicated process to recover durable dispatch records and interrupted reindexes.
+# Each job runs as its own process with its own database pools, so the schedules start at different seconds
+# and only the recovery jobs run at startup; the cleanup jobs wait for their first tick.
 scheduler:
   output: stdout
   jobs:
     reindex_scheduler:
       run: "reindex_scheduler"
-      schedule: "0 * * * * *"
+      schedule: "15 * * * * *"
       run_on_start: true
     recover_worker_dispatches:
       run: "recover_worker_dispatches"
@@ -86,24 +88,24 @@ scheduler:
       run_on_start: true
     embedding_index_maintenance:
       run: "embedding_index_maintenance"
-      schedule: "0 */10 * * * *"
-      run_on_start: true
+      schedule: "10 */10 * * * *"
+      run_on_start: false
     delete_due_tenants:
       run: "delete_due_tenants"
-      schedule: "0 0 * * * *"
-      run_on_start: true
+      schedule: "20 0 * * * *"
+      run_on_start: false
     purge_audit_events:
       run: "purge_audit_events"
       schedule: "0 30 3 * * *"
       run_on_start: false
     purge_expired_sessions:
       run: "purge_expired_sessions"
-      schedule: "0 */10 * * * *"
-      run_on_start: true
+      schedule: "45 */10 * * * *"
+      run_on_start: false
     purge_query_embeddings:
       run: "purge_query_embeddings"
-      schedule: "0 * * * * *"
-      run_on_start: true
+      schedule: "30 * * * * *"
+      run_on_start: false
 
 # Run HTTP and worker processes separately. Start a worker with an explicit target, such as
 # --worker=worker-target:shared. Official and tenant workers need their own selected targets.
@@ -212,8 +214,8 @@ database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
   uri: '<%= database_uri | replace(from="'", to="''") %>'
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
+  # How long a call waits for a pooled connection before it fails.
   connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="5000") %>
-  acquire_timeout: <%= get_env(name="DB_ACQUIRE_TIMEOUT", default="5000") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
   # Maximum number of connections for a pool.
