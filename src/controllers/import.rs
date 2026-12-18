@@ -25,13 +25,16 @@ pub fn routes() -> Routes {
         .tag("community")
         .add(
             "/api/import-jobs",
-            aide::axum::routing::post_with(import_jsonl, |op| op.id("CreateImportJob")).layer(
+            aide::axum::routing::post_with(import_jsonl, |op| op.id("CreateImportJob").description("Bulk-import schemas/entities/relations from a JSON Lines document in the \
+                           export format. Poll the returned job ID with get_import_job. \
+                           The worker applies every record in one transaction or rolls everything back. \
+                           If the encoded MCP request exceeds the HTTP body limit, send raw JSONL to POST /api/import-jobs instead.")).layer(
                 DefaultBodyLimit::max(crate::models::transfer::MAX_JSONL_BYTES),
             ),
         )
         .add(
             "/api/import-jobs/{import_job_id}",
-            aide::axum::routing::get_with(import_job_status, |op| op.id("GetImportJob")),
+            aide::axum::routing::get_with(import_job_status, |op| op.id("GetImportJob").description("Poll a queued JSON Lines import by ID")),
         )
 }
 

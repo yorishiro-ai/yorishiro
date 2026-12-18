@@ -148,31 +148,31 @@ pub fn routes() -> Routes {
         .prefix("api/schemas")
         .add(
             "/",
-            aide::axum::routing::get_with(list_schemas, |op| op.id("ListSchemas")),
+            aide::axum::routing::get_with(list_schemas, |op| op.id("ListSchemas").description("List schema summaries, including archived versions and each result's workspace ID.")),
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_schema, |op| op.id("CreateSchema")),
+            aide::axum::routing::post_with(create_schema, |op| op.id("CreateSchema").description("Give the workspace its schema or add a version to it: a workspace has one schema, so a definition or library template becomes its next version. Fork a marketplace template into your library first.")),
         )
         .add(
             "/active",
-            aide::axum::routing::get_with(get_active_schema, |op| op.id("GetActiveSchema")),
+            aide::axum::routing::get_with(get_active_schema, |op| op.id("GetActiveSchema").description("Get the workspace's schema: its active version, with every entity type.")),
         )
         .add(
             "/{schema_id}",
-            aide::axum::routing::get_with(get_schema_body, |op| op.id("GetSchema")),
+            aide::axum::routing::get_with(get_schema_body, |op| op.id("GetSchema").description("Get a schema body by UUID, including its active version number and resource tags.")),
         )
         .add(
             "/{schema_id}",
-            aide::axum::routing::patch_with(update_schema, |op| op.id("UpdateSchema")),
+            aide::axum::routing::patch_with(update_schema, |op| op.id("UpdateSchema").description("Patch the resource tags on a schema body. A null value removes a tag.")),
         )
         .add(
             "/{schema_id}/versions",
-            aide::axum::routing::get_with(list_schema_versions, |op| op.id("ListSchemaVersions")),
+            aide::axum::routing::get_with(list_schema_versions, |op| op.id("ListSchemaVersions").description("List versions of a schema by body UUID, including archived versions.")),
         )
         .add(
             "/{schema_id}/versions/{version}",
-            aide::axum::routing::get_with(get_schema_version, |op| op.id("GetSchemaVersion")),
+            aide::axum::routing::get_with(get_schema_version, |op| op.id("GetSchemaVersion").description("Get one schema version by body UUID and version number.")),
         )
         .add(
             "/{schema_id}/versions/{version}",
@@ -183,17 +183,17 @@ pub fn routes() -> Routes {
         .add(
             "/{schema_id}/versions/{version}/archive",
             aide::axum::routing::post_with(archive_schema_version, |op| {
-                op.id("ArchiveSchemaVersion")
+                op.id("ArchiveSchema").description("Archive a schema version without deleting entities, history or fork references. This does not reactivate an older version.")
             }),
         )
         .add(
             "/{schema_id}",
-            aide::axum::routing::delete_with(delete_schema, |op| op.id("DeleteSchema")),
+            aide::axum::routing::delete_with(delete_schema, |op| op.id("DeleteSchema").description("Delete only the specified archived version, or the schema body with every version when `all_versions` is true (a body with one version needs no flag). Refuses when entities, undo snapshots, or forks still reference it.")),
         )
         .add(
             "/active/entity-types/{entity_type}/json-schema",
             aide::axum::routing::get_with(get_entity_type_json_schema, |op| {
-                op.id("GetEntityTypeJsonSchema")
+                op.id("GetEntityTypeJsonSchema").description("Get the JSON Schema for an entity type in the active schema, including field types, required fields and enums.")
             }),
         )
 }

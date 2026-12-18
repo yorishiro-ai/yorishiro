@@ -123,6 +123,7 @@ impl RouteMounts {
         mounts.mount(controllers::setup::routes());
         mounts.mount(controllers::template_library::routes());
         mounts.mount(controllers::caller_identity::routes());
+        mounts.mount(controllers::caller_identity::discover_routes());
         mounts.mount(controllers::users::routes());
         mounts.mount(controllers::workspaces::routes());
         mounts
