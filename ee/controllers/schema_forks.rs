@@ -89,19 +89,19 @@ pub fn routes() -> Routes {
         .prefix("api/schema-forks")
         .add(
             "",
-            aide::axum::routing::get_with(list, |op| op.id("ListSchemaForks")),
+            aide::axum::routing::get_with(list, |op| op.id("ListSchemaForks").description("List schema forks, optionally for one workspace.")),
         )
         .add(
             "",
-            aide::axum::routing::post_with(create, |op| op.id("CreateSchemaFork")),
+            aide::axum::routing::post_with(create, |op| op.id("CreateSchemaFork").description("Create a fork of a source schema in the same tenant; the source is not modified.")),
         )
         .add(
             "/{fork_id}",
-            aide::axum::routing::get_with(get, |op| op.id("GetSchemaFork")),
+            aide::axum::routing::get_with(get, |op| op.id("GetSchemaFork").description("Read a schema fork, including its current head.")),
         )
         .add(
             "/{fork_id}",
-            aide::axum::routing::patch_with(update, |op| op.id("UpdateSchemaFork")),
+            aide::axum::routing::patch_with(update, |op| op.id("UpdateSchemaFork").description("Edit a schema fork by supplying a complete definition. To follow its upstream source, use POST /api/schema-forks/{fork_id}/follow.")),
         )
         .add(
             "/{fork_id}/follow",
@@ -109,6 +109,6 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{fork_id}",
-            aide::axum::routing::delete_with(delete, |op| op.id("DeleteSchemaFork")),
+            aide::axum::routing::delete_with(delete, |op| op.id("DeleteSchemaFork").description("Delete a fork association; the source schema is kept.")),
         )
 }

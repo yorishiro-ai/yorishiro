@@ -49,12 +49,12 @@ pub(crate) fn routes() -> Routes {
         .tag("community")
         .add(
             "/api/api-events",
-            aide::axum::routing::get_with(list_api_events, |op| op.id("ListApiEvents")),
+            aide::axum::routing::get_with(list_api_events, |op| op.id("ListApiEvents").description("List recorded REST and MCP calls: who, when, from where, what and the outcome.")),
         )
         .add(
             "/api/simulate-principal-policy",
             aide::axum::routing::post_with(simulate_principal_policy, |op| {
-                op.id("SimulatePrincipalPolicy")
+                op.id("SimulatePrincipalPolicy").description("Evaluate whether a user's policies allow an action on a resource, as real requests are evaluated; the user defaults to the caller. Returns allowed, implicit_deny or explicit_deny and the matching policies.")
             }),
         )
 }

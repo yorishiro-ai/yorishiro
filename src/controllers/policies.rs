@@ -155,49 +155,49 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/policies")
         .add(
             "/",
-            aide::axum::routing::get_with(list_policies, |op| op.id("ListPolicies")),
+            aide::axum::routing::get_with(list_policies, |op| op.id("ListPolicies").description("List policies, including managed ones; pass limit and offset to page, otherwise every policy is returned.")),
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_policy, |op| op.id("CreatePolicy")),
+            aide::axum::routing::post_with(create_policy, |op| op.id("CreatePolicy").description("Create a policy whose first version is the default; its name cannot change, and the document changes through versions. A document holds Version 2012-10-17 and Statements (Effect, Action or NotAction, Resource); an explicit Deny wins.")),
         )
         .add(
             "/{policy_id}",
-            aide::axum::routing::get_with(get_policy, |op| op.id("GetPolicy")),
+            aide::axum::routing::get_with(get_policy, |op| op.id("GetPolicy").description("Get a policy with the document of its default version")),
         )
         .add(
             "/{policy_id}",
-            aide::axum::routing::patch_with(update_policy, |op| op.id("UpdatePolicy")),
+            aide::axum::routing::patch_with(update_policy, |op| op.id("UpdatePolicy").description("Update the resource tags of a tenant policy. Name is the display name; omitted keys stay unchanged and null removes a key. Product-managed policies cannot be tagged.")),
         )
         .add(
             "/{policy_id}",
-            aide::axum::routing::delete_with(delete_policy, |op| op.id("DeletePolicy")),
+            aide::axum::routing::delete_with(delete_policy, |op| op.id("DeletePolicy").description("Delete an unattached tenant policy and its versions. Managed policies cannot be deleted.")),
         )
         .add(
             "/{policy_id}/versions",
-            aide::axum::routing::get_with(list_policy_versions, |op| op.id("ListPolicyVersions")),
+            aide::axum::routing::get_with(list_policy_versions, |op| op.id("ListPolicyVersions").description("List the versions of a policy")),
         )
         .add(
             "/{policy_id}/versions",
             aide::axum::routing::post_with(create_policy_version, |op| {
-                op.id("CreatePolicyVersion")
+                op.id("CreatePolicyVersion").description("Add a version to a policy (at most 5; managed policies cannot be versioned). A document holds Version 2012-10-17 and Statements (Effect, Action or NotAction, Resource); an explicit Deny wins.")
             }),
         )
         .add(
             "/{policy_id}/versions/{version_id}",
-            aide::axum::routing::get_with(get_policy_version, |op| op.id("GetPolicyVersion")),
+            aide::axum::routing::get_with(get_policy_version, |op| op.id("GetPolicyVersion").description("Get one version of a policy; a managed policy has one virtual version, whose id is the policy's default_version_id or an id from its version list")),
         )
         .add(
             "/{policy_id}/versions/{version_id}",
             aide::axum::routing::delete_with(delete_policy_version, |op| {
-                op.id("DeletePolicyVersion")
+                op.id("DeletePolicyVersion").description("Delete a version of a policy; the default version cannot be deleted")
             }),
         )
         .add_action(
             "/{policy_id}/versions/{version_id}",
             ":set-default",
             aide::axum::routing::post_with(set_default_policy_version, |op| {
-                op.id("SetDefaultPolicyVersion")
+                op.id("SetDefaultPolicyVersion").description("Make a version the default one, which evaluation uses")
             }),
         )
 }

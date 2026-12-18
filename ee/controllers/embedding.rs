@@ -53,19 +53,19 @@ pub fn routes() -> Routes {
         .add(
             "/embedding-provider",
             aide::axum::routing::put_with(set_embedding_key, |op| {
-                op.id("UpdateWorkspaceEmbeddingProvider")
+                op.id("UpdateWorkspaceEmbeddingProvider").description("Set the workspace's embedding provider after checking the endpoint and dimensions with sample text. Changing document embeddings needs a reindex; changing the query instruction does not. The response omits the secret.")
             }),
         )
         .add(
             "/embedding-provider",
             aide::axum::routing::get_with(get_embedding_key, |op| {
-                op.id("GetWorkspaceEmbeddingProvider")
+                op.id("GetWorkspaceEmbeddingProvider").description("Read the workspace's embedding provider settings without its secret. Returns not found when the workspace uses the deployment default.")
             }),
         )
         .add(
             "/embedding-provider",
             aide::axum::routing::delete_with(delete_embedding_key, |op| {
-                op.id("DeleteWorkspaceEmbeddingProvider")
+                op.id("DeleteWorkspaceEmbeddingProvider").description("Remove the workspace's embedding provider override, so it uses the deployment default.")
             }),
         )
 }

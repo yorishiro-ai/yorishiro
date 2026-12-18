@@ -72,7 +72,7 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
             assert_eq!(document["paths"][path]["post"]["operationId"], id);
             assert!(document["paths"][path.split_once(':').unwrap().0]["post"].is_null());
         }
-        assert_eq!(document["paths"]["/api/schemas/{schema_id}/versions/{version}/archive"]["post"]["operationId"], "ArchiveSchemaVersion");
+        assert_eq!(document["paths"]["/api/schemas/{schema_id}/versions/{version}/archive"]["post"]["operationId"], "ArchiveSchema");
         assert!(document["paths"]["/api/schemas/{schema_id}:archive"].is_null());
         assert_eq!(document["paths"]["/api/schemas/{schema_id}"]["get"]["operationId"], "GetSchema");
         assert_eq!(document["paths"]["/api/schemas/{schema_id}"]["delete"]["operationId"], "DeleteSchema");

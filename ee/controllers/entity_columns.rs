@@ -56,16 +56,16 @@ pub fn routes() -> Routes {
         .prefix("api/workspace")
         .add(
             "/entity-columns",
-            aide::axum::routing::get_with(list_columns, |op| op.id("ListWorkspaceEntityColumns")),
+            aide::axum::routing::get_with(list_columns, |op| op.id("ListWorkspaceEntityColumns").description("List the workspace's entity-table column preferences, shared by its users.")),
         )
         .add(
             "/entity-columns/{entity_type}",
-            aide::axum::routing::put_with(set_columns, |op| op.id("UpdateWorkspaceEntityColumns")),
+            aide::axum::routing::put_with(set_columns, |op| op.id("UpdateWorkspaceEntityColumns").description("Replace the visible columns for one entity type; schema definitions are unchanged.")),
         )
         .add(
             "/entity-columns/{entity_type}",
             aide::axum::routing::delete_with(reset_columns, |op| {
-                op.id("DeleteWorkspaceEntityColumns")
+                op.id("DeleteWorkspaceEntityColumns").description("Reset the columns for one entity type to the schema defaults; only the display preference is removed.")
             }),
         )
 }

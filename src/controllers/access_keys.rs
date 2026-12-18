@@ -115,18 +115,18 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/access-keys")
         .add(
             "/",
-            aide::axum::routing::post_with(create, |op| op.id("CreateAccessKey")),
+            aide::axum::routing::post_with(create, |op| op.id("CreateAccessKey").description("Issue a long-term key for the calling IAM user, at most two per user; the tenant root cannot issue one, and an MCP OAuth session must use a password or access-key sign-in instead. The secret is returned once. `lifetime` is a number of days (1 to 36600) or `unlimited`, the default. A key issued with a long-term key cannot outlast it; one issued from a login session can.")),
         )
         .add(
             "/",
-            aide::axum::routing::get_with(list, |op| op.id("ListAccessKeys")),
+            aide::axum::routing::get_with(list, |op| op.id("ListAccessKeys").description("List access keys, including revoked and expired ones, without secrets.")),
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::patch_with(update, |op| op.id("UpdateAccessKey")),
+            aide::axum::routing::patch_with(update, |op| op.id("UpdateAccessKey").description("Change a key's tags or enabled flag; a disabled key no longer authenticates. A key's lifetime is fixed when it is issued.")),
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::delete_with(delete, |op| op.id("DeleteAccessKey")),
+            aide::axum::routing::delete_with(delete, |op| op.id("DeleteAccessKey").description("Delete an access key so it can no longer authenticate; its history is kept without the secret.")),
         )
 }

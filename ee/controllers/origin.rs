@@ -55,15 +55,15 @@ pub fn routes() -> Routes {
         .add(
             "/upstream-changes",
             aide::axum::routing::get_with(list_upstream_changes, |op| {
-                op.id("ListSchemaUpstreamChanges")
+                op.id("ListSchemaUpstreamChanges").description("List workspace schemas with pending updates from their origin templates.")
             }),
         )
         .add(
             "/{schema_id}/versions/{version}/merge-preview",
-            aide::axum::routing::get_with(merge_preview, |op| op.id("PreviewSchemaMerge")),
+            aide::axum::routing::get_with(merge_preview, |op| op.id("PreviewSchemaMerge").description("Preview changes and conflicts without writing a schema version. The workspace schema must originate from a template library item.")),
         )
         .add(
             "/{schema_id}/versions/{version}/merge",
-            aide::axum::routing::post_with(merge_apply, |op| op.id("ApplySchemaMerge")),
+            aide::axum::routing::post_with(merge_apply, |op| op.id("ApplySchemaMerge").description("Merge changes from the originating template library item into a new schema version. Reports breaking changes and refuses conflicts. A schema that did not come from a library template cannot be merged.")),
         )
 }

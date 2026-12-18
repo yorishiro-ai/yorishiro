@@ -77,32 +77,32 @@ pub fn routes() -> Routes {
         .prefix("api/template-library")
         .add(
             "/",
-            aide::axum::routing::get_with(list_templates, |op| op.id("ListTemplateLibraryItems")),
+            aide::axum::routing::get_with(list_templates, |op| op.id("ListTemplateLibraryItems").description("List the template library: your templates and the community-visible ones, including the official templates.")),
         )
         .add(
             "/",
             aide::axum::routing::post_with(create_template, |op| {
-                op.id("CreateTemplateLibraryItem")
+                op.id("CreateTemplateLibraryItem").description("Create a template in the tenant library; no workspace schema is created.")
             }),
         )
         .add(
             "/{template_id}",
-            aide::axum::routing::get_with(get_template, |op| op.id("GetTemplateLibraryItem")),
+            aide::axum::routing::get_with(get_template, |op| op.id("GetTemplateLibraryItem").description("Get a template from the library by ID.")),
         )
         .add(
             "/{template_id}",
             aide::axum::routing::patch_with(update_template, |op| {
-                op.id("UpdateTemplateLibraryItem")
+                op.id("UpdateTemplateLibraryItem").description("Update a template you own; existing workspace schemas are unchanged.")
             }),
         )
         .add(
             "/{template_id}",
             aide::axum::routing::delete_with(delete_template, |op| {
-                op.id("DeleteTemplateLibraryItem")
+                op.id("DeleteTemplateLibraryItem").description("Delete a template you own; existing workspace schemas are kept.")
             }),
         )
         .add(
             "/{template_id}/fork",
-            aide::axum::routing::post_with(fork_template, |op| op.id("ForkTemplateLibraryItem")),
+            aide::axum::routing::post_with(fork_template, |op| op.id("ForkTemplateLibraryItem").description("Fork a visible template into your library.")),
         )
 }

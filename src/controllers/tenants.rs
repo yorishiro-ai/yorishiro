@@ -52,26 +52,26 @@ pub(crate) fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(detail, |op| {
-                op.id("GetTenant").security_requirement("bearer_auth")
+                op.id("GetTenant").description("Read the tenant's metadata and manual workspace cap.").security_requirement("bearer_auth")
             }),
         )
         .add(
             "/",
             aide::axum::routing::patch_with(update, |op| {
-                op.id("UpdateTenant").security_requirement("bearer_auth")
+                op.id("UpdateTenant").description("Update the tenant's resource tags (including the display name Name) or manual workspace cap.").security_requirement("bearer_auth")
             }),
         )
         .add(
             "/retirement",
             aide::axum::routing::get_with(inventory, |op| {
-                op.id("GetTenantRetirementInventory")
+                op.id("GetTenantRetirementInventory").description("Inspect what retiring the tenant would remove, without changing data.")
                     .security_requirement("bearer_auth")
             }),
         )
         .add(
             "/disable",
             aide::axum::routing::post_with(disable, |op| {
-                op.id("DisableTenant").security_requirement("bearer_auth")
+                op.id("DisableTenant").description("Confirm the tenant UUID to disable it, revoke its credentials and cancel its work. Data, identities and quota usage remain.").security_requirement("bearer_auth")
             }),
         )
 }

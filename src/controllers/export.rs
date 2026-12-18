@@ -21,7 +21,7 @@ pub fn routes() -> Routes {
     Routes::new().tag("community").add(
         "/api/export",
         aide::axum::routing::get_with(export_jsonl, |op| {
-            op.id("ExportWorkspace")
+            op.id("ExportWorkspace").description("Export schemas, entities, and relations as newline-delimited JSON. If the document does not fit in an encoded create_import_job request, send it raw to POST /api/import-jobs.")
                 .response_with::<200, String, _>(|op| {
                     op.description(&format!(
                         "Newline-delimited JSON export, at most {MAX_JSONL_MIB} MiB and {} records",

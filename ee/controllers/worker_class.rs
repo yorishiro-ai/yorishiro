@@ -55,17 +55,17 @@ pub fn routes() -> Routes {
         .add(
             "/worker-class",
             aide::axum::routing::put_with(set_worker_class, |op| {
-                op.id("UpdateWorkspaceWorkerClass")
+                op.id("UpdateWorkspaceWorkerClass").description("Assign the workspace's worker class; the deployment must declare the destination target, and a worker may still be offline.")
             }),
         )
         .add(
             "/worker-class",
-            aide::axum::routing::get_with(get_worker_class, |op| op.id("GetWorkspaceWorkerClass")),
+            aide::axum::routing::get_with(get_worker_class, |op| op.id("GetWorkspaceWorkerClass").description("Read the workspace's worker-class assignment; without one it uses shared compute and this returns not found.")),
         )
         .add(
             "/worker-class",
             aide::axum::routing::delete_with(delete_worker_class, |op| {
-                op.id("DeleteWorkspaceWorkerClass")
+                op.id("DeleteWorkspaceWorkerClass").description("Remove the assignment, so the workspace uses shared compute; queued jobs keep their routing.")
             }),
         )
 }
