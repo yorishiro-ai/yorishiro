@@ -8,6 +8,34 @@ use super::{
     QueryOrder, ResultExt, Uuid, YorishiroError, generate_key, hash_key,
 };
 
+/// A `ysr_` key as an operator sees it: no secret, and when it was last used.
+#[derive(serde::Serialize)]
+pub struct LegacyKeyRecord {
+    pub access_key_id: Uuid,
+    pub tenant_id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub key_prefix: String,
+    pub enabled: bool,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
+    pub last_used_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub expires_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+}
+
+impl From<Model> for LegacyKeyRecord {
+    fn from(key: Model) -> Self {
+        Self {
+            access_key_id: key.id,
+            tenant_id: key.tenant_id,
+            user_id: key.user_id,
+            key_prefix: key.key_prefix,
+            enabled: key.enabled,
+            created_at: key.created_at,
+            last_used_at: key.last_used_at,
+            expires_at: key.expires_at,
+        }
+    }
+}
+
 impl Entity {
     pub(crate) async fn logout(
         db: &DatabaseConnection,
@@ -77,6 +105,27 @@ impl Entity {
             .await
             .internal()?;
         Ok(())
+    }
+
+    /// The `ysr_` keys that can still authenticate, across tenants, for an operator deciding when to retire them.
+    pub async fn legacy_inventory(
+        db: &DatabaseConnection,
+    ) -> Result<Vec<LegacyKeyRecord>, YorishiroError> {
+        let keys = Self::find()
+            .filter(Column::Kind.eq(super::CredentialKind::Legacy.as_db_str()))
+            .filter(Column::RevokedAt.is_null())
+            .filter(Column::Enabled.eq(true))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(Column::ExpiresAt.is_null())
+                    .add(Column::ExpiresAt.gt(crate::data::time::now().fixed_offset())),
+            )
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(db)
+            .await
+            .internal()?;
+        Ok(keys.into_iter().map(LegacyKeyRecord::from).collect())
     }
 
     /// Every key in a tenant, oldest first.
