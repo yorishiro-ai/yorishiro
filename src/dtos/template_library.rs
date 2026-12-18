@@ -5,12 +5,11 @@ use serde::Deserialize;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct CreateTemplateRequest {
-    #[serde(alias = "name")]
     pub(crate) title: String,
     pub(crate) description: Option<String>,
     #[schemars(with = "serde_json::Value")]
     pub(crate) definition: MetaSchemaDefinition,
-    #[serde(default, alias = "tags")]
+    #[serde(default)]
     pub(crate) categories: Vec<String>,
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, String>,
@@ -20,14 +19,12 @@ pub(crate) struct CreateTemplateRequest {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct UpdateTemplateRequest {
-    #[serde(alias = "name")]
     pub(crate) title: Option<String>,
     /// Null clears the description; omission preserves it.
     #[serde(default)]
     pub(crate) description: crate::dtos::common::NullableUpdate<String>,
     #[schemars(with = "Option<serde_json::Value>")]
     pub(crate) definition: Option<MetaSchemaDefinition>,
-    #[serde(alias = "tags")]
     pub(crate) categories: Option<Vec<String>>,
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, Option<String>>,

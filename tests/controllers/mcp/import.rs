@@ -25,7 +25,7 @@ async fn mcp_import_rolls_back_prior_records_when_a_later_line_is_invalid() {
             json!({
                 "kind": "schema",
                 "record": {
-                    "id": schema_id,
+                    "schema_id": schema_id,
                     "tenant_id": tenant_id,
                     "workspace_id": workspace_id,
                     "name": "rollback-schema",

@@ -227,8 +227,7 @@ async fn deletion_blockers(
 /// One version of a workspace's schema.
 #[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SchemaRecord {
-    // Imports also accept exports whose schema_id holds the version row's UUID.
-    #[serde(skip_serializing, rename(deserialize = "schema_id"), alias = "id")]
+    #[serde(skip_serializing, rename(deserialize = "schema_id"))]
     #[schemars(skip)]
     pub id: Uuid,
     #[serde(rename(serialize = "schema_id"))]
