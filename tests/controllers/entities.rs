@@ -8,6 +8,101 @@ use yorishiro::models::{entity_entities, schema_schemas};
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
 #[tokio::test]
+async fn lists_due_entities_without_data_over_rest_and_mcp() {
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let schema = json!({
+            "name": "review",
+            "entity_types": {"note": {"fields": {
+                "status": {"type":"string", "enum":["pending","done"]},
+                "review_on": {"type":"string", "format":"date",
+                    "required_when":{"field":"status","equals":"pending"}}
+            }}}
+        });
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&schema)
+            .await
+            .assert_status(StatusCode::CREATED);
+        let create = |data| {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"entity_type":"note","data":data}))
+        };
+        create(json!({"status":"pending"}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let earlier = create(json!({"status":"pending","review_on":"2026-12-17"})).await;
+        earlier.assert_status(StatusCode::CREATED);
+        let on_cutoff = create(json!({"status":"pending","review_on":"2026-12-18"})).await;
+        on_cutoff.assert_status(StatusCode::CREATED);
+        create(json!({"status":"pending","review_on":"2026-12-19"}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        create(json!({"status":"done"}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        create(json!({"status":"done","review_on":"2026-12-18"}))
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        let list = || {
+            request
+                .get("/api/entities")
+                .add_header("Authorization", &auth)
+        };
+        list()
+            .add_query_param("due_date_field", "review_on")
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let full = list().await.json::<Vec<Value>>();
+        assert_eq!(full.len(), 5);
+        assert!(full.iter().all(|row| row["data"].is_object()));
+        let page = list()
+            .add_query_param("filter", r#"{"status":"pending"}"#)
+            .add_query_param("due_date_field", "review_on")
+            .add_query_param("due_on_or_before", "2026-12-18")
+            .add_query_param("omit_data", true)
+            .add_query_param("limit", 1)
+            .add_query_param("offset", 1)
+            .await;
+        page.assert_status_ok();
+        let page = page.json::<Vec<Value>>();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0]["entity_id"], earlier.json::<Value>()["entity_id"]);
+        assert!(page[0].get("data").is_none());
+
+        let session = initialize(&request).await;
+        let result = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "list_entities",
+            json!({
+                "filter":{"status":"pending"}, "due_date_field":"review_on",
+                "due_on_or_before":"2026-12-18", "omit_data":true
+            }),
+        )
+        .await;
+        let rows = tool_result_json(&result);
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["entity_id"], on_cutoff.json::<Value>()["entity_id"]);
+        assert_eq!(rows[1], page[0]);
+        assert!(rows[0].get("data").is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn entity_update_uses_its_exact_schema_version_after_a_new_version_is_created() {
     use axum::http::StatusCode;
     use sea_orm::EntityTrait;

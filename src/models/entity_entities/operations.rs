@@ -609,7 +609,7 @@ async fn list_workspaces(
     conn: &(impl ConnectionTrait + StreamTrait),
     workspaces: &[Uuid],
     tenant_id: Option<Uuid>,
-    query: ListEntitiesQuery,
+    mut query: ListEntitiesQuery,
 ) -> Result<Vec<EntityRecord>, YorishiroError> {
     use sea_orm::sea_query::extension::postgres::PgExpr;
 
@@ -623,7 +623,7 @@ async fn list_workspaces(
             crate::models::workspace_workspaces::ids_for_tenant(tenant_id),
         ));
     }
-    if let Some(entity_type) = query.entity_type {
+    if let Some(entity_type) = query.entity_type.take() {
         select = select.filter(Column::EntityType.eq(entity_type));
     }
     if let Some(schema_version) = query.schema_version {
@@ -633,38 +633,70 @@ async fn list_workspaces(
     select = select
         .order_by_desc(Column::CreatedAt)
         .order_by_desc(Column::Id);
-    if let Some(filter) = query.filter {
-        if crate::db::is_sqlite(conn) {
-            // SQLite has no containment operator. Stream in listing order and count only matches.
-            let mut rows = select
-                .into_model::<EntityRecord>()
-                .stream(conn)
-                .await
-                .internal()?;
-            let mut page = Vec::new();
-            let mut offset = query.page.offset();
-            let mut remaining = query.page.limit();
-            while remaining > 0
-                && let Some(row) = rows.try_next().await.internal()?
-            {
-                if crate::models::json_containment::contains(&row.data, &filter) {
-                    if offset == 0 {
-                        page.push(row);
-                        remaining -= 1;
-                    } else {
-                        offset -= 1;
-                    }
-                }
-            }
-            return Ok(page);
-        }
+    let mut filter = query.filter.take();
+    if !crate::db::is_sqlite(conn)
+        && let Some(filter) = filter.take()
+    {
         select = select.filter(Expr::col(Column::Data).contains(Expr::val(filter)));
     }
-    select
+    if filter.is_some() || query.due.is_some() {
+        return stream_matching_entities(conn, select, filter.as_ref(), &query).await;
+    }
+    let mut records = select
         .limit(query.page.limit())
         .offset(query.page.offset())
         .into_model::<EntityRecord>()
         .all(conn)
         .await
-        .internal()
+        .internal()?;
+    if query.omit_data {
+        for record in &mut records {
+            record.data = Json::Null;
+        }
+    }
+    Ok(records)
+}
+
+async fn stream_matching_entities(
+    conn: &(impl ConnectionTrait + StreamTrait),
+    select: Select<Entity>,
+    filter: Option<&Json>,
+    query: &ListEntitiesQuery,
+) -> Result<Vec<EntityRecord>, YorishiroError> {
+    // Apply pagination after containment and date checks, in listing order.
+    let mut rows = select
+        .into_model::<EntityRecord>()
+        .stream(conn)
+        .await
+        .internal()?;
+    let mut page = Vec::new();
+    let mut offset = query.page.offset();
+    while (page.len() as u64) < query.page.limit()
+        && let Some(mut row) = rows.try_next().await.internal()?
+    {
+        let matches_due = query.due.as_ref().is_none_or(|(field, cutoff)| {
+            row.data
+                .get(field)
+                .and_then(Json::as_str)
+                .is_some_and(|text| {
+                    text.parse::<chrono::NaiveDate>()
+                        .is_ok_and(|date| date <= *cutoff && date.to_string() == text)
+                })
+        });
+        if !matches_due
+            || filter
+                .is_some_and(|filter| !crate::models::json_containment::contains(&row.data, filter))
+        {
+            continue;
+        }
+        if offset > 0 {
+            offset -= 1;
+            continue;
+        }
+        if query.omit_data {
+            row.data = Json::Null;
+        }
+        page.push(row);
+    }
+    Ok(page)
 }

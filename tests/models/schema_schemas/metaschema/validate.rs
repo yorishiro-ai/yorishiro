@@ -172,6 +172,7 @@ fn any_field() -> impl Strategy<Value = FieldDef> {
             )| FieldDef {
                 r#type,
                 required,
+                required_when: None,
                 description,
                 enum_values,
                 format,
@@ -207,37 +208,33 @@ fn any_field() -> impl Strategy<Value = FieldDef> {
                 ),
                 prop::option::of(proptest::collection::btree_map(short_string(), child, 0..4)),
             )
-                .prop_map(|(items, properties)| {
-                    let mut field = FieldDef {
-                        r#type: if items.is_some() {
-                            FieldTypeName::Array
-                        } else if properties.is_some() {
-                            FieldTypeName::Object
-                        } else {
-                            FieldTypeName::String
-                        },
-                        required: false,
-                        description: None,
-                        enum_values: None,
-                        format: None,
-                        minimum: None,
-                        maximum: None,
-                        min_length: None,
-                        max_length: None,
-                        pattern: None,
-                        min_items: None,
-                        max_items: None,
-                        unique_items: false,
-                        default: None,
-                        items: None,
-                        properties: None,
-                        x_embed: false,
-                        x_ui: None,
-                        extra: serde_json::Map::new(),
-                    };
-                    field.items = items;
-                    field.properties = properties;
-                    field
+                .prop_map(|(items, properties)| FieldDef {
+                    r#type: if items.is_some() {
+                        FieldTypeName::Array
+                    } else if properties.is_some() {
+                        FieldTypeName::Object
+                    } else {
+                        FieldTypeName::String
+                    },
+                    required: false,
+                    required_when: None,
+                    description: None,
+                    enum_values: None,
+                    format: None,
+                    minimum: None,
+                    maximum: None,
+                    min_length: None,
+                    max_length: None,
+                    pattern: None,
+                    min_items: None,
+                    max_items: None,
+                    unique_items: false,
+                    default: None,
+                    items,
+                    properties,
+                    x_embed: false,
+                    x_ui: None,
+                    extra: serde_json::Map::new(),
                 })
         })
 }

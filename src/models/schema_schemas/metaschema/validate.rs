@@ -61,14 +61,11 @@ pub fn validate_definition(def: &MetaSchemaDefinition) -> Result<(), YorishiroEr
                 entity_type.fields.len(),
             ));
         }
-        for (field_name, field) in &entity_type.fields {
-            let field_path = format!(
-                "/entity_types{}/fields{}",
-                jsonschema::paths::Location::new().join(type_name.as_str()),
-                jsonschema::paths::Location::new().join(field_name.as_str())
-            );
-            validate_field(field, &field_path, 1, &mut details);
-        }
+        let fields_path = format!(
+            "/entity_types{}/fields",
+            jsonschema::paths::Location::new().join(type_name.as_str()),
+        );
+        validate_fields(&entity_type.fields, &fields_path, 1, &mut details);
     }
 
     for (relation_name, relation) in &def.relation_types {
@@ -115,6 +112,39 @@ pub fn validate_definition(def: &MetaSchemaDefinition) -> Result<(), YorishiroEr
     }
 }
 
+fn validate_fields(
+    fields: &std::collections::BTreeMap<String, FieldDef>,
+    path: &str,
+    depth: usize,
+    details: &mut Vec<ValidationDetail>,
+) {
+    for (name, field) in fields {
+        let field_path = format!(
+            "{path}{}",
+            jsonschema::paths::Location::new().join(name.as_str())
+        );
+        if let Some(rule) = &field.required_when
+            && (&rule.field == name
+                || !fields.get(&rule.field).is_some_and(|source| {
+                    source.r#type == FieldTypeName::String
+                        && source
+                            .enum_values
+                            .as_ref()
+                            .is_none_or(|values| values.contains(&rule.equals))
+                }))
+        {
+            details.push(ValidationDetail {
+                field: format!("{field_path}/required_when"),
+                problem: "the condition must match an allowed value of another string field in the same object".into(),
+                code: ValidationErrorCode::Other,
+                expected: None,
+                actual: None,
+            });
+        }
+        validate_field(field, &field_path, depth, details);
+    }
+}
+
 fn validate_field(
     field: &FieldDef,
     field_path: &str,
@@ -149,13 +179,12 @@ fn validate_nested_fields(
                                 actual: Some(depth.to_string()),
                             });
                         } else {
-                            for (child_name, child_field) in properties {
-                                let child_path = format!(
-                                    "{field_path}/items/properties{}",
-                                    jsonschema::paths::Location::new().join(child_name.as_str())
-                                );
-                                validate_field(child_field, &child_path, depth + 1, details);
-                            }
+                            validate_fields(
+                                properties,
+                                &format!("{field_path}/items/properties"),
+                                depth + 1,
+                                details,
+                            );
                         }
                     }
                     _ => details.push(ValidationDetail {
@@ -189,13 +218,12 @@ fn validate_nested_fields(
                         actual: Some(depth.to_string()),
                     });
                 } else {
-                    for (child_name, child_field) in properties {
-                        let child_path = format!(
-                            "{field_path}/properties{}",
-                            jsonschema::paths::Location::new().join(child_name.as_str())
-                        );
-                        validate_field(child_field, &child_path, depth + 1, details);
-                    }
+                    validate_fields(
+                        properties,
+                        &format!("{field_path}/properties"),
+                        depth + 1,
+                        details,
+                    );
                 }
             }
             _ => details.push(ValidationDetail {

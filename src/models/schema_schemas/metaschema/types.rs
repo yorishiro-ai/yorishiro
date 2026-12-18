@@ -59,6 +59,14 @@ pub struct ArrayItems {
     pub properties: Option<BTreeMap<String, FieldDef>>,
 }
 
+/// Require a field when a sibling string field equals the given value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredWhen {
+    pub field: String,
+    pub equals: String,
+}
+
 /// Field definition using standard JSON Schema keywords.
 /// Unknown attributes are preserved in `extra`.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -66,6 +74,8 @@ pub struct FieldDef {
     pub r#type: FieldTypeName,
     #[serde(default)]
     pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_when: Option<RequiredWhen>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, rename = "enum", skip_serializing_if = "Option::is_none")]
@@ -108,4 +118,13 @@ pub struct FieldDef {
     pub x_ui: Option<Value>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
+}
+
+impl FieldDef {
+    pub(crate) fn is_required_in(&self, object: &serde_json::Map<String, Value>) -> bool {
+        self.required
+            || self.required_when.as_ref().is_some_and(|rule| {
+                object.get(&rule.field).and_then(Value::as_str) == Some(rule.equals.as_str())
+            })
+    }
 }

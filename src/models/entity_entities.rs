@@ -233,6 +233,7 @@ pub struct EntityRecord {
     /// The state's version number; imports ignore it and start their own history.
     #[serde(default)]
     pub version: i32,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
     pub data: Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -291,6 +292,8 @@ pub struct ListEntitiesQuery {
     /// Restricts results to entities created against this schema version.
     /// Entities keep the version they were written against, so this selects the entities a given version produced, not the ones that would validate against it today.
     pub schema_version: Option<i32>,
+    pub omit_data: bool,
+    pub due: Option<(String, chrono::NaiveDate)>,
     pub page: crate::models::pagination::ListParams,
 }
 

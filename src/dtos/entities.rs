@@ -67,6 +67,13 @@ pub struct ListEntitiesParams {
     #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
     #[schemars(with = "Option<i32>")]
     pub schema_version: Option<i32>,
+    /// Omit the entity data from each result.
+    #[serde(default)]
+    pub omit_data: bool,
+    /// Top-level data field containing a date. Requires `due_on_or_before`.
+    pub due_date_field: Option<String>,
+    /// Include dates on or before this day (YYYY-MM-DD). Requires `due_date_field`.
+    pub due_on_or_before: Option<chrono::NaiveDate>,
     #[serde(flatten)]
     pub page: crate::dtos::common::PageParams,
 }
@@ -84,10 +91,23 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
     type Error = crate::YorishiroError;
 
     fn try_from(params: ListEntitiesParams) -> Result<Self, Self::Error> {
+        let due = match (params.due_date_field, params.due_on_or_before) {
+            (None, None) => None,
+            (Some(field), Some(date)) if !field.trim().is_empty() => Some((field, date)),
+            _ => {
+                return Err(crate::YorishiroError::ValidationFailed {
+                    message: "provide both a non-empty due_date_field and due_on_or_before".into(),
+                    details: Vec::new(),
+                    hint: "due_on_or_before uses YYYY-MM-DD".into(),
+                });
+            }
+        };
         Ok(Self {
             entity_type: params.entity_type,
             filter: crate::dtos::common::parse_filter_param(params.filter)?,
             schema_version: params.schema_version,
+            omit_data: params.omit_data,
+            due,
             page: params.page.into(),
         })
     }
