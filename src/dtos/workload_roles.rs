@@ -9,6 +9,8 @@ pub(crate) struct CreateWorkloadRole {
     pub(crate) subject: String,
     pub(crate) public_key_pem: String,
     pub(crate) policy: serde_json::Value,
+    /// How long its sessions last, from 900 to 129600 seconds; 900 when omitted.
+    pub(crate) session_seconds: Option<u32>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -18,6 +20,7 @@ pub(crate) struct WorkloadRoleRecord {
     pub(crate) issuer: String,
     pub(crate) audience: String,
     pub(crate) subject: String,
+    pub(crate) session_seconds: Option<i32>,
 }
 
 impl From<crate::models::iam_workload_roles::Model> for WorkloadRoleRecord {
@@ -28,6 +31,7 @@ impl From<crate::models::iam_workload_roles::Model> for WorkloadRoleRecord {
             issuer: role.issuer,
             audience: role.audience,
             subject: role.subject,
+            session_seconds: role.session_seconds,
         }
     }
 }

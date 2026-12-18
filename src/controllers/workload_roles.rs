@@ -24,7 +24,7 @@ async fn create(
     };
     let policy = serde_json::to_string(&body.policy).internal()?;
     Ok(Created(
-        Model::create_as(&ctx.db, &actor, trust, policy)
+        Model::create_as(&ctx.db, &actor, trust, policy, body.session_seconds)
             .await?
             .into(),
     ))

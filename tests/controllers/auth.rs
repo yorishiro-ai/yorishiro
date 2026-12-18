@@ -60,6 +60,29 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
             .await;
         token.assert_status_ok();
         assert_eq!(token.json::<Value>()["expires_in"], 900);
+        // The user's session limit bounds what a long-term key can ask for.
+        let mut limited: yorishiro::models::_entities::user_users::ActiveModel =
+            <yorishiro::models::_entities::user_users::Entity as sea_orm::EntityTrait>::find_by_id(
+                user,
+            )
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        limited.session_seconds = sea_orm::ActiveValue::Set(Some(1_800));
+        sea_orm::ActiveModelTrait::update(limited, &ctx.db)
+            .await
+            .unwrap();
+        let capped = request
+            .post("/auth/token")
+            .form(&json!({
+            "grant_type":"client_credentials", "duration_seconds":7_200,
+            "client_id":pair["YORISHIRO_ACCESS_KEY_ID"],
+            "client_secret":pair["YORISHIRO_SECRET_ACCESS_KEY"]}))
+            .await;
+        capped.assert_status_ok();
+        assert_eq!(capped.json::<Value>()["expires_in"], 1_800);
         let duplicate = request
             .post("/auth/token")
             .add_header("Authorization", &basic)
@@ -706,6 +729,18 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         }
         let short = grant(near["refresh_token"].as_str().unwrap(), "mcp-client").await.json::<Value>();
         assert!(short["expires_in"].as_u64().unwrap() <= 60, "{short}");
+        // The user's session limit bounds how long a client can keep renewing.
+        let mut limited: yorishiro::models::_entities::user_users::ActiveModel =
+            yorishiro::models::_entities::user_users::Entity::find_by_id(uuid::Uuid::parse_str(user_id.as_str().unwrap()).unwrap())
+                .one(&ctx.db).await.unwrap().unwrap().into();
+        limited.session_seconds = Set(Some(1_800));
+        limited.update(&ctx.db).await.unwrap();
+        let bounded = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
+        let newest = access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
+            .filter(|row| row.kind == "mcp_refresh" && row.revoked_at.is_none())
+            .max_by_key(|row| row.created_at).unwrap();
+        assert!(newest.expires_at.unwrap() <= (chrono::Utc::now() + chrono::Duration::seconds(1_800)).fixed_offset());
+        assert!(bounded["refresh_token"].is_string());
         // Signing out stops the session from being renewed.
         let signed_in = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
         let renewable = signed_in["refresh_token"].as_str().unwrap();

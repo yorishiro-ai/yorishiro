@@ -19,6 +19,7 @@ pub struct Model {
     pub public_key_pem: String,
     #[sea_orm(column_type = "Text")]
     pub policy: String,
+    pub session_seconds: Option<i32>,
     pub created_at: DateTimeWithTimeZone,
 }
 

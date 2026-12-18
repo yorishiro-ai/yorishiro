@@ -145,7 +145,7 @@ impl Entity {
                     user_id,
                     session.id,
                     super::refresh::client_of(binding),
-                    Self::new_refresh_expiry(),
+                    Self::new_refresh_expiry(&txn, user_id).await?,
                 )
                 .await?,
             ),
