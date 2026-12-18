@@ -207,8 +207,15 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .json(&json!({"versioning":"enabled"})).await.assert_status_ok();
         let mut entity_id = None;
         let mut marker_id = None;
+        let when_before = json!({"field": "title", "equals": "before"});
+        let child_fields = json!({"level": {"type": "integer", "required": true, "default": 3}});
+        let v2_fields = json!({"title": {"type": "string", "required": true}, "rank": {"type": "integer", "required": true, "default": 7},
+            "ack": {"type": "boolean", "required_when": when_before},
+            "details": {"type": "object", "required_when": when_before, "default": {}, "properties": child_fields},
+            "steps": {"type": "array", "required_when": when_before, "default": [{}], "items": {"type": "object", "properties": child_fields}}
+        });
         for (version, fields) in [json!({"title": {"type": "string", "required": true}}),
-            json!({"title": {"type": "string", "required": true}, "rank": {"type": "integer", "required": true, "default": 7}})]
+            v2_fields.clone()]
             .into_iter().enumerate()
         {
             schema_schemas::create_schema(&ctx.db, tenant, workspace,
@@ -235,7 +242,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         assert_eq!(entity_entities::migration_dry_run(&ctx.db, workspace).await.unwrap().needs_values, 1);
         finish_via_api(&request, &ctx, id, &key, &format!("/api/migration-jobs/{id}")).await;
         let after = entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap();
-        assert_eq!(after.data, json!({"title": "before", "rank": 7}));
+        assert_eq!(after.data, json!({"title": "before", "rank": 7, "ack": false, "details": {"level": 3}, "steps": [{"level": 3}]}));
         // The filled field comes from the active definition, so the entity moves to it.
         assert_eq!(after.schema_version, before.schema_version + 1);
         assert!(entity_entities::drift(&ctx.db, workspace, entity_id).await.unwrap().missing_fields.is_empty());
@@ -248,6 +255,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .add_header("Authorization", format!("Bearer {key}")).await;
         filled.assert_status_ok();
         assert_eq!(filled.json::<serde_json::Value>()["result"]["entities_updated"], 1);
+        assert_eq!(filled.json::<serde_json::Value>()["result"]["fields_filled"], 6);
         let response = request.post(&format!("/api/migration-jobs/{id}:undo"))
             .add_header("Authorization", format!("Bearer {key}"))
             .await;
@@ -257,7 +265,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 2);
         assert_eq!(entity_entities::migration_dry_run(&ctx.db, workspace).await.unwrap().needs_values, 1);
-        assert_eq!(entity_entities::drift(&ctx.db, workspace, entity_id).await.unwrap().missing_fields[0].name, "rank");
+        assert_eq!(entity_entities::drift(&ctx.db, workspace, entity_id).await.unwrap().missing_fields.len(), 4);
 
         let refill = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {key}")).await;
@@ -279,17 +287,18 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         assert_eq!(result.json::<serde_json::Value>()["result"]["changed_since_job"], 1);
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, json!({"title": "later edit", "rank": 7}));
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 3);
-        let reset = json!({"title": "before", "rank": 7});
+        let reset = after.data;
         entity_entities::update(&ctx.db, workspace, entity_entities::UpdateEntityInput {
             id: entity_id, data: reset.clone(), updated_by: None, expected_updated_at: None,
         }).await.unwrap();
         // A third version with one more required default, so the denied and attributed fills below have work to do.
+        let mut v3_fields = v2_fields;
+        v3_fields["note"] = json!({"type": "string", "required": true, "default": "later"});
         schema_schemas::create_schema(&ctx.db, tenant, workspace,
-            serde_json::from_value(json!({"name": "note", "entity_types": {"note": {"fields":
-                {"title": {"type": "string", "required": true}, "rank": {"type": "integer", "required": true},
-                 "note": {"type": "string", "required": true, "default": "later"}}}}})).unwrap(),
+            serde_json::from_value(json!({"name": "note", "entity_types": {"note": {"fields": v3_fields}}})).unwrap(),
             schema_schemas::SchemaOrigin::Inherit).await.unwrap();
-        let after_v3 = json!({"title": "before", "rank": 7, "note": "later"});
+        let mut after_v3 = reset.clone();
+        after_v3["note"] = json!("later");
 
         let revoked = crate::requests::fixtures::create_key(
             &ctx.db, workspace, Some(owner_id),
