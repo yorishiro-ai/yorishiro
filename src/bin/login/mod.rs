@@ -24,7 +24,7 @@ pub(super) async fn run(
     if origin == "--help" || origin == "-h" {
         writeln!(
             io::stdout(),
-            "{USAGE}\nPrints a 15-minute Bearer token to stdout."
+            "{USAGE}\nPrints a Bearer token valid for up to 15 minutes to stdout."
         )?;
         return Ok(());
     }

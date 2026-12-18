@@ -167,7 +167,7 @@ impl Model {
             .transpose()
             .internal()?
             .unwrap_or(DEFAULT_SESSION_SECONDS);
-        let expires_at = (now + chrono::Duration::seconds(i64::from(seconds))).fixed_offset();
+        let (expires_at, seconds) = access_keys::session_expiry(now.fixed_offset(), seconds, None);
         let key =
             access_keys::Entity::create_workload_key(&txn, role.tenant_id, role.id, expires_at)
                 .await?;

@@ -9,10 +9,13 @@ use yorishiro::App;
     reason = "one exchange is followed through to the key list, the caller identity and a rejected re-exchange"
 )]
 async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
+    use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
     };
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
     use serde_json::{Value, json};
+    use yorishiro::models::_entities::{access_keys, user_users};
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -66,11 +69,27 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
             .unwrap();
         assert_eq!(long_term["credential_kind"], "long_term");
         assert!(long_term["session_issuer_key_id"].is_null());
-        request
+        let identity = request
             .get("/api/caller-identity")
             .add_header("Authorization", &bearer)
+            .await;
+        identity.assert_status_ok();
+        let mcp = initialize(&request).await;
+        let caller = call_tool(
+            &request,
+            &mcp,
+            access_token,
+            "get_caller_identity",
+            json!({}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&caller), identity.json::<Value>());
+        request
+            .post("/api/access-keys")
+            .add_header("Authorization", &bearer)
+            .json(&json!({"resource_tags":{"Name":"outlives-exchange"},"lifetime":1}))
             .await
-            .assert_status_ok();
+            .assert_status(StatusCode::FORBIDDEN);
         let denied = request
             .post("/auth/token")
             .add_header("Authorization", &bearer)
@@ -89,19 +108,14 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         token.assert_status_ok();
         assert_eq!(token.json::<Value>()["expires_in"], 900);
         // The user's session limit bounds what a long-term key can ask for.
-        let mut limited: yorishiro::models::_entities::user_users::ActiveModel =
-            <yorishiro::models::_entities::user_users::Entity as sea_orm::EntityTrait>::find_by_id(
-                user,
-            )
+        let mut limited: user_users::ActiveModel = user_users::Entity::find_by_id(user)
             .one(&ctx.db)
             .await
             .unwrap()
             .unwrap()
             .into();
-        limited.session_seconds = sea_orm::ActiveValue::Set(Some(1_800));
-        sea_orm::ActiveModelTrait::update(limited, &ctx.db)
-            .await
-            .unwrap();
+        limited.session_seconds = Set(Some(1_800));
+        limited.update(&ctx.db).await.unwrap();
         let capped = request
             .post("/auth/token")
             .form(&json!({
@@ -118,6 +132,28 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
             .await;
         duplicate.assert_status(StatusCode::BAD_REQUEST);
         assert_eq!(duplicate.json::<Value>()["error"], "invalid_request");
+
+        // The key API does not create root keys. Model an existing root key to exercise its exchange.
+        let key_id = key["access_key_id"]
+            .as_str()
+            .unwrap()
+            .parse::<uuid::Uuid>()
+            .unwrap();
+        let mut existing: access_keys::ActiveModel = access_keys::Entity::find_by_id(key_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        existing.user_id = Set(Some(tenant.owner_id));
+        existing.update(&ctx.db).await.unwrap();
+        let root_session = request
+            .post("/auth/token")
+            .add_header("Authorization", &basic)
+            .form(&json!({"grant_type":"client_credentials","duration_seconds":7_200}))
+            .await;
+        root_session.assert_status_ok();
+        assert_eq!(root_session.json::<Value>()["expires_in"], 3_600);
     })
     .await;
 }
@@ -481,6 +517,16 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         let second_login = login().await;
         second_login.assert_status_ok();
         let second_cookie = cookie(second_login.headers());
+        let user = uuid::Uuid::parse_str(user_id.as_str().unwrap()).unwrap();
+        let browser = access_keys::Entity::find()
+            .filter(access_keys::Column::UserId.eq(user))
+            .filter(access_keys::Column::Kind.eq("web_session"))
+            .order_by_desc(access_keys::Column::CreatedAt)
+            .one(&ctx.db).await.unwrap().unwrap();
+        let mut browser: access_keys::ActiveModel = browser.into();
+        let browser_expiry = (chrono::Utc::now() + chrono::Duration::seconds(60)).fixed_offset();
+        browser.expires_at = Set(Some(browser_expiry));
+        browser.update(&ctx.db).await.unwrap();
         let approved = authorize(&second_cookie, &different_verifier)
             .add_header("Sec-Fetch-Site", "same-origin").await;
         approved.assert_status_ok();
@@ -489,6 +535,7 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         let second = exchange(code, &different_verifier).await;
         second.assert_status_ok();
         let second = second.json::<Value>();
+        assert!((1..=60).contains(&second["expires_in"].as_u64().unwrap()));
         let second_key = second["access_token"].as_str().unwrap();
         assert_ne!(first_key, second_key);
         identity(second_key).await.assert_status_ok();
@@ -508,7 +555,6 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         let legacy = request.post("/auth/tenant/login")
             .json(&json!({"tenant_id":tenant_id,"user_name":member["user_name"],"password":member["password"]}))
             .await.json::<Value>()["access_key"].as_str().unwrap().to_owned();
-        let user = uuid::Uuid::parse_str(user_id.as_str().unwrap()).unwrap();
         let row = access_keys::Entity::find().filter(access_keys::Column::UserId.eq(user))
             .filter(access_keys::Column::Kind.eq("temporary"))
             .order_by_desc(access_keys::Column::CreatedAt).one(&ctx.db).await.unwrap().unwrap();
@@ -690,6 +736,13 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let row = access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
             .find(|row| row.kind == "mcp_oauth").unwrap();
         assert_eq!(row.session_source.as_deref(), Some("mcp_oauth"));
+        let browser = access_keys::Entity::find_by_id(row.session_issuer_key_id.unwrap())
+            .one(&ctx.db).await.unwrap().unwrap();
+        let refresh = access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
+            .find(|key| key.kind == "mcp_refresh" && key.session_issuer_key_id == Some(row.id))
+            .unwrap();
+        assert!(row.expires_at.unwrap() <= refresh.expires_at.unwrap());
+        assert_eq!(refresh.expires_at.unwrap(), browser.expires_at.unwrap());
         let mut expired: access_keys::ActiveModel = row.into();
         expired.expires_at = Set(Some((chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset()));
         expired.update(&ctx.db).await.unwrap();

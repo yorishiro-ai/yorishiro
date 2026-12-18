@@ -106,20 +106,16 @@ pub(crate) async fn issue_login_session(
     }
     let is_root =
         crate::models::iam_tenant_roots::Model::contains(&txn, tenant_id, user_id).await?;
-    let seconds = if is_root {
-        crate::models::access_keys::ROOT_SESSION_SECONDS
-    } else {
-        let configured = user
-            .session_seconds
-            .map(u32::try_from)
-            .transpose()
-            .internal()?;
-        let requested =
-            crate::models::access_keys::session_seconds(requested_seconds.or(configured))?;
-        configured.map_or(requested, |limit| requested.min(limit))
-    };
-    let expires_at =
-        (crate::data::time::now() + chrono::Duration::seconds(i64::from(seconds))).fixed_offset();
+    let seconds = crate::models::access_keys::user_session_seconds(
+        requested_seconds,
+        user.session_seconds,
+        is_root,
+    )?;
+    let (expires_at, seconds) = crate::models::access_keys::session_expiry(
+        crate::data::time::now().fixed_offset(),
+        seconds,
+        None,
+    );
     let key = crate::models::access_keys::Entity::create_login_key(
         &txn, tenant_id, user_id, expires_at, source,
     )

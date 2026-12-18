@@ -51,10 +51,11 @@ impl Entity {
         Ok(token)
     }
 
-    /// The first refresh token lasts 30 days, or as long as the user's session limit if that is shorter.
+    /// Caps the initial refresh window before the browser session's expiry is applied.
     pub(super) async fn new_refresh_expiry(
         txn: &sea_orm::DatabaseTransaction,
         user_id: Uuid,
+        now: chrono::DateTime<chrono::FixedOffset>,
     ) -> Result<chrono::DateTime<chrono::FixedOffset>, YorishiroError> {
         let limit = crate::models::user_users::Entity::find_by_id(user_id)
             .one(txn)
@@ -64,7 +65,7 @@ impl Entity {
         let seconds = limit.map_or(REFRESH_SECONDS, |limit| {
             i64::from(limit).min(REFRESH_SECONDS)
         });
-        Ok((crate::data::time::now() + chrono::Duration::seconds(seconds)).fixed_offset())
+        Ok(now + chrono::Duration::seconds(seconds))
     }
 
     /// Deletes every credential issued, directly or not, from `id`.
@@ -148,9 +149,11 @@ impl Entity {
         {
             return Err(YorishiroError::Unauthenticated);
         }
-        let session_expiry = (now
-            + chrono::Duration::seconds(i64::from(browser::CLIENT_SESSION_SECONDS)))
-        .min(expires_at);
+        let (session_expiry, seconds) =
+            super::session_expiry(now, super::CLIENT_SESSION_SECONDS, Some(expires_at));
+        if seconds == 0 {
+            return Err(YorishiroError::Unauthenticated);
+        }
         let session = Self::create_login_key(
             &txn,
             row.tenant_id,
@@ -162,7 +165,6 @@ impl Entity {
         let next = Self::issue_refresh(&txn, row.tenant_id, user_id, row.id, client_id, expires_at)
             .await?;
         txn.commit().await.internal()?;
-        let seconds = u32::try_from((session_expiry - now).num_seconds()).unwrap_or(0);
         Ok((session, next, seconds))
     }
 }

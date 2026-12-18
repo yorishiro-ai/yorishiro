@@ -6,8 +6,6 @@ mod issue;
 mod manage;
 mod refresh;
 
-pub(crate) use browser::CLIENT_SESSION_SECONDS;
-
 pub(crate) enum SessionSource {
     Password,
     WebPassword,
@@ -43,7 +41,19 @@ const KEY_PREFIX_LENGTH: usize = 12;
 const KEY_SECRET_LENGTH: usize = 48;
 pub(crate) const DEFAULT_SESSION_SECONDS: u32 = 12 * 3600;
 pub(crate) const ROOT_SESSION_SECONDS: u32 = 3600;
+const CLIENT_SESSION_SECONDS: u32 = 900;
 pub(crate) const SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> = 900..=129_600;
+
+pub(crate) fn session_expiry(
+    now: chrono::DateTime<chrono::FixedOffset>,
+    seconds: u32,
+    parent_expiry: Option<chrono::DateTime<chrono::FixedOffset>>,
+) -> (chrono::DateTime<chrono::FixedOffset>, u32) {
+    let requested = now + chrono::Duration::seconds(i64::from(seconds));
+    let expires_at = parent_expiry.map_or(requested, |parent| requested.min(parent));
+    let remaining = u32::try_from((expires_at - now).num_seconds()).unwrap_or(0);
+    (expires_at, remaining)
+}
 
 pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroError> {
     let seconds = requested.unwrap_or(DEFAULT_SESSION_SECONDS);
@@ -55,6 +65,24 @@ pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroEr
         details: vec![],
         hint: "omit duration_seconds to use the 12-hour default".into(),
     })
+}
+
+pub(crate) fn user_session_seconds(
+    requested: Option<u32>,
+    configured: Option<i32>,
+    is_root: bool,
+) -> Result<u32, YorishiroError> {
+    if is_root {
+        return Ok(requested
+            .map(|seconds| session_seconds(Some(seconds)))
+            .transpose()?
+            .map_or(ROOT_SESSION_SECONDS, |seconds| {
+                seconds.min(ROOT_SESSION_SECONDS)
+            }));
+    }
+    let limit = configured.map(u32::try_from).transpose().internal()?;
+    let seconds = session_seconds(requested.or(limit))?;
+    Ok(limit.map_or(seconds, |limit| seconds.min(limit)))
 }
 
 /// Transport-specific credential material. Never format it for logs.
@@ -108,7 +136,7 @@ db_enum! {
 #[serde(try_from = "LifetimeInput")]
 #[schemars(with = "LifetimeInput")]
 pub(crate) enum AccessKeyLifetime {
-    /// Inherits the expiry of the issuing long-term key, if it has one.
+    /// Inherits the expiry of the issuing delegated credential, if it has one.
     #[default]
     Unlimited,
     Days(u32),
