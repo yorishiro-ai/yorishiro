@@ -114,6 +114,12 @@ impl Entity {
         let keys = Self::find()
             .filter(Column::Kind.eq(super::CredentialKind::Legacy.as_db_str()))
             .filter(Column::RevokedAt.is_null())
+            .filter(Column::Enabled.eq(true))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(Column::ExpiresAt.is_null())
+                    .add(Column::ExpiresAt.gt(crate::data::time::now().fixed_offset())),
+            )
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(db)

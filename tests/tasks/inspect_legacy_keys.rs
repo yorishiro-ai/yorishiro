@@ -9,7 +9,7 @@ use crate::requests::fixtures::{TenantArgs, TestTenant};
 async fn legacy_inventory_lists_only_keys_that_still_authenticate() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let insert = |prefix: &'static str, revoked: bool| {
+        let insert = |prefix: &'static str, state: &'static str| {
             let db = ctx.db.clone();
             let tenant_id = tenant.tenant_id;
             async move {
@@ -17,7 +17,10 @@ async fn legacy_inventory_lists_only_keys_that_still_authenticate() {
                     tenant_id: Set(tenant_id),
                     key_hash: Set(hash_key(&format!("{prefix}_secret"))),
                     key_prefix: Set(prefix.into()),
-                    revoked_at: Set(revoked.then(|| chrono::Utc::now().fixed_offset())),
+                    revoked_at: Set((state == "revoked").then(|| chrono::Utc::now().fixed_offset())),
+                    enabled: Set(state != "disabled"),
+                    expires_at: Set((state == "expired")
+                        .then(|| (chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset())),
                     ..Default::default()
                 }
                 .insert(&db)
@@ -25,8 +28,10 @@ async fn legacy_inventory_lists_only_keys_that_still_authenticate() {
                 .unwrap()
             }
         };
-        let live = insert("ysr_live", false).await;
-        insert("ysr_revoked", true).await;
+        let live = insert("ysr_live", "live").await;
+        for state in ["revoked", "disabled", "expired"] {
+            insert(state, state).await;
+        }
         let inventory = access_keys::Entity::legacy_inventory(&ctx.db)
             .await
             .unwrap();
