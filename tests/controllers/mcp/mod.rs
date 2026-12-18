@@ -288,6 +288,45 @@ pub(crate) async fn mcp_call_with_authorization(
     method: &str,
     params: Value,
 ) -> Value {
+    let mut merged = mcp_page(request, session, authorization, id, method, params).await;
+    // A client that lists tools follows the cursor, so callers see the whole inventory.
+    while method == "tools/list"
+        && let Some(cursor) = merged["result"]["nextCursor"].as_str().map(str::to_owned)
+    {
+        let next = mcp_page(
+            request,
+            session,
+            authorization,
+            id,
+            method,
+            json!({ "cursor": cursor }),
+        )
+        .await;
+        let more = next["result"]["tools"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        merged["result"]["tools"]
+            .as_array_mut()
+            .expect("tools list")
+            .extend(more);
+        merged["result"]["nextCursor"] = next["result"]["nextCursor"].clone();
+    }
+    merged
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "the test server uses thread-local HTTP futures"
+)]
+pub(crate) async fn mcp_page(
+    request: &TestServer,
+    session: &str,
+    authorization: &str,
+    id: i64,
+    method: &str,
+    params: Value,
+) -> Value {
     let response = request
         .post("/mcp")
         .add_header("Accept", "application/json, text/event-stream")
