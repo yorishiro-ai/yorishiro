@@ -21,7 +21,7 @@ pub(crate) struct Trust {
     pub public_key_pem: String,
 }
 
-const SESSION_SECONDS: u32 = 900;
+const DEFAULT_SESSION_SECONDS: u32 = 900;
 /// The longest remaining validity an assertion may have when it is exchanged.
 const MAX_ASSERTION_SECONDS: i64 = 3600;
 
@@ -31,7 +31,13 @@ impl Model {
         actor: &AuthContext,
         trust: Trust,
         permission_policy: String,
+        session_seconds: Option<u32>,
     ) -> Result<Self, YorishiroError> {
+        if session_seconds
+            .is_some_and(|seconds| !access_keys::SESSION_SECONDS_RANGE.contains(&seconds))
+        {
+            return Err(invalid("session_seconds must be between 900 and 129600"));
+        }
         let txn = access::begin_tenant(db, actor, Action::CreateWorkloadRole).await?;
         let issuer = reqwest::Url::parse(&trust.issuer)
             .map_err(|_| invalid("issuer must be an HTTPS URL"))?;
@@ -77,6 +83,7 @@ impl Model {
             subject: Set(trust.subject),
             public_key_pem: Set(trust.public_key_pem),
             policy: Set(permission_policy),
+            session_seconds: Set(session_seconds.map(i32::try_from).transpose().internal()?),
             ..Default::default()
         }
         .insert(&txn)
@@ -154,14 +161,19 @@ impl Model {
         if !(1..=MAX_ASSERTION_SECONDS).contains(&remaining) {
             return Err(YorishiroError::Unauthenticated);
         }
-        let expires_at =
-            (now + chrono::Duration::seconds(i64::from(SESSION_SECONDS))).fixed_offset();
+        let seconds = role
+            .session_seconds
+            .map(u32::try_from)
+            .transpose()
+            .internal()?
+            .unwrap_or(DEFAULT_SESSION_SECONDS);
+        let expires_at = (now + chrono::Duration::seconds(i64::from(seconds))).fixed_offset();
         let key =
             access_keys::Entity::create_workload_key(&txn, role.tenant_id, role.id, expires_at)
                 .await?;
         txn.commit().await.internal()?;
         tracing::info!(tenant_id = %role.tenant_id, role_id = %role.id, session_id = %key.id, "issued workload session");
-        Ok((key, SESSION_SECONDS))
+        Ok((key, seconds))
     }
 
     fn verify(&self, assertion: &str) -> Result<i64, YorishiroError> {

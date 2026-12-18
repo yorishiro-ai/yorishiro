@@ -51,8 +51,20 @@ impl Entity {
         Ok(token)
     }
 
-    pub(super) fn new_refresh_expiry() -> chrono::DateTime<chrono::FixedOffset> {
-        (crate::data::time::now() + chrono::Duration::seconds(REFRESH_SECONDS)).fixed_offset()
+    /// The first refresh token lasts 30 days, or as long as the user's session limit if that is shorter.
+    pub(super) async fn new_refresh_expiry(
+        txn: &sea_orm::DatabaseTransaction,
+        user_id: Uuid,
+    ) -> Result<chrono::DateTime<chrono::FixedOffset>, YorishiroError> {
+        let limit = crate::models::user_users::Entity::find_by_id(user_id)
+            .one(txn)
+            .await
+            .internal()?
+            .and_then(|user| user.session_seconds);
+        let seconds = limit.map_or(REFRESH_SECONDS, |limit| {
+            i64::from(limit).min(REFRESH_SECONDS)
+        });
+        Ok((crate::data::time::now() + chrono::Duration::seconds(seconds)).fixed_offset())
     }
 
     /// Deletes every credential issued, directly or not, from `id`.

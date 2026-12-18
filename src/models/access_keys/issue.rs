@@ -102,7 +102,16 @@ impl Entity {
             return Err(YorishiroError::Unauthenticated);
         }
         let now = crate::data::time::now();
-        let seconds = super::session_seconds(requested_seconds)?;
+        let limit = crate::models::user_users::Entity::find_by_id(user_id)
+            .one(&txn)
+            .await
+            .internal()?
+            .and_then(|user| user.session_seconds)
+            .map(u32::try_from)
+            .transpose()
+            .internal()?;
+        let seconds = super::session_seconds(requested_seconds.or(limit))?;
+        let seconds = limit.map_or(seconds, |limit| seconds.min(limit));
         let expires_at = (now + chrono::Duration::seconds(i64::from(seconds))).fixed_offset();
         let expires_at = key
             .expires_at

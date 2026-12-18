@@ -1,5 +1,5 @@
 //! Adds what temporary credentials need: issuance records, workload roles,
-//! an optional per-user session lifetime and MCP OAuth clients.
+//! optional session lifetimes for users and workload roles and MCP OAuth clients.
 
 use sea_orm_migration::prelude::*;
 
@@ -30,6 +30,7 @@ impl MigrationTrait for Migration {
                             .not_null(),
                     )
                     .col(ColumnDef::new(Alias::new("policy")).text().not_null())
+                    .col(ColumnDef::new(Alias::new("session_seconds")).integer())
                     .col(created_at(manager))
                     .foreign_key(
                         ForeignKey::create()

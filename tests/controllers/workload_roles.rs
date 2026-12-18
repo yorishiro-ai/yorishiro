@@ -127,6 +127,20 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         )
         .unwrap();
         exchange(&array_audience).await.assert_status_ok();
+        // A role may set how long its sessions last.
+        let mut timed_request = role_request.clone();
+        timed_request["session_seconds"] = json!(899);
+        request.post("/api/workload-roles").add_header("Authorization", &root).json(&timed_request)
+            .await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        timed_request["session_seconds"] = json!(3_600);
+        let timed = request.post("/api/workload-roles").add_header("Authorization", &root).json(&timed_request).await;
+        timed.assert_status(StatusCode::CREATED);
+        let timed = timed.json::<Value>();
+        assert_eq!(timed["session_seconds"], 3_600);
+        let timed_session = request.post("/auth/workload/token")
+            .json(&json!({"role_id":timed["role_id"],"assertion":assertion(ISSUER, AUDIENCE, SUBJECT, now + 300)})).await;
+        timed_session.assert_status_ok();
+        assert_eq!(timed_session.json::<Value>()["expires_in"], 3_600);
         let first = exchange(&assertion(ISSUER, AUDIENCE, SUBJECT, now + 300)).await;
         first.assert_status_ok();
         assert_eq!(first.headers()["cache-control"], "no-store");
