@@ -293,6 +293,24 @@ fn fill_fields_in_value(
         return count;
     };
 
+    // A filled field can trigger another condition in the same object.
+    loop {
+        let before = count;
+        for (name, field) in fields {
+            if !obj.contains_key(name) && field.is_required_in(obj) {
+                let value = field
+                    .default
+                    .clone()
+                    .unwrap_or_else(|| empty_value_for_type(field.r#type));
+                obj.insert(name.clone(), value);
+                count += 1;
+            }
+        }
+        if count == before {
+            break;
+        }
+    }
+
     for (name, prop_def) in fields {
         if let Some(child) = obj.get_mut(name) {
             if let Some(properties) = &prop_def.properties {
@@ -308,26 +326,7 @@ fn fill_fields_in_value(
                     count += fill_fields_in_value(item, properties);
                 }
             }
-        } else if prop_def.required {
-            if let Some(ref_val) = &prop_def.default {
-                obj.insert(name.clone(), ref_val.clone());
-            } else {
-                let empty = empty_value_for_type(prop_def.r#type);
-                obj.insert(name.clone(), empty);
-            }
-            count += 1;
         }
-    }
-
-    // A filled field can trigger another condition in the same object.
-    while let Some((name, value)) = fields.iter().find_map(|(name, field)| {
-        if obj.contains_key(name) || !field.is_required_in(obj) {
-            return None;
-        }
-        field.default.as_ref().map(|value| (name, value))
-    }) {
-        obj.insert(name.clone(), value.clone());
-        count += 1;
     }
 
     count
