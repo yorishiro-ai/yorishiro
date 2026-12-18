@@ -100,6 +100,7 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
             .collect();
         let mut problems = Vec::new();
         let mut paired = std::collections::BTreeSet::new();
+        let (patch_id, patch) = operations["patch_entity"];
         for tool in tools {
             let name = tool["name"].as_str().unwrap();
             match operations.get(name) {
@@ -107,6 +108,40 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
                 Some(&(id, operation)) => {
                     paired.insert(id);
                     let description = operation["description"].as_str();
+                    if name == "update_entity" {
+                        paired.insert(patch_id);
+                        let description = description.unwrap();
+                        let paragraphs: Vec<_> = tool["description"]
+                            .as_str()
+                            .unwrap()
+                            .split("\n\n")
+                            .collect();
+                        for paragraph in description
+                            .split("\n\n")
+                            .chain(patch["description"].as_str().unwrap().split("\n\n"))
+                        {
+                            assert!(
+                                paragraphs.contains(&paragraph),
+                                "update_entity is missing REST description: {paragraph}"
+                            );
+                        }
+                        let fields = &tool["inputSchema"]["properties"];
+                        let put_schema =
+                            &operation["requestBody"]["content"]["application/json"]["schema"];
+                        let put_schema = put_schema["$ref"]
+                            .as_str()
+                            .and_then(|reference| spec.pointer(reference.strip_prefix('#')?))
+                            .unwrap_or(put_schema);
+                        for field in ["data", "provenance", "expected_updated_at"] {
+                            let description = fields[field]["description"].as_str().unwrap();
+                            assert_eq!(put_schema["properties"][field]["description"], description);
+                        }
+                        assert_eq!(
+                            patch["requestBody"]["description"],
+                            fields["patch"]["description"]
+                        );
+                        continue;
+                    }
                     let differs = DESCRIPTION_DIFFERS.iter().any(|(tool, _)| *tool == name);
                     if differs != (description != tool["description"].as_str()) {
                         problems.push(format!(

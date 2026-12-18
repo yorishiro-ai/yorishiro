@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+pub(crate) const REPLACE_ENTITY_DATA_DESCRIPTION: &str =
+    "Replace all entity fields. Omitted fields are removed.";
+pub(crate) const MERGE_ENTITY_DATA_DESCRIPTION: &str = "Apply an RFC 7396 merge patch object. Omitted fields are retained, null deletes a field, and arrays are replaced as a whole.";
+pub(crate) const ENTITY_PROVENANCE_DESCRIPTION: &str =
+    "Replace provenance when supplied with data. Omit it to retain the stored metadata.";
+pub(crate) const ENTITY_PRECONDITION_DESCRIPTION: &str = "Pass the entity's updated_at from a prior read as expected_updated_at. A mismatch returns a conflict.";
+
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateEntityRequest {
@@ -53,13 +60,19 @@ impl From<RecallParams> for crate::models::recall::RecallQuery {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateEntityRequest {
-    #[schemars(with = "serde_json::Map<String, Value>")]
+    #[schemars(with = "serde_json::Map<String, Value>", description = REPLACE_ENTITY_DATA_DESCRIPTION)]
     pub(crate) data: Value,
-    /// Replaces provenance metadata when present; omitted keeps the stored metadata.
+    #[schemars(description = ENTITY_PROVENANCE_DESCRIPTION)]
     #[serde(default)]
     pub(crate) provenance: Option<entity_entities::EntityProvenance>,
-    /// The entity's `updated_at` as the client read it; a mismatch is refused with a conflict so a stale writer cannot clobber a newer write.
+    #[schemars(description = ENTITY_PRECONDITION_DESCRIPTION)]
     #[serde(default)]
+    pub(crate) expected_updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct PatchEntityParams {
+    #[schemars(description = ENTITY_PRECONDITION_DESCRIPTION)]
     pub(crate) expected_updated_at: Option<DateTime<Utc>>,
 }
 
