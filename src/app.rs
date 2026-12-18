@@ -271,6 +271,7 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
     tasks.register(
         Audited::operator(tasks::inspect_tenant_retirement::InspectTenantRetirement).reading(),
     );
+    tasks.register(Audited::operator(tasks::inspect_legacy_keys::InspectLegacyKeys).reading());
     tasks.register(Audited::operator(tasks::disable_tenant::DisableTenant));
     tasks.register(Audited::operator(tasks::delete_tenant::DeleteTenant));
     tasks.register(Audited::service(
