@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use super::validation::{resolve_entity_type, validate_data, validate_stored_data};
 use super::{
-    ActiveModel, CreateEntityInput, Entity, EntityRecord, ListEntitiesQuery, UpdateEntityInput,
-    WriteAtSchemaVersionInput,
+    ActiveModel, CreateEntityInput, Entity, EntityProvenance, EntityRecord, ListEntitiesQuery,
+    UpdateEntityInput, WriteAtSchemaVersionInput,
 };
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
@@ -92,8 +92,7 @@ async fn create_with_quota(
         conn,
         workspace_id,
         SchemaVersion::Active,
-        input.entity_type,
-        input.data,
+        input,
         created_by,
         quota,
     )
@@ -104,8 +103,7 @@ pub(crate) async fn create_at_schema_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     schema: (Uuid, i32),
-    entity_type: String,
-    data: serde_json::Value,
+    input: CreateEntityInput,
     created_by: Option<Uuid>,
     quota: Option<i32>,
 ) -> Result<EntityRecord, YorishiroError> {
@@ -113,8 +111,7 @@ pub(crate) async fn create_at_schema_version(
         conn,
         workspace_id,
         SchemaVersion::Exact(schema),
-        entity_type,
-        data,
+        input,
         created_by,
         quota,
     )
@@ -130,8 +127,7 @@ async fn insert_entity(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     version: SchemaVersion,
-    entity_type: String,
-    data: serde_json::Value,
+    input: CreateEntityInput,
     created_by: Option<Uuid>,
     quota: Option<i32>,
 ) -> Result<EntityRecord, YorishiroError> {
@@ -159,14 +155,19 @@ async fn insert_entity(
             schema_schemas::get_exact_version(conn, workspace_id, id, version).await?
         }
     };
-    let entity_type_def = resolve_entity_type(&schema.definition, &entity_type)?;
+    let entity_type_def = resolve_entity_type(&schema.definition, &input.entity_type)?;
     // An exact schema version is only used to write back data a workspace already holds (an import), so its undeclared keys are not new.
     if matches!(version, SchemaVersion::Exact(_)) {
-        validate_stored_data(entity_type_def, &data, &data)?;
+        validate_stored_data(entity_type_def, &input.data, &input.data)?;
     } else {
-        validate_data(entity_type_def, &data)?;
+        validate_data(entity_type_def, &input.data)?;
     }
 
+    let provenance = input
+        .provenance
+        .map(serde_json::to_value)
+        .transpose()
+        .internal()?;
     let active = ActiveModel {
         workspace_id: ActiveValue::Set(workspace_id),
         schema_id: ActiveValue::Set(
@@ -175,8 +176,9 @@ async fn insert_entity(
                 .or_internal("schema body is missing")?,
         ),
         schema_version: ActiveValue::Set(schema.version),
-        entity_type: ActiveValue::Set(entity_type),
-        data: ActiveValue::Set(data),
+        entity_type: ActiveValue::Set(input.entity_type),
+        data: ActiveValue::Set(input.data),
+        provenance: ActiveValue::Set(provenance),
         created_by: ActiveValue::Set(created_by),
         ..Default::default()
     };
@@ -265,6 +267,9 @@ pub async fn update(
         updated_by: ActiveValue::Set(input.updated_by),
         ..Default::default()
     };
+    if let Some(provenance) = input.provenance {
+        active.provenance = ActiveValue::Set(Some(serde_json::to_value(provenance).internal()?));
+    }
     if workspace_versioning == WorkspaceVersioning::Enabled {
         active.version = ActiveValue::Set(existing.version + 1);
     }
@@ -560,6 +565,7 @@ pub(crate) async fn update_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
     data: serde_json::Value,
+    provenance: Option<EntityProvenance>,
     expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<EntityRecord, YorishiroError> {
     let record = WorkspaceSession::run(
@@ -574,6 +580,7 @@ pub(crate) async fn update_for_actor(
                 id,
                 data,
                 updated_by: session.ctx.user_id,
+                provenance,
                 expected_updated_at,
             };
             let record = update(txn, workspace_id, input).await?;

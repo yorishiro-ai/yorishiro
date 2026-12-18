@@ -181,8 +181,11 @@ pub(crate) async fn import_with_quota(
                     conn,
                     workspace_id,
                     schema,
-                    entity.entity_type,
-                    entity.data,
+                    entity_entities::CreateEntityInput {
+                        entity_type: entity.entity_type,
+                        data: entity.data,
+                        provenance: entity.provenance,
+                    },
                     imported_by,
                     entity_quota,
                 )
@@ -202,15 +205,22 @@ pub(crate) async fn import_with_quota(
                     .copied()
                     .unwrap_or(relation.target_id);
 
+                let stamps = entity_relations::RelationStamps::from(&relation);
                 let input = CreateRelationInput {
                     source_id,
                     target_id,
                     relation_type: relation.relation_type,
                     properties: relation.properties,
                 };
-                entity_relations::create_with_status(conn, workspace_id, input, relation.status)
-                    .await
-                    .map_err(|err| annotate_line(line_no, err))?;
+                entity_relations::create_with_stamps(
+                    conn,
+                    workspace_id,
+                    input,
+                    relation.status,
+                    stamps,
+                )
+                .await
+                .map_err(|err| annotate_line(line_no, err))?;
                 result.relations += 1;
             }
         }

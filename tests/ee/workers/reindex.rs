@@ -232,6 +232,7 @@ async fn worker_uses_workspace_provider_and_keeps_key_out_of_payload() {
         &ctx.db,
         workspace_id,
         CreateEntityInput {
+            provenance: None,
             entity_type: "note".into(),
             data: serde_json::json!({"title":"workspace provider candidate"}),
         },

@@ -21,6 +21,17 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub status: String,
     pub created_at: DateTimeWithTimeZone,
+    pub reference_version: Option<i32>,
+    pub reference_updated_at: Option<DateTimeWithTimeZone>,
+    pub referenced_at: Option<DateTimeWithTimeZone>,
+    pub verified_by: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub verification_method: Option<String>,
+    pub verified_at: Option<DateTimeWithTimeZone>,
+    pub doubt_after: Option<Date>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub demotion_reason: Option<String>,
+    pub demoted_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

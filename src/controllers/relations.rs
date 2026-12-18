@@ -61,9 +61,13 @@ pub(crate) async fn update_relation(
         entity_relations::set_status_for_actor(
             &ctx,
             actor,
-            entity_relations::SetRelationStatusInput {
+            entity_relations::UpdateRelationInput {
                 id: relation_id,
                 status: body.status,
+                verification_method: body.verification_method,
+                doubt_after: body.doubt_after,
+                demotion_reason: body.demotion_reason,
+                refresh_reference: body.refresh_reference,
             },
         )
         .await?,
@@ -101,7 +105,7 @@ pub fn routes() -> Routes {
         .add(
             "/{relation_id}",
             aide::axum::routing::patch_with(update_relation, |op| {
-                super::mcp::document_tool(op.id("UpdateRelation"), "update_relation", "Set a relation's status to active, deprecated, or archived. Traversal follows active relations only.")
+                super::mcp::document_tool(op.id("UpdateRelation"), "update_relation", "Update a relation's status (active, deprecated, archived, or reference), verification stamp (verification_method, doubt_after), reference snapshot (refresh_reference), or demotion reason (required when status is reference). Traversal follows active relations only; demoted relations are never promoted automatically.")
             }),
         )
 }

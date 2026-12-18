@@ -118,6 +118,7 @@ async fn deployment_document_prefix_change_queues_and_restamps_after_publication
             &ctx.db,
             workspace,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: serde_json::json!({"title":"stored document"}),
             },

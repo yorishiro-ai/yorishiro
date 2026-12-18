@@ -75,6 +75,7 @@ async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
             &ctx.db,
             tenant.workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: json!({"title": "before"}),
             },
@@ -223,9 +224,11 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
                 schema_schemas::SchemaOrigin::Inherit).await.unwrap();
             if version == 0 {
                 entity_id = Some(entity_entities::create(&ctx.db, workspace, entity_entities::CreateEntityInput {
+                    provenance: None,
                     entity_type: "note".into(), data: json!({"title": "before"}),
                 }, None).await.unwrap().id);
                 let removed = entity_entities::create(&ctx.db, workspace, entity_entities::CreateEntityInput {
+                    provenance: None,
                     entity_type: "note".into(), data: json!({"title": "deleted"}),
                 }, None).await.unwrap().id;
                 entity_entities::delete(&ctx.db, workspace, removed).await.unwrap();
@@ -276,6 +279,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let result = request.get(&refill_path).add_header("Authorization", format!("Bearer {key}")).await;
         assert!(result.json::<serde_json::Value>()["result"].get("undo_tokens").is_none());
         entity_entities::update(&ctx.db, workspace, entity_entities::UpdateEntityInput {
+            provenance: None,
             id: entity_id, data: json!({"title": "later edit", "rank": 7}), updated_by: None, expected_updated_at: None,
         }).await.unwrap();
         let undo = request.post(&format!("{refill_path}:undo")).add_header("Authorization", format!("Bearer {key}")).await;
@@ -289,6 +293,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 3);
         let reset = after.data;
         entity_entities::update(&ctx.db, workspace, entity_entities::UpdateEntityInput {
+            provenance: None,
             id: entity_id, data: reset.clone(), updated_by: None, expected_updated_at: None,
         }).await.unwrap();
         // A third version with one more required default, so the denied and attributed fills below have work to do.
@@ -513,6 +518,7 @@ async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updata
             &ctx.db,
             tenant.workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: json!({"title": "before"}),
             },
@@ -562,6 +568,7 @@ async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updata
             &ctx.db,
             tenant.workspace_id,
             entity_entities::UpdateEntityInput {
+                provenance: None,
                 id: entity.id,
                 data: json!({"title": "after", "priority": 8}),
                 updated_by: None,
@@ -611,6 +618,7 @@ async fn an_entity_the_active_version_rejects_is_left_as_it_is() {
             &ctx.db,
             tenant.workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: json!({"title": "before"}),
             },
@@ -707,6 +715,7 @@ async fn a_behind_but_valid_entity_migrates_and_can_use_a_new_relation_type() {
             &ctx.db,
             tenant.workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: json!({"title": "note"}),
             },
@@ -718,6 +727,7 @@ async fn a_behind_but_valid_entity_migrates_and_can_use_a_new_relation_type() {
             &ctx.db,
             tenant.workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "project".into(),
                 data: json!({"title": "project"}),
             },

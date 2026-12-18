@@ -32,6 +32,7 @@ mod m20261212_000028_entity_versioning;
 mod m20261212_000029_marketplace_schema_sources;
 mod m20261215_000030_schema_name_lookup;
 mod m20261217_000031_session_credentials;
+mod m20261218_000032_memory_provenance;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -117,6 +118,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261212_000029_marketplace_schema_sources::Migration),
             Box::new(m20261215_000030_schema_name_lookup::Migration),
             Box::new(m20261217_000031_session_credentials::Migration),
+            Box::new(m20261218_000032_memory_provenance::Migration),
             // inject-above (do not remove this comment)
         ]
     }

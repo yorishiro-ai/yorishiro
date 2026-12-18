@@ -29,6 +29,8 @@ pub struct Model {
     pub schema_id: Uuid,
     pub version: i32,
     pub deleted_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub provenance: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

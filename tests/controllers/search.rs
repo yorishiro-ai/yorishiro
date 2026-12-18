@@ -1412,3 +1412,64 @@ async fn search_requires_authentication() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn search_results_include_entity_provenance_over_rest_and_mcp() {
+    use serde_json::json;
+
+    let provenance = json!({
+        "origin_kind": "researched",
+        "usable_scope": "internal review",
+        "invalidating_events": ["source superseded"],
+        "unverified_scopes": [{
+            "scope": "external sources",
+            "reason": "not checked"
+        }]
+    });
+    let (provider, _server, _) = keyword_provider(768).await;
+    boot_with_query_worker(provider, |request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&crate::requests::fixtures::note_schema(
+                "provenance-search",
+                true,
+            ))
+            .await
+            .assert_status(StatusCode::CREATED);
+        request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "entity_type": "note",
+                "data": {"title": "alpha provenance"},
+                "provenance": provenance
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        wait_embedded(&ctx, setup.workspace_id, 1).await;
+
+        let response = request
+            .get("/api/search?query_text=alpha")
+            .add_header("Authorization", &auth)
+            .await;
+        response.assert_status_ok();
+        let body = response.json::<serde_json::Value>();
+        assert_eq!(body["hits"][0]["entity"]["provenance"], provenance);
+        let session = super::mcp::initialize(&request).await;
+        let mcp = super::mcp::call_tool(
+            &request,
+            &session,
+            &setup.api_key,
+            "search_entities",
+            json!({"query_text": "alpha"}),
+        )
+        .await;
+        let mcp = super::mcp::tool_result_json(&mcp);
+        assert_eq!(mcp["hits"][0]["entity"]["provenance"], provenance);
+        assert_eq!(mcp["hits"], body["hits"]);
+    })
+    .await;
+}

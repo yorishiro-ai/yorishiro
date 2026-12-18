@@ -28,6 +28,7 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
                 &ctx.db,
                 setup.workspace_id,
                 entity_entities::CreateEntityInput {
+                    provenance: None,
                     entity_type: "note".into(),
                     data: json!({"title":format!("decoy {i}")}),
                 },

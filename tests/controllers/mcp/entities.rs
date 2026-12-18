@@ -245,6 +245,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             &ctx.db,
             workspace_id,
             entity_entities::CreateEntityInput {
+                provenance: None,
                 entity_type: "note".into(),
                 data: json!({ "title": "before" }),
             },
