@@ -421,9 +421,11 @@ fn sql_queue_connections_and_logging_are_independent_of_the_database() {
         "DB_CONNECT_TIMEOUT",
         "DB_IDLE_TIMEOUT",
         "DB_LOGGING",
+        "QUEUE_MAX_CONNECTIONS",
     ]);
     guard.set("LOCO_CONFIG_FOLDER", directory.path().as_os_str());
     guard.remove("YORISHIRO_QUEUE_KIND");
+    guard.remove("QUEUE_MAX_CONNECTIONS");
     guard.set("DB_MIN_CONNECTIONS", "2");
     guard.set("DB_MAX_CONNECTIONS", "7");
     guard.set("DB_CONNECT_TIMEOUT", "6000");
