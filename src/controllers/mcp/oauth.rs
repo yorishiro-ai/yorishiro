@@ -1,6 +1,6 @@
-//! MCP authorization: OAuth 2.1 authorization-code flow with PKCE for statically registered public clients.
+//! OAuth authorization-code flow with PKCE for MCP and REST clients.
 //!
-//! The sign-in and one-time code reuse the browser approval model; the token is a short-lived `YSMC` session usable only on MCP.
+//! Both use browser approval and issue a short-lived access token bound to the intended interface.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use loco_rs::app::AppContext;
 use serde_json::json;
 
@@ -19,7 +19,7 @@ use crate::controllers::middleware::auth::{
 };
 use crate::data::settings::McpOAuth;
 use crate::error::YorishiroError;
-use crate::models::access_keys::Entity;
+use crate::models::access_keys::{Entity, OAuthAudience};
 use crate::models::mcp_oauth_clients;
 
 mod registration;
@@ -75,12 +75,12 @@ impl OAuth {
                 "/.well-known/oauth-authorization-server",
                 get(authorization_server),
             )
-            .route("/auth/mcp/authorize", get(authorize))
-            .route("/auth/mcp/authorize.js", get(script))
-            .route("/auth/mcp/approve", post(approve))
-            .route("/auth/mcp/token", post(token));
+            .nest("/auth/mcp", grant_routes(OAuthAudience::Mcp))
+            .nest("/auth/rest", grant_routes(OAuthAudience::Rest));
         if state.dynamic_registration {
-            oauth = oauth.route("/auth/mcp/register", post(registration::register));
+            oauth = oauth
+                .route("/auth/mcp/register", post(registration::register))
+                .route("/auth/rest/register", post(registration::register));
         }
         let oauth = oauth.with_state(Arc::clone(&state));
         let challenge = format!(
@@ -158,6 +158,15 @@ impl OAuth {
         }
         Ok(format!("{client_id}\n{redirect_uri}"))
     }
+}
+
+fn grant_routes(audience: OAuthAudience) -> Router<Arc<OAuth>> {
+    Router::new()
+        .route("/authorize", get(authorize))
+        .route("/authorize.js", get(script))
+        .route("/approve", post(approve))
+        .route("/token", post(token))
+        .layer(Extension(audience))
 }
 
 fn challenge_response(challenge: &str) -> Response {
@@ -270,6 +279,7 @@ struct Approval {
 
 async fn approve(
     State(oauth): State<Arc<OAuth>>,
+    Extension(audience): Extension<OAuthAudience>,
     headers: HeaderMap,
     Json(body): Json<Approval>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), ApiError> {
@@ -282,9 +292,13 @@ async fn approve(
     if actor.user_id != Some(body.user_id) {
         return Err(YorishiroError::Unauthenticated.into());
     }
-    let code =
-        Entity::approve_browser_code(&oauth.ctx.db, &actor, &body.code_challenge, Some(&binding))
-            .await?;
+    let code = Entity::approve_browser_code(
+        &oauth.ctx.db,
+        &actor,
+        &body.code_challenge,
+        Some((&binding, audience)),
+    )
+    .await?;
     let mut redirect =
         reqwest::Url::parse(&body.redirect_uri).map_err(|_| YorishiroError::Unauthenticated)?;
     {
@@ -323,7 +337,11 @@ fn token_response(access: &str, refresh: Option<&str>, expires_in: u32) -> Respo
         .into_response()
 }
 
-async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) -> Response {
+async fn token(
+    State(oauth): State<Arc<OAuth>>,
+    Extension(audience): Extension<OAuthAudience>,
+    Form(body): Form<TokenRequest>,
+) -> Response {
     let result = match body.grant_type.as_str() {
         "authorization_code" => {
             async {
@@ -335,9 +353,13 @@ async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) 
                     return Err(YorishiroError::Unauthenticated);
                 };
                 let binding = oauth.binding(&body.client_id, redirect).await?;
-                let (session, refresh, seconds) =
-                    Entity::redeem_browser_code(&oauth.ctx.db, code, verifier, Some(&binding))
-                        .await?;
+                let (session, refresh, seconds) = Entity::redeem_browser_code(
+                    &oauth.ctx.db,
+                    code,
+                    verifier,
+                    Some((&binding, audience)),
+                )
+                .await?;
                 Ok((session.plaintext, refresh, seconds))
             }
             .await
@@ -352,7 +374,8 @@ async fn token(State(oauth): State<Arc<OAuth>>, Form(body): Form<TokenRequest>) 
                     return Err(YorishiroError::Unauthenticated);
                 }
                 let (session, next, seconds) =
-                    Entity::refresh_mcp_session(&oauth.ctx.db, token, &body.client_id).await?;
+                    Entity::refresh_oauth_session(&oauth.ctx.db, token, &body.client_id, audience)
+                        .await?;
                 Ok((session.plaintext, Some(next), seconds))
             }
             .await

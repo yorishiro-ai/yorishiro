@@ -25,7 +25,7 @@ form.addEventListener("submit", async (event) => {
   button.disabled = true;
   try {
     const login = await post("/auth/web/tenant/login", Object.fromEntries(new FormData(form)));
-    const { redirect } = await post("/auth/mcp/approve", {
+    const { redirect } = await post("./approve", {
       client_id: params.get("client_id"),
       redirect_uri: params.get("redirect_uri"),
       code_challenge: params.get("code_challenge"),

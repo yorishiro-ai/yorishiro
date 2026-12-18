@@ -55,6 +55,7 @@ impl Entity {
                     super::CredentialKind::Temporary,
                     super::CredentialKind::WebSession,
                     super::CredentialKind::McpOAuth,
+                    super::CredentialKind::RestOAuth,
                 ]
                 .iter()
                 .any(|kind| key.kind == kind.as_db_str());
@@ -64,15 +65,16 @@ impl Entity {
                         super::SessionSource::PASSWORD
                             | super::SessionSource::BROWSER
                             | super::SessionSource::MCP_OAUTH
+                            | super::SessionSource::REST_OAUTH
                     )
                 });
                 sign_in && source
             })
             .ok_or(YorishiroError::Unauthenticated)?;
         Self::delete_for_tenant(&txn, current.tenant_id, session.id).await?;
-        // A signed-out MCP session must not be renewed from its refresh token.
+        // A signed-out OAuth session must not be renewed from its refresh token.
         // The session itself is already gone, so it may also be a descendant.
-        if session.kind == super::CredentialKind::McpOAuth.as_db_str() {
+        if super::SessionSource::is_oauth(session.session_source.as_deref()) {
             Self::delete_descendants(&txn, session.id).await?;
             if let Some(issuer) = session.session_issuer_key_id {
                 let refresh = Self::find_by_id(issuer)
@@ -98,6 +100,7 @@ impl Entity {
                 super::CredentialKind::WorkloadSession.as_db_str(),
                 super::CredentialKind::BrowserCode.as_db_str(),
                 super::CredentialKind::McpOAuth.as_db_str(),
+                super::CredentialKind::RestOAuth.as_db_str(),
                 super::CredentialKind::McpRefresh.as_db_str(),
             ]))
             .filter(Column::ExpiresAt.lte(crate::data::time::now().fixed_offset()))

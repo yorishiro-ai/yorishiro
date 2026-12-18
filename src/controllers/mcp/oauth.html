@@ -2,10 +2,10 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Authorize Yorishiro MCP access</title>
+<title>Authorize Yorishiro access</title>
 <main>
-  <h1>Authorize Yorishiro MCP access</h1>
-  <p>Only continue if you started this from your own MCP client. Access lasts 15 minutes.</p>
+  <h1>Authorize Yorishiro access</h1>
+  <p>Only continue if you started this from your own client. Access tokens last up to 15 minutes.</p>
   <p id="callback"></p>
   <form id="login" hidden>
     <p><label>Tenant ID <input name="tenant_id" required></label></p>
@@ -15,5 +15,5 @@
   </form>
   <p id="status" role="status"></p>
 </main>
-<script src="/auth/mcp/authorize.js"></script>
+<script src="./authorize.js"></script>
 </html>

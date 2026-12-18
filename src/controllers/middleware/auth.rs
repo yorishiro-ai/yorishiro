@@ -89,6 +89,9 @@ pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredent
     }
     let (scheme, value) = value.split_once(' ')?;
     if scheme.eq_ignore_ascii_case("bearer") {
+        if value.starts_with("YSRA") {
+            return Some(PresentedCredential::RestOAuth(value));
+        }
         return (!value.is_empty()).then_some(PresentedCredential::Bearer(value));
     }
     if !scheme.eq_ignore_ascii_case("basic") {

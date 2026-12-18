@@ -42,6 +42,7 @@ impl Entity {
         let (kind, marker) = match source {
             Some(SessionSource::WebPassword) => (CredentialKind::WebSession, "YSWS"),
             Some(SessionSource::McpOAuth(_)) => (CredentialKind::McpOAuth, "YSMC"),
+            Some(SessionSource::RestOAuth(_)) => (CredentialKind::RestOAuth, "YSRA"),
             _ => (CredentialKind::Temporary, "YSIA"),
         };
         let (source, issuer) = source.map(SessionSource::into_columns).unzip();
@@ -151,15 +152,15 @@ impl Entity {
             .await
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
-        if issuer_key.kind == CredentialKind::McpOAuth.as_db_str() {
-            return Err(mcp_oauth_cannot_mint());
+        let source = issuer_key.session_source.as_deref();
+        if SessionSource::is_oauth(source) {
+            return Err(oauth_cannot_mint());
         }
         let now = crate::data::time::now();
         let mut expires_at = lifetime
             .duration()
             .map(|duration| (now + duration).fixed_offset());
         // Source-less temporary credentials issued before session sources also represent direct sign-in.
-        let source = issuer_key.session_source.as_deref();
         let direct_login = source == Some(SessionSource::PASSWORD)
             || (source.is_none() && issuer_key.kind == CredentialKind::Temporary.as_db_str());
         if let Some(limit) = issuer_key.expires_at.filter(|_| !direct_login) {
@@ -246,9 +247,9 @@ async fn insert_session(
     })
 }
 
-fn mcp_oauth_cannot_mint() -> YorishiroError {
+fn oauth_cannot_mint() -> YorishiroError {
     YorishiroError::AccessDenied {
-        message: "an MCP OAuth session cannot create a long-term access key".into(),
+        message: "an OAuth session cannot create a long-term access key".into(),
         hint: "sign in with a password or an existing access key to create one".into(),
     }
 }
