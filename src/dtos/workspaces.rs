@@ -20,7 +20,7 @@ pub(crate) struct CreateWorkspaceRequest {
 }
 
 impl CreateWorkspaceRequest {
-    /// A name that cannot be a fixed name was a display name for 20261210-1 clients, so it becomes the `Name` tag and a name is generated.
+    /// A name that cannot be a fixed name is a display name: it becomes the `Name` tag and a name is generated.
     pub(crate) fn fold_legacy(&mut self) {
         let Some(name) = self.name.take_if(|name| {
             crate::models::iam::names::validate_name(

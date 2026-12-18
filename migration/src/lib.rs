@@ -40,6 +40,8 @@ impl MigratorTrait for Migrator {
         Migrations::migrations()
     }
 
+    /// `SeaORM` does not serialize concurrent `up` calls: two processes that start together both try to create `seaql_migrations`, and one fails.
+    /// Every start path that migrates, `start` and `start --worker`, runs through this fence, so one process applies the migrations and the rest see them applied.
     async fn up<'c, C>(db: C, steps: Option<u32>) -> Result<(), DbErr>
     where
         C: IntoSchemaManagerConnection<'c>,
