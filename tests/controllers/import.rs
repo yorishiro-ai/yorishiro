@@ -17,7 +17,7 @@ async fn duplicate_source_ids_fail_the_import_without_persisting_records() {
         let schema_id = Uuid::new_v4();
         let now = chrono::Utc::now();
         let schema = json!({"kind":"schema", "record":{
-            "id":schema_id, "tenant_id":tenant.tenant_id, "workspace_id":tenant.workspace_id,
+            "schema_id":schema_id, "tenant_id":tenant.tenant_id, "workspace_id":tenant.workspace_id,
             "name":"duplicate-test", "version":1,
             "definition":{"name":"duplicate-test","entity_types":{"note":{
                 "fields":{"title":{"type":"string"}}
@@ -26,7 +26,7 @@ async fn duplicate_source_ids_fail_the_import_without_persisting_records() {
             "origin_snapshot":null, "origin_updated_at":null, "created_at":now
         }});
         let entity = json!({"kind":"entity", "record":{
-            "id":Uuid::new_v4(), "workspace_id":tenant.workspace_id, "schema_id":schema_id,
+            "entity_id":Uuid::new_v4(), "workspace_id":tenant.workspace_id, "schema_id":schema_id,
             "schema_version":1, "entity_type":"note", "data":{"title":"first"},
             "created_at":now, "updated_at":now
         }});
@@ -461,7 +461,7 @@ async fn import_resolves_a_pre_existing_schema_for_every_entity_line() {
             serde_json::json!({
                         "kind": "entity",
                         "record": {
-                            "id": uuid::Uuid::new_v4(),
+                            "entity_id": uuid::Uuid::new_v4(),
                             "workspace_id": uuid::Uuid::new_v4(),
                             "schema_id": schema_id,
                             "schema_version": 1,
@@ -596,7 +596,7 @@ async fn embedding_jobs_of_an_import_keep_the_request_that_started_it() {
             .to_owned();
         let line = |title| {
             serde_json::json!({"kind": "entity", "record": {
-                "id": uuid::Uuid::new_v4(), "workspace_id": uuid::Uuid::new_v4(),
+                "entity_id": uuid::Uuid::new_v4(), "workspace_id": uuid::Uuid::new_v4(),
                 "schema_id": schema_id, "schema_version": 1, "entity_type": "project",
                 "data": { "title": title, "status": "active" },
                 "created_at": chrono::Utc::now(), "updated_at": chrono::Utc::now(),

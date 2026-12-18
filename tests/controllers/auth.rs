@@ -232,9 +232,9 @@ async fn logout_revokes_only_the_presented_password_session_without_iam_grants()
         let legacy = format!("Bearer {}", issue_tenant_key(&ctx, tenant.tenant_id, member.id).await);
         let logout = |auth: &str| request.post("/auth/logout").add_header("Authorization", auth);
         let identity = |auth: &str| request.get("/api/caller-identity").add_header("Authorization", auth);
-        // A sign-in issued before sources were recorded can still revoke itself.
-        logout(&legacy).await.assert_status(StatusCode::NO_CONTENT);
-        identity(&legacy).await.assert_status(StatusCode::UNAUTHORIZED);
+        // A key that is not a recorded sign-in cannot sign out.
+        logout(&legacy).await.assert_status(StatusCode::UNAUTHORIZED);
+        identity(&legacy).await.assert_status_ok();
         identity(&first).await.assert_status_ok();
         logout(&first).await.assert_status(StatusCode::NO_CONTENT);
         identity(&first).await.assert_status(StatusCode::UNAUTHORIZED);
@@ -476,7 +476,7 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
             .add_header("Cookie", &second_cookie).await.assert_status(StatusCode::NO_CONTENT);
         exchange(pending["code"].as_str().unwrap(), &verifier).await.assert_status(StatusCode::UNAUTHORIZED);
 
-        // A session issued before sources were recorded can still sign out.
+        // A session without a recorded source cannot sign out.
         let legacy = request.post("/auth/tenant/login")
             .json(&json!({"tenant_id":tenant_id,"user_name":member["user_name"],"password":member["password"]}))
             .await.json::<Value>()["access_key"].as_str().unwrap().to_owned();
@@ -488,9 +488,9 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         row.session_source = Set(None);
         row.update(&ctx.db).await.unwrap();
         request.post("/auth/logout").add_header("Authorization", format!("Bearer {legacy}"))
-            .await.assert_status(StatusCode::NO_CONTENT);
-        request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {legacy}"))
             .await.assert_status(StatusCode::UNAUTHORIZED);
+        request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {legacy}"))
+            .await.assert_status_ok();
     }).await;
 }
 
