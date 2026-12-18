@@ -8,6 +8,8 @@ use super::{
     ServerCapabilities, ServerConfig, ServerHandler, ToolRouter, err_to_tool_result, tool_handler,
 };
 
+const TOOL_PAGE_SIZE: usize = 32;
+
 #[derive(Clone)]
 pub struct YorishiroMcpServer {
     ctx: AppContext,
@@ -127,25 +129,41 @@ impl YorishiroMcpServer {
 }
 
 impl YorishiroMcpServer {
-    fn tool_listing(&self, context: &RequestContext<RoleServer>) -> ListToolsResult {
+    fn tool_listing(
+        &self,
+        cursor: Option<&str>,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
         let supports_cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
-        let mut tools: Vec<_> = self
-            .tool_router
-            .list_all()
-            .into_iter()
+        let mut tools = self.tool_router.list_all();
+        tools.retain(|tool| self.tool_policy.allows(&self.ctx, tool.name.as_ref()));
+        tools.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        let start = match cursor {
+            Some(cursor) => {
+                let name = cursor.strip_prefix("tools:").unwrap_or_default();
+                tools
+                    .binary_search_by(|tool| tool.name.as_ref().cmp(name))
+                    .map_err(|_| ErrorData::invalid_params("invalid tools cursor", None))?
+                    + 1
+            }
+            None => 0,
+        };
+        let end = (start + TOOL_PAGE_SIZE).min(tools.len());
+        let next_cursor = (end < tools.len()).then(|| format!("tools:{}", tools[end - 1].name));
+        let tools = tools
+            .drain(start..end)
             .map(|tool| self.advertised_tool(tool))
             .collect();
-        tools.retain(|tool| self.tool_policy.allows(&self.ctx, tool.name.as_ref()));
-        ListToolsResult {
+        Ok(ListToolsResult {
             result_type: Some(ResultType::COMPLETE),
             tools,
             meta: None,
-            next_cursor: None,
+            next_cursor,
             ttl_ms: supports_cache_hints.then_some(0),
             cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
-        }
+        })
     }
 
     async fn track_discovery<T>(
@@ -271,10 +289,11 @@ impl ServerHandler for YorishiroMcpServer {
 
     async fn list_tools(
         &self,
-        _request: Option<PaginatedRequestParams>,
+        request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        self.track_discovery(&context, "tools/list", Ok(self.tool_listing(&context)))
+        let cursor = request.as_ref().and_then(|params| params.cursor.as_deref());
+        self.track_discovery(&context, "tools/list", self.tool_listing(cursor, &context))
             .await
     }
 
