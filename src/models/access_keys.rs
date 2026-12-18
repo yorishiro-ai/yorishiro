@@ -170,6 +170,14 @@ pub struct KeyGrant {
     pub tenant_id: Uuid,
     pub user_id: Option<Uuid>,
     pub identity_kind: &'static str,
+    /// How the credential works: `long_term`, `temporary`, `web_session`, `workload_session`, `mcp_oauth` or `legacy`.
+    pub credential_kind: String,
+    /// How a session was obtained, such as `password`, `access_key` or `workload_oidc`; absent for long-term keys.
+    pub session_source: Option<String>,
+    /// The key or session this session was issued from, when there is one.
+    pub session_issuer_key_id: Option<Uuid>,
+    /// The workload role a workload session was issued for.
+    pub workload_role_id: Option<Uuid>,
 }
 
 impl Model {
@@ -256,6 +264,10 @@ impl Model {
             } else {
                 "service"
             },
+            credential_kind: self.kind.clone(),
+            session_source: self.session_source.clone(),
+            session_issuer_key_id: self.session_issuer_key_id,
+            workload_role_id: self.workload_role_id,
         }
     }
 }
