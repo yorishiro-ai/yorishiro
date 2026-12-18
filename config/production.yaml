@@ -139,6 +139,10 @@ queue:
   connect_timeout: 5000
   idle_timeout: 60000
 <% endif %>
+<% if queue_kind == "Postgres" %>
+  # Loco's own default is 20; the workers poll with a few connections at most.
+  max_connections: <%= get_env(name="QUEUE_MAX_CONNECTIONS", default="4") %>
+<% endif %>
   # Requeue jobs abandoned by stopped workers.
   # Set age_minutes above the longest healthy job to avoid requeuing live work.
   reaper:
@@ -212,13 +216,11 @@ database:
   acquire_timeout: <%= get_env(name="DB_ACQUIRE_TIMEOUT", default="5000") %>
   idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
-  # Maximum number of connections for a pool. SQLite has a single writer, so it defaults to 10 rather than 100.
-  # On PostgreSQL each process opens two pools (identity and tenant), each up to this size.
-<% if database_scheme == "sqlite" %>
+  # Maximum number of connections for a pool.
+  # On PostgreSQL each process opens two pools (identity and tenant), each up to this size, plus the queue pool below.
+  # Size them so every process's total stays within PostgreSQL's max_connections (100 by default):
+  # the packaged units set smaller values for the worker, jobs and scheduler processes.
   max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
-<% else %>
-  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
-<% endif %>
   # Convenient for single-instance deploys. Turn it off if you run more than
   # one instance or migrate as a separate release step, so instances do not
   # race to migrate the same database.

@@ -377,12 +377,12 @@ async fn production_defaults_follow_the_database_and_queue_topology() {
             10,
             2,
         ),
-        ("postgres://db/app", None, None, 100, 2),
+        ("postgres://db/app", None, None, 10, 2),
         (
             "postgres://db/app",
             Some("Redis"),
             Some("redis://redis:6379/0"),
-            100,
+            10,
             2,
         ),
     ] {
@@ -445,9 +445,17 @@ fn sql_queue_connections_and_logging_are_independent_of_the_database() {
                 std::fs::read_to_string(std::path::Path::new("config").join(&name)).unwrap();
             let configured = template
                 .replace("  connect_timeout: 5000\n", "  connect_timeout: 2000\n  min_connections: 3\n  max_connections: 5\n  enable_logging: true\n")
-                .replace("  idle_timeout: 60000\n", "  idle_timeout: 3000\n");
+                .replace("  idle_timeout: 60000\n", "  idle_timeout: 3000\n")
+                .replace("  max_connections: <%= get_env(name=\"QUEUE_MAX_CONNECTIONS\", default=\"4\") %>\n", "");
+            // Production sizes the PostgreSQL queue pool for several processes; Loco's default applies elsewhere.
+            let default_pool = if env == Environment::Production && database.starts_with("postgres")
+            {
+                4
+            } else {
+                20
+            };
             for (expected, contents) in [
-                ((1, 20, 5000, 60000, false), template),
+                ((1, default_pool, 5000, 60000, false), template),
                 ((3, 5, 2000, 3000, true), configured),
             ] {
                 std::fs::write(directory.path().join(&name), contents).unwrap();
