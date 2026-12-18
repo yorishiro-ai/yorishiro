@@ -8,7 +8,8 @@ use super::{
     ServerCapabilities, ServerConfig, ServerHandler, ToolRouter, err_to_tool_result, tool_handler,
 };
 
-const TOOL_PAGE_SIZE: usize = 32;
+// shortcut: one page holds the whole inventory because desktop clients may ignore `nextCursor`; lower it once they follow pages.
+const TOOL_PAGE_SIZE: usize = 200;
 
 #[derive(Clone)]
 pub struct YorishiroMcpServer {

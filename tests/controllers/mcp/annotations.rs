@@ -148,7 +148,7 @@ async fn the_prompts_are_listed_and_filled() {
     .await;
 }
 
-/// `tools/list` pages by cursor: each page is bounded, pages do not overlap, and a bad cursor is refused.
+/// `tools/list` pages by cursor: each page is bounded, a cursor resumes after its tool, pages do not overlap, and a bad cursor is refused.
 #[tokio::test]
 async fn tools_list_pages_by_cursor_without_gaps() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -167,7 +167,7 @@ async fn tools_list_pages_by_cursor_without_gaps() {
             let page = super::mcp_page(&request, &session, &auth, 2, "tools/list", params).await;
             let tools = tool_inventory(&page);
             assert!(
-                !tools.is_empty() && tools.len() <= 32,
+                !tools.is_empty() && tools.len() <= 200,
                 "page of {}",
                 tools.len()
             );
@@ -182,7 +182,18 @@ async fn tools_list_pages_by_cursor_without_gaps() {
                 break;
             }
         }
-        assert!(pages > 1, "inventory fits one page");
+        assert!(pages >= 1);
+        // A cursor resumes after the named tool.
+        let after = super::mcp_page(
+            &request,
+            &session,
+            &auth,
+            4,
+            "tools/list",
+            json!({"cursor": format!("tools:{}", names[0])}),
+        )
+        .await;
+        assert_eq!(tool_inventory(&after)[0]["name"], names[1]);
         let mut sorted = names.clone();
         sorted.sort();
         sorted.dedup();
