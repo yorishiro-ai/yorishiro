@@ -11,7 +11,7 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
-async fn update_entity_advertises_required_object_data() {
+async fn update_entity_advertises_either_replacement_or_merge_patch() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
@@ -29,15 +29,88 @@ async fn update_entity_advertises_required_object_data() {
             .find(|tool| tool["name"] == "update_entity")
             .expect("update_entity tool");
         let schema = &tool["inputSchema"];
-        assert_eq!(schema["properties"]["data"]["type"], "object", "{schema}");
-        assert!(
-            schema["required"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("data"))
-        );
+        let validator = jsonschema::validator_for(schema).unwrap();
+        let entity_id = Uuid::nil();
+        for args in [
+            json!({"entity_id": entity_id, "data": {}}),
+            json!({"entity_id": entity_id, "patch": {}}),
+        ] {
+            assert!(validator.is_valid(&args), "{args}: {schema}");
+        }
+        for args in [
+            json!({"entity_id": entity_id}),
+            json!({"entity_id": entity_id, "data": []}),
+            json!({"entity_id": entity_id, "patch": null}),
+            json!({"entity_id": entity_id, "data": {}, "patch": {}}),
+        ] {
+            assert!(!validator.is_valid(&args), "{args}: {schema}");
+            let response =
+                call_tool(&request, &session, &tenant.api_key, "update_entity", args).await;
+            assert!(
+                response["error"]["code"] == -32602 || response["result"]["isError"] == true,
+                "{response}"
+            );
+        }
     })
     .await;
+}
+
+#[tokio::test]
+async fn merge_patch_shares_validation_and_concurrency_across_rest_and_mcp() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&json!({"name":"merge","entity_types":{"note":{"fields":{
+                "title":{"type":"string","required":true},
+                "details":{"type":"object","properties":{"keep":{"type":"string"},"drop":{"type":"string"}}},
+                "tags":{"type":"array","items":{"type":"string"}}
+            }}}}))
+            .await.assert_status(StatusCode::CREATED);
+        let created = request.post("/api/entities").add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{
+                "title":"original","details":{"keep":"a","drop":"b"},"tags":["x","y"]
+            },"provenance":{"origin_kind":"researched","usable_scope":"test"}})).await;
+        created.assert_status(StatusCode::CREATED);
+        let initial = created.json::<Value>();
+        let id = &initial["entity_id"];
+        let path = format!("/api/entities/{}", id.as_str().unwrap());
+        let media_type = "application/merge-patch+json";
+        let spec = request.get("/docs/openapi.json").await.json::<Value>();
+        let patch_operation = &spec["paths"]["/api/entities/{entity_id}"]["patch"];
+        assert!(patch_operation["requestBody"]["content"][media_type]["schema"].is_object(), "{patch_operation}");
+
+        let changes = json!({"details":{"drop":null},"tags":["z"]});
+        let unsupported = request.patch(&path).add_header("Authorization", &auth).json(&changes).await;
+        unsupported.assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(unsupported.headers()["accept-patch"], media_type);
+        let patched = request.patch(&path).add_header("Authorization", &auth)
+            .add_query_param("expected_updated_at", initial["updated_at"].as_str().unwrap())
+            .text(changes.to_string()).content_type(media_type).await;
+        patched.assert_status_ok();
+        let patched = patched.json::<Value>();
+        assert_eq!(patched["data"], json!({"title":"original","details":{"keep":"a"},"tags":["z"]}));
+        assert_eq!(patched["provenance"], initial["provenance"]);
+
+        let session = initialize(&request).await;
+        let stale = call_tool(&request, &session, &tenant.api_key, "update_entity",
+            json!({"entity_id":id,"patch":{"title":"stale"},"expected_updated_at": initial["updated_at"]})).await;
+        assert_eq!(stale["result"]["structuredContent"]["error"]["code"], "conflict", "{stale}");
+        let invalid = request.patch(&path).add_header("Authorization", &auth)
+            .text(r#"{"title":null}"#).content_type(media_type).await;
+        invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let patched_again = call_tool(&request, &session, &tenant.api_key, "update_entity",
+            json!({"entity_id":id,"patch":{"title":"updated"},"expected_updated_at":patched["updated_at"]})).await;
+        let patched_again = tool_result_json(&patched_again);
+        assert_eq!(patched_again["data"], json!({"title":"updated","details":{"keep":"a"},"tags":["z"]}));
+        assert_eq!(patched_again["provenance"], initial["provenance"]);
+        request.patch(&path).add_header("Authorization", &auth)
+            .add_query_param("expected_updated_at", patched["updated_at"].as_str().unwrap())
+            .text(r#"{"title":"too late"}"#).content_type(media_type).await.assert_status(StatusCode::CONFLICT);
+        let read = request.get(&path).add_header("Authorization", &auth).await;
+        read.assert_status_ok();
+        assert_eq!(read.json::<Value>(), patched_again);
+    }).await;
 }
 
 #[tokio::test]

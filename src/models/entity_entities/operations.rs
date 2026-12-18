@@ -4,12 +4,13 @@ use futures::TryStreamExt;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::{Condition, Expr};
 use sea_orm::{ActiveValue, ConnectionTrait, QueryOrder, QuerySelect, StreamTrait};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::validation::{resolve_entity_type, validate_data, validate_stored_data};
 use super::{
-    ActiveModel, CreateEntityInput, Entity, EntityProvenance, EntityRecord, ListEntitiesQuery,
-    UpdateEntityInput, WriteAtSchemaVersionInput,
+    ActiveModel, CreateEntityInput, Entity, EntityDataUpdate, EntityProvenance, EntityRecord,
+    ListEntitiesQuery, UpdateEntityInput, WriteAtSchemaVersionInput,
 };
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
@@ -219,25 +220,72 @@ pub async fn update(
     workspace_id: Uuid,
     input: UpdateEntityInput,
 ) -> Result<EntityRecord, YorishiroError> {
+    let UpdateEntityInput {
+        id,
+        data,
+        updated_by,
+        provenance,
+        expected_updated_at,
+    } = input;
+    write_update(
+        conn,
+        workspace_id,
+        id,
+        EntityDataUpdate::Replace(data),
+        updated_by,
+        provenance,
+        expected_updated_at,
+    )
+    .await
+}
+
+/// Applies RFC 7396 to an object; validate the resulting entity before saving it.
+fn merge_patch(target: &mut Value, patch: Map<String, Value>) {
+    if !target.is_object() {
+        *target = Value::Object(Map::new());
+    }
+    let target = target.as_object_mut().expect("target is an object");
+    for (key, value) in patch {
+        match value {
+            Value::Null => {
+                target.remove(&key);
+            }
+            Value::Object(patch) => merge_patch(target.entry(key).or_insert(Value::Null), patch),
+            value => {
+                target.insert(key, value);
+            }
+        }
+    }
+}
+
+async fn write_update(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    id: Uuid,
+    change: EntityDataUpdate,
+    updated_by: Option<Uuid>,
+    provenance: Option<EntityProvenance>,
+    expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<EntityRecord, YorishiroError> {
     use crate::models::_entities::entity_entities::Column;
 
-    crate::models::entity_versions::lock_entity(conn, workspace_id, input.id).await?;
-    let row = Entity::find_by_id(input.id)
+    crate::models::entity_versions::lock_entity(conn, workspace_id, id).await?;
+    let row = Entity::find_by_id(id)
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::DeletedAt.is_null())
         .one(conn)
         .await
         .internal()?
-        .ok_or_else(|| YorishiroError::not_found(format!("entity '{}' was not found", input.id)))?;
+        .ok_or_else(|| YorishiroError::not_found(format!("entity '{id}' was not found")))?;
     let current_token = row.embedding_sync_token.clone();
     let existing = EntityRecord::from(row);
-    if let Some(expected) = input.expected_updated_at
+    if let Some(expected) = expected_updated_at
         && existing.updated_at != expected
     {
         return Err(YorishiroError::Conflict {
             message: format!(
-                "entity '{}' changed while it was being edited (it is now {}); re-read it and retry",
-                input.id, existing.updated_at
+                "entity '{id}' changed while it was being edited (it is now {}); re-read it and retry",
+                existing.updated_at
             ),
         });
     }
@@ -249,7 +297,17 @@ pub async fn update(
     )
     .await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
-    validate_stored_data(entity_type_def, &input.data, &existing.data)?;
+    let conditional =
+        expected_updated_at.is_some() || matches!(&change, EntityDataUpdate::Merge(_));
+    let data = match change {
+        EntityDataUpdate::Replace(data) => data,
+        EntityDataUpdate::Merge(patch) => {
+            let mut data = existing.data.clone();
+            merge_patch(&mut data, patch);
+            data
+        }
+    };
+    validate_stored_data(entity_type_def, &data, &existing.data)?;
 
     let workspace_versioning =
         crate::models::workspace_workspaces::versioning(conn, workspace_id).await?;
@@ -262,25 +320,24 @@ pub async fn update(
         .await?;
     }
     let mut active = ActiveModel {
-        id: ActiveValue::Unchanged(input.id),
-        data: ActiveValue::Set(input.data),
-        updated_by: ActiveValue::Set(input.updated_by),
+        id: ActiveValue::Unchanged(id),
+        data: ActiveValue::Set(data),
+        updated_by: ActiveValue::Set(updated_by),
         ..Default::default()
     };
-    if let Some(provenance) = input.provenance {
+    if let Some(provenance) = provenance {
         active.provenance = ActiveValue::Set(Some(serde_json::to_value(provenance).internal()?));
     }
     if workspace_versioning == WorkspaceVersioning::Enabled {
         active.version = ActiveValue::Set(existing.version + 1);
     }
-    let saved = if input.expected_updated_at.is_some() {
-        update_if_token_matches(conn, workspace_id, input.id, current_token, active)
+    let saved = if conditional {
+        update_if_token_matches(conn, workspace_id, id, current_token, active)
             .await?
             .map(EntityRecord::from)
             .ok_or_else(|| YorishiroError::Conflict {
                 message: format!(
-                    "entity '{}' changed while it was being edited; re-read it and retry",
-                    input.id
+                    "entity '{id}' changed while it was being edited; re-read it and retry"
                 ),
             })?
     } else {
@@ -564,7 +621,7 @@ pub(crate) async fn update_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
-    data: serde_json::Value,
+    change: EntityDataUpdate,
     provenance: Option<EntityProvenance>,
     expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<EntityRecord, YorishiroError> {
@@ -576,14 +633,16 @@ pub(crate) async fn update_for_actor(
         async |session| {
             let workspace_id = session.workspace_id()?;
             let txn = session.txn();
-            let input = UpdateEntityInput {
+            let record = write_update(
+                txn,
+                workspace_id,
                 id,
-                data,
-                updated_by: session.ctx.user_id,
+                change,
+                session.ctx.user_id,
                 provenance,
                 expected_updated_at,
-            };
-            let record = update(txn, workspace_id, input).await?;
+            )
+            .await?;
             crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, txn)
                 .await?;
             Ok(record)

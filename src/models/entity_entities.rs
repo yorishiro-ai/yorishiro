@@ -321,6 +321,11 @@ pub struct UpdateEntityInput {
     pub expected_updated_at: Option<DateTime<Utc>>,
 }
 
+pub(crate) enum EntityDataUpdate {
+    Replace(Value),
+    Merge(serde_json::Map<String, Value>),
+}
+
 /// A write that also changes the schema version an entity claims, as fill-defaults and undo do.
 pub(crate) struct WriteAtSchemaVersionInput {
     pub(crate) entity_id: Uuid,

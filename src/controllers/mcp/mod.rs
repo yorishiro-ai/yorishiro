@@ -4,6 +4,7 @@
 mod access_keys;
 pub(crate) mod authorize;
 mod caller_identity;
+mod entities;
 mod export;
 mod groups;
 mod iam;
@@ -52,6 +53,7 @@ pub use server::YorishiroMcpServer;
 pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
     compose_tool_routers([
         YorishiroMcpServer::tool_router_export(),
+        YorishiroMcpServer::tool_router_entities(),
         YorishiroMcpServer::tool_router_import(),
         YorishiroMcpServer::tool_router_groups(),
         YorishiroMcpServer::tool_router_policies(),

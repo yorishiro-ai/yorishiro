@@ -2,21 +2,31 @@
 
 use crate::controllers::{Accepted, Created};
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use loco_rs::app::AppContext;
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::entities::{
-    CreateEntityRequest, EntityVersionPath, FillDefaultsResponse, ListEntitiesParams, RecallParams,
-    ReindexResponse, UndoResponse, UpdateEntityRequest,
+    CreateEntityRequest, ENTITY_PRECONDITION_DESCRIPTION, ENTITY_PROVENANCE_DESCRIPTION,
+    EntityVersionPath, FillDefaultsResponse, ListEntitiesParams, MERGE_ENTITY_DATA_DESCRIPTION,
+    PatchEntityParams, REPLACE_ENTITY_DATA_DESCRIPTION, RecallParams, ReindexResponse,
+    UndoResponse, UpdateEntityRequest,
 };
-use crate::models::entity_entities::{self, EntityDrift, EntityRecord, MigrationDryRun};
+use crate::models::entity_entities::{
+    self, EntityDataUpdate, EntityDrift, EntityRecord, MigrationDryRun,
+};
 use crate::models::entity_versions::{self, EntityVersionRecord};
 use crate::models::recall::{self, RecallContext};
 use crate::workers::reindex;
+
+const MERGE_PATCH_MEDIA_TYPE: &str = "application/merge-patch+json";
 
 pub(crate) async fn create_entity(
     State(ctx): State<AppContext>,
@@ -50,12 +60,49 @@ pub(crate) async fn update_entity(
         &ctx,
         &actor,
         entity_id,
-        body.data,
+        EntityDataUpdate::Replace(body.data),
         body.provenance,
         body.expected_updated_at,
     )
     .await?;
     Ok(Json(record))
+}
+
+async fn patch_entity(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
+        crate::dtos::common::EntityIdPath<Uuid>,
+    >,
+    Query(params): Query<PatchEntityParams>,
+    headers: HeaderMap,
+    patch: Result<Json<Map<String, Value>>, JsonRejection>,
+) -> Result<Json<EntityRecord>, Response> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim);
+    if !content_type.is_some_and(|value| value.eq_ignore_ascii_case(MERGE_PATCH_MEDIA_TYPE)) {
+        return Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            [("accept-patch", MERGE_PATCH_MEDIA_TYPE)],
+            "Use Content-Type: application/merge-patch+json",
+        )
+            .into_response());
+    }
+    let Json(patch) = patch.map_err(IntoResponse::into_response)?;
+    entity_entities::update_for_actor(
+        &ctx,
+        &actor,
+        entity_id,
+        EntityDataUpdate::Merge(patch),
+        None,
+        params.expected_updated_at,
+    )
+    .await
+    .map(Json)
+    .map_err(|error| ApiError::from(error).into_response())
 }
 
 pub(crate) async fn delete_entity(
@@ -240,7 +287,20 @@ pub fn routes() -> Routes {
         .add(
             "/{entity_id}",
             aide::axum::routing::put_with(update_entity, |op| {
-                super::mcp::document_tool(op.id("UpdateEntity"), "update_entity", "Replace an entity's data. Pass provenance to replace provenance metadata, or omit it to keep the stored metadata. Pass expected_updated_at from a prior read to prevent overwriting a concurrent update.")
+                op.id("UpdateEntity").description(&format!("{REPLACE_ENTITY_DATA_DESCRIPTION}\n\n{ENTITY_PROVENANCE_DESCRIPTION}\n\n{ENTITY_PRECONDITION_DESCRIPTION}"))
+            }),
+        )
+        .add(
+            "/{entity_id}",
+            aide::axum::routing::patch_with(patch_entity, |mut op| {
+                if let Some(body) = op.inner_mut().request_body.as_mut()
+                    .and_then(aide::openapi::ReferenceOr::as_item_mut)
+                    && let Some(json) = body.content.shift_remove("application/json")
+                {
+                    body.content.insert(MERGE_PATCH_MEDIA_TYPE.into(), json);
+                    body.description = Some(MERGE_ENTITY_DATA_DESCRIPTION.into());
+                }
+                op.id("PatchEntity").description(&format!("{MERGE_ENTITY_DATA_DESCRIPTION}\n\n{ENTITY_PRECONDITION_DESCRIPTION}"))
             }),
         )
         .add(
