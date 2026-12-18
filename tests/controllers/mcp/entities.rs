@@ -41,6 +41,68 @@ async fn update_entity_advertises_required_object_data() {
 }
 
 #[tokio::test]
+async fn memory_fields_are_advertised_by_entity_and_relation_tools() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let listed = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            2,
+            "tools/list",
+            json!({}),
+        )
+        .await;
+        let tools = tool_inventory(&listed);
+        let tool = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+        };
+        for name in ["create_entity", "update_entity"] {
+            let properties = &tool(name)["inputSchema"]["properties"];
+            assert!(properties["provenance"].is_object(), "{name}: {properties}");
+        }
+        let update = &tool("update_relation")["inputSchema"]["properties"];
+        for field in [
+            "status",
+            "verification_method",
+            "doubt_after",
+            "demotion_reason",
+            "refresh_reference",
+        ] {
+            assert!(update[field].is_object(), "update_relation: {field}");
+        }
+        assert!(
+            tool("list_relations")["inputSchema"]["properties"]["stale"].is_object(),
+            "list_relations: stale"
+        );
+        let relation = &tool("get_relation")["outputSchema"]["properties"];
+        for field in [
+            "stale",
+            "reference_version",
+            "reference_updated_at",
+            "referenced_at",
+            "verified_by",
+            "verification_method",
+            "verified_at",
+            "doubt_after",
+            "demotion_reason",
+            "demoted_at",
+        ] {
+            assert!(relation[field].is_object(), "get_relation: {field}");
+        }
+        assert!(
+            tool("get_entity")["outputSchema"]["properties"]["provenance"].is_object(),
+            "get_entity: provenance"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn update_entity_rejects_fields_not_declared_in_entity_data() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
