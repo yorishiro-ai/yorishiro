@@ -21,7 +21,9 @@ pub(crate) struct Trust {
     pub public_key_pem: String,
 }
 
-const DEFAULT_SESSION_SECONDS: u32 = 900;
+const DEFAULT_SESSION_SECONDS: u32 = 3600;
+/// AWS `MaxSessionDuration`: one hour to twelve hours.
+const MAX_SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> = 3600..=43_200;
 /// The longest remaining validity an assertion may have when it is exchanged.
 const MAX_ASSERTION_SECONDS: i64 = 3600;
 
@@ -47,10 +49,8 @@ impl Model {
         permission_policy: String,
         session_seconds: Option<u32>,
     ) -> Result<Self, YorishiroError> {
-        if session_seconds
-            .is_some_and(|seconds| !access_keys::SESSION_SECONDS_RANGE.contains(&seconds))
-        {
-            return Err(invalid("session_seconds must be between 900 and 129600"));
+        if session_seconds.is_some_and(|seconds| !MAX_SESSION_SECONDS_RANGE.contains(&seconds)) {
+            return Err(invalid("session_seconds must be between 3600 and 43200"));
         }
         let txn = access::begin_tenant(db, actor, Action::CreateRole).await?;
         let issuer = reqwest::Url::parse(&trust.issuer)

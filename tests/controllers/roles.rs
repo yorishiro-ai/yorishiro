@@ -141,6 +141,9 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         timed_request["session_seconds"] = json!(899);
         request.post("/api/roles").add_header("Authorization", &root).json(&timed_request)
             .await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        timed_request["session_seconds"] = json!(43_201);
+        request.post("/api/roles").add_header("Authorization", &root).json(&timed_request)
+            .await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         timed_request["session_seconds"] = json!(3_600);
         let timed = request.post("/api/roles").add_header("Authorization", &root).json(&timed_request).await;
         timed.assert_status(StatusCode::CREATED);
@@ -156,7 +159,7 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         let first = first.json::<Value>();
         let first_key = first["access_token"].as_str().unwrap();
         assert!(first_key.starts_with("YSIA"));
-        assert_eq!(first["expires_in"], 900);
+        assert_eq!(first["expires_in"], 3_600);
         let identity = |key: &str| {
             request
                 .get("/api/caller-identity")
