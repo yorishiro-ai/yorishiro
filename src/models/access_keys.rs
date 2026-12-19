@@ -91,7 +91,6 @@ pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroEr
 
 pub(crate) fn user_session_seconds(
     requested: Option<u32>,
-    configured: Option<i32>,
     is_root: bool,
 ) -> Result<u32, YorishiroError> {
     if is_root {
@@ -102,9 +101,7 @@ pub(crate) fn user_session_seconds(
                 seconds.min(ROOT_SESSION_SECONDS)
             }));
     }
-    let limit = configured.map(u32::try_from).transpose().internal()?;
-    let seconds = session_seconds(requested.or(limit))?;
-    Ok(limit.map_or(seconds, |limit| seconds.min(limit)))
+    session_seconds(requested)
 }
 
 /// Transport-specific credential material. Never format it for logs.

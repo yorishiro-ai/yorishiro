@@ -88,16 +88,8 @@ impl Entity {
             })
             .ok_or(YorishiroError::Unauthenticated)?;
         let user_id = key.user_id.ok_or(YorishiroError::Unauthenticated)?;
-        let user = crate::models::user_users::Entity::find_by_id(user_id)
-            .one(&txn)
-            .await
-            .internal()?
-            .ok_or(YorishiroError::Unauthenticated)?;
-        let seconds = super::user_session_seconds(
-            requested_seconds,
-            user.session_seconds,
-            key.has_root_principal(&txn).await?,
-        )?;
+        let seconds =
+            super::user_session_seconds(requested_seconds, key.has_root_principal(&txn).await?)?;
         let (expires_at, seconds) = super::session_expiry(
             crate::data::time::now().fixed_offset(),
             seconds,

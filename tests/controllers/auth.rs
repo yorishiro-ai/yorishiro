@@ -15,7 +15,7 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
     };
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
     use serde_json::{Value, json};
-    use yorishiro::models::_entities::{access_keys, user_users};
+    use yorishiro::models::_entities::access_keys;
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -107,24 +107,6 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
             .await;
         token.assert_status_ok();
         assert_eq!(token.json::<Value>()["expires_in"], 900);
-        // The user's session limit bounds what a long-term key can ask for.
-        let mut limited: user_users::ActiveModel = user_users::Entity::find_by_id(user)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap()
-            .into();
-        limited.session_seconds = Set(Some(1_800));
-        limited.update(&ctx.db).await.unwrap();
-        let capped = request
-            .post("/auth/token")
-            .form(&json!({
-            "grant_type":"client_credentials", "duration_seconds":7_200,
-            "client_id":pair["YORISHIRO_ACCESS_KEY_ID"],
-            "client_secret":pair["YORISHIRO_SECRET_ACCESS_KEY"]}))
-            .await;
-        capped.assert_status_ok();
-        assert_eq!(capped.json::<Value>()["expires_in"], 1_800);
         let duplicate = request
             .post("/auth/token")
             .add_header("Authorization", &basic)
@@ -307,24 +289,29 @@ async fn logout_revokes_only_the_presented_password_session_without_iam_grants()
     }).await;
 }
 #[tokio::test]
-async fn administrator_sets_the_lifetime_of_future_password_sessions() {
+async fn a_password_session_lasts_twelve_hours_and_can_be_shortened() {
     use crate::requests::fixtures::{TenantArgs, TestTenant, issue_tenant_key};
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let root = format!("Bearer {}", issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await);
-        let create = |session_seconds: i32| {
-            request.post("/api/users").add_header("Authorization", &root).json(&json!({
-                "user_name":"duration-user","password":"a-test-user-password","session_seconds":session_seconds
+        let root = format!(
+            "Bearer {}",
+            issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await
+        );
+        // The per-user lifetime setting was removed, so an unknown field is rejected.
+        request.post("/api/users").add_header("Authorization", &root).json(&json!({
+            "user_name":"duration-user","password":"a-test-user-password","session_seconds":7_200
+        })).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let created = request
+            .post("/api/users")
+            .add_header("Authorization", &root)
+            .json(&json!({
+                "user_name":"duration-user","password":"a-test-user-password"
             }))
-        };
-        create(899).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        let created = create(7_200).await;
+            .await;
         created.assert_status(StatusCode::CREATED);
-        let created = created.json::<Value>();
-        assert_eq!(created["session_seconds"], 7_200);
-        let user_path = format!("/api/users/{}", created["user_id"].as_str().unwrap());
+        assert!(created.json::<Value>().get("session_seconds").is_none());
         let login = |requested: Option<u32>| {
             request.post("/auth/tenant/login").json(&json!({
                 "tenant_id":tenant.tenant_id,"user_name":"duration-user",
@@ -333,26 +320,15 @@ async fn administrator_sets_the_lifetime_of_future_password_sessions() {
         };
         let signed_in = login(None).await;
         signed_in.assert_status_ok();
-        let signed_in = signed_in.json::<Value>();
-        assert_eq!(signed_in["expires_in"], 7_200);
-        let bearer = format!("Bearer {}", signed_in["access_key"].as_str().unwrap());
-        let edit = |auth: &str, session_seconds: i32| {
-            request.patch(&user_path).add_header("Authorization", auth)
-                .json(&json!({"session_seconds":session_seconds}))
-        };
-        edit(&bearer, 9_000).await.assert_status(StatusCode::FORBIDDEN);
-        edit(&root, 129_601).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        let updated = edit(&root, 1_800).await;
-        updated.assert_status_ok();
-        assert_eq!(updated.json::<Value>()["session_seconds"], 1_800);
-        for (requested, expected) in [(None, 1_800), (Some(7_200), 1_800), (Some(900), 900)] {
-            let logged_in = login(requested).await;
-            logged_in.assert_status_ok();
-            assert_eq!(logged_in.json::<Value>()["expires_in"], expected);
-        }
-        request.get("/api/caller-identity").add_header("Authorization", &bearer)
-            .await.assert_status_ok();
-    }).await;
+        assert_eq!(signed_in.json::<Value>()["expires_in"], 43_200);
+        let shortened = login(Some(900)).await;
+        shortened.assert_status_ok();
+        assert_eq!(shortened.json::<Value>()["expires_in"], 900);
+        login(Some(129_601))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -385,7 +361,7 @@ async fn web_sessions_require_same_origin_and_logout_revokes_only_the_presented_
         assert!(signed_in.get("access_key").is_none());
 
         let create = || request.post("/api/users").add_header("Cookie", &root_cookie).json(&json!({
-            "user_name":"web-member","password":"web-member-password","session_seconds":1800
+            "user_name":"web-member","password":"web-member-password"
         }));
         create().add_header("Sec-Fetch-Site", "same-site").await.assert_status(StatusCode::FORBIDDEN);
         create().await.assert_status(StatusCode::FORBIDDEN);
@@ -400,7 +376,7 @@ async fn web_sessions_require_same_origin_and_logout_revokes_only_the_presented_
         let first_cookie = first.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
         let second_cookie = second.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap();
         assert_ne!(first_cookie, second_cookie);
-        assert_eq!(first.json::<Value>()["expires_in"], 1_800);
+        assert_eq!(first.json::<Value>()["expires_in"], 43_200);
         let identity = |cookie: &str| request.get("/api/caller-identity")
             .add_header("Sec-Fetch-Site", "same-origin").add_header("Cookie", cookie);
         identity(&first_cookie).await.assert_status_ok();
@@ -913,18 +889,6 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         }
         let short = grant(near["refresh_token"].as_str().unwrap(), "mcp-client").await.json::<Value>();
         assert!(short["expires_in"].as_u64().unwrap() <= 60, "{short}");
-        // The user's session limit bounds how long a client can keep renewing.
-        let mut limited: yorishiro::models::_entities::user_users::ActiveModel =
-            yorishiro::models::_entities::user_users::Entity::find_by_id(uuid::Uuid::parse_str(user_id.as_str().unwrap()).unwrap())
-                .one(&ctx.db).await.unwrap().unwrap().into();
-        limited.session_seconds = Set(Some(1_800));
-        limited.update(&ctx.db).await.unwrap();
-        let bounded = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
-        let newest = access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
-            .filter(|row| row.kind == "mcp_refresh" && row.revoked_at.is_none())
-            .max_by_key(|row| row.created_at).unwrap();
-        assert!(newest.expires_at.unwrap() <= (chrono::Utc::now() + chrono::Duration::seconds(1_800)).fixed_offset());
-        assert!(bounded["refresh_token"].is_string());
         // Signing out stops the session from being renewed.
         let signed_in = token(&fresh_code().await, &verifier, redirect).await.json::<Value>();
         let renewable = signed_in["refresh_token"].as_str().unwrap();

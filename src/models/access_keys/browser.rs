@@ -99,9 +99,7 @@ impl Entity {
         let now = crate::data::time::now().fixed_offset();
         let parent_expiry = browser.expires_at.ok_or(YorishiroError::Unauthenticated)?;
         let oauth = if let Some((binding, audience)) = oauth_binding {
-            let expires_at = Self::new_refresh_expiry(&txn, user_id, now)
-                .await?
-                .min(parent_expiry);
+            let expires_at = Self::new_refresh_expiry(now).min(parent_expiry);
             Some((super::refresh::client_of(binding), audience, expires_at))
         } else {
             None

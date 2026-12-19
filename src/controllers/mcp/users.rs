@@ -58,7 +58,6 @@ impl YorishiroMcpServer {
                 &input.user_name,
                 &input.password,
                 resource_tags,
-                input.session_seconds,
             )
             .await
             .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
@@ -81,7 +80,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Update a user's password sign-in lifetime and resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag."
+        description = "Update a user's resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag."
     )]
     pub(crate) async fn update_user(
         &self,
@@ -97,15 +96,9 @@ impl YorishiroMcpServer {
         );
         let tags = std::mem::take(&mut input.resource_tags);
         render(
-            crate::models::iam::users::update_as(
-                db,
-                &auth,
-                input.user_id,
-                tags,
-                input.session_seconds,
-            )
-            .await
-            .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
+            crate::models::iam::users::update_as(db, &auth, input.user_id, tags)
+                .await
+                .map(|user| UserRecord::render(self.app_context(), auth.tenant_id, user)),
         )
     }
 

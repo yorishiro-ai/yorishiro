@@ -42,7 +42,6 @@ pub(crate) async fn create_as(
     user_name: &str,
     password: &str,
     resource_tags: BTreeMap<String, String>,
-    session_seconds: Option<i32>,
 ) -> Result<user_users::Model, YorishiroError> {
     crate::models::iam::access::run_tenant(db, actor, Action::CreateUser, async |txn| {
         let user = crate::models::tenant_memberships::create_tenant_user_member(
@@ -56,18 +55,6 @@ pub(crate) async fn create_as(
             )?,
         )
         .await?;
-        let user = if session_seconds.is_some() {
-            user_users::update_user(
-                txn,
-                actor.tenant_id,
-                user.id,
-                BTreeMap::new(),
-                session_seconds,
-            )
-            .await?
-        } else {
-            user
-        };
         crate::models::api_events::record(
             actor,
             Action::CreateUser,
@@ -78,26 +65,18 @@ pub(crate) async fn create_as(
     .await
 }
 
-/// Applies partial changes to a user's tags and password sign-in lifetime.
+/// Applies partial changes to a user's tags.
 pub(crate) async fn update_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
     user_id: Uuid,
     resource_tags: BTreeMap<String, Option<String>>,
-    session_seconds: Option<i32>,
 ) -> Result<user_users::Model, YorishiroError> {
     crate::models::iam::access::run_tenant(db, actor, Action::UpdateUser, async |txn| {
-        if resource_tags.is_empty() && session_seconds.is_none() {
+        if resource_tags.is_empty() {
             return user_users::find_in_tenant(txn, actor.tenant_id, user_id).await;
         }
-        let user = user_users::update_user(
-            txn,
-            actor.tenant_id,
-            user_id,
-            resource_tags,
-            session_seconds,
-        )
-        .await?;
+        let user = user_users::update_user(txn, actor.tenant_id, user_id, resource_tags).await?;
         crate::models::api_events::record(
             actor,
             Action::UpdateUser,
