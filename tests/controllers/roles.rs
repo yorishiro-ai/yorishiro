@@ -62,9 +62,7 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
             .unwrap()
             .to_owned();
         let role_request = json!({
-            "issuer": ISSUER,
-            "audience": AUDIENCE,
-            "subject": SUBJECT,
+            "assume_role_policy": trust_policy(),
             "public_key_pem": public_key,
             "policy": {"Version":"2012-10-17","Statement":[
                 {"Effect":"Allow","Action":"workspace:GetWorkspace",
@@ -287,7 +285,7 @@ async fn attached_role_policies_grant_and_stay_tenant_scoped() {
             .post("/api/roles")
             .add_header("Authorization", &root)
             .json(&json!({
-                "issuer": ISSUER, "audience": AUDIENCE, "subject": SUBJECT,
+                "assume_role_policy": trust_policy(),
                 "public_key_pem": public_key,
                 "policy": {"Version":"2012-10-17","Statement":[
                     {"Effect":"Allow","Action":"entity:GetEntity",
@@ -358,6 +356,85 @@ async fn attached_role_policies_grant_and_stay_tenant_scoped() {
             .add_header("Authorization", &session)
             .await
             .assert_status(StatusCode::NOT_FOUND);
+    })
+    .await;
+}
+
+fn trust_policy() -> Value {
+    let host = ISSUER.trim_start_matches("https://");
+    let conditions: std::collections::BTreeMap<String, Value> = [
+        (format!("{host}:aud"), json!(AUDIENCE)),
+        (format!("{host}:sub"), json!(SUBJECT)),
+    ]
+    .into_iter()
+    .collect();
+    json!({
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"Federated": ISSUER},
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {"StringEquals": conditions}
+        }]
+    })
+}
+
+#[tokio::test]
+async fn role_trust_policy_is_validated_and_a_deny_wins() {
+    let (signing_key, public_key) = identity_provider();
+    crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let root = format!("Bearer {}", tenant.api_key);
+        let create = |trust: Value| {
+            request
+                .post("/api/roles")
+                .add_header("Authorization", &root)
+                .json(&json!({
+                    "assume_role_policy": trust,
+                    "public_key_pem": &public_key,
+                    "policy": {"Version":"2012-10-17","Statement":[
+                        {"Effect":"Allow","Action":"workspace:GetWorkspace",
+                         "Resource":format!("yrn:workspace:{}:{}", tenant.tenant_id, tenant.workspace_id)}
+                    ]}
+                }))
+        };
+        for rejected in [
+            // Only a Federated principal is understood.
+            json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"*"},
+                "Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{
+                "workloads.example.org:aud":AUDIENCE,"workloads.example.org:sub":SUBJECT}}}]}),
+            // The subject condition is required.
+            json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":ISSUER},
+                "Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{
+                "workloads.example.org:aud":AUDIENCE}}}]}),
+            // Only StringEquals is understood.
+            json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":ISSUER},
+                "Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringLike":{
+                "workloads.example.org:aud":AUDIENCE,"workloads.example.org:sub":SUBJECT}}}]}),
+        ] {
+            create(rejected).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        // An explicit Deny for the same claims wins over the Allow.
+        let denied = create(json!({"Version":"2012-10-17","Statement":[
+            {"Effect":"Allow","Principal":{"Federated":ISSUER},"Action":"sts:AssumeRoleWithWebIdentity",
+             "Condition":{"StringEquals":{"workloads.example.org:aud":AUDIENCE,"workloads.example.org:sub":SUBJECT}}},
+            {"Effect":"Deny","Principal":{"Federated":ISSUER},"Action":"sts:AssumeRoleWithWebIdentity",
+             "Condition":{"StringEquals":{"workloads.example.org:aud":AUDIENCE,"workloads.example.org:sub":SUBJECT}}}
+        ]}))
+        .await;
+        denied.assert_status(StatusCode::CREATED);
+        let role_id = denied.json::<Value>()["role_id"].as_str().unwrap().to_owned();
+        let assertion = encode(
+            &Header::new(Algorithm::RS256),
+            &json!({"iss":ISSUER,"aud":AUDIENCE,"sub":SUBJECT,"exp":chrono::Utc::now().timestamp()+300}),
+            &signing_key,
+        )
+        .unwrap();
+        request
+            .post("/auth/workload/token")
+            .json(&json!({"role_id":role_id,"assertion":assertion}))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
     })
     .await;
 }

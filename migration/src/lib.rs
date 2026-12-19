@@ -35,6 +35,7 @@ mod m20261217_000031_session_credentials;
 mod m20261218_000032_memory_provenance;
 mod m20261219_000033_role_rename;
 mod m20261219_000034_role_policy_attachments;
+mod m20261219_000035_role_trust_policy;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -123,6 +124,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261218_000032_memory_provenance::Migration),
             Box::new(m20261219_000033_role_rename::Migration),
             Box::new(m20261219_000034_role_policy_attachments::Migration),
+            Box::new(m20261219_000035_role_trust_policy::Migration),
             // inject-above (do not remove this comment)
         ]
     }
