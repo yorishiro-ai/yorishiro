@@ -1306,8 +1306,13 @@ async fn verify_memory_provenance_migration(uri: &str) {
     );
     assert!(has_reference_check().await);
 
-    // The role rename on top round trips too.
-    Migrator::down(&db, Some(1)).await.unwrap();
+    // The role rename round trips too, with whatever migrations sit above it.
+    let rename = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name().starts_with("m20261219_000033"))
+        .unwrap();
+    let steps = u32::try_from(Migrator::migrations().len() - rename).unwrap();
+    Migrator::down(&db, Some(steps)).await.unwrap();
     assert!(
         !columns("access_keys")
             .await

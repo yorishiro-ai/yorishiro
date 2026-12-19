@@ -158,6 +158,45 @@ fn action_wildcards_select_by_service_and_name() {
 }
 
 #[test]
+fn former_action_names_still_resolve_in_stored_documents() {
+    let exact = parse(&document("Allow", "iam:ListWorkloadRoles", "*"), tenant()).unwrap();
+    assert!(allows(
+        &[exact],
+        tenant(),
+        Action::ListRoles,
+        tenant_resource()
+    ));
+
+    let wildcard = parse(&document("Allow", "iam:*WorkloadRole*", "*"), tenant()).unwrap();
+    for action in [Action::CreateRole, Action::ListRoles, Action::DeleteRole] {
+        assert!(allows(
+            std::slice::from_ref(&wildcard),
+            tenant(),
+            action,
+            tenant_resource()
+        ));
+    }
+
+    let not_action = parse(
+        r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","NotAction":"iam:*WorkloadRole*","Resource":"*"}]}"#,
+        tenant(),
+    )
+    .unwrap();
+    assert!(!allows(
+        std::slice::from_ref(&not_action),
+        tenant(),
+        Action::ListRoles,
+        tenant_resource()
+    ));
+    assert!(allows(
+        std::slice::from_ref(&not_action),
+        tenant(),
+        Action::ListUsers,
+        tenant_resource()
+    ));
+}
+
+#[test]
 fn unknown_services_and_unmatched_names_are_rejected() {
     for action in [
         "nothing:*",
