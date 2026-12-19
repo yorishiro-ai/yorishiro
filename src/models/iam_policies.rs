@@ -381,6 +381,36 @@ impl Model {
         Self::stored_or_managed(txn, tenant_id, &ids).await
     }
 
+    /// The policies attached to a role, with their default documents.
+    pub(crate) async fn effective_for_role(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        role_id: Uuid,
+    ) -> Result<Vec<EffectivePolicy>, YorishiroError> {
+        use crate::models::_entities::iam_role_policy_attachments;
+        let attachments = iam_role_policy_attachments::Entity::find()
+            .filter(iam_role_policy_attachments::Column::TenantId.eq(tenant_id))
+            .filter(iam_role_policy_attachments::Column::RoleId.eq(role_id))
+            .order_by_asc(iam_role_policy_attachments::Column::Id)
+            .all(conn)
+            .await
+            .internal()?;
+        let ids: Vec<Uuid> = attachments
+            .into_iter()
+            .map(|attachment| attachment.policy_id)
+            .collect();
+        let rows = Self::stored_or_managed(conn, tenant_id, &ids).await?;
+        let views = Self::views(conn, tenant_id, rows).await?;
+        Ok(views
+            .into_iter()
+            .map(|view| EffectivePolicy {
+                id: view.id,
+                name: view.name,
+                document: view.document,
+            })
+            .collect())
+    }
+
     /// Creates a policy whose first version, the default, holds `document`.
     pub(crate) async fn create(
         txn: &sea_orm::DatabaseTransaction,

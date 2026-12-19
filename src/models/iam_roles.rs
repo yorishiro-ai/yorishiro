@@ -26,6 +26,20 @@ const DEFAULT_SESSION_SECONDS: u32 = 900;
 const MAX_ASSERTION_SECONDS: i64 = 3600;
 
 impl Model {
+    /// Whether the tenant owns this role.
+    pub(crate) async fn exists(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        role_id: Uuid,
+    ) -> Result<bool, YorishiroError> {
+        Ok(Entity::find_by_id(role_id)
+            .filter(Column::TenantId.eq(tenant_id))
+            .one(conn)
+            .await
+            .internal()?
+            .is_some())
+    }
+
     pub(crate) async fn create_as(
         db: &DatabaseConnection,
         actor: &AuthContext,

@@ -301,7 +301,7 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
         for (policy, (name, version_id, digest)) in listed.iter().zip([
             ("AdministratorAccess", "6d170518-34d5-472d-9614-a12be1ce70cf", "113496d8f8dd96a266c613bbe29e56385781f6c9323dab4dc33b9b64e27750e8"),
             ("PowerUserAccess", "319f2f39-9ac7-4acd-a8e7-eb3f027bc4a0", "ff8ffa232a2907ffb9632b719a3aa9f97c7de2ae56e75d0a1d34b3086027bd83"),
-            ("ReadOnlyAccess", "1fd9ae41-6d9f-4f7e-be27-a3e201518eb6", "72ca22027a24bb69ce7ad706e26be02f6d8bd9ee7ef6587752e48c663197feaa"),
+            ("ReadOnlyAccess", "21a863d2-e3e6-4fea-a6f8-22cb49cb0da8", "0a17ca893d09cc2c759508871f56bf66e3716ee9c5cab8f03e6e3e5fda2bbab9"),
             ("WorkspaceViewerAccess", "95d8ed2a-9df8-4819-a778-ac70261ff539", "63cb2803181ee0b7bdb239cb4b517c9d8ccd6893bd4de9fa46ceaad2ee57d398"),
             ("WorkspaceContributorAccess", "f0e271a3-f0f8-4852-b44f-21fd0f9381d9", "80f5e99015dc4dc6b04bc49cb2ef1ece359250b8838af97dc9e21ca662f650ad"),
         ]) {

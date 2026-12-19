@@ -25,6 +25,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::iam_role_policy_attachments::Entity")]
+    IamRolePolicyAttachments,
     #[sea_orm(
         belongs_to = "super::tenant_tenants::Entity",
         from = "Column::TenantId",
@@ -33,6 +35,12 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     TenantTenants,
+}
+
+impl Related<super::iam_role_policy_attachments::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::IamRolePolicyAttachments.def()
+    }
 }
 
 impl Related<super::tenant_tenants::Entity> for Entity {

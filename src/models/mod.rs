@@ -41,6 +41,7 @@ pub mod iam_group_policy_attachments;
 pub mod iam_groups;
 pub mod iam_policies;
 pub mod iam_policy_versions;
+pub(crate) mod iam_role_policy_attachments;
 pub(crate) mod iam_roles;
 pub mod iam_tenant_roots;
 pub mod iam_user_policy_attachments;
