@@ -273,3 +273,88 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
     })
     .await;
 }
+
+#[tokio::test]
+async fn attached_role_policies_grant_and_stay_tenant_scoped() {
+    let (signing_key, public_key) = identity_provider();
+    crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let root = format!("Bearer {}", tenant.api_key);
+        let role = request
+            .post("/api/roles")
+            .add_header("Authorization", &root)
+            .json(&json!({
+                "issuer": ISSUER, "audience": AUDIENCE, "subject": SUBJECT,
+                "public_key_pem": public_key,
+                "policy": {"Version":"2012-10-17","Statement":[
+                    {"Effect":"Allow","Action":"entity:GetEntity",
+                     "Resource":format!("yrn:workspace:{}:{}", tenant.tenant_id, tenant.workspace_id)}
+                ]}
+            }))
+            .await;
+        role.assert_status(StatusCode::CREATED);
+        let role_id = role.json::<Value>()["role_id"].as_str().unwrap().to_owned();
+        let assertion = encode(
+            &Header::new(Algorithm::RS256),
+            &json!({"iss":ISSUER,"aud":AUDIENCE,"sub":SUBJECT,"exp":chrono::Utc::now().timestamp()+300}),
+            &signing_key,
+        )
+        .unwrap();
+        let session = request
+            .post("/auth/workload/token")
+            .json(&json!({"role_id": role_id, "assertion": assertion}))
+            .await;
+        session.assert_status_ok();
+        let session = format!(
+            "Bearer {}",
+            session.json::<Value>()["access_token"].as_str().unwrap()
+        );
+        // The role's own policy does not grant reading its workspace yet.
+        request
+            .get(&format!("/api/workspaces/{}", tenant.workspace_id))
+            .add_header("Authorization", &session)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+        // A policy attached to the role is evaluated with it.
+        let policy = request
+            .post("/api/policies")
+            .add_header("Authorization", &root)
+            .json(&json!({
+                "name": "role-extra",
+                "document": {"Version":"2012-10-17","Statement":[
+                    {"Effect":"Allow","Action":"workspace:GetWorkspace",
+                     "Resource":format!("yrn:workspace:{}:{}", tenant.tenant_id, tenant.workspace_id)}
+                ]}
+            }))
+            .await;
+        policy.assert_status(StatusCode::CREATED);
+        let policy_id = policy.json::<Value>()["policy_id"].as_str().unwrap().to_owned();
+        request
+            .put(&format!("/api/roles/{role_id}/policies/{policy_id}"))
+            .add_header("Authorization", &root)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let listed = request
+            .get(&format!("/api/roles/{role_id}/policies"))
+            .add_header("Authorization", &root)
+            .await;
+        listed.assert_status_ok();
+        assert_eq!(listed.json::<Value>()[0]["policy_id"], policy_id);
+        request
+            .get(&format!("/api/workspaces/{}", tenant.workspace_id))
+            .add_header("Authorization", &session)
+            .await
+            .assert_status_ok();
+        request
+            .delete(&format!("/api/roles/{role_id}/policies/{policy_id}"))
+            .add_header("Authorization", &root)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .get(&format!("/api/workspaces/{}", tenant.workspace_id))
+            .add_header("Authorization", &session)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    })
+    .await;
+}

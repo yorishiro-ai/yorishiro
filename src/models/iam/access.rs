@@ -477,17 +477,31 @@ impl<'a> IamEvaluation<'a> {
                 .internal()?
                 .filter(|role| role.tenant_id == current.tenant_id)
                 .ok_or(YorishiroError::Unauthenticated)?;
+            let mut policies = vec![crate::models::iam::policy::Policy::parse(
+                &role.policy,
+                role.tenant_id,
+                |tenant, _| tenant == role.tenant_id,
+            )?];
+            let mut policy_names = vec![format!("IAM role {role_id}")];
+            let mut policy_ids = Vec::new();
+            for policy in crate::models::iam_policies::Model::effective_for_role(
+                txn,
+                current.tenant_id,
+                role_id,
+            )
+            .await?
+            {
+                policies.push(policy.parse(current.tenant_id)?);
+                policy_names.push(policy.name);
+                policy_ids.push(policy.id);
+            }
             return Ok(Self {
                 txn,
                 current,
                 root: false,
-                policies: vec![crate::models::iam::policy::Policy::parse(
-                    &role.policy,
-                    role.tenant_id,
-                    |tenant, _| tenant == role.tenant_id,
-                )?],
-                policy_names: vec![format!("IAM role {role_id}")],
-                policy_ids: Vec::new(),
+                policies,
+                policy_names,
+                policy_ids,
                 role: true,
             });
         }
