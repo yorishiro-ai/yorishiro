@@ -115,6 +115,13 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
             assertion(ISSUER, AUDIENCE, SUBJECT, now - 1),
             // A captured assertion must not stay replayable for long.
             assertion(ISSUER, AUDIENCE, SUBJECT, now + 7200),
+            // An assertion is unusable before its nbf.
+            encode(
+                &Header::new(Algorithm::RS256),
+                &json!({"iss":ISSUER, "aud":AUDIENCE, "sub":SUBJECT, "exp":now + 300, "nbf":now + 60}),
+                &signing_key,
+            )
+            .unwrap(),
             "not-a-signed-assertion".into(),
         ] {
             exchange(&rejected)
