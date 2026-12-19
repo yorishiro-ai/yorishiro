@@ -150,6 +150,13 @@ async fn perform_embedding_with_lifecycle(
     };
     let error_diagnostic = error.as_ref().map(ToString::to_string);
     let diagnostic = diagnostic.or(error_diagnostic.as_deref());
+    // The trail names the entity and the reason, so a failed sync can be followed without the queue row.
+    let note = TrailNote {
+        resources: vec![serde_json::json!({"detail": {"entity_id": args.entity_id}})],
+        error: error
+            .as_ref()
+            .map(|error| (error.trail_code().to_owned(), error.trail_message())),
+    };
     if let Some((revision, token)) = failed_snapshot {
         let txn = crate::db::begin_write(&ctx.db)
             .await
@@ -163,13 +170,13 @@ async fn perform_embedding_with_lifecycle(
         )
         .await?;
         attempt
-            .finish(&txn, status, diagnostic, TrailNote::default())
+            .finish(&txn, status, diagnostic, note)
             .await
             .map_err(loco_rs::Error::wrap)?;
         txn.commit().await.map_err(loco_rs::Error::wrap)?;
     } else {
         attempt
-            .finish(&ctx.db, status, diagnostic, TrailNote::default())
+            .finish(&ctx.db, status, diagnostic, note)
             .await
             .map_err(loco_rs::Error::wrap)?;
     }
