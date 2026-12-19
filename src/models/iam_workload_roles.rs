@@ -144,6 +144,7 @@ impl Model {
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
         let assertion_expiry = role.verify(assertion)?;
+        crate::controllers::middleware::access_log::attributed(role.tenant_id);
         let txn = lock_tenant(db, role.tenant_id).await?;
         crate::models::tenant_tenants::Model::require_active(&txn, role.tenant_id).await?;
         // The role is immutable. Rechecking its ID after locking rules out a concurrent removal.

@@ -12,6 +12,7 @@ use loco_rs::{
 use tracing::Instrument;
 
 use sea_orm::DatabaseConnection;
+use uuid::Uuid;
 
 use crate::models::access_keys::AuthContext;
 use crate::models::api_events;
@@ -23,6 +24,8 @@ struct Operation {
     pending: Option<(DatabaseConnection, api_events::Call)>,
     request_id: String,
     caller: Option<AuthContext>,
+    /// The tenant a call belongs to before (or without) an authenticated caller, such as an OIDC exchange.
+    tenant_id: Option<Uuid>,
     invoked_by: Option<String>,
     permissions: Vec<(Action, Resource)>,
     /// Resources the call accessed or changed, noted by the model.
@@ -135,6 +138,37 @@ pub(crate) fn noted(action: Action, detail: &serde_json::Value) {
             operation.resources.push(note);
         }
     });
+}
+
+/// Records the session a call issued, so the trail links a temporary key to the exchange that created it even after the key expires.
+pub(crate) fn noted_session(key: &crate::models::access_keys::Model) {
+    let mut detail = serde_json::Map::new();
+    detail.insert("access_key_id".into(), key.id.to_string().into());
+    detail.insert("credential_kind".into(), key.kind.clone().into());
+    for (name, value) in [
+        ("user_id", key.user_id),
+        ("session_issuer_key_id", key.session_issuer_key_id),
+        ("workload_role_id", key.workload_role_id),
+    ] {
+        if let Some(value) = value {
+            detail.insert(name.into(), value.to_string().into());
+        }
+    }
+    if let Some(source) = &key.session_source {
+        detail.insert("session_source".into(), source.clone().into());
+    }
+    let note = serde_json::json!({"detail": detail});
+    let _ = OPERATION.try_with(|operation| {
+        let mut operation = operation.borrow_mut();
+        if !operation.resources.contains(&note) {
+            operation.resources.push(note);
+        }
+    });
+}
+
+/// Attributes the call to a tenant resolved before authentication, such as the role of an OIDC exchange.
+pub(crate) fn attributed(tenant_id: Uuid) {
+    let _ = OPERATION.try_with(|operation| operation.borrow_mut().tenant_id = Some(tenant_id));
 }
 
 pub(crate) fn denied() {
@@ -253,6 +287,7 @@ pub(crate) async fn track<T>(
                     error_message: record.error.as_ref().map(|error| error.1.clone()),
                     latency_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
                     caller: record.caller,
+                    tenant_id: record.tenant_id,
                     resources: record.resources,
                 };
                 let caller = completion.caller.as_ref();
@@ -400,7 +435,7 @@ fn rest_parameters(uri: &axum::http::Uri) -> serde_json::Value {
     let path: Vec<serde_json::Value> = uri
         .path()
         .split('/')
-        .filter(|segment| uuid::Uuid::parse_str(segment).is_ok())
+        .filter(|segment| Uuid::parse_str(segment).is_ok())
         .map(serde_json::Value::from)
         .collect();
     let query =
