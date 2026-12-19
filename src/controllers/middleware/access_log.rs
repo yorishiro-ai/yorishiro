@@ -30,6 +30,8 @@ struct Operation {
     permissions: Vec<(Action, Resource)>,
     /// Resources the call accessed or changed, noted by the model.
     resources: Vec<serde_json::Value>,
+    /// The session the call issued, kept until the call succeeds so a rolled-back key is not named.
+    issued_session: Option<serde_json::Value>,
     /// The code, fixed description and HTTP status of the error the call ended with.
     error: Option<(String, String, u16)>,
     denied: bool,
@@ -141,6 +143,8 @@ pub(crate) fn noted(action: Action, detail: &serde_json::Value) {
 }
 
 /// Records the session a call issued, so the trail links a temporary key to the exchange that created it even after the key expires.
+///
+/// The note is kept until the call succeeds: a failed commit rolls the key back, and the trail must not name it.
 pub(crate) fn noted_session(key: &crate::models::access_keys::Model) {
     let mut detail = serde_json::Map::new();
     detail.insert("access_key_id".into(), key.id.to_string().into());
@@ -157,12 +161,8 @@ pub(crate) fn noted_session(key: &crate::models::access_keys::Model) {
     if let Some(source) = &key.session_source {
         detail.insert("session_source".into(), source.clone().into());
     }
-    let note = serde_json::json!({"detail": detail});
     let _ = OPERATION.try_with(|operation| {
-        let mut operation = operation.borrow_mut();
-        if !operation.resources.contains(&note) {
-            operation.resources.push(note);
-        }
+        operation.borrow_mut().issued_session = Some(serde_json::json!({"detail": detail}));
     });
 }
 
@@ -274,6 +274,12 @@ pub(crate) async fn track<T>(
                     .iter()
                     .map(|(action, target)| format!("{} {}", action.qualified(), target.yrn()))
                     .collect();
+                let mut resources = record.resources;
+                if outcome == api_events::TrailOutcome::Success
+                    && let Some(issued) = record.issued_session
+                {
+                    resources.push(issued);
+                }
                 let completion = api_events::Completion {
                     permissions,
                     outcome: if record.denied && outcome != api_events::TrailOutcome::Success {
@@ -288,7 +294,7 @@ pub(crate) async fn track<T>(
                     latency_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
                     caller: record.caller,
                     tenant_id: record.tenant_id,
-                    resources: record.resources,
+                    resources,
                 };
                 let caller = completion.caller.as_ref();
                 if trace {
