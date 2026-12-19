@@ -406,9 +406,24 @@ pub(crate) async fn record_task(
     arguments: &std::collections::BTreeMap<String, String>,
     latency_ms: i64,
 ) -> Result<(), DbErr> {
-    let tenant_id = arguments
-        .get("tenant_id")
+    let workspace_id = arguments
+        .get("workspace_id")
         .and_then(|raw| Uuid::parse_str(raw).ok());
+    let tenant_id = match arguments
+        .get("tenant_id")
+        .and_then(|raw| Uuid::parse_str(raw).ok())
+    {
+        Some(tenant_id) => Some(tenant_id),
+        None => match workspace_id {
+            Some(workspace_id) => {
+                crate::models::workspace_workspaces::Entity::find_by_id(workspace_id)
+                    .one(db)
+                    .await?
+                    .map(|workspace| workspace.tenant_id)
+            }
+            None => None,
+        },
+    };
     // Only UUID `*_id` arguments are kept, so the trail names what the task acted on without holding content.
     let values = arguments
         .iter()
@@ -434,6 +449,7 @@ pub(crate) async fn record_task(
         resources: Set(serde_json::json!([])),
         request_parameters: Set(request_parameters),
         tenant_id: Set(tenant_id),
+        workspace_id: Set(workspace_id),
         permissions: Set(serde_json::json!([])),
         outcome: Set(Some(
             if failure.is_none() {

@@ -240,3 +240,30 @@ async fn newer_reindex_supersedes_a_paused_run() {
     })
     .await;
 }
+
+/// A task is attributed by the workspace it was given, so its trail row names where it ran.
+#[tokio::test]
+async fn a_workspace_task_row_names_its_workspace_and_tenant() {
+    use loco_rs::app::Hooks;
+    use loco_rs::task::{Tasks, Vars};
+    use yorishiro::App;
+    use yorishiro::models::_entities::api_events;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut tasks = Tasks::default();
+        App::register_tasks(&mut tasks);
+        let vars = Vars::from_args(vec![format!("workspace_id:{}", tenant.workspace_id)]);
+        tasks.run(&ctx, "resync_embeddings", &vars).await.unwrap();
+        let row = api_events::Entity::find()
+            .filter(api_events::Column::Transport.eq("task"))
+            .filter(api_events::Column::EventName.eq("resync_embeddings"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .expect("a task run leaves one row");
+        assert_eq!(row.tenant_id, Some(tenant.tenant_id));
+        assert_eq!(row.workspace_id, Some(tenant.workspace_id));
+    })
+    .await;
+}
