@@ -88,6 +88,8 @@ pub(crate) struct Call {
 /// How a call ended, with whoever it was authenticated as.
 pub(crate) struct Completion {
     pub caller: Option<AuthContext>,
+    /// The tenant when the call had no authenticated caller, such as an anonymous exchange.
+    pub tenant_id: Option<Uuid>,
     pub permissions: Vec<String>,
     pub outcome: TrailOutcome,
     pub status_code: Option<i64>,
@@ -146,7 +148,7 @@ impl Call {
         let caller = completion.caller.as_ref();
         ActiveModel {
             phase: Set(TrailPhase::Completed.as_db_str().to_owned()),
-            tenant_id: Set(caller.map(|actor| actor.tenant_id)),
+            tenant_id: Set(caller.map(|actor| actor.tenant_id).or(completion.tenant_id)),
             access_key_id: Set(caller.map(|actor| actor.access_key_id)),
             user_id: Set(caller.and_then(|actor| actor.user_id)),
             workspace_id: Set(caller.and_then(|actor| actor.workspace_id)),

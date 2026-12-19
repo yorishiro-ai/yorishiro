@@ -242,6 +242,7 @@ async fn insert_session(
     key.kind = ActiveValue::Set(kind.as_db_str().into());
     key.expires_at = ActiveValue::Set(Some(expires_at));
     let key = key.insert(txn).await.internal()?;
+    crate::controllers::middleware::access_log::noted_session(&key);
     Ok(CreatedTenantAccessKey {
         id: key.id,
         plaintext,

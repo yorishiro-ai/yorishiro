@@ -2,10 +2,12 @@ use axum::http::StatusCode;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 use yorishiro::App;
+use yorishiro::models::_entities::{access_keys as access_key_rows, api_events};
 use yorishiro::models::access_keys;
 
 use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
@@ -156,6 +158,27 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         let current = identity(first_key).await;
         current.assert_status_ok();
         assert_eq!(current.json::<Value>()["workload_role_id"], role_id);
+        // The exchange event belongs to the role's tenant and names the key it issued, so the
+        // trail still links a session to its issuer after the key expires and is purged.
+        let issued = access_key_rows::Entity::find()
+            .filter(access_key_rows::Column::WorkloadRoleId.eq(Uuid::parse_str(&role_id).unwrap()))
+            .order_by_desc(access_key_rows::Column::CreatedAt)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .expect("issued session");
+        let exchange_event = api_events::Entity::find()
+            .filter(api_events::Column::EventName.eq("POST /auth/workload/token"))
+            .filter(api_events::Column::TenantId.eq(tenant.tenant_id))
+            .order_by_desc(api_events::Column::CreatedAt)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .expect("exchange is attributed to the role's tenant");
+        let resources = exchange_event.resources.to_string();
+        assert!(resources.contains(&issued.id.to_string()), "{resources}");
+        assert!(resources.contains(&*role_id), "{resources}");
+        assert!(resources.contains("workload_oidc"), "{resources}");
 
         let workspace = |id: &str, key: &str| {
             request
