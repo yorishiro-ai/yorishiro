@@ -165,7 +165,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{user_id}",
-            aide::axum::routing::patch_with(update_user, |op| op.id("UpdateUser").description("Update a user's password sign-in lifetime and resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag.")),
+            aide::axum::routing::patch_with(update_user, |op| op.id("UpdateUser").description("Update a user's resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag.")),
         )
         .add(
             "/{user_id}",
