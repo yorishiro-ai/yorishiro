@@ -84,12 +84,23 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         )
         .await;
         assert_eq!(tool_result_json(&caller), identity.json::<Value>());
-        request
+        let bounded = request
             .post("/api/access-keys")
             .add_header("Authorization", &bearer)
-            .json(&json!({"resource_tags":{"Name":"outlives-exchange"},"lifetime":1}))
-            .await
-            .assert_status(StatusCode::FORBIDDEN);
+            .json(&json!({"resource_tags":{"Name":"outlives-exchange"}}))
+            .await;
+        bounded.assert_status(StatusCode::CREATED);
+        // The new key cannot outlast the session that issued it.
+        let expires: chrono::DateTime<chrono::Utc> = bounded.json::<Value>()["expires_at"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            expires
+                <= chrono::Utc::now()
+                    + chrono::Duration::seconds(i64::try_from(expires_in).unwrap() + 5)
+        );
         let denied = request
             .post("/auth/token")
             .add_header("Authorization", &bearer)

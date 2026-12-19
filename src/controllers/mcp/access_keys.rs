@@ -42,7 +42,7 @@ pub(crate) struct UpdateAccessKeyArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_access_keys)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Issue a long-term key for the calling IAM user, at most two per user; the tenant root cannot issue one, and an MCP OAuth session must use a password or access-key sign-in instead. The secret is returned once. `lifetime` is a number of days (1 to 36600) or `unlimited`, the default. A key issued with a long-term key cannot outlast it; one issued from a login session can."
+        description = "Issue a long-term key for the calling IAM user, at most two per user; the tenant root cannot issue one, and an MCP OAuth session must use a password or access-key sign-in instead. The secret is returned once. A key issued with a long-term or delegated key cannot outlast it; one issued from a login session can."
     )]
     pub(crate) async fn create_access_key(
         &self,
@@ -55,7 +55,6 @@ impl YorishiroMcpServer {
             &self.app_context().db,
             &auth,
             resource_tags,
-            args.lifetime,
         )
         .await;
         render(created.map(|created| render_created(self.app_context(), created)))
@@ -81,7 +80,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Change a key's tags or enabled flag; a disabled key no longer authenticates. A key's lifetime is fixed when it is issued."
+        description = "Change a key's tags or enabled flag; a disabled key no longer authenticates."
     )]
     pub(crate) async fn update_access_key(
         &self,
