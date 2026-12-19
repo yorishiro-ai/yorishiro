@@ -12,7 +12,7 @@ mod conflict {
     use tokio::sync::{Notify, Semaphore};
     use uuid::Uuid;
     use yorishiro::App;
-    use yorishiro::models::_entities::workspace_workspaces;
+    use yorishiro::models::_entities::{api_events, workspace_workspaces};
     use yorishiro::models::queue_job_lifecycles::{Entity, LifecycleStatus};
     use yorishiro::models::{entity_entities, schema_schemas};
     use yorishiro::services::embedding::{
@@ -809,6 +809,15 @@ mod conflict {
                     assert_eq!(entity.embedding_result_token.as_deref(), Some(entity.embedding_sync_token.as_str()));
                     let outbox = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(lifecycle_id).one(&ctx.db).await.unwrap().unwrap();
                     assert!(outbox.published_at.is_some());
+                    let trail = api_events::Entity::find()
+                        .filter(api_events::Column::JobId.eq(lifecycle_id))
+                        .filter(api_events::Column::Outcome.eq("failed"))
+                        .one(&ctx.db)
+                        .await
+                        .unwrap()
+                        .expect("the failed attempt is in the trail");
+                    assert!(trail.resources.to_string().contains(&entity_id.to_string()));
+                    assert!(trail.error_message.is_some());
                 })).catch_unwind().await;
                 App::on_shutdown(&worker_ctx).await;
                 queue.shutdown().unwrap();
