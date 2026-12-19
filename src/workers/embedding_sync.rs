@@ -123,9 +123,13 @@ async fn perform_embedding_with_lifecycle(
             .map(|_| ())
             .map_err(Into::into);
     };
-    let (attempt, heartbeat) = match Start::claim(&ctx.db, id)
-        .await
-        .map_err(loco_rs::Error::wrap)?
+    let (attempt, heartbeat) = match Start::claim(
+        &ctx.db,
+        id,
+        vec![serde_json::json!({"detail": {"entity_id": args.entity_id}})],
+    )
+    .await
+    .map_err(loco_rs::Error::wrap)?
     {
         Start::Running { attempt, heartbeat } => (attempt, heartbeat),
         Start::Skip => return Ok(()),
@@ -155,16 +159,13 @@ async fn perform_embedding_with_lifecycle(
     let note = TrailNote {
         resources: vec![serde_json::json!({"detail": {"entity_id": args.entity_id}})],
         error: error.as_ref().map(|error| match error {
-            // validate_vector is the only source of these messages, and they never carry input.
-            YorishiroError::ValidationFailed { message, .. }
-                if message.starts_with("embedding vector") =>
-            {
-                (
-                    "validation_failed".to_owned(),
-                    "the embedding provider returned a vector this workspace cannot store"
-                        .to_owned(),
-                )
-            }
+            // Every validation failure here concerns the embedding the worker produced or expects,
+            // and the fixed text identifies it without repeating entity content.
+            YorishiroError::ValidationFailed { .. } => (
+                "validation_failed".to_owned(),
+                "the embedding provider's output does not fit this workspace's configured model or dimensions"
+                    .to_owned(),
+            ),
             _ => (error.trail_code().to_owned(), error.trail_message()),
         }),
     };

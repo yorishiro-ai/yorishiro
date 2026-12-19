@@ -557,6 +557,7 @@ impl Entity {
         db: &impl ConnectionTrait,
         id: Uuid,
         error: &str,
+        resources: Vec<serde_json::Value>,
     ) -> Result<(), DbErr> {
         let now = crate::data::time::now();
         let result = Self::update_many()
@@ -582,7 +583,7 @@ impl Entity {
         if result.rows_affected == 1 {
             // The lifecycle row keeps the backend's error; the trail names the failure class without repeating backend text.
             let note = TrailNote {
-                resources: Vec::new(),
+                resources,
                 error: Some((
                     "internal".to_owned(),
                     "the queue delivery failed before admission".to_owned(),
