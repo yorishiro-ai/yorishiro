@@ -9,7 +9,7 @@ pub(crate) struct CreateRole {
     pub(crate) subject: String,
     pub(crate) public_key_pem: String,
     pub(crate) policy: serde_json::Value,
-    /// How long its sessions last, from 900 to 129600 seconds; 900 when omitted.
+    /// How long its sessions last, from 3600 to 43200 seconds; 3600 when omitted.
     pub(crate) session_seconds: Option<u32>,
 }
 
