@@ -10,7 +10,7 @@ use super::{
 };
 
 impl Entity {
-    pub(crate) async fn create_workload_key(
+    pub(crate) async fn create_role_key(
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         role_id: Uuid,
@@ -21,10 +21,10 @@ impl Entity {
             ActiveModel {
                 tenant_id: ActiveValue::Set(tenant_id),
                 session_source: ActiveValue::Set(Some("workload_oidc".into())),
-                workload_role_id: ActiveValue::Set(Some(role_id)),
+                role_id: ActiveValue::Set(Some(role_id)),
                 ..Default::default()
             },
-            // A workload session is an ordinary temporary session; `workload_role_id` is its principal.
+            // A role session is an ordinary temporary session; `role_id` is its principal.
             CredentialKind::Temporary,
             "YSIA",
             expires_at,

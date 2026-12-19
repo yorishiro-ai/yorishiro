@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CreateWorkloadRole {
+pub(crate) struct CreateRole {
     pub(crate) issuer: String,
     pub(crate) audience: String,
     pub(crate) subject: String,
@@ -14,7 +14,7 @@ pub(crate) struct CreateWorkloadRole {
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-pub(crate) struct WorkloadRoleRecord {
+pub(crate) struct RoleRecord {
     pub(crate) role_id: Uuid,
     pub(crate) tenant_id: Uuid,
     pub(crate) issuer: String,
@@ -23,8 +23,8 @@ pub(crate) struct WorkloadRoleRecord {
     pub(crate) session_seconds: Option<i32>,
 }
 
-impl From<crate::models::iam_workload_roles::Model> for WorkloadRoleRecord {
-    fn from(role: crate::models::iam_workload_roles::Model) -> Self {
+impl From<crate::models::iam_roles::Model> for RoleRecord {
+    fn from(role: crate::models::iam_roles::Model) -> Self {
         Self {
             role_id: role.id,
             tenant_id: role.tenant_id,

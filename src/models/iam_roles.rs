@@ -1,4 +1,4 @@
-//! Immutable workload role permissions and OIDC trust, scoped to a single tenant.
+//! Immutable IAM role permissions and OIDC trust, scoped to a single tenant.
 
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use sea_orm::entity::prelude::*;
@@ -10,7 +10,7 @@ use crate::models::access_keys::{self, AuthContext};
 use crate::models::iam::access;
 use crate::models::iam::policy::{Action, Policy};
 
-pub(crate) use crate::models::_entities::iam_workload_roles::{ActiveModel, Column, Entity, Model};
+pub(crate) use crate::models::_entities::iam_roles::{ActiveModel, Column, Entity, Model};
 
 crate::models::stamped::stamped_behavior!(id, created);
 
@@ -38,7 +38,7 @@ impl Model {
         {
             return Err(invalid("session_seconds must be between 900 and 129600"));
         }
-        let txn = access::begin_tenant(db, actor, Action::CreateWorkloadRole).await?;
+        let txn = access::begin_tenant(db, actor, Action::CreateRole).await?;
         let issuer = reqwest::Url::parse(&trust.issuer)
             .map_err(|_| invalid("issuer must be an HTTPS URL"))?;
         if issuer.scheme() != "https"
@@ -97,7 +97,7 @@ impl Model {
         db: &DatabaseConnection,
         actor: &AuthContext,
     ) -> Result<Vec<Self>, YorishiroError> {
-        let txn = access::begin_tenant(db, actor, Action::ListWorkloadRoles).await?;
+        let txn = access::begin_tenant(db, actor, Action::ListRoles).await?;
         Entity::find()
             .filter(Column::TenantId.eq(actor.tenant_id))
             .order_by_asc(Column::Id)
@@ -111,20 +111,20 @@ impl Model {
         actor: &AuthContext,
         id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let txn = access::begin_tenant(db, actor, Action::DeleteWorkloadRole).await?;
+        let txn = access::begin_tenant(db, actor, Action::DeleteRole).await?;
         let deleted = Entity::delete_by_id(id)
             .filter(Column::TenantId.eq(actor.tenant_id))
             .exec(&txn)
             .await
             .internal()?;
         if deleted.rows_affected == 0 {
-            return Err(YorishiroError::not_found("workload role was not found"));
+            return Err(YorishiroError::not_found("IAM role was not found"));
         }
         access_keys::Entity::revoke_matching(
             &txn,
             Condition::all()
                 .add(AccessKeyColumn::TenantId.eq(actor.tenant_id))
-                .add(AccessKeyColumn::WorkloadRoleId.eq(id)),
+                .add(AccessKeyColumn::RoleId.eq(id)),
         )
         .await?;
         txn.commit().await.internal()
@@ -170,10 +170,9 @@ impl Model {
             .unwrap_or(DEFAULT_SESSION_SECONDS);
         let (expires_at, seconds) = access_keys::session_expiry(now.fixed_offset(), seconds, None);
         let key =
-            access_keys::Entity::create_workload_key(&txn, role.tenant_id, role.id, expires_at)
-                .await?;
+            access_keys::Entity::create_role_key(&txn, role.tenant_id, role.id, expires_at).await?;
         txn.commit().await.internal()?;
-        tracing::info!(tenant_id = %role.tenant_id, role_id = %role.id, session_id = %key.id, "issued workload session");
+        tracing::info!(tenant_id = %role.tenant_id, role_id = %role.id, session_id = %key.id, "issued role session");
         Ok((key, seconds))
     }
 

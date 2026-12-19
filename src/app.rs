@@ -117,7 +117,7 @@ impl RouteMounts {
         mounts.mount(controllers::import::routes());
         mounts.mount(controllers::iam::routes());
         mounts.mount(controllers::groups::routes());
-        mounts.mount(controllers::workload_roles::routes());
+        mounts.mount(controllers::roles::routes());
         mounts.mount(controllers::policies::routes());
         mounts.mount(controllers::tenants::routes());
         mounts.mount(controllers::relations::routes());

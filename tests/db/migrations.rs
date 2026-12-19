@@ -1196,11 +1196,23 @@ async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_le
     .await;
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the round trip reads as one sequence: apply, inspect, roll back, reapply"
+)]
 async fn verify_memory_provenance_migration(uri: &str) {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
     let db = Database::connect(uri).await.unwrap();
-    Migrator::up(&db, None).await.unwrap();
+    // Apply exactly through the memory provenance migration; later migrations must not change this round trip.
+    let provenance = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name().starts_with("m20261218_000032"))
+        .unwrap();
+    Migrator::up(&db, Some(u32::try_from(provenance).unwrap()))
+        .await
+        .unwrap();
+    Migrator::up(&db, Some(1)).await.unwrap();
     let backend = db.get_database_backend();
     let columns = async |table: &str| -> Vec<String> {
         let sql = if backend == DbBackend::Postgres {
@@ -1293,6 +1305,28 @@ async fn verify_memory_provenance_migration(uri: &str) {
             .any(|name| name == "reference_version")
     );
     assert!(has_reference_check().await);
+
+    // The role rename on top round trips too.
+    Migrator::down(&db, Some(1)).await.unwrap();
+    assert!(
+        !columns("access_keys")
+            .await
+            .iter()
+            .any(|name| name == "role_id")
+    );
+    assert!(
+        columns("access_keys")
+            .await
+            .iter()
+            .any(|name| name == "workload_role_id")
+    );
+    Migrator::up(&db, None).await.unwrap();
+    assert!(
+        columns("access_keys")
+            .await
+            .iter()
+            .any(|name| name == "role_id")
+    );
     db.close().await.unwrap();
 }
 

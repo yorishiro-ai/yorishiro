@@ -146,7 +146,7 @@ const fn is_additive(action: Action) -> bool {
             | Action::CreateSchemaFork
             | Action::CreateTemplateLibraryItem
             | Action::CreateUser
-            | Action::CreateWorkloadRole
+            | Action::CreateRole
             | Action::CreateWorkspace
             | Action::ForkMarketplaceTemplate
             | Action::ForkTemplateLibraryItem

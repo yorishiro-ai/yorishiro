@@ -19,7 +19,7 @@ use crate::dtos::auth::{
     LoginResponse, RootLoginRequest, SignupRequest, SignupResponse, TenantLoginRequest,
     WebLoginResponse,
 };
-use crate::dtos::workload_roles::{WorkloadTokenRequest, WorkloadTokenResponse};
+use crate::dtos::roles::{WorkloadTokenRequest, WorkloadTokenResponse};
 use crate::error::YorishiroError;
 use crate::models::access_keys::{CreatedTenantAccessKey, SessionSource};
 use crate::models::{tenancy, user_users};
@@ -163,8 +163,7 @@ async fn workload_token(
     Json(body): Json<WorkloadTokenRequest>,
 ) -> Result<(HeaderMap, Json<WorkloadTokenResponse>), ApiError> {
     let (session, expires_in) =
-        crate::models::iam_workload_roles::Model::exchange(&ctx.db, body.role_id, &body.assertion)
-            .await?;
+        crate::models::iam_roles::Model::exchange(&ctx.db, body.role_id, &body.assertion).await?;
     Ok((
         credential_response_headers(),
         Json(WorkloadTokenResponse {

@@ -32,8 +32,8 @@ pub enum Relation {
     IamGroups,
     #[sea_orm(has_many = "super::iam_policies::Entity")]
     IamPolicies,
-    #[sea_orm(has_many = "super::iam_workload_roles::Entity")]
-    IamWorkloadRoles,
+    #[sea_orm(has_many = "super::iam_roles::Entity")]
+    IamRoles,
     #[sea_orm(has_many = "super::import_staging::Entity")]
     ImportStaging,
     #[sea_orm(has_many = "super::job_results::Entity")]
@@ -98,9 +98,9 @@ impl Related<super::iam_policies::Entity> for Entity {
     }
 }
 
-impl Related<super::iam_workload_roles::Entity> for Entity {
+impl Related<super::iam_roles::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::IamWorkloadRoles.def()
+        Relation::IamRoles.def()
     }
 }
 

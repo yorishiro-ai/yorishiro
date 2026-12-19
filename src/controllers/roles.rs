@@ -7,15 +7,15 @@ use uuid::Uuid;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::controllers::{ApiError, Created};
-use crate::dtos::workload_roles::{CreateWorkloadRole, WorkloadRoleRecord};
+use crate::dtos::roles::{CreateRole, RoleRecord};
 use crate::error::ResultExt;
-use crate::models::iam_workload_roles::{Model, Trust};
+use crate::models::iam_roles::{Model, Trust};
 
 async fn create(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Json(body): Json<CreateWorkloadRole>,
-) -> Result<Created<WorkloadRoleRecord>, ApiError> {
+    Json(body): Json<CreateRole>,
+) -> Result<Created<RoleRecord>, ApiError> {
     let trust = Trust {
         issuer: body.issuer,
         audience: body.audience,
@@ -33,7 +33,7 @@ async fn create(
 async fn list(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-) -> Result<Json<Vec<WorkloadRoleRecord>>, ApiError> {
+) -> Result<Json<Vec<RoleRecord>>, ApiError> {
     let roles = Model::list_as(&ctx.db, &actor).await?;
     Ok(Json(roles.into_iter().map(Into::into).collect()))
 }
@@ -50,30 +50,30 @@ async fn delete(
 pub(crate) fn routes() -> Routes {
     Routes::new()
         .tag("community")
-        .prefix("api/workload-roles")
+        .prefix("api/roles")
         .add(
             "/",
             aide::axum::routing::post_with(create, |op| {
                 super::mcp::document_tool(
-                    op.id("CreateWorkloadRole"),
-                    "create_workload_role",
-                    "Create a workload role: a pinned OIDC trust and a workspace-scoped IAM policy for short-lived sessions.",
+                    op.id("CreateRole"),
+                    "create_role",
+                    "Create an IAM role: a pinned OIDC trust and a workspace-scoped IAM policy for short-lived sessions.",
                 )
             }),
         )
         .add(
             "/",
             aide::axum::routing::get_with(list, |op| {
-                super::mcp::document_tool(op.id("ListWorkloadRoles"), "list_workload_roles", "List workload roles.")
+                super::mcp::document_tool(op.id("ListRoles"), "list_roles", "List IAM roles.")
             }),
         )
         .add(
             "/{role_id}",
             aide::axum::routing::delete_with(delete, |op| {
                 super::mcp::document_tool(
-                    op.id("DeleteWorkloadRole"),
-                    "delete_workload_role",
-                    "Delete a workload role and revoke its outstanding sessions.",
+                    op.id("DeleteRole"),
+                    "delete_role",
+                    "Delete an IAM role and revoke its outstanding sessions.",
                 )
             }),
         )
