@@ -668,6 +668,18 @@ async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
         assert_ne!(first["access_token"], next["access_token"]);
         assert_ne!(first["refresh_token"], next["refresh_token"]);
         rest(next["access_token"].as_str().unwrap()).await.assert_status_ok();
+        // A refresh close to expiry gets a session no longer than the refresh token's remainder.
+        for row in access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
+            .filter(|key| key.kind == "mcp_refresh" && key.revoked_at.is_none())
+        {
+            let mut key: access_keys::ActiveModel = row.into();
+            key.expires_at = Set(Some((chrono::Utc::now() + chrono::Duration::seconds(30)).fixed_offset()));
+            key.update(&ctx.db).await.unwrap();
+        }
+        let near = refresh("rest", next["refresh_token"].as_str().unwrap()).await;
+        near.assert_status_ok();
+        let near = near.json::<Value>();
+        assert!(near["expires_in"].as_u64().unwrap() <= 30, "{near}");
         for row in access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
             .filter(|key| key.kind == "mcp_refresh" && key.revoked_at.is_none())
         {
@@ -675,7 +687,7 @@ async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
             key.expires_at = Set(Some((chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset()));
             key.update(&ctx.db).await.unwrap();
         }
-        refresh("rest", next["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::BAD_REQUEST);
+        refresh("rest", near["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::BAD_REQUEST);
         let signed_in = redeem("rest", &authorize().await).await;
         signed_in.assert_status_ok();
         let signed_in = signed_in.json::<Value>();
