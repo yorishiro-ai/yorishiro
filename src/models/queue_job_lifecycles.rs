@@ -580,7 +580,15 @@ impl Entity {
             .exec(db)
             .await?;
         if result.rows_affected == 1 {
-            Self::record_outcome(db, id, LifecycleStatus::Failed, TrailNote::default()).await;
+            // The lifecycle row keeps the backend's error; the trail names the failure class without repeating backend text.
+            let note = TrailNote {
+                resources: Vec::new(),
+                error: Some((
+                    "internal".to_owned(),
+                    "the queue delivery failed before admission".to_owned(),
+                )),
+            };
+            Self::record_outcome(db, id, LifecycleStatus::Failed, note).await;
         }
         Ok(())
     }

@@ -151,11 +151,22 @@ async fn perform_embedding_with_lifecycle(
     let error_diagnostic = error.as_ref().map(ToString::to_string);
     let diagnostic = diagnostic.or(error_diagnostic.as_deref());
     // The trail names the entity and the reason, so a failed sync can be followed without the queue row.
+    // The generic validation text describes a request body, and a provider vector is not one.
     let note = TrailNote {
         resources: vec![serde_json::json!({"detail": {"entity_id": args.entity_id}})],
-        error: error
-            .as_ref()
-            .map(|error| (error.trail_code().to_owned(), error.trail_message())),
+        error: error.as_ref().map(|error| match error {
+            // validate_vector is the only source of these messages, and they never carry input.
+            YorishiroError::ValidationFailed { message, .. }
+                if message.starts_with("embedding vector") =>
+            {
+                (
+                    "validation_failed".to_owned(),
+                    "the embedding provider returned a vector this workspace cannot store"
+                        .to_owned(),
+                )
+            }
+            _ => (error.trail_code().to_owned(), error.trail_message()),
+        }),
     };
     if let Some((revision, token)) = failed_snapshot {
         let txn = crate::db::begin_write(&ctx.db)

@@ -132,9 +132,11 @@ mod conflict {
         }
     }
 
+    #[derive(Clone, Copy)]
     enum FailureKind {
         Busy,
         Unreachable,
+        InvalidVector,
     }
 
     async fn failing_provider(
@@ -156,6 +158,23 @@ mod conflict {
             }
             FailureKind::Unreachable => {
                 crate::http_stub::HttpStub::raw("not an HTTP response\r\n\r\n".into()).await
+            }
+            FailureKind::InvalidVector => {
+                crate::http_stub::HttpStub::start(axum::Router::new().route(
+                    "/embeddings",
+                    axum::routing::post(
+                        |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                            let count = body["input"].as_array().map_or(1, Vec::len);
+                            let data = (0..count)
+                                .map(
+                                    |index| serde_json::json!({"index": index, "embedding": vec![0.0_f32; 768]}),
+                                )
+                                .collect::<Vec<_>>();
+                            axum::Json(serde_json::json!({"data": data}))
+                        },
+                    ),
+                ))
+                .await
             }
         };
         let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
@@ -760,6 +779,17 @@ mod conflict {
             assert_eq!(row.attempt, 0);
             assert!(row.admitted_at.is_none());
             assert!(row.error.unwrap().contains("test admission failure"));
+            let trail = api_events::Entity::find()
+                .filter(api_events::Column::JobId.eq(id))
+                .filter(api_events::Column::Outcome.eq("failed"))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .expect("the failed delivery is in the trail");
+            assert_eq!(
+                trail.error_message.as_deref(),
+                Some("the queue delivery failed before admission")
+            );
         })
         .await;
     }
@@ -767,7 +797,11 @@ mod conflict {
     #[tokio::test]
     async fn provider_failures_are_terminal_and_do_not_requeue() {
         use loco_rs::{app::Hooks, bgworker::JobStatus};
-        for kind in [FailureKind::Busy, FailureKind::Unreachable] {
+        for kind in [
+            FailureKind::Busy,
+            FailureKind::Unreachable,
+            FailureKind::InvalidVector,
+        ] {
             boot_request::<App, _, _>(|request, ctx| async move {
                 let (workspace_id, entity_id) = seed(&request, &ctx).await;
                 let (provider, _server) = failing_provider(kind).await;
@@ -818,6 +852,12 @@ mod conflict {
                         .expect("the failed attempt is in the trail");
                     assert!(trail.resources.to_string().contains(&entity_id.to_string()));
                     assert!(trail.error_message.is_some());
+                    if matches!(kind, FailureKind::InvalidVector) {
+                        assert_eq!(
+                            trail.error_message.as_deref(),
+                            Some("the embedding provider returned a vector this workspace cannot store")
+                        );
+                    }
                 })).catch_unwind().await;
                 App::on_shutdown(&worker_ctx).await;
                 queue.shutdown().unwrap();
