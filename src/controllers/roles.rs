@@ -12,7 +12,7 @@ use crate::dtos::iam::ListIam;
 use crate::dtos::policies::AttachedPolicyRecord;
 use crate::dtos::roles::{CreateRole, RoleRecord};
 use crate::error::ResultExt;
-use crate::models::iam_roles::{Model, Trust};
+use crate::models::iam_roles::Model;
 use crate::models::pagination::ListParams;
 
 async fn create(
@@ -20,17 +20,18 @@ async fn create(
     AuthContext(actor): AuthContext,
     Json(body): Json<CreateRole>,
 ) -> Result<Created<RoleRecord>, ApiError> {
-    let trust = Trust {
-        issuer: body.issuer,
-        audience: body.audience,
-        subject: body.subject,
-        public_key_pem: body.public_key_pem,
-    };
     let policy = serde_json::to_string(&body.policy).internal()?;
     Ok(Created(
-        Model::create_as(&ctx.db, &actor, trust, policy, body.session_seconds)
-            .await?
-            .into(),
+        Model::create_as(
+            &ctx.db,
+            &actor,
+            body.assume_role_policy,
+            body.public_key_pem,
+            policy,
+            body.session_seconds,
+        )
+        .await?
+        .into(),
     ))
 }
 

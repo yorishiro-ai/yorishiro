@@ -10,17 +10,13 @@ pub struct Model {
     pub id: Uuid,
     pub tenant_id: Uuid,
     #[sea_orm(column_type = "Text")]
-    pub issuer: String,
-    #[sea_orm(column_type = "Text")]
-    pub audience: String,
-    #[sea_orm(column_type = "Text")]
-    pub subject: String,
-    #[sea_orm(column_type = "Text")]
     pub public_key_pem: String,
     #[sea_orm(column_type = "Text")]
     pub policy: String,
     pub session_seconds: Option<i32>,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub assume_role_policy: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
