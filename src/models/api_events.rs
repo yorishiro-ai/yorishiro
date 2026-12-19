@@ -409,20 +409,15 @@ pub(crate) async fn record_task(
     let workspace_id = arguments
         .get("workspace_id")
         .and_then(|raw| Uuid::parse_str(raw).ok());
-    let tenant_id = match arguments
-        .get("tenant_id")
-        .and_then(|raw| Uuid::parse_str(raw).ok())
-    {
-        Some(tenant_id) => Some(tenant_id),
-        None => match workspace_id {
-            Some(workspace_id) => {
-                crate::models::workspace_workspaces::Entity::find_by_id(workspace_id)
-                    .one(db)
-                    .await?
-                    .map(|workspace| workspace.tenant_id)
-            }
-            None => None,
-        },
+    // A workspace names the tenant that owns it, so an explicit tenant_id cannot override it.
+    let tenant_id = match workspace_id {
+        Some(workspace_id) => crate::models::workspace_workspaces::Entity::find_by_id(workspace_id)
+            .one(db)
+            .await?
+            .map(|workspace| workspace.tenant_id),
+        None => arguments
+            .get("tenant_id")
+            .and_then(|raw| Uuid::parse_str(raw).ok()),
     };
     // Only UUID `*_id` arguments are kept, so the trail names what the task acted on without holding content.
     let values = arguments
