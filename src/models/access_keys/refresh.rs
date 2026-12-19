@@ -56,20 +56,10 @@ impl Entity {
     }
 
     /// Caps the initial refresh window before the browser session's expiry is applied.
-    pub(super) async fn new_refresh_expiry(
-        txn: &sea_orm::DatabaseTransaction,
-        user_id: Uuid,
+    pub(super) fn new_refresh_expiry(
         now: chrono::DateTime<chrono::FixedOffset>,
-    ) -> Result<chrono::DateTime<chrono::FixedOffset>, YorishiroError> {
-        let limit = crate::models::user_users::Entity::find_by_id(user_id)
-            .one(txn)
-            .await
-            .internal()?
-            .and_then(|user| user.session_seconds);
-        let seconds = limit.map_or(REFRESH_SECONDS, |limit| {
-            i64::from(limit).min(REFRESH_SECONDS)
-        });
-        Ok(now + chrono::Duration::seconds(seconds))
+    ) -> chrono::DateTime<chrono::FixedOffset> {
+        now + chrono::Duration::seconds(REFRESH_SECONDS)
     }
 
     /// Deletes every credential issued, directly or not, from `id`.

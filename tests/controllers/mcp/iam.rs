@@ -129,7 +129,7 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
                 &session,
                 &key,
                 "create_user",
-                json!({"user_name":format!("mcp-{}", Uuid::new_v4().simple()),"password":"tenant-user-password","session_seconds":3600}),
+                json!({"user_name":format!("mcp-{}", Uuid::new_v4().simple()),"password":"tenant-user-password"}),
             )
             .await,
         );
@@ -137,9 +137,8 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         assert!(user["yrn"].as_str().unwrap().contains(":user/mcp-"));
         let fetched = tool_result_json(&call(&request, &session, &key, "get_user", json!({"user_id":user_id})).await);
         assert_eq!(fetched["user_id"], user_id);
-        assert_eq!(fetched["session_seconds"], 3600);
         let updated = tool_result_json(
-            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"session_seconds":7200,"resource_tags":{"Name":"MCP","team":"ordinary"}})).await,
+            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"MCP","team":"ordinary"}})).await,
         );
         assert_eq!(updated["resource_tags"], json!({"Name":"MCP","team":"ordinary"}));
         // A user's keys ignore case: one request cannot hold both spellings, and a later spelling replaces the earlier.
@@ -164,7 +163,6 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         for record in [updated, unchanged, cleared, fetched] {
             assert_eq!(record["user_id"], user_id);
             assert_eq!(record["yrn"], user["yrn"]);
-            assert_eq!(record["session_seconds"], 7200);
         }
         let listed = tool_result_json(&call(&request, &session, &key, "list_users", json!({})).await);
         assert!(listed.as_array().unwrap().iter().any(|u| u["user_id"] == user_id));
