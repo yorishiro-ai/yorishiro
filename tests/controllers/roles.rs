@@ -74,7 +74,7 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
             ]}
         });
         let role = request
-            .post("/api/workload-roles")
+            .post("/api/roles")
             .add_header("Authorization", &root)
             .json(&role_request)
             .await;
@@ -139,10 +139,10 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         // A role may set how long its sessions last.
         let mut timed_request = role_request.clone();
         timed_request["session_seconds"] = json!(899);
-        request.post("/api/workload-roles").add_header("Authorization", &root).json(&timed_request)
+        request.post("/api/roles").add_header("Authorization", &root).json(&timed_request)
             .await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         timed_request["session_seconds"] = json!(3_600);
-        let timed = request.post("/api/workload-roles").add_header("Authorization", &root).json(&timed_request).await;
+        let timed = request.post("/api/roles").add_header("Authorization", &root).json(&timed_request).await;
         timed.assert_status(StatusCode::CREATED);
         let timed = timed.json::<Value>();
         assert_eq!(timed["session_seconds"], 3_600);
@@ -164,11 +164,11 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         };
         let current = identity(first_key).await;
         current.assert_status_ok();
-        assert_eq!(current.json::<Value>()["workload_role_id"], role_id);
+        assert_eq!(current.json::<Value>()["role_id"], role_id);
         // The exchange event belongs to the role's tenant and names the key it issued, so the
         // trail still links a session to its issuer after the key expires and is purged.
         let issued = access_key_rows::Entity::find()
-            .filter(access_key_rows::Column::WorkloadRoleId.eq(Uuid::parse_str(&role_id).unwrap()))
+            .filter(access_key_rows::Column::RoleId.eq(Uuid::parse_str(&role_id).unwrap()))
             .order_by_desc(access_key_rows::Column::CreatedAt)
             .one(&ctx.db)
             .await
@@ -232,7 +232,7 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
             .unwrap()
             .unwrap();
         assert_eq!(
-            row.workload_role_id,
+            row.role_id,
             Some(Uuid::parse_str(&role_id).unwrap())
         );
         let mut row: access_keys::ActiveModel = row.into();
@@ -258,7 +258,7 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         ).await;
         assert_eq!(tool_result_json(&renewed)["workspace_id"], allowed_id);
         request
-            .delete(&format!("/api/workload-roles/{role_id}"))
+            .delete(&format!("/api/roles/{role_id}"))
             .add_header("Authorization", &root)
             .await
             .assert_status(StatusCode::NO_CONTENT);

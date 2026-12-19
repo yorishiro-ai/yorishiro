@@ -11,13 +11,13 @@ pub(crate) mod iam;
 pub mod import;
 pub(crate) mod policies;
 pub mod relations;
+pub(crate) mod roles;
 pub mod schemas;
 pub mod search;
 pub(crate) mod setup;
 pub mod template_library;
 pub(crate) mod tenants;
 pub(crate) mod users;
-pub(crate) mod workload_roles;
 pub mod workspaces;
 
 pub mod mcp;

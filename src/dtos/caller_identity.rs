@@ -9,7 +9,7 @@ pub(crate) struct CallerIdentityResponse {
     /// The user this key was issued for, if it is attributed to a user.
     pub(crate) user_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) workload_role_id: Option<Uuid>,
+    pub(crate) role_id: Option<Uuid>,
     pub(crate) workspace_name: Option<String>,
     pub(crate) tenant_name: Option<String>,
     pub(crate) identity_kind: &'static str,
@@ -33,7 +33,7 @@ impl From<crate::models::iam::access::AccessIdentity> for CallerIdentityResponse
             workspace_id: ctx.workspace_id,
             tenant_id: ctx.tenant_id,
             user_id: ctx.user_id,
-            workload_role_id: identity.workload_role_id,
+            role_id: identity.role_id,
         }
     }
 }
