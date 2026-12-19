@@ -25,7 +25,7 @@ pub struct Model {
     pub resource_tags: Json,
     pub session_source: Option<String>,
     pub session_issuer_key_id: Option<Uuid>,
-    pub workload_role_id: Option<Uuid>,
+    pub role_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -178,9 +178,9 @@ actions! {
     CreateAccessKey: Iam, Write, Tenant;
     UpdateAccessKey: Iam, Write, Tenant;
     DeleteAccessKey: Iam, Write, Tenant;
-    CreateWorkloadRole: Iam, PermissionsManagement, Tenant;
-    ListWorkloadRoles: Iam, List, Tenant;
-    DeleteWorkloadRole: Iam, PermissionsManagement, Tenant;
+    CreateRole: Iam, PermissionsManagement, Tenant;
+    ListRoles: Iam, List, Tenant;
+    DeleteRole: Iam, PermissionsManagement, Tenant;
     SimulatePrincipalPolicy: Iam, Read, Tenant;
     ListApiEvents: Audit, List, Tenant;
     GetTenant: Tenant, Read, Tenant;
@@ -292,6 +292,19 @@ impl Action {
     /// Looks an action up by its qualified name, ignoring case.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
+        // Policy documents are stored data: the workload-role names they may already
+        // hold keep resolving to the renamed actions.
+        let renamed = [
+            ("iam:CreateWorkloadRole", Self::CreateRole),
+            ("iam:ListWorkloadRoles", Self::ListRoles),
+            ("iam:DeleteWorkloadRole", Self::DeleteRole),
+        ];
+        if let Some((_, action)) = renamed
+            .iter()
+            .find(|(old, _)| old.eq_ignore_ascii_case(text))
+        {
+            return Some(*action);
+        }
         Self::ALL
             .iter()
             .copied()

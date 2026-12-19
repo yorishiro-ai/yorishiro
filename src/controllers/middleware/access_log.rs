@@ -152,7 +152,7 @@ pub(crate) fn noted_session(key: &crate::models::access_keys::Model) {
     for (name, value) in [
         ("user_id", key.user_id),
         ("session_issuer_key_id", key.session_issuer_key_id),
-        ("workload_role_id", key.workload_role_id),
+        ("role_id", key.role_id),
     ] {
         if let Some(value) = value {
             detail.insert(name.into(), value.to_string().into());
