@@ -209,7 +209,7 @@ async fn closing_a_failed_delivery_leaves_an_admitted_attempt_running() {
         let db = ctx.db.clone();
         let queued = uuid::Uuid::now_v7();
         enqueue(&db, queued, None, &uuid::Uuid::now_v7().to_string()).await;
-        Entity::fail_unadmitted(&db, queued, "delivery failed")
+        Entity::fail_unadmitted(&db, queued, "delivery failed", Vec::new())
             .await
             .unwrap();
         let row = Entity::find_by_id(queued).one(&db).await.unwrap().unwrap();
@@ -220,7 +220,7 @@ async fn closing_a_failed_delivery_leaves_an_admitted_attempt_running() {
         enqueue(&db, admitted, None, &uuid::Uuid::now_v7().to_string()).await;
         let now = Utc.timestamp_opt(9_000, 0).single().unwrap().fixed_offset();
         Entity::start_at(&db, admitted, now).await.unwrap();
-        Entity::fail_unadmitted(&db, admitted, "late delivery error")
+        Entity::fail_unadmitted(&db, admitted, "late delivery error", Vec::new())
             .await
             .unwrap();
         let row = Entity::find_by_id(admitted)

@@ -790,6 +790,11 @@ mod conflict {
                 trail.error_message.as_deref(),
                 Some("the queue delivery failed before admission")
             );
+            assert!(
+                trail.resources.to_string().contains(&entity_id.to_string()),
+                "the admission failure names the entity: {}",
+                trail.resources
+            );
         })
         .await;
     }
@@ -855,7 +860,7 @@ mod conflict {
                     if matches!(kind, FailureKind::InvalidVector) {
                         assert_eq!(
                             trail.error_message.as_deref(),
-                            Some("the embedding provider returned a vector this workspace cannot store")
+                            Some("the embedding provider's output does not fit this workspace's configured model or dimensions")
                         );
                     }
                 })).catch_unwind().await;

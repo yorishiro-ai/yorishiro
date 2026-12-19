@@ -37,7 +37,11 @@ pub(super) enum Start {
 }
 
 impl Start {
-    pub(super) async fn claim(db: &DatabaseConnection, id: Uuid) -> Result<Self, DbErr> {
+    pub(super) async fn claim(
+        db: &DatabaseConnection,
+        id: Uuid,
+        resources: Vec<serde_json::Value>,
+    ) -> Result<Self, DbErr> {
         let mut delays = CLAIM_RETRY_DELAYS.into_iter();
         loop {
             let error = match Entity::start(db, id).await {
@@ -47,7 +51,7 @@ impl Start {
             let Some(delay) = delays.next().filter(|_| is_transient(&error)) else {
                 // The provider marks this delivery failed and will not run it again,
                 // so nothing else would ever move its lifecycle out of in-flight.
-                close_failed_delivery(db, id, &error).await;
+                close_failed_delivery(db, id, &error, resources).await;
                 return Err(error);
             };
             tracing::warn!(
@@ -89,9 +93,14 @@ fn is_transient(error: &DbErr) -> bool {
     .any(|needle| message.contains(needle))
 }
 
-async fn close_failed_delivery(db: &DatabaseConnection, id: Uuid, error: &DbErr) {
+async fn close_failed_delivery(
+    db: &DatabaseConnection,
+    id: Uuid,
+    error: &DbErr,
+    resources: Vec<serde_json::Value>,
+) {
     let diagnostic = format!("delivery failed before admission: {error}");
-    if let Err(note) = Entity::fail_unadmitted(db, id, &diagnostic).await {
+    if let Err(note) = Entity::fail_unadmitted(db, id, &diagnostic, resources).await {
         tracing::warn!(
             lifecycle_id = %id,
             error = %note,
@@ -170,7 +179,7 @@ where
         .await
         .map_err(|error| message(&error))?
         .ok_or_else(|| loco_rs::Error::Message("the job row is missing".into()))?;
-    let (attempt, heartbeat) = match Start::claim(&ctx.db, id)
+    let (attempt, heartbeat) = match Start::claim(&ctx.db, id, Vec::new())
         .await
         .map_err(|error| message(&error))?
     {
