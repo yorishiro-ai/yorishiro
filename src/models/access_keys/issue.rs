@@ -3,10 +3,9 @@
 use crate::models::_entities::access_keys::Column;
 
 use super::{
-    AccessKeyLifetime, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
-    CreatedAccessKey, CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity,
-    EntityTrait, Model, PaginatorTrait, QueryFilter, ResultExt, SessionSource, Uuid,
-    YorishiroError, hash_key,
+    ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait, CreatedAccessKey,
+    CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity, EntityTrait, Model,
+    PaginatorTrait, QueryFilter, ResultExt, SessionSource, Uuid, YorishiroError, hash_key,
 };
 
 impl Entity {
@@ -119,12 +118,11 @@ impl Entity {
     }
 
     /// Issues a long-term key for an IAM user.
-    /// A delegated credential's lifetime bounds the new key. A direct login session's does not.
+    /// A delegated credential's expiry bounds the new key. A direct login session's does not.
     pub(crate) async fn create_delegated_access_key(
         db: &DatabaseConnection,
         issuer: &AuthContext,
         resource_tags: std::collections::BTreeMap<String, String>,
-        lifetime: AccessKeyLifetime,
     ) -> Result<CreatedAccessKey, YorishiroError> {
         let txn = crate::db::begin_write(db).await.internal()?;
         let tags = crate::models::resource_tags::from_map(
@@ -157,23 +155,15 @@ impl Entity {
         if SessionSource::is_oauth(source) {
             return Err(oauth_cannot_mint());
         }
-        let now = crate::data::time::now();
-        let mut expires_at = lifetime
-            .duration()
-            .map(|duration| (now + duration).fixed_offset());
         // Source-less temporary credentials issued before session sources also represent direct sign-in.
         let direct_login = source == Some(SessionSource::PASSWORD)
             || (source.is_none() && issuer_key.kind == CredentialKind::Temporary.as_db_str());
-        if let Some(limit) = issuer_key.expires_at.filter(|_| !direct_login) {
-            if expires_at.is_some_and(|expiry| expiry > limit) {
-                return Err(YorishiroError::AccessDenied {
-                    message: "requested expiry exceeds the issuing key's lifetime".into(),
-                    hint: "omit lifetime to inherit the expiry, or choose a shorter lifetime"
-                        .into(),
-                });
-            }
-            expires_at = Some(expires_at.unwrap_or(limit));
-        }
+        // A delegated credential bounds the new key; a direct login session does not.
+        let expires_at = if direct_login {
+            None
+        } else {
+            issuer_key.expires_at
+        };
         let count = Self::find()
             .filter(Column::TenantId.eq(issuer.tenant_id))
             .filter(Column::UserId.eq(user_id))

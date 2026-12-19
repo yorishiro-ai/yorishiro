@@ -33,13 +33,8 @@ pub(crate) async fn create(
     Json(mut body): Json<CreateAccessKeyRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
     let resource_tags = body.take_resource_tags();
-    let created = IdentityAccessKeys::create_delegated_access_key(
-        &ctx.db,
-        &auth,
-        resource_tags,
-        body.lifetime,
-    )
-    .await?;
+    let created =
+        IdentityAccessKeys::create_delegated_access_key(&ctx.db, &auth, resource_tags).await?;
     Ok(Created(render_created(&ctx, created)))
 }
 
@@ -115,7 +110,7 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/access-keys")
         .add(
             "/",
-            aide::axum::routing::post_with(create, |op| op.id("CreateAccessKey").description("Issue a long-term key for the calling IAM user, at most two per user; the tenant root cannot issue one, and an MCP OAuth session must use a password or access-key sign-in instead. The secret is returned once. `lifetime` is a number of days (1 to 36600) or `unlimited`, the default. A key issued with a long-term key cannot outlast it; one issued from a login session can.")),
+            aide::axum::routing::post_with(create, |op| op.id("CreateAccessKey").description("Issue a long-term key for the calling IAM user, at most two per user; the tenant root cannot issue one, and an MCP OAuth session must use a password or access-key sign-in instead. The secret is returned once. A key issued with a long-term or delegated key cannot outlast it; one issued from a login session can.")),
         )
         .add(
             "/",
@@ -123,7 +118,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::patch_with(update, |op| op.id("UpdateAccessKey").description("Change a key's tags or enabled flag; a disabled key no longer authenticates. A key's lifetime is fixed when it is issued.")),
+            aide::axum::routing::patch_with(update, |op| op.id("UpdateAccessKey").description("Change a key's tags or enabled flag; a disabled key no longer authenticates.")),
         )
         .add(
             "/{access_key_id}",
