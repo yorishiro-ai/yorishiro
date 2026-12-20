@@ -96,7 +96,7 @@ pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroEr
             SESSION_SECONDS_RANGE.end()
         ),
         details: vec![],
-        hint: "omit duration_seconds to use the 12-hour default".into(),
+        hint: "omit duration_seconds to use the default lifetime".into(),
     })
 }
 
