@@ -62,3 +62,21 @@ impl TenantCap {
         Ok((cap.0)())
     }
 }
+
+/// The cap of a deployment without an edition tenant policy: one tenant.
+///
+/// The warning is deferred to the first resolve so an edition that installs its own cap, and so
+/// never calls this closure, does not report the configured value as ignored.
+pub(crate) fn default_cap(configured: i32) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
+    let warned = std::sync::atomic::AtomicBool::new(false);
+    move || {
+        if configured != DEFAULT_TENANT_CAP
+            && !warned.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            tracing::warn!(
+                "YORISHIRO_MAX_TENANTS is ignored in Community Edition; enforcing one tenant"
+            );
+        }
+        Some(DEFAULT_TENANT_CAP)
+    }
+}

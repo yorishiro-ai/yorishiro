@@ -62,7 +62,9 @@ impl Hooks for App {
     }
 
     async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
-        Ok(vec![Box::new(initializers::db_load_guard::LoadGuard)])
+        Ok(crate::edition::initializers(vec![Box::new(
+            initializers::db_load_guard::LoadGuard,
+        )]))
     }
 
     async fn before_run(ctx: &AppContext) -> Result<()> {
@@ -82,7 +84,6 @@ impl Hooks for App {
                 "writing the official templates into the library failed; tenants see no official templates until a start succeeds"
             ),
         }
-        crate::edition::publish_official_templates(ctx).await;
         Ok(())
     }
 
@@ -95,11 +96,11 @@ impl Hooks for App {
             .insert(crate::data::quotas::default_policy());
         ctx.shared_store
             .insert(std::sync::Arc::new(crate::edition::workers()));
-        crate::edition::compose_context(&ctx)?;
         let settings = crate::data::settings::configured(&ctx)?;
-        let cap = crate::edition::tenant_creation_cap(settings.max_tenants, &ctx);
+        let cap = crate::data::tenant_policy::default_cap(settings.max_tenants);
         ctx.shared_store
             .insert(crate::data::tenant_policy::TenantCap::new(cap));
+        crate::edition::compose_context(&ctx)?;
         Ok(ctx)
     }
 

@@ -39,23 +39,18 @@ pub mod edition {
         active::mcp_tools(tools)
     }
 
+    pub(crate) fn initializers(
+        base: Vec<Box<dyn loco_rs::app::Initializer>>,
+    ) -> Vec<Box<dyn loco_rs::app::Initializer>> {
+        active::initializers(base)
+    }
+
     pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
         active::compose_context(ctx)
     }
 
-    pub(crate) fn tenant_creation_cap(
-        configured: i32,
-        ctx: &AppContext,
-    ) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
-        active::tenant_creation_cap(configured, ctx)
-    }
-
     pub(crate) fn register_tasks(tasks: &mut Tasks) {
         active::register_tasks(tasks);
-    }
-
-    pub(crate) async fn publish_official_templates(ctx: &AppContext) {
-        active::publish_official_templates(ctx).await;
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -78,21 +73,14 @@ pub mod edition {
             Ok(())
         }
 
-        pub(super) fn tenant_creation_cap(
-            configured: i32,
-            _ctx: &AppContext,
-        ) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
-            use crate::data::tenant_policy::DEFAULT_TENANT_CAP;
-            if configured != DEFAULT_TENANT_CAP {
-                tracing::warn!(
-                    "YORISHIRO_MAX_TENANTS is ignored in Community Edition; enforcing one tenant"
-                );
-            }
-            || Some(DEFAULT_TENANT_CAP)
-        }
-
         pub(super) const fn workers(registry: WorkerRegistry) -> WorkerRegistry {
             registry
+        }
+
+        pub(super) fn initializers(
+            base: Vec<Box<dyn loco_rs::app::Initializer>>,
+        ) -> Vec<Box<dyn loco_rs::app::Initializer>> {
+            base
         }
         #[expect(
             clippy::missing_const_for_fn,
@@ -111,12 +99,6 @@ pub mod edition {
             reason = "the enterprise implementation of this seam is not const"
         )]
         pub(super) fn register_tasks(_tasks: &mut Tasks) {}
-
-        #[expect(
-            clippy::unused_async,
-            reason = "matches the application composition seam"
-        )]
-        pub(super) async fn publish_official_templates(_ctx: &AppContext) {}
     }
 }
 pub mod error;
