@@ -362,6 +362,26 @@ pub(crate) async fn begin_write(db: &DatabaseConnection) -> Result<DatabaseTrans
     .await
 }
 
+/// Begins a read-only snapshot for deployment-wide checks that must see one consistent state.
+///
+/// SQLite has no isolation levels to set and serializes writers anyway; PostgreSQL takes a
+/// repeatable-read, read-only transaction so concurrent writers cannot split the reads.
+pub(crate) async fn begin_read_snapshot(
+    db: &DatabaseConnection,
+) -> Result<DatabaseTransaction, crate::YorishiroError> {
+    use crate::error::ResultExt;
+
+    if is_sqlite(db) {
+        return db.begin().await.internal();
+    }
+    db.begin_with_config(
+        Some(sea_orm::IsolationLevel::RepeatableRead),
+        Some(sea_orm::AccessMode::ReadOnly),
+    )
+    .await
+    .internal()
+}
+
 pub(crate) async fn begin_workspace_write(
     ctx: &loco_rs::app::AppContext,
     tenant_id: Uuid,

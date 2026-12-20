@@ -1,9 +1,6 @@
 //! Outstanding application work during a database cutover.
 
-use sea_orm::{
-    AccessMode, ColumnTrait, DatabaseConnection, EntityTrait, IsolationLevel, PaginatorTrait,
-    QueryFilter, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
 use serde::Serialize;
 
 use crate::error::{ResultExt, YorishiroError};
@@ -27,16 +24,7 @@ impl OutstandingWork {
 pub(crate) async fn outstanding(
     db: &DatabaseConnection,
 ) -> Result<OutstandingWork, YorishiroError> {
-    let txn = if crate::db::is_sqlite(db) {
-        db.begin().await.internal()?
-    } else {
-        db.begin_with_config(
-            Some(IsolationLevel::RepeatableRead),
-            Some(AccessMode::ReadOnly),
-        )
-        .await
-        .internal()?
-    };
+    let txn = crate::db::begin_read_snapshot(db).await?;
     // Semantic search can enqueue interactive work during read-only maintenance.
     if get(&txn).await?.mode != MaintenanceMode::FullLock {
         return Err(YorishiroError::Conflict {
