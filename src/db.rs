@@ -396,6 +396,16 @@ pub(crate) async fn begin_workspace_write(
     }
 }
 
+/// The control-plane connection: the identity pool on PostgreSQL, the application connection on SQLite.
+pub(crate) fn identity_connection(
+    ctx: &loco_rs::app::AppContext,
+) -> Result<DatabaseConnection, crate::YorishiroError> {
+    if is_sqlite(&ctx.db) {
+        return Ok(ctx.db.clone());
+    }
+    Ok(DbHandle::of(ctx)?.identity_connection())
+}
+
 /// `identity` connects with the migration role, bypassing RLS for the control-plane tables (`user_users`/`tenant_memberships`) that have no tenant/workspace context yet to scope by.
 #[derive(Clone)]
 pub struct DbHandle {
