@@ -8,10 +8,17 @@ EDITION ?= ee
 TEST_FEATURES = $(if $(filter ce,$(EDITION)),--no-default-features --features community,--features enterprise)
 # Override BUILD_TOOL to compare standalone builds and tests with another Cargo-compatible tool.
 BUILD_TOOL ?= cargo
-TEST_RUN = $(if $(TEST_BINARY),$(TEST_BINARY),$(BUILD_TOOL) test --locked --workspace $(TEST_FEATURES))
+TEST_RUN = $(if $(TEST_BINARY),$(TEST_BINARY),CARGO_TARGET_DIR="$(TEST_TARGET_DIR)" $(BUILD_TOOL) test --locked --workspace $(TEST_FEATURES))
 TEST_SEPARATOR = $(if $(TEST_BINARY),,--)
 export CARGO_TARGET_DIR ?= $(abspath target)
+ifndef CARGO_EE_TARGET_DIR
+CARGO_EE_TARGET_DIR := $(CARGO_TARGET_DIR)/ee
+endif
+TEST_TARGET_DIR = $(if $(filter ce,$(EDITION)),$(CARGO_TARGET_DIR),$(CARGO_EE_TARGET_DIR))
 LOCO_CLI = $(CARGO_TARGET_DIR)/debug/yorishiro
+
+# Each edition owns its Cargo lock and executable.
+check-ee clippy-ee build-ee: private override export CARGO_TARGET_DIR := $(CARGO_EE_TARGET_DIR)
 
 test-postgres task doctor migrate entities: export DATABASE_URL := $(DATABASE_URL)
 task doctor migrate entities: export LOCO_ENV = test
