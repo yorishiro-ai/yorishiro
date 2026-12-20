@@ -59,22 +59,25 @@ impl Entity {
                 ]
                 .iter()
                 .any(|kind| key.kind == kind.as_db_str());
-                let source = key.session_source.as_deref().is_some_and(|source| {
-                    matches!(
-                        source,
-                        super::SessionSource::PASSWORD
-                            | super::SessionSource::BROWSER
-                            | super::SessionSource::MCP_OAUTH
-                            | super::SessionSource::REST_OAUTH
-                    )
-                });
+                let source = super::SessionSourceKind::of(key.session_source.as_deref())
+                    .is_some_and(|source| {
+                        matches!(
+                            source,
+                            super::SessionSourceKind::Password
+                                | super::SessionSourceKind::Browser
+                                | super::SessionSourceKind::McpOAuth
+                                | super::SessionSourceKind::RestOAuth
+                        )
+                    });
                 sign_in && source
             })
             .ok_or(YorishiroError::Unauthenticated)?;
         Self::delete_for_tenant(&txn, current.tenant_id, session.id).await?;
         // A signed-out OAuth session must not be renewed from its refresh token.
         // The session itself is already gone, so it may also be a descendant.
-        if super::SessionSource::is_oauth(session.session_source.as_deref()) {
+        if super::SessionSourceKind::of(session.session_source.as_deref())
+            .is_some_and(super::SessionSourceKind::is_oauth)
+        {
             Self::delete_descendants(&txn, session.id).await?;
             if let Some(issuer) = session.session_issuer_key_id {
                 let refresh = Self::find_by_id(issuer)
