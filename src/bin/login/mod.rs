@@ -14,6 +14,9 @@ struct ExchangeResponse {
     access_token: String,
 }
 
+/// How long one exchange with the API may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
 pub(super) async fn run(
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -58,7 +61,7 @@ pub(super) async fn run(
     let response = Client::builder()
         .https_only(true)
         .redirect(Policy::none())
-        .timeout(Duration::from_secs(20))
+        .timeout(REQUEST_TIMEOUT)
         .build()?
         .post(origin.join("/auth/cli/token")?)
         .json(&serde_json::json!({"code": code.trim(), "verifier": verifier}))
