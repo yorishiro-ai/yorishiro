@@ -168,21 +168,11 @@ pub async fn rearm(
 
 /// Dispatches ready to publish, including those whose worker lease has expired.
 pub async fn due_ids(db: &impl ConnectionTrait) -> Result<Vec<Uuid>, YorishiroError> {
-    use sea_orm::{
-        JoinType,
-        sea_query::{Alias, Func, SimpleExpr},
-    };
+    use sea_orm::JoinType;
 
     let now = crate::data::time::now().fixed_offset();
     let cooldown = now - chrono::Duration::seconds(RETRY_COOLDOWN_SECONDS);
-    let instant = |expr: SimpleExpr| {
-        if crate::db::is_sqlite(db) {
-            // SQLite accepts several timestamp text formats. The claim compares exact instants.
-            Func::cust(Alias::new("julianday")).arg(expr).into()
-        } else {
-            expr
-        }
-    };
+    let instant = |expr| crate::db::dialect::instant(db, expr);
     let retry_at = instant(Expr::col((lifecycle::Entity, lifecycle::Column::RetryAt)));
     let last_attempt = instant(Expr::col((outbox::Entity, outbox::Column::LastAttemptAt)));
     let claim_until = instant(Expr::col((outbox::Entity, outbox::Column::ClaimUntil)));
