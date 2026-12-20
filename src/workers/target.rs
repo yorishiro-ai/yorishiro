@@ -15,6 +15,7 @@
 
 use std::fmt;
 
+use loco_rs::prelude::async_trait;
 use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
@@ -177,13 +178,49 @@ pub fn targets_for_start(tags: &[String]) -> Result<Vec<WorkerTarget>, InvalidWo
     Ok(targets)
 }
 
+/// Resolves the class of compute a workspace's jobs are routed to.
+///
+/// An edition installs its own in `shared_store`; [`SharedWorkerClass`] is the default of a deployment without one.
+#[async_trait]
+pub(crate) trait WorkerClassResolver: Send + Sync {
+    async fn resolve(
+        &self,
+        conn: &sea_orm::DatabaseConnection,
+        workspace_id: Uuid,
+    ) -> Result<WorkerClass, YorishiroError>;
+}
+
+/// The default: every workspace uses shared compute.
+pub(crate) struct SharedWorkerClass;
+
+#[async_trait]
+impl WorkerClassResolver for SharedWorkerClass {
+    async fn resolve(
+        &self,
+        _conn: &sea_orm::DatabaseConnection,
+        _workspace_id: Uuid,
+    ) -> Result<WorkerClass, YorishiroError> {
+        Ok(WorkerClass::Shared)
+    }
+}
+
+/// The resolver a deployment gets when it does not choose one.
+#[must_use]
+pub(crate) fn default_resolver() -> std::sync::Arc<dyn WorkerClassResolver> {
+    std::sync::Arc::new(SharedWorkerClass)
+}
+
 pub(crate) async fn resolve_worker_class(
     ctx: &loco_rs::app::AppContext,
     workspace_id: Uuid,
 ) -> Result<WorkerClass, YorishiroError> {
-    Ok(
-        crate::models::workspace_worker_classes::assigned(&ctx.db, workspace_id)
-            .await?
-            .unwrap_or(WorkerClass::Shared),
-    )
+    let Some(resolver) = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn WorkerClassResolver>>()
+    else {
+        return Err(YorishiroError::Internal(
+            "worker class resolver unavailable: none is installed".into(),
+        ));
+    };
+    resolver.resolve(&ctx.db, workspace_id).await
 }

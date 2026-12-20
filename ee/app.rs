@@ -45,6 +45,9 @@ pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
     let embedding: Arc<dyn crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver> =
         Arc::new(crate::edition::ee::models::workspace_embedding_keys::StoredEmbeddingKeys);
     ctx.shared_store.insert(embedding);
+    let worker_class: Arc<dyn crate::workers::target::WorkerClassResolver> =
+        Arc::new(crate::edition::ee::models::workspace_worker_classes::AssignedWorkerClass);
+    ctx.shared_store.insert(worker_class);
     crate::edition::ee::initializers::queue::install(ctx)?;
     crate::edition::ee::initializers::licence::install(ctx);
     let settings = crate::data::settings::configured(ctx)?;
