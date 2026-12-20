@@ -36,7 +36,26 @@ impl crate::data::quotas::QuotaPolicy for PlanQuotas {
     }
 }
 
-pub(crate) fn tenant_creation_cap(
+pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
+    let reindex: Arc<dyn crate::workers::reindex::ReindexStrategy> =
+        Arc::new(crate::edition::ee::workers::reindex::PartitionedReindex);
+    ctx.shared_store.insert(reindex);
+    let quotas: Arc<dyn crate::data::quotas::QuotaPolicy> = Arc::new(PlanQuotas);
+    ctx.shared_store.insert(quotas);
+    let embedding: Arc<dyn crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver> =
+        Arc::new(crate::edition::ee::models::workspace_embedding_keys::StoredEmbeddingKeys);
+    ctx.shared_store.insert(embedding);
+    crate::edition::ee::initializers::queue::install(ctx)?;
+    crate::edition::ee::initializers::licence::install(ctx);
+    let settings = crate::data::settings::configured(ctx)?;
+    let cap = tenant_creation_cap(settings.max_tenants, ctx);
+    ctx.shared_store
+        .insert(crate::data::tenant_policy::TenantCap::new(cap));
+    Ok(())
+}
+
+/// Resolves the licensed tenant cap at use time so licence expiry takes effect.
+fn tenant_creation_cap(
     configured: i32,
     ctx: &AppContext,
 ) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
@@ -54,7 +73,7 @@ pub(crate) fn tenant_creation_cap(
     move || tenant_cap_for_licence(configured, licensed())
 }
 
-pub(crate) fn tenant_cap_for_licence(configured: i32, licensed: bool) -> Option<i32> {
+fn tenant_cap_for_licence(configured: i32, licensed: bool) -> Option<i32> {
     if licensed {
         (configured > 0).then_some(configured)
     } else {
@@ -62,18 +81,14 @@ pub(crate) fn tenant_cap_for_licence(configured: i32, licensed: bool) -> Option<
     }
 }
 
-pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
-    let reindex: Arc<dyn crate::workers::reindex::ReindexStrategy> =
-        Arc::new(crate::edition::ee::workers::reindex::PartitionedReindex);
-    ctx.shared_store.insert(reindex);
-    let quotas: Arc<dyn crate::data::quotas::QuotaPolicy> = Arc::new(PlanQuotas);
-    ctx.shared_store.insert(quotas);
-    let embedding: Arc<dyn crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver> =
-        Arc::new(crate::edition::ee::models::workspace_embedding_keys::StoredEmbeddingKeys);
-    ctx.shared_store.insert(embedding);
-    crate::edition::ee::initializers::queue::install(ctx)?;
-    crate::edition::ee::initializers::licence::install(ctx);
-    Ok(())
+/// Adds the enterprise initializers after the base ones.
+pub(crate) fn initializers(
+    mut base: Vec<Box<dyn loco_rs::app::Initializer>>,
+) -> Vec<Box<dyn loco_rs::app::Initializer>> {
+    base.push(Box::new(
+        crate::edition::ee::initializers::official_templates::PublishOfficialTemplates,
+    ));
+    base
 }
 
 /// The enterprise worker hook; no enterprise-only worker exists today.
@@ -130,26 +145,4 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
         .reading(),
     );
     // tasks-inject (do not remove)
-}
-
-/// Publishes the official templates as marketplace listings when a process starts, after the migrations.
-/// The marketplace is PostgreSQL-only; a failure is logged and does not stop the process, since the listings are not needed to serve requests.
-pub(crate) async fn publish_official_templates(ctx: &AppContext) {
-    if !crate::db::is_postgres(&ctx.db) {
-        return;
-    }
-    match crate::edition::ee::models::template_templates::seed_official_templates(ctx).await {
-        Ok(outcome) => tracing::info!(
-            target: "yorishiro::marketplace",
-            published = outcome.published.len(),
-            updated = outcome.updated.len(),
-            unchanged = outcome.unchanged.len(),
-            "official templates are published"
-        ),
-        Err(error) => tracing::error!(
-            target: "yorishiro::marketplace",
-            %error,
-            "publishing the official templates failed; the marketplace has no official listings until `cargo loco task seed_official_templates` succeeds"
-        ),
-    }
 }
