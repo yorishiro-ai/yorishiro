@@ -17,23 +17,37 @@ pub(crate) enum SessionSource {
     RestOAuth(Uuid),
 }
 
-impl SessionSource {
-    const PASSWORD: &str = "password";
-    const BROWSER: &str = "browser";
-    const MCP_OAUTH: &str = "mcp_oauth";
-    const REST_OAUTH: &str = "rest_oauth";
+db_enum! {
+    /// The stored `session_source` value, without the key that issued the session.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SessionSourceKind {
+        Password = "password",
+        AccessKey = "access_key",
+        Browser = "browser",
+        McpOAuth = "mcp_oauth",
+        RestOAuth = "rest_oauth",
+    }
+}
 
-    fn is_oauth(source: Option<&str>) -> bool {
-        matches!(source, Some(Self::MCP_OAUTH | Self::REST_OAUTH))
+impl SessionSourceKind {
+    /// The stored source, or `None` when the row has none or a value this build does not know.
+    pub(crate) fn of(stored: Option<&str>) -> Option<Self> {
+        stored.and_then(Self::from_db_str)
     }
 
-    const fn into_columns(self) -> (&'static str, Option<Uuid>) {
+    pub(crate) const fn is_oauth(self) -> bool {
+        matches!(self, Self::McpOAuth | Self::RestOAuth)
+    }
+}
+
+impl SessionSource {
+    const fn into_columns(self) -> (SessionSourceKind, Option<Uuid>) {
         match self {
-            Self::Password | Self::WebPassword => (Self::PASSWORD, None),
-            Self::AccessKey(id) => ("access_key", Some(id)),
-            Self::Browser(id) => (Self::BROWSER, Some(id)),
-            Self::McpOAuth(id) => (Self::MCP_OAUTH, Some(id)),
-            Self::RestOAuth(id) => (Self::REST_OAUTH, Some(id)),
+            Self::Password | Self::WebPassword => (SessionSourceKind::Password, None),
+            Self::AccessKey(id) => (SessionSourceKind::AccessKey, Some(id)),
+            Self::Browser(id) => (SessionSourceKind::Browser, Some(id)),
+            Self::McpOAuth(id) => (SessionSourceKind::McpOAuth, Some(id)),
+            Self::RestOAuth(id) => (SessionSourceKind::RestOAuth, Some(id)),
         }
     }
 }

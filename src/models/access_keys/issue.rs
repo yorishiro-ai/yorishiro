@@ -28,7 +28,9 @@ impl Entity {
                 resource_tags: ActiveValue::Set(
                     serde_json::json!({ crate::models::resource_tags::NAME: "login" }),
                 ),
-                session_source: ActiveValue::Set(source.map(str::to_owned)),
+                session_source: ActiveValue::Set(
+                    source.map(|source| source.as_db_str().to_owned()),
+                ),
                 session_issuer_key_id: ActiveValue::Set(issuer.flatten()),
                 ..Default::default()
             },
@@ -126,12 +128,12 @@ impl Entity {
             .await
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
-        let source = issuer_key.session_source.as_deref();
-        if SessionSource::is_oauth(source) {
+        let source = super::SessionSourceKind::of(issuer_key.session_source.as_deref());
+        if source.is_some_and(super::SessionSourceKind::is_oauth) {
             return Err(oauth_cannot_mint());
         }
         // Source-less temporary credentials issued before session sources also represent direct sign-in.
-        let direct_login = source == Some(SessionSource::PASSWORD)
+        let direct_login = source == Some(super::SessionSourceKind::Password)
             || (source.is_none() && issuer_key.kind == CredentialKind::Temporary.as_db_str());
         // A delegated credential bounds the new key; a direct login session does not.
         let expires_at = if direct_login {
