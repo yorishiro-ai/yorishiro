@@ -96,6 +96,10 @@ pub(crate) struct Dispatch {
     poll_interval_ms: u64,
     pub(crate) claim_lease_seconds: u32,
     enqueue_timeout_ms: u64,
+    /// How long a published delivery may wait without admission before its provider job is checked.
+    pub(crate) orphaned_grace_seconds: u32,
+    /// Bounds provider calls per scheduler run.
+    pub(crate) orphaned_batch: u64,
 }
 
 impl Dispatch {
@@ -115,6 +119,8 @@ impl Default for Dispatch {
             poll_interval_ms: 500,
             claim_lease_seconds: 30,
             enqueue_timeout_ms: 5_000,
+            orphaned_grace_seconds: 5 * 60,
+            orphaned_batch: 50,
         }
     }
 }

@@ -158,11 +158,6 @@ pub(crate) async fn recover_pending_while(
     retry_orphaned_deliveries(ctx, db, timing, keep_running).await
 }
 
-/// How long a published delivery may wait without admission before its provider job is checked.
-const ORPHANED_DELIVERY_GRACE_SECONDS: i64 = 5 * 60;
-/// Bounds provider calls per scheduler run.
-const ORPHANED_DELIVERY_BATCH: u64 = 50;
-
 /// Asks the provider to retry deliveries it marked failed before their lifecycle was admitted.
 ///
 /// `retry_failed` changes only rows the provider actually failed, so a delivery still waiting in
@@ -179,9 +174,9 @@ async fn retry_orphaned_deliveries(
         return Ok(());
     };
     let older_than = (crate::data::time::now()
-        - chrono::Duration::seconds(ORPHANED_DELIVERY_GRACE_SECONDS))
+        - chrono::Duration::seconds(i64::from(timing.orphaned_grace_seconds)))
     .fixed_offset();
-    let deliveries = Entity::orphaned_deliveries(db, older_than, ORPHANED_DELIVERY_BATCH)
+    let deliveries = Entity::orphaned_deliveries(db, older_than, timing.orphaned_batch)
         .await
         .map_err(loco_rs::Error::wrap)?;
     for (lifecycle_id, provider_job_id) in deliveries {
