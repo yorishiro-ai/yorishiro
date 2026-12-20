@@ -57,7 +57,11 @@ pub(crate) fn web_session_cookie(headers: &HeaderMap) -> Option<PresentedCredent
     if secret.is_empty() || sessions.next().is_some() {
         return None;
     }
-    Some(PresentedCredential::WebSession(secret))
+    // Sessions issued before the unified credential keep their own prefix until they expire.
+    if secret.starts_with("YSWS") {
+        return Some(PresentedCredential::WebSession(secret));
+    }
+    Some(PresentedCredential::Bearer(secret))
 }
 
 pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>, YorishiroError> {

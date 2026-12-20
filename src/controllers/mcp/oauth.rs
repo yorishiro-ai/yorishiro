@@ -100,7 +100,7 @@ impl OAuth {
                         .get(header::AUTHORIZATION)
                         .and_then(|value| value.to_str().ok())
                         .and_then(|value| value.strip_prefix("Bearer "))
-                        .filter(|token| token.starts_with("YSMC"))
+                        .filter(|token| token.starts_with("YSIA") || token.starts_with("YSMC"))
                         .map(str::to_owned);
                     let pairs = header_pairs(headers).unwrap_or_default();
                     let named = headers.contains_key(header::AUTHORIZATION)

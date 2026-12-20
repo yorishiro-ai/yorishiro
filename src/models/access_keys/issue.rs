@@ -17,12 +17,8 @@ impl Entity {
         source: Option<SessionSource>,
     ) -> Result<CreatedTenantAccessKey, YorishiroError> {
         crate::models::iam::access::require_key_attribution(txn, tenant_id, Some(user_id)).await?;
-        let (kind, marker) = match source {
-            Some(SessionSource::WebPassword) => (CredentialKind::WebSession, "YSWS"),
-            Some(SessionSource::McpOAuth(_)) => (CredentialKind::McpOAuth, "YSMC"),
-            Some(SessionSource::RestOAuth(_)) => (CredentialKind::RestOAuth, "YSRA"),
-            _ => (CredentialKind::Temporary, "YSIA"),
-        };
+        // Every session presents the same STS-shaped credential; its source says which entry point issued it.
+        let (kind, marker) = (CredentialKind::Temporary, "YSIA");
         let (source, issuer) = source.map(SessionSource::into_columns).unzip();
         insert_session(
             txn,
@@ -65,9 +61,15 @@ impl Entity {
             })
             .ok_or(YorishiroError::Unauthenticated)?;
         let user_id = key.user_id.ok_or(YorishiroError::Unauthenticated)?;
+        let configured = crate::models::user_users::Entity::find_by_id(user_id)
+            .one(&txn)
+            .await
+            .internal()?
+            .ok_or(YorishiroError::Unauthenticated)?
+            .session_seconds;
         let seconds = super::user_session_seconds(
             requested_seconds,
-            None,
+            configured,
             key.has_root_principal(&txn).await?,
         )?;
         let (expires_at, seconds) = super::session_expiry(

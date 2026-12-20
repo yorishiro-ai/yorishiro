@@ -132,6 +132,24 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         duplicate.assert_status(StatusCode::BAD_REQUEST);
         assert_eq!(duplicate.json::<Value>()["error"], "invalid_request");
 
+        // The IAM user's configured sign-in lifetime caps an exchange that asks for longer.
+        let mut user_row: yorishiro::models::_entities::user_users::ActiveModel =
+            yorishiro::models::_entities::user_users::Entity::find_by_id(user)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        user_row.session_seconds = Set(Some(3_600));
+        user_row.update(&ctx.db).await.unwrap();
+        let capped = request
+            .post("/auth/token")
+            .add_header("Authorization", &basic)
+            .form(&json!({"grant_type":"client_credentials","duration_seconds":7_200}))
+            .await;
+        capped.assert_status_ok();
+        assert_eq!(capped.json::<Value>()["expires_in"], 3_600);
+
         // The key API does not create root keys. Model an existing root key to exercise its exchange.
         let key_id = key["access_key_id"]
             .as_str()
@@ -393,7 +411,7 @@ async fn web_sessions_require_same_origin_and_logout_revokes_only_the_presented_
         signed_in.assert_status_ok();
         assert_eq!(signed_in.headers()["cache-control"], "no-store");
         let set_cookie = signed_in.headers()["set-cookie"].to_str().unwrap();
-        assert!(set_cookie.starts_with("__Host-yorishiro-session=YSWS"));
+        assert!(set_cookie.starts_with("__Host-yorishiro-session=YSIA"));
         assert!(set_cookie.ends_with("; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600"));
         let root_cookie = set_cookie.split(';').next().unwrap().to_owned();
         let signed_in = signed_in.json::<Value>();
@@ -423,8 +441,9 @@ async fn web_sessions_require_same_origin_and_logout_revokes_only_the_presented_
         identity(&first_cookie).add_header("Authorization", "Bearer invalid")
             .await.assert_status(StatusCode::UNAUTHORIZED);
         let raw_cookie = first_cookie.split_once('=').unwrap().1;
+        // The cookie carries the same session credential a header would.
         request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {raw_cookie}"))
-            .await.assert_status(StatusCode::UNAUTHORIZED);
+            .await.assert_status_ok();
         let logout = || request.post("/auth/web/logout").add_header("Cookie", &first_cookie);
         logout().add_header("Sec-Fetch-Site", "cross-site").await.assert_status(StatusCode::FORBIDDEN);
         identity(&first_cookie).await.assert_status_ok();
@@ -536,7 +555,7 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         let user = uuid::Uuid::parse_str(user_id.as_str().unwrap()).unwrap();
         let browser = access_keys::Entity::find()
             .filter(access_keys::Column::UserId.eq(user))
-            .filter(access_keys::Column::Kind.eq("web_session"))
+            .filter(access_keys::Column::SessionSource.eq("password"))
             .order_by_desc(access_keys::Column::CreatedAt)
             .one(&ctx.db).await.unwrap().unwrap();
         let mut browser: access_keys::ActiveModel = browser.into();
@@ -670,12 +689,12 @@ async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
         first.assert_status_ok();
         let first = first.json::<Value>();
         let access = first["access_token"].as_str().unwrap();
-        assert!(access.starts_with("YSRA"));
+        assert!(access.starts_with("YSIA"));
         let rest = |token: &str| request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {token}"));
         assert_eq!(rest(access).await.json::<Value>()["user_id"], user.id.to_string());
         let mcp = initialize_with_bearer(&request, access).await;
-        let rejected = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
-        assert_eq!(rejected["error"]["message"], "authentication failed");
+        let accepted = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
+        assert!(accepted.get("error").is_none(), "{accepted}");
         let token = first["refresh_token"].as_str().unwrap();
         refresh("mcp", token).await.assert_status(StatusCode::BAD_REQUEST);
         let next = refresh("rest", token).await;
@@ -837,7 +856,7 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         assert_eq!(issued["expires_in"], 900);
         token(&code, &verifier, redirect).await.assert_status(StatusCode::BAD_REQUEST);
         let access = issued["access_token"].as_str().unwrap();
-        assert!(access.starts_with("YSMC"));
+        assert!(access.starts_with("YSIA"));
 
         let challenge_response = request.post("/mcp").json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize"})).await;
         challenge_response.assert_status(StatusCode::UNAUTHORIZED);
@@ -848,12 +867,12 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let mcp = initialize_with_bearer(&request, access).await;
         let caller = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
         assert_eq!(tool_result_json(&caller)["user_id"], user_id);
-        // The MCP session is not a general REST credential.
+        // A session is one credential whichever entry point issued it.
         request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {access}"))
-            .await.assert_status(StatusCode::UNAUTHORIZED);
+            .await.assert_status_ok();
 
         let row = access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
-            .find(|row| row.kind == "mcp_oauth").unwrap();
+            .find(|row| row.session_source.as_deref() == Some("mcp_oauth")).unwrap();
         assert_eq!(row.session_source.as_deref(), Some("mcp_oauth"));
         let browser = access_keys::Entity::find_by_id(row.session_issuer_key_id.unwrap())
             .one(&ctx.db).await.unwrap().unwrap();
@@ -904,7 +923,7 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let rotated = rotated.json::<Value>();
         let rotated_access = rotated["access_token"].as_str().unwrap();
         let rotated_refresh = rotated["refresh_token"].as_str().unwrap();
-        assert!(rotated_access.starts_with("YSMC") && rotated_access != first["access_token"].as_str().unwrap());
+        assert!(rotated_access.starts_with("YSIA") && rotated_access != first["access_token"].as_str().unwrap());
         assert_ne!(rotated_refresh, first_refresh);
         let live = call_tool(&request, &mcp, rotated_access, "get_caller_identity", json!({})).await;
         assert_eq!(tool_result_json(&live)["user_id"], user_id);
