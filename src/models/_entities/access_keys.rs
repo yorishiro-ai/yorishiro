@@ -28,6 +28,8 @@ pub struct Model {
     pub role_id: Option<Uuid>,
     #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
     pub secret_ciphertext: Option<Vec<u8>>,
+    #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
+    pub session_token_hash: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

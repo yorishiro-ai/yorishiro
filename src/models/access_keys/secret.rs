@@ -29,12 +29,6 @@ pub(crate) fn install(encoded: &str) -> Result<(), YorishiroError> {
     }
 }
 
-/// Splits issued credential text into its public id and secret.
-/// Session tokens join the parts with `_`, long-term keys with `:`.
-pub(crate) fn split(raw: &str) -> Option<(&str, &str)> {
-    raw.rsplit_once(['_', ':'])
-}
-
 /// Encrypts a secret with a fresh nonce, or returns `None` when no master key is installed.
 pub(crate) fn encrypt(plaintext: &str) -> Result<Option<Vec<u8>>, YorishiroError> {
     let Some(key) = KEY.get() else {

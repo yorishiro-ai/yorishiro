@@ -39,6 +39,8 @@ mod m20261219_000035_role_trust_policy;
 mod m20261220_000036_user_web_session_fixed;
 mod m20261220_000037_access_key_secret_material;
 mod m20261220_000038_access_key_by_prefix;
+mod m20261220_000039_access_key_session_token;
+mod m20261220_000040_session_token_check;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -131,6 +133,8 @@ impl MigratorTrait for Migrations {
             Box::new(m20261220_000036_user_web_session_fixed::Migration),
             Box::new(m20261220_000037_access_key_secret_material::Migration),
             Box::new(m20261220_000038_access_key_by_prefix::Migration),
+            Box::new(m20261220_000039_access_key_session_token::Migration),
+            Box::new(m20261220_000040_session_token_check::Migration),
             // inject-above (do not remove this comment)
         ]
     }

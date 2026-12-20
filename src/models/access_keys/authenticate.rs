@@ -43,7 +43,8 @@ impl Entity {
             .from_function(
                 Func::cust(Alias::new("authenticate_access_key"))
                     .arg(Expr::val(hash))
-                    .arg(Expr::val(kind.as_db_str())),
+                    .arg(Expr::val(kind.as_db_str()))
+                    .arg(Expr::val(presented_key.session_token_hash())),
                 Alias::new("credential"),
             )
             .to_owned();
@@ -129,8 +130,16 @@ impl Entity {
             tenant_id: Uuid,
             user_id: Option<Uuid>,
             secret_ciphertext: Option<Vec<u8>>,
+            session_token_hash: Option<Vec<u8>>,
         }
         let authorization = super::sigv4::parse(header)?;
+        let presented_token = headers
+            .iter()
+            .find(|(name, _)| name == "x-amz-security-token")
+            .map(|(_, value)| value.as_str());
+        if presented_token.is_some() && !authorization.covers("x-amz-security-token") {
+            return Err(YorishiroError::Unauthenticated);
+        }
         if crate::db::is_sqlite(&app.db) {
             use crate::models::_entities::access_keys::Column;
             let key = Self::find()
@@ -140,6 +149,9 @@ impl Entity {
                 .internal()?
                 .filter(Model::is_active)
                 .ok_or(YorishiroError::Unauthenticated)?;
+            if !Self::session_token_matches(key.session_token_hash.as_deref(), presented_token) {
+                return Err(YorishiroError::Unauthenticated);
+            }
             Self::verify_signed_key(&key, &authorization, method, uri, headers)?;
             let workspace_id =
                 Self::resolve_key_workspace(&app.db, key.tenant_id, requested_workspace).await?;
@@ -155,7 +167,16 @@ impl Entity {
 
         let db = DbHandle::of(app)?;
         let query = Query::select()
-            .columns(["id", "tenant_id", "user_id", "secret_ciphertext"].map(Alias::new))
+            .columns(
+                [
+                    "id",
+                    "tenant_id",
+                    "user_id",
+                    "secret_ciphertext",
+                    "session_token_hash",
+                ]
+                .map(Alias::new),
+            )
             .from_function(
                 Func::cust(Alias::new("access_key_by_prefix"))
                     .arg(Expr::val(authorization.access_key_id)),
@@ -169,6 +190,9 @@ impl Entity {
             .await
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
+        if !Self::session_token_matches(key.session_token_hash.as_deref(), presented_token) {
+            return Err(YorishiroError::Unauthenticated);
+        }
         let ciphertext = key
             .secret_ciphertext
             .as_deref()
@@ -198,6 +222,13 @@ impl Entity {
         }
         .with_current_membership(&db.identity_connection())
         .await
+    }
+
+    /// A key with a session token requires the matching `x-amz-security-token`.
+    fn session_token_matches(expected: Option<&[u8]>, presented: Option<&str>) -> bool {
+        expected.is_none_or(|expected| {
+            presented.is_some_and(|token| super::hash_key(token) == expected)
+        })
     }
 
     /// Checks the signature of a key read on SQLite.
@@ -308,6 +339,11 @@ impl Entity {
             return Ok(None);
         };
         if !key.is_active() {
+            return Ok(None);
+        }
+        if let Some(expected) = key.session_token_hash.as_deref()
+            && presented_key.session_token_hash().as_deref() != Some(expected)
+        {
             return Ok(None);
         }
         Ok(Some(key))

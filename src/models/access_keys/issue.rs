@@ -219,18 +219,21 @@ async fn insert_session(
     expires_at: chrono::DateTime<chrono::FixedOffset>,
 ) -> Result<CreatedTenantAccessKey, YorishiroError> {
     let prefix = format!("{marker}{}", loco_rs::hash::random_string(16));
-    let plaintext = format!("{prefix}_{}", loco_rs::hash::random_string(48));
-    key.key_hash = ActiveValue::Set(hash_key(&plaintext));
-    key.key_prefix = ActiveValue::Set(prefix);
-    if !matches!(
+    // A session is `id_secret_token`; an exchange-only code stays two parts.
+    let plaintext = if matches!(
         kind,
         CredentialKind::BrowserCode | CredentialKind::McpRefresh
     ) {
-        let (_, secret) = super::secret::split(&plaintext).ok_or_else(|| {
-            YorishiroError::Internal("issued credential has no secret part".into())
-        })?;
-        key.secret_ciphertext = ActiveValue::Set(super::secret::encrypt(secret)?);
-    }
+        format!("{prefix}_{}", loco_rs::hash::random_string(48))
+    } else {
+        let secret = loco_rs::hash::random_string(48);
+        let token = loco_rs::hash::random_string(48);
+        key.session_token_hash = ActiveValue::Set(Some(hash_key(&token)));
+        key.secret_ciphertext = ActiveValue::Set(super::secret::encrypt(&secret)?);
+        format!("{prefix}_{secret}_{token}")
+    };
+    key.key_hash = ActiveValue::Set(hash_key(&plaintext));
+    key.key_prefix = ActiveValue::Set(prefix);
     key.kind = ActiveValue::Set(kind.as_db_str().into());
     key.expires_at = ActiveValue::Set(Some(expires_at));
     let key = key.insert(txn).await.internal()?;
