@@ -293,6 +293,75 @@ async fn relay_retries_a_failed_delivery_that_never_admitted() {
 }
 
 #[tokio::test]
+async fn relay_records_a_failed_retry_so_the_batch_moves_on() {
+    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+    use yorishiro::models::queue_job_lifecycles::Entity;
+    use yorishiro::workers::dispatch::recover_pending;
+
+    if !crate::require_sqlite_backend() {
+        return;
+    }
+    with_sqlite_queue(|ctx, pool, workspace_id| async move {
+        embedding_sync::enqueue_for_class(&ctx, args_for(WorkerClass::Shared, workspace_id))
+            .await
+            .unwrap();
+        recover_pending(&ctx).await.unwrap();
+        let jobs = sqlt::get_jobs(&pool, None, None).await.unwrap();
+        assert_eq!(jobs.len(), 1);
+        sea_orm::sqlx::query("UPDATE sqlt_loco_queue SET status = 'failed' WHERE id = ?")
+            .bind(&jobs[0].id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // Age the published delivery past the check grace and cooldown.
+        let expired = Utc.timestamp_opt(1_000, 0).unwrap().fixed_offset();
+        let lifecycle = Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        let id = lifecycle.id;
+        let mut lifecycle = lifecycle.into_active_model();
+        lifecycle.updated_at = Set(expired);
+        lifecycle.update(&ctx.db).await.unwrap();
+        let outbox = outbox::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut outbox = outbox.into_active_model();
+        outbox.published_at = Set(Some(expired));
+        outbox.update(&ctx.db).await.unwrap();
+
+        sea_orm::sqlx::query(
+            "CREATE TRIGGER fail_retry BEFORE UPDATE ON sqlt_loco_queue \
+             WHEN OLD.status = 'failed' \
+             BEGIN SELECT RAISE(FAIL, 'test retry failure'); END",
+        )
+        .execute(&pool)
+        .await
+        .expect("install temporary retry failure trigger");
+        recover_pending(&ctx).await.unwrap();
+        sea_orm::sqlx::query("DROP TRIGGER fail_retry")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let older_than = (Utc::now() - chrono::Duration::minutes(10)).fixed_offset();
+        let still_orphaned = Entity::orphaned_deliveries(&ctx.db, older_than, 50)
+            .await
+            .unwrap();
+        assert_eq!(
+            still_orphaned,
+            Vec::new(),
+            "a failed retry still records the check, so the row leaves the next batch"
+        );
+        assert_eq!(
+            sqlt::get_jobs(&pool, None, None).await.unwrap()[0].status,
+            loco_rs::bgworker::JobStatus::Failed
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one queue consumer verifies competing delivery priorities and drains owned workers even when an assertion fails"
