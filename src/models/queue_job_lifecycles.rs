@@ -428,9 +428,9 @@ impl Entity {
 
     pub(crate) fn heartbeat(db: DatabaseConnection, id: Uuid, attempt: i32) -> Heartbeat {
         Heartbeat::new(tokio::spawn(async move {
+            let interval = std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECONDS);
             let mut ticker =
-                tokio::time::interval(std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECONDS));
-            ticker.tick().await;
+                tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
             loop {
                 match Self::renew_at(
                     &db,
