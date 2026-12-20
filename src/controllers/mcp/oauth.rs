@@ -117,7 +117,9 @@ impl OAuth {
                                 &app,
                                 &crate::models::access_keys::PresentedCredential::Bearer(&token)
                                     .for_mcp(),
-                                &pairs,
+                                crate::controllers::middleware::auth::PresentedRequest::from_headers(
+                                    &pairs,
+                                ),
                             )
                             .await;
                         // Only an unusable credential starts reauthorization; the tool layer reports header and internal errors.

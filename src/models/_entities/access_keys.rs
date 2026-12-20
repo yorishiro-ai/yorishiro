@@ -26,6 +26,8 @@ pub struct Model {
     pub session_source: Option<String>,
     pub session_issuer_key_id: Option<Uuid>,
     pub role_id: Option<Uuid>,
+    #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
+    pub secret_ciphertext: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -87,7 +87,11 @@ pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredent
     if values.next().is_some() {
         return None;
     }
+    let full = value;
     let (scheme, value) = value.split_once(' ')?;
+    if scheme == "AWS4-HMAC-SHA256" {
+        return Some(PresentedCredential::SigV4(full));
+    }
     if scheme.eq_ignore_ascii_case("bearer") {
         if value.starts_with("YSRA") {
             return Some(PresentedCredential::RestOAuth(value));
@@ -103,6 +107,27 @@ pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredent
         return None;
     }
     Some(PresentedCredential::Basic(decoded))
+}
+
+/// What a credential check can see of the request beyond the key itself.
+///
+/// A caller without an HTTP request in hand passes no method or URI, and a
+/// credential that needs them (a signed request) is then rejected.
+#[derive(Clone, Copy)]
+pub struct PresentedRequest<'a> {
+    pub method: Option<&'a axum::http::Method>,
+    pub uri: Option<&'a axum::http::Uri>,
+    pub headers: &'a [(String, String)],
+}
+
+impl<'a> PresentedRequest<'a> {
+    pub(crate) const fn from_headers(headers: &'a [(String, String)]) -> Self {
+        Self {
+            method: None,
+            uri: None,
+            headers,
+        }
+    }
 }
 
 /// A seam: a deployment can replace this rule (a key issued by an external identity system, for example) without touching the routes that call it.
@@ -121,7 +146,7 @@ pub trait Authenticator: Send + Sync {
         &self,
         app: &AppContext,
         presented_key: &PresentedCredential<'_>,
-        headers: &[(String, String)],
+        request: PresentedRequest<'_>,
     ) -> Result<AuthContext, YorishiroError>;
 }
 
@@ -157,9 +182,23 @@ impl Authenticator for DefaultAuthenticator {
         &self,
         app: &AppContext,
         presented_key: &PresentedCredential<'_>,
-        headers: &[(String, String)],
+        request: PresentedRequest<'_>,
     ) -> Result<AuthContext, YorishiroError> {
-        let requested = requested_workspace(headers)?;
+        let requested = requested_workspace(request.headers)?;
+        if let PresentedCredential::SigV4(header) = presented_key {
+            let (Some(method), Some(uri)) = (request.method, request.uri) else {
+                return Err(YorishiroError::Unauthenticated);
+            };
+            return Entity::authenticate_signed(
+                app,
+                header,
+                method,
+                uri,
+                request.headers,
+                requested,
+            )
+            .await;
+        }
         Entity::authenticate_for_app(app, presented_key, requested).await
     }
 }
@@ -183,12 +222,24 @@ impl<'a> RequestAuth<'a> {
         key: &PresentedCredential<'_>,
         headers: &[(String, String)],
     ) -> Result<AuthContext, YorishiroError> {
+        self.resolve_request(key, PresentedRequest::from_headers(headers))
+            .await
+    }
+
+    /// Resolves a credential for a request whose method and URI are known,
+    /// which a signature check needs.
+    pub(crate) async fn resolve_request(
+        &self,
+        key: &PresentedCredential<'_>,
+        request: PresentedRequest<'_>,
+    ) -> Result<AuthContext, YorishiroError> {
+        let headers = request.headers;
         let authenticator = self
             .app
             .shared_store
             .get::<Arc<dyn Authenticator>>()
             .or_internal("Authenticator missing")?;
-        let ctx = authenticator.authenticate(self.app, key, headers).await?;
+        let ctx = authenticator.authenticate(self.app, key, request).await?;
         for (_, value) in headers.iter().filter(|(name, _)| name == "x-tenant-id") {
             let tenant_id =
                 Uuid::parse_str(value.trim()).map_err(|_| YorishiroError::ValidationFailed {
@@ -209,7 +260,16 @@ impl<'a> RequestAuth<'a> {
         key: &PresentedCredential<'_>,
         headers: &[(String, String)],
     ) -> Result<AuthContext, YorishiroError> {
-        let ctx = self.resolve(key, headers).await?;
+        self.authenticate_request(key, PresentedRequest::from_headers(headers))
+            .await
+    }
+
+    pub(crate) async fn authenticate_request(
+        &self,
+        key: &PresentedCredential<'_>,
+        request: PresentedRequest<'_>,
+    ) -> Result<AuthContext, YorishiroError> {
+        let ctx = self.resolve_request(key, request).await?;
         Entity::touch_authenticated(self.app, &ctx).await?;
         Ok(ctx)
     }

@@ -67,6 +67,7 @@ pub(crate) fn initializers() -> Vec<Box<dyn Initializer>> {
 /// An edition that brings its own rule for a seam inserts its own `Arc<dyn Trait>` afterwards: the store is keyed by `TypeId`, so the later insert wins without changing any call site.
 pub(crate) async fn after_context(ctx: AppContext) -> Result<AppContext> {
     initializers::database::install(&ctx).await?;
+    initializers::credentials::install(&ctx)?;
     let ctx = install_services(ctx)?;
     initializers::queue::install(&ctx);
     Ok(ctx)

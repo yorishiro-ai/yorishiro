@@ -130,6 +130,11 @@ fn request_config(overrides: &[Override]) -> Config {
     // Dozens of tests create databases and migrate them at once; waiting longer for a connection than the production default keeps a loaded machine from failing a boot.
     .chain([
         ("database.connect_timeout", 30_000.into()),
+        // A fixed master key so request tests can exercise stored credential secrets.
+        (
+            "settings.credentials.secret_key",
+            "eW9yaXNoaXJvLXRlc3QtY3JlZGVudGlhbC1rZXktMzI=".into(),
+        ),
         // The provider stubs listen on the loopback interface.
         (
             "settings.provider_allowed_networks",

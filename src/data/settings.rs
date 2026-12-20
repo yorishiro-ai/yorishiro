@@ -57,6 +57,16 @@ pub struct Settings {
     pub(crate) db_load_guard: DbLoadGuard,
     #[serde(default)]
     pub(crate) dispatch: Dispatch,
+    #[serde(default)]
+    pub(crate) credentials: Credentials,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Credentials {
+    /// Base64 32-byte key that encrypts credential secrets at rest.
+    /// Without it no secret is stored, and `SigV4` verification is unavailable.
+    pub(crate) secret_key: Option<String>,
 }
 
 impl Settings {

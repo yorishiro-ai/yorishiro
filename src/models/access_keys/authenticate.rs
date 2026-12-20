@@ -108,6 +108,123 @@ impl Entity {
         .await
     }
 
+    /// Verifies an `AWS4-HMAC-SHA256` request and resolves the key that signed it.
+    ///
+    /// The `AccessKeyId` in the signature scope is the key's public prefix. PostgreSQL
+    /// resolves it through the SECURITY DEFINER `access_key_by_prefix` function, which
+    /// returns the stored secret ciphertext for an active key; SQLite queries the table
+    /// directly. The signature is checked against the decrypted secret.
+    pub(crate) async fn authenticate_signed(
+        app: &loco_rs::app::AppContext,
+        header: &str,
+        method: &axum::http::Method,
+        uri: &axum::http::Uri,
+        headers: &[(String, String)],
+        requested_workspace: Option<Uuid>,
+    ) -> Result<AuthContext, YorishiroError> {
+        use sea_orm::sea_query::{Alias, Expr, Func, Query};
+        #[derive(FromQueryResult)]
+        struct SignedKey {
+            id: Uuid,
+            tenant_id: Uuid,
+            user_id: Option<Uuid>,
+            secret_ciphertext: Option<Vec<u8>>,
+        }
+        let authorization = super::sigv4::parse(header)?;
+        if crate::db::is_sqlite(&app.db) {
+            use crate::models::_entities::access_keys::Column;
+            let key = Self::find()
+                .filter(Column::KeyPrefix.eq(authorization.access_key_id))
+                .one(&app.db)
+                .await
+                .internal()?
+                .filter(Model::is_active)
+                .ok_or(YorishiroError::Unauthenticated)?;
+            Self::verify_signed_key(&key, &authorization, method, uri, headers)?;
+            let workspace_id =
+                Self::resolve_key_workspace(&app.db, key.tenant_id, requested_workspace).await?;
+            return AuthContext {
+                access_key_id: key.id,
+                workspace_id,
+                tenant_id: key.tenant_id,
+                user_id: key.user_id,
+            }
+            .with_current_membership(&app.db)
+            .await;
+        }
+
+        let db = DbHandle::of(app)?;
+        let query = Query::select()
+            .columns(["id", "tenant_id", "user_id", "secret_ciphertext"].map(Alias::new))
+            .from_function(
+                Func::cust(Alias::new("access_key_by_prefix"))
+                    .arg(Expr::val(authorization.access_key_id)),
+                Alias::new("credential"),
+            )
+            .to_owned();
+        let conn =
+            sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.tenant.pool().clone());
+        let key = SignedKey::find_by_statement(conn.get_database_backend().build(&query))
+            .one(&conn)
+            .await
+            .internal()?
+            .ok_or(YorishiroError::Unauthenticated)?;
+        let ciphertext = key
+            .secret_ciphertext
+            .as_deref()
+            .ok_or(YorishiroError::Unauthenticated)?;
+        let secret = super::secret::decrypt(ciphertext)?;
+        super::sigv4::verify(
+            &authorization,
+            &super::sigv4::SignedRequest {
+                method: method.as_str(),
+                uri,
+                headers,
+            },
+            &secret,
+            crate::data::time::now().to_utc(),
+        )?;
+        let workspace_id = Self::resolve_key_workspace(
+            &db.identity_connection(),
+            key.tenant_id,
+            requested_workspace,
+        )
+        .await?;
+        AuthContext {
+            access_key_id: key.id,
+            workspace_id,
+            tenant_id: key.tenant_id,
+            user_id: key.user_id,
+        }
+        .with_current_membership(&db.identity_connection())
+        .await
+    }
+
+    /// Checks the signature of a key read on SQLite.
+    fn verify_signed_key(
+        key: &Model,
+        authorization: &super::sigv4::Authorization<'_>,
+        method: &axum::http::Method,
+        uri: &axum::http::Uri,
+        headers: &[(String, String)],
+    ) -> Result<(), YorishiroError> {
+        let ciphertext = key
+            .secret_ciphertext
+            .as_deref()
+            .ok_or(YorishiroError::Unauthenticated)?;
+        let secret = super::secret::decrypt(ciphertext)?;
+        super::sigv4::verify(
+            authorization,
+            &super::sigv4::SignedRequest {
+                method: method.as_str(),
+                uri,
+                headers,
+            },
+            &secret,
+            crate::data::time::now().to_utc(),
+        )
+    }
+
     /// Records authenticated usage outside the request transaction, preserving read-only requests' timestamps.
     /// A key is stamped at most once a minute, so a busy key does not rewrite one row on every request.
     /// Connection failures are best-effort on both backends and never reject a valid credential.
