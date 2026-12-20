@@ -183,6 +183,7 @@ impl Entity {
             user_id: ActiveValue::Set(issuer.user_id),
             key_hash: ActiveValue::Set(hash_key(&format!("{prefix}:{plaintext}"))),
             key_prefix: ActiveValue::Set(prefix),
+            secret_ciphertext: ActiveValue::Set(super::secret::encrypt(&plaintext)?),
             kind: ActiveValue::Set(CredentialKind::LongTerm.as_db_str().into()),
             resource_tags: ActiveValue::Set(tags),
             expires_at: ActiveValue::Set(expires_at),
@@ -221,6 +222,15 @@ async fn insert_session(
     let plaintext = format!("{prefix}_{}", loco_rs::hash::random_string(48));
     key.key_hash = ActiveValue::Set(hash_key(&plaintext));
     key.key_prefix = ActiveValue::Set(prefix);
+    if !matches!(
+        kind,
+        CredentialKind::BrowserCode | CredentialKind::McpRefresh
+    ) {
+        let (_, secret) = super::secret::split(&plaintext).ok_or_else(|| {
+            YorishiroError::Internal("issued credential has no secret part".into())
+        })?;
+        key.secret_ciphertext = ActiveValue::Set(super::secret::encrypt(secret)?);
+    }
     key.kind = ActiveValue::Set(kind.as_db_str().into());
     key.expires_at = ActiveValue::Set(Some(expires_at));
     let key = key.insert(txn).await.internal()?;

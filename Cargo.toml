@@ -161,6 +161,9 @@ base64 = "0.23.1"
 aide = { version = "0.16.0-alpha.4", features = ["axum-form", "axum-json", "axum-query", "swagger"] }
 tower = "0.5.3"
 tempfile = "3.27.0"
+aes-gcm = "0.11.1"
+hmac = "0.13.0"
+sha2 = "0.11.3"
 
 # cargo-machete matches crate names to `use` paths; this one is used as `stripe_webhook`.
 [package.metadata.cargo-machete]

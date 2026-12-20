@@ -96,7 +96,14 @@ where
 
         let headers = auth::header_pairs(&parts.headers).map_err(authentication_rejection)?;
         let ctx = auth::RequestAuth::new(&app_ctx)
-            .authenticate(&presented_key, &headers)
+            .authenticate_request(
+                &presented_key,
+                auth::PresentedRequest {
+                    method: Some(&parts.method),
+                    uri: Some(&parts.uri),
+                    headers: &headers,
+                },
+            )
             .await
             .inspect_err(|err| log_auth_rejection(parts, err))
             .map_err(authentication_rejection)?;

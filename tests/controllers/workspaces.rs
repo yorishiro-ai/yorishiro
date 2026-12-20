@@ -294,9 +294,9 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
             &self,
             app: &loco_rs::app::AppContext,
             key: &access_keys::PresentedCredential<'_>,
-            headers: &[(String, String)],
+            request: yorishiro::controllers::middleware::auth::PresentedRequest<'_>,
         ) -> Result<access_keys::AuthContext, yorishiro::YorishiroError> {
-            let actor = self.inner.authenticate(app, key, headers).await?;
+            let actor = self.inner.authenticate(app, key, request).await?;
             self.resolved.notify_one();
             self.resume.notified().await;
             Ok(actor)

@@ -5,6 +5,8 @@ mod browser;
 mod issue;
 mod manage;
 mod refresh;
+pub(crate) mod secret;
+pub(crate) mod sigv4;
 
 pub(crate) enum SessionSource {
     Password,
@@ -111,6 +113,8 @@ pub enum PresentedCredential<'a> {
     WebSession(&'a str),
     McpOAuth(&'a str),
     RestOAuth(&'a str),
+    /// An `AWS4-HMAC-SHA256` Authorization header value, scheme included.
+    SigV4(&'a str),
 }
 
 impl PresentedCredential<'_> {
@@ -132,6 +136,8 @@ impl PresentedCredential<'_> {
             Self::WebSession(value) => (hash_key(value), CredentialKind::WebSession),
             Self::McpOAuth(value) => (hash_key(value), CredentialKind::McpOAuth),
             Self::RestOAuth(value) => (hash_key(value), CredentialKind::RestOAuth),
+            // A signed request resolves its key by prefix before this runs.
+            Self::SigV4(_) => (Vec::new(), CredentialKind::Temporary),
         }
     }
 }

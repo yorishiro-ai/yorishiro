@@ -210,6 +210,9 @@ settings:
   db_load_guard:
     # Zero turns the guard off.
     threshold: <%= get_env(name="YORISHIRO_DB_LOAD_GUARD_THRESHOLD", default="0") %>
+  credentials:
+    # Base64 32-byte key that encrypts credential secrets at rest.
+    secret_key: '<%= get_env(name="YORISHIRO_CREDENTIAL_SECRET_KEY", default="") %>'
 database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
   uri: '<%= database_uri | replace(from="'", to="''") %>'
