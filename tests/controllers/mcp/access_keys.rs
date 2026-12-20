@@ -46,7 +46,7 @@ async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
 
 #[tokio::test]
 async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator_key =
@@ -63,22 +63,14 @@ async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
         )
         .await;
         assert_eq!(before["result"]["isError"], false);
-        let keys = request
-            .get("/api/access-keys")
-            .add_header("Authorization", format!("Bearer {administrator_key}"))
-            .await
-            .json::<Value>();
         let (prefix, _) = tenant.api_key.split_once('_').unwrap();
-        let id = keys["keys"]
-            .as_array()
+        let id = yorishiro::models::access_keys::Entity::find()
+            .filter(yorishiro::models::_entities::access_keys::Column::KeyPrefix.eq(prefix))
+            .one(&ctx.db)
+            .await
             .unwrap()
-            .iter()
-            .find(|key| key["prefix"] == prefix)
-            .unwrap()["access_key_id"]
-            .as_str()
             .unwrap()
-            .parse()
-            .unwrap();
+            .id;
         // Direct write (c): issuance rejects a past expiry, so time passing is injected by moving the stored expiry.
         yorishiro::models::access_keys::ActiveModel {
             id: Set(id),

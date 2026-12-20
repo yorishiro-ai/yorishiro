@@ -52,15 +52,14 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
             .await;
         listed.assert_status_ok();
         let listed = listed.json::<Value>();
-        let temporary = listed["keys"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| {
-                entry["credential_kind"] == "temporary" && entry["session_source"] == "access_key"
-            })
-            .unwrap_or_else(|| panic!("the exchanged key is listed in {listed}"));
-        assert_eq!(temporary["session_issuer_key_id"], key["access_key_id"]);
+        // Sessions are not IAM access keys, so the exchanged key is not listed.
+        assert!(
+            !listed["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["credential_kind"] == "temporary")
+        );
         let long_term = listed["keys"]
             .as_array()
             .unwrap()

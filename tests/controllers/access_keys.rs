@@ -12,7 +12,7 @@ use crate::requests::{boot_request, boot_request_with_timezone};
 mod issuance_race;
 
 #[tokio::test]
-async fn root_credential_management_requires_a_root_session() {
+async fn root_cannot_create_access_keys_and_a_session_is_not_an_access_key() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator =
@@ -42,17 +42,18 @@ async fn root_credential_management_requires_a_root_session() {
             .add_header("Authorization", format!("Bearer {delegated}"))
             .json(&serde_json::json!({"enabled":false}))
             .await
-            .assert_status(StatusCode::FORBIDDEN);
+            .assert_status(StatusCode::NOT_FOUND);
         request
             .delete(&path)
             .add_header("Authorization", format!("Bearer {delegated}"))
             .await
-            .assert_status(StatusCode::FORBIDDEN);
+            .assert_status(StatusCode::NOT_FOUND);
+        // A session ends by expiry or by ending what issued it; even the root session is not an IAM access key.
         request
             .delete(&path)
             .add_header("Authorization", format!("Bearer {root}"))
             .await
-            .assert_status(StatusCode::NO_CONTENT);
+            .assert_status(StatusCode::NOT_FOUND);
     })
     .await;
 }
@@ -184,11 +185,6 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .await;
         assert_eq!(listed.status_code(), StatusCode::OK);
         let listed_body: Value = listed.json();
-        assert!(listed_body["keys"].as_array().unwrap().iter().any(|key| {
-            key["prefix"]
-                .as_str()
-                .is_some_and(|prefix| owner_key.starts_with(prefix))
-        }));
         assert!(listed_body.to_string().contains("my-client"));
         assert!(!listed_body.to_string().contains(secret));
         assert!(!listed_body.to_string().contains("key_hash"));
@@ -367,12 +363,6 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
             .await;
         missing.assert_status(StatusCode::NOT_FOUND);
         assert_eq!(denied.json::<Value>(), missing.json::<Value>());
-        let listed = request.get("/api/access-keys")
-            .add_header("Authorization", format!("Bearer {}", issuer.plaintext))
-            .add_header(WORKSPACE_HEADER, tenant.workspace_id.to_string())
-            .await.json::<Value>();
-        assert!(listed["keys"].as_array().unwrap().iter()
-            .any(|key| key["access_key_id"] == member_tenant_key.id.to_string()));
 
         let full_key = fixtures::basic_authorization(&record);
         let txn = ctx.db.begin().await.unwrap();
