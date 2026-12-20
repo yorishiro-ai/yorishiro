@@ -106,7 +106,11 @@ pub(crate) async fn issue_login_session(
     }
     let is_root =
         crate::models::iam_tenant_roots::Model::contains(&txn, tenant_id, user_id).await?;
-    let seconds = crate::models::access_keys::user_session_seconds(requested_seconds, is_root)?;
+    let seconds = crate::models::access_keys::user_session_seconds(
+        requested_seconds,
+        user.session_seconds,
+        is_root,
+    )?;
     let (expires_at, seconds) = crate::models::access_keys::session_expiry(
         crate::data::time::now().fixed_offset(),
         seconds,

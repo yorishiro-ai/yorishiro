@@ -50,8 +50,8 @@ pub struct TenantLoginRequest {
     pub user_name: String,
     pub password: String,
     /// Requested lifetime in seconds (900 to 129600).
-    /// Defaults to 12 hours for an IAM user.
-    /// Root sessions default to one hour and cannot exceed one hour.
+    /// Defaults to the IAM user's configured lifetime, or 12 hours if unset.
+    /// The request cannot exceed an administrator-set lifetime.
     pub duration_seconds: Option<u32>,
 }
 

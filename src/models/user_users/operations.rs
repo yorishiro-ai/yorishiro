@@ -191,6 +191,7 @@ pub(crate) async fn update_user(
     tenant_id: uuid::Uuid,
     user_id: uuid::Uuid,
     changes: BTreeMap<String, Option<String>>,
+    session_seconds: Option<i32>,
 ) -> Result<Model, YorishiroError> {
     // SQLite's write transaction already serializes writers; PostgreSQL needs a per-user lock before reading the map.
     crate::db::lock_for_update(conn, &format!("user-resource-tags:{user_id}"))
@@ -207,9 +208,31 @@ pub(crate) async fn update_user(
         )?;
         Some(std::mem::take(&mut user.resource_tags))
     };
+    if let Some(seconds) = session_seconds {
+        if user.tenant_id != Some(tenant_id) {
+            return Err(YorishiroError::Conflict {
+                message: "tenant root sign-in lifetime is fixed".into(),
+            });
+        }
+        let range = crate::models::access_keys::IAM_USER_SESSION_SECONDS_RANGE;
+        if !range.contains(&seconds) {
+            return Err(YorishiroError::ValidationFailed {
+                message: format!(
+                    "session_seconds must be between {} and {}",
+                    range.start(),
+                    range.end()
+                ),
+                details: vec![],
+                hint: "choose a lifetime between 1 hour and 90 days".into(),
+            });
+        }
+    }
     let mut active: ActiveModel = user.into();
     if let Some(tags) = tags {
         active.resource_tags = ActiveValue::Set(tags);
+    }
+    if session_seconds.is_some() {
+        active.session_seconds = ActiveValue::Set(session_seconds);
     }
     active
         .update(conn)

@@ -70,6 +70,8 @@ pub(crate) const ROOT_SESSION_SECONDS: u32 = 3600;
 const CLIENT_SESSION_SECONDS: u32 = 15 * 60;
 pub(crate) const SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> =
     CLIENT_SESSION_SECONDS..=36 * 3600;
+pub(crate) const IAM_USER_SESSION_SECONDS_RANGE: std::ops::RangeInclusive<i32> =
+    60 * 60..=90 * 24 * 60 * 60;
 
 pub(crate) fn session_expiry(
     now: chrono::DateTime<chrono::FixedOffset>,
@@ -100,17 +102,20 @@ pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroEr
 
 pub(crate) fn user_session_seconds(
     requested: Option<u32>,
+    configured: Option<i32>,
     is_root: bool,
 ) -> Result<u32, YorishiroError> {
     if is_root {
-        return Ok(requested
-            .map(|seconds| session_seconds(Some(seconds)))
-            .transpose()?
-            .map_or(ROOT_SESSION_SECONDS, |seconds| {
-                seconds.min(ROOT_SESSION_SECONDS)
-            }));
+        return Ok(ROOT_SESSION_SECONDS);
     }
-    session_seconds(requested)
+    let limit = configured.map(u32::try_from).transpose().internal()?;
+    match requested {
+        None => Ok(limit.unwrap_or(DEFAULT_SESSION_SECONDS)),
+        Some(seconds) => {
+            let seconds = session_seconds(Some(seconds))?;
+            Ok(limit.map_or(seconds, |limit| seconds.min(limit)))
+        }
+    }
 }
 
 /// Transport-specific credential material. Never format it for logs.
