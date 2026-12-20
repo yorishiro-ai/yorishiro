@@ -6,8 +6,7 @@ use aws_lc_rs::digest::{Context, SHA256};
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait};
 use sea_orm::{
-    AccessMode, ColumnTrait, DatabaseConnection, EntityTrait, FromQueryResult, IsolationLevel,
-    QueryFilter, QuerySelect, TransactionTrait,
+    ColumnTrait, DatabaseConnection, EntityTrait, FromQueryResult, QueryFilter, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -54,16 +53,7 @@ pub(crate) struct EntityDifferences {
 impl EntityManifest {
     /// Reads deployment-wide data from a quiescent database through the identity connection.
     pub(crate) async fn read(db: &DatabaseConnection) -> Result<Self, YorishiroError> {
-        let txn = if crate::db::is_sqlite(db) {
-            db.begin().await.internal()?
-        } else {
-            db.begin_with_config(
-                Some(IsolationLevel::RepeatableRead),
-                Some(AccessMode::ReadOnly),
-            )
-            .await
-            .internal()?
-        };
+        let txn = crate::db::begin_read_snapshot(db).await?;
         if system_maintenance::get(&txn).await?.mode != MaintenanceMode::FullLock {
             return Err(YorishiroError::Conflict {
                 message: "enter full_lock maintenance before verifying a cutover".into(),
