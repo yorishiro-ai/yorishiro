@@ -100,7 +100,7 @@ pub(crate) fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("CreateRole"),
                     "create_role",
-                    "Create an IAM role: a pinned OIDC trust and a workspace-scoped IAM policy for short-lived sessions.",
+                    "Create an IAM role with an OIDC trust policy and workspace-scoped permissions.",
                 )
             }),
         )

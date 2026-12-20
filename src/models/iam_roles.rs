@@ -1,8 +1,8 @@
 //! Immutable IAM role permissions and OIDC trust, scoped to a single tenant.
 
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use jsonwebtoken::DecodingKey;
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue::Set, Condition, DatabaseTransaction, QueryOrder};
+use sea_orm::{ActiveValue::Set, Condition, QueryOrder};
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::access_keys::Column as AccessKeyColumn;
@@ -20,8 +20,6 @@ const DEFAULT_SESSION_SECONDS: u32 = 60 * 60;
 /// AWS `MaxSessionDuration`: one hour to twelve hours.
 const MAX_SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> =
     DEFAULT_SESSION_SECONDS..=12 * 60 * 60;
-/// The longest remaining validity an assertion may have when it is exchanged.
-const MAX_ASSERTION_SECONDS: i64 = 3600;
 
 impl Model {
     /// Whether the tenant owns this role.
@@ -125,98 +123,6 @@ impl Model {
         .await?;
         txn.commit().await.internal()
     }
-
-    pub(crate) async fn exchange(
-        db: &DatabaseConnection,
-        role_id: Uuid,
-        assertion: &str,
-    ) -> Result<(access_keys::CreatedTenantAccessKey, u32), YorishiroError> {
-        if assertion.len() > 16_384 {
-            return Err(YorishiroError::Unauthenticated);
-        }
-        let role = Entity::find_by_id(role_id)
-            .one(db)
-            .await
-            .internal()?
-            .ok_or(YorishiroError::Unauthenticated)?;
-        let trust = role
-            .assume_role_policy
-            .as_ref()
-            .and_then(|value| trust::TrustPolicy::from_value(value).ok())
-            .ok_or(YorishiroError::Unauthenticated)?;
-        let assertion_expiry = role.verify(&trust, assertion)?;
-        crate::controllers::middleware::access_log::attributed(role.tenant_id);
-        let txn = lock_tenant(db, role.tenant_id).await?;
-        crate::models::tenant_tenants::Model::require_active(&txn, role.tenant_id).await?;
-        // The role is immutable. Rechecking its ID after locking rules out a concurrent removal.
-        if Entity::find_by_id(role.id)
-            .one(&txn)
-            .await
-            .internal()?
-            .is_none()
-        {
-            return Err(YorishiroError::Unauthenticated);
-        }
-        let now = crate::data::time::now();
-        let remaining = assertion_expiry - now.timestamp();
-        // A captured assertion can be replayed until it expires, so an issuer cannot hand out a long-lived one.
-        if !(1..=MAX_ASSERTION_SECONDS).contains(&remaining) {
-            return Err(YorishiroError::Unauthenticated);
-        }
-        let seconds = role
-            .session_seconds
-            .map(u32::try_from)
-            .transpose()
-            .internal()?
-            .unwrap_or(DEFAULT_SESSION_SECONDS);
-        let (expires_at, seconds) = access_keys::session_expiry(now.fixed_offset(), seconds, None);
-        let key =
-            access_keys::Entity::create_role_key(&txn, role.tenant_id, role.id, expires_at).await?;
-        txn.commit().await.internal()?;
-        tracing::info!(tenant_id = %role.tenant_id, role_id = %role.id, session_id = %key.id, "issued role session");
-        Ok((key, seconds))
-    }
-
-    fn verify(&self, trust: &trust::TrustPolicy, assertion: &str) -> Result<i64, YorishiroError> {
-        #[derive(serde::Deserialize)]
-        struct Claims {
-            exp: i64,
-            iss: String,
-            sub: String,
-            #[serde(default)]
-            aud: Option<trust::OneOrMany<String>>,
-        }
-        let issuers = trust.issuers();
-        let mut validation = Validation::new(Algorithm::RS256);
-        validation.leeway = 0;
-        validation.validate_nbf = true;
-        // The trust policy's conditions decide the audience.
-        validation.validate_aud = false;
-        validation.set_required_spec_claims(&["exp", "iss", "sub"]);
-        validation.set_issuer(&issuers);
-        let key = DecodingKey::from_rsa_pem(self.public_key_pem.as_bytes()).internal()?;
-        let claims = decode::<Claims>(assertion, &key, &validation)
-            .map_err(|_| YorishiroError::Unauthenticated)?
-            .claims;
-        let audiences = claims.aud.map_or_default(trust::OneOrMany::into_vec);
-        trust.allows(&trust::Claims {
-            issuer: &claims.iss,
-            subject: &claims.sub,
-            audiences: &audiences,
-        })?;
-        Ok(claims.exp)
-    }
-}
-
-async fn lock_tenant(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-) -> Result<DatabaseTransaction, YorishiroError> {
-    let txn = crate::db::begin_write(db).await.internal()?;
-    crate::db::lock_tenant_membership(&txn, tenant_id)
-        .await
-        .internal()?;
-    Ok(txn)
 }
 
 fn invalid(message: &str) -> YorishiroError {

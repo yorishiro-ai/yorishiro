@@ -31,20 +31,3 @@ impl From<crate::models::iam_roles::Model> for RoleRecord {
         }
     }
 }
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct WorkloadTokenRequest {
-    pub(crate) role_id: Uuid,
-    pub(crate) assertion: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-pub(crate) struct WorkloadTokenResponse {
-    #[serde(flatten)]
-    pub(crate) credentials: super::auth::SessionCredentialParts,
-    pub(crate) access_token: String,
-    pub(crate) session_id: Uuid,
-    pub(crate) token_type: &'static str,
-    pub(crate) expires_in: u32,
-}

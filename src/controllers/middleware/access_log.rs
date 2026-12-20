@@ -166,11 +166,6 @@ pub(crate) fn noted_session(key: &crate::models::access_keys::Model) {
     });
 }
 
-/// Attributes the call to a tenant resolved before authentication, such as the role of an OIDC exchange.
-pub(crate) fn attributed(tenant_id: Uuid) {
-    let _ = OPERATION.try_with(|operation| operation.borrow_mut().tenant_id = Some(tenant_id));
-}
-
 pub(crate) fn denied() {
     let _ = OPERATION.try_with(|operation| operation.borrow_mut().denied = true);
 }

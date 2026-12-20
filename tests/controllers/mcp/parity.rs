@@ -30,10 +30,6 @@ const REST_ONLY: &[(&str, &str)] = &[
         "ExchangeAccessToken",
         "trades a long-term key for a session",
     ),
-    (
-        "ExchangeWorkloadToken",
-        "trades an OIDC assertion for a session",
-    ),
     ("CliBrowserLogin", "browser page"),
     ("ApproveCliLogin", "browser approval"),
     (

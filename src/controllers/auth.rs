@@ -16,10 +16,9 @@ use crate::controllers::middleware::auth::{RequestAuth, extract_credential};
 use crate::controllers::openapi::Routes;
 use crate::data::tenant_policy::TenantCap;
 use crate::dtos::auth::{
-    LoginResponse, RootLoginRequest, SessionCredentialParts, SignupRequest, SignupResponse,
-    TenantLoginRequest, WebLoginResponse,
+    LoginResponse, RootLoginRequest, SignupRequest, SignupResponse, TenantLoginRequest,
+    WebLoginResponse,
 };
-use crate::dtos::roles::{WorkloadTokenRequest, WorkloadTokenResponse};
 use crate::error::YorishiroError;
 use crate::models::access_keys::{CreatedTenantAccessKey, SessionSource};
 use crate::models::{tenancy, user_users};
@@ -158,24 +157,6 @@ async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Sta
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn workload_token(
-    State(ctx): State<AppContext>,
-    Json(body): Json<WorkloadTokenRequest>,
-) -> Result<(HeaderMap, Json<WorkloadTokenResponse>), ApiError> {
-    let (session, expires_in) =
-        crate::models::iam_roles::Model::exchange(&ctx.db, body.role_id, &body.assertion).await?;
-    Ok((
-        credential_response_headers(),
-        Json(WorkloadTokenResponse {
-            credentials: SessionCredentialParts::try_from(&session)?,
-            access_token: session.plaintext,
-            session_id: session.id,
-            token_type: "Bearer",
-            expires_in,
-        }),
-    ))
-}
-
 pub fn routes() -> Routes {
     Routes::new()
         .tag("community")
@@ -248,16 +229,6 @@ pub fn routes() -> Routes {
                     .description("Revoke the current browser session and clear its cookie.")
                     .security_requirement("web_session")
                     .response::<204, ()>()
-            }),
-        )
-        .add(
-            "/workload/token",
-            aide::axum::routing::post_with(workload_token, |op| {
-                op.id("ExchangeWorkloadToken")
-                    .description(
-                        "Exchange an RS256 OIDC assertion for a 15-minute workspace role session.",
-                    )
-                    .response::<200, Json<WorkloadTokenResponse>>()
             }),
         )
         .add(
