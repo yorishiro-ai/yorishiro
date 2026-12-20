@@ -146,7 +146,7 @@ pub(crate) async fn embedding_provider(
 ) -> Result<Option<std::sync::Arc<dyn crate::services::embedding::EmbeddingProvider>>, YorishiroError>
 {
     let revision = embedding_revision(&ctx.db, workspace_id).await?;
-    let provider = crate::workspace_embedding_provider(ctx, workspace_id)
+    let provider = crate::models::workspace_embedding_keys::configured_provider(ctx, workspace_id)
         .await?
         .or_else(|| {
             ctx.shared_store
@@ -169,7 +169,9 @@ pub(crate) async fn effective_embedding_metadata(
     workspace_id: Uuid,
     settings: &crate::data::settings::Settings,
 ) -> Result<Option<crate::services::embedding::EmbeddingMetadata>, YorishiroError> {
-    if let Some(metadata) = crate::workspace_embedding_metadata(&ctx.db, workspace_id).await? {
+    if let Some(metadata) =
+        crate::models::workspace_embedding_keys::configured_metadata(ctx, workspace_id).await?
+    {
         return Ok(Some(metadata));
     }
     crate::services::embedding::deployment_embedding_metadata(settings)

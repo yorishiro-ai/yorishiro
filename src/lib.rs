@@ -58,26 +58,6 @@ pub mod edition {
         active::publish_official_templates(ctx).await;
     }
 
-    pub(crate) async fn workspace_embedding_provider(
-        ctx: &AppContext,
-        workspace_id: uuid::Uuid,
-    ) -> std::result::Result<
-        Option<std::sync::Arc<dyn crate::services::embedding::EmbeddingProvider>>,
-        crate::YorishiroError,
-    > {
-        active::workspace_embedding_provider(ctx, workspace_id).await
-    }
-
-    pub(crate) async fn workspace_embedding_metadata(
-        conn: &sea_orm::DatabaseConnection,
-        workspace_id: uuid::Uuid,
-    ) -> std::result::Result<
-        Option<crate::services::embedding::EmbeddingMetadata>,
-        crate::YorishiroError,
-    > {
-        active::workspace_embedding_metadata(conn, workspace_id).await
-    }
-
     #[cfg(not(feature = "enterprise"))]
     mod community {
         use loco_rs::{Result, app::AppContext, task::Tasks};
@@ -85,34 +65,6 @@ pub mod edition {
         use crate::app::RouteMounts;
         use crate::controllers::mcp::McpToolSet;
         use crate::workers::registry::WorkerRegistry;
-
-        #[expect(
-            clippy::unused_async,
-            reason = "edition contributions share an async provider lookup contract"
-        )]
-        pub(super) async fn workspace_embedding_provider(
-            _ctx: &AppContext,
-            _workspace_id: uuid::Uuid,
-        ) -> std::result::Result<
-            Option<std::sync::Arc<dyn crate::services::embedding::EmbeddingProvider>>,
-            crate::YorishiroError,
-        > {
-            Ok(None)
-        }
-
-        #[expect(
-            clippy::unused_async,
-            reason = "edition contributions share an async metadata lookup contract"
-        )]
-        pub(super) async fn workspace_embedding_metadata(
-            _conn: &sea_orm::DatabaseConnection,
-            _workspace_id: uuid::Uuid,
-        ) -> std::result::Result<
-            Option<crate::services::embedding::EmbeddingMetadata>,
-            crate::YorishiroError,
-        > {
-            Ok(None)
-        }
 
         #[expect(
             clippy::unnecessary_wraps,
@@ -175,5 +127,4 @@ pub mod tasks;
 pub mod workers;
 
 pub use app::App;
-pub(crate) use edition::{workspace_embedding_metadata, workspace_embedding_provider};
 pub use error::YorishiroError;

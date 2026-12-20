@@ -1,6 +1,14 @@
 pub use crate::models::_entities::workspace_embedding_keys::{ActiveModel, Entity, Model};
 
 use std::fmt;
+use std::sync::Arc;
+
+use loco_rs::app::AppContext;
+use loco_rs::prelude::async_trait;
+use uuid::Uuid;
+
+use crate::YorishiroError;
+use crate::services::embedding::{EmbeddingMetadata, EmbeddingProvider};
 
 impl fmt::Debug for Model {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -18,3 +26,49 @@ impl fmt::Debug for Model {
 }
 
 crate::models::stamped::stamped_behavior!(created, updated);
+
+/// Supplies a workspace's own embedding identity.
+///
+/// An edition installs one in `shared_store`; without one every workspace uses the deployment's provider.
+#[async_trait]
+pub(crate) trait WorkspaceEmbeddingResolver: Send + Sync {
+    async fn provider(
+        &self,
+        ctx: &AppContext,
+        workspace_id: Uuid,
+    ) -> Result<Option<Arc<dyn EmbeddingProvider>>, YorishiroError>;
+
+    async fn metadata(
+        &self,
+        ctx: &AppContext,
+        workspace_id: Uuid,
+    ) -> Result<Option<EmbeddingMetadata>, YorishiroError>;
+}
+
+/// The workspace override on the deployment provider, when an edition supplies one.
+pub(crate) async fn configured_provider(
+    ctx: &AppContext,
+    workspace_id: Uuid,
+) -> Result<Option<Arc<dyn EmbeddingProvider>>, YorishiroError> {
+    match ctx
+        .shared_store
+        .get::<Arc<dyn WorkspaceEmbeddingResolver>>()
+    {
+        Some(resolver) => resolver.provider(ctx, workspace_id).await,
+        None => Ok(None),
+    }
+}
+
+/// The workspace override on the deployment embedding identity, when an edition supplies one.
+pub(crate) async fn configured_metadata(
+    ctx: &AppContext,
+    workspace_id: Uuid,
+) -> Result<Option<EmbeddingMetadata>, YorishiroError> {
+    match ctx
+        .shared_store
+        .get::<Arc<dyn WorkspaceEmbeddingResolver>>()
+    {
+        Some(resolver) => resolver.metadata(ctx, workspace_id).await,
+        None => Ok(None),
+    }
+}
