@@ -5,6 +5,7 @@ use axum::response::{IntoResponse, Response};
 use loco_rs::app::AppContext;
 
 use crate::controllers::middleware::auth::{RequestAuth, extract_credential};
+use crate::dtos::auth::SessionCredentialParts;
 use crate::error::YorishiroError;
 use crate::models::access_keys::{Entity, PresentedCredential};
 
@@ -22,10 +23,8 @@ pub(super) struct TokenResponse {
     access_token: String,
     token_type: &'static str,
     expires_in: u32,
-    /// The same session split the way an AWS SDK takes credentials.
-    access_key_id: String,
-    secret_access_key: String,
-    session_token: String,
+    #[serde(flatten)]
+    credentials: SessionCredentialParts,
 }
 
 pub(super) async fn exchange(
@@ -86,17 +85,11 @@ async fn exchange_token(
     let (key, expires_in) = Entity::exchange_long_term_key(&ctx.db, &caller, form.duration_seconds)
         .await
         .map_err(|error| token_error(&error))?;
-    let (access_key_id, secret_access_key, session_token) = key.parts();
-    let access_key_id = access_key_id.to_owned();
-    let secret_access_key = secret_access_key.to_owned();
-    let session_token = session_token.to_owned();
     Ok(TokenResponse {
+        credentials: SessionCredentialParts::try_from(&key).map_err(|error| token_error(&error))?,
         access_token: key.plaintext,
         token_type: "Bearer",
         expires_in,
-        access_key_id,
-        secret_access_key,
-        session_token,
     })
 }
 

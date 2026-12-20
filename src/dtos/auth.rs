@@ -50,7 +50,8 @@ pub struct TenantLoginRequest {
     pub user_name: String,
     pub password: String,
     /// Requested lifetime in seconds (900 to 129600).
-    /// Defaults to the user's configured lifetime or 43200, and cannot exceed a configured lifetime.
+    /// Defaults to 12 hours for an IAM user.
+    /// Root sessions default to one hour and cannot exceed one hour.
     pub duration_seconds: Option<u32>,
 }
 
@@ -64,6 +65,32 @@ pub struct LoginResponse {
     pub tenant_id: Uuid,
     pub user_id: Uuid,
     pub expires_in: u32,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct SessionCredentialParts {
+    access_key_id: String,
+    secret_access_key: String,
+    session_token: String,
+}
+
+impl TryFrom<&crate::models::access_keys::CreatedTenantAccessKey> for SessionCredentialParts {
+    type Error = crate::error::YorishiroError;
+
+    fn try_from(
+        session: &crate::models::access_keys::CreatedTenantAccessKey,
+    ) -> Result<Self, Self::Error> {
+        use crate::error::OptionExt;
+
+        let (access_key_id, secret_access_key, session_token) = session
+            .parts()
+            .or_internal("issued session is missing credential parts")?;
+        Ok(Self {
+            access_key_id: access_key_id.into(),
+            secret_access_key: secret_access_key.into(),
+            session_token: session_token.into(),
+        })
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

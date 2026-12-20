@@ -16,9 +16,10 @@ crate::models::stamped::stamped_behavior!(id, created);
 
 mod trust;
 
-const DEFAULT_SESSION_SECONDS: u32 = 3600;
+const DEFAULT_SESSION_SECONDS: u32 = 60 * 60;
 /// AWS `MaxSessionDuration`: one hour to twelve hours.
-const MAX_SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> = 3600..=43_200;
+const MAX_SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> =
+    DEFAULT_SESSION_SECONDS..=12 * 60 * 60;
 /// The longest remaining validity an assertion may have when it is exchanged.
 const MAX_ASSERTION_SECONDS: i64 = 3600;
 
@@ -46,7 +47,11 @@ impl Model {
         session_seconds: Option<u32>,
     ) -> Result<Self, YorishiroError> {
         if session_seconds.is_some_and(|seconds| !MAX_SESSION_SECONDS_RANGE.contains(&seconds)) {
-            return Err(invalid("session_seconds must be between 3600 and 43200"));
+            return Err(invalid(&format!(
+                "session_seconds must be between {} and {}",
+                MAX_SESSION_SECONDS_RANGE.start(),
+                MAX_SESSION_SECONDS_RANGE.end()
+            )));
         }
         trust::TrustPolicy::from_value(&assume_role_policy)?.validate()?;
         let txn = access::begin_tenant(db, actor, Action::CreateRole).await?;

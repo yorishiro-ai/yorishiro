@@ -250,20 +250,8 @@ pub async fn create_user(
     password: &str,
     resource_tags: serde_json::Value,
 ) -> Result<Model, YorishiroError> {
-    if password.chars().count() < MIN_TENANT_PASSWORD_CHARS {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!(
-                "password must contain at least {MIN_TENANT_PASSWORD_CHARS} characters"
-            ),
-            details: vec![],
-            hint: "choose a longer password".into(),
-        });
-    }
-    let password = password.to_owned();
-    let password_hash = tokio::task::spawn_blocking(move || hash::hash_password(&password))
-        .await
-        .internal()?
-        .internal()?;
+    validate_password(password)?;
+    let password_hash = hash_blocking(password).await?;
 
     let active = ActiveModel {
         email: ActiveValue::Set(Some(email.to_string())),

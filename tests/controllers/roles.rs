@@ -157,6 +157,15 @@ async fn workload_oidc_renews_without_long_term_keys_and_revokes_live_sessions()
         let first = first.json::<Value>();
         let first_key = first["access_token"].as_str().unwrap();
         assert!(first_key.starts_with("YSIA"));
+        assert_eq!(
+            first_key,
+            format!(
+                "{}_{}_{}",
+                first["access_key_id"].as_str().unwrap(),
+                first["secret_access_key"].as_str().unwrap(),
+                first["session_token"].as_str().unwrap(),
+            ),
+        );
         assert_eq!(first["expires_in"], 3_600);
         let identity = |key: &str| {
             request

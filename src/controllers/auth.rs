@@ -16,8 +16,8 @@ use crate::controllers::middleware::auth::{RequestAuth, extract_credential};
 use crate::controllers::openapi::Routes;
 use crate::data::tenant_policy::TenantCap;
 use crate::dtos::auth::{
-    LoginResponse, RootLoginRequest, SignupRequest, SignupResponse, TenantLoginRequest,
-    WebLoginResponse,
+    LoginResponse, RootLoginRequest, SessionCredentialParts, SignupRequest, SignupResponse,
+    TenantLoginRequest, WebLoginResponse,
 };
 use crate::dtos::roles::{WorkloadTokenRequest, WorkloadTokenResponse};
 use crate::error::YorishiroError;
@@ -167,6 +167,7 @@ async fn workload_token(
     Ok((
         credential_response_headers(),
         Json(WorkloadTokenResponse {
+            credentials: SessionCredentialParts::try_from(&session)?,
             access_token: session.plaintext,
             session_id: session.id,
             token_type: "Bearer",

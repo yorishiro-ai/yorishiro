@@ -12,6 +12,7 @@ pub(crate) enum SessionSource {
     Password,
     WebPassword,
     AccessKey(Uuid),
+    WorkloadOidc,
     Browser(Uuid),
     McpOAuth(Uuid),
     RestOAuth(Uuid),
@@ -31,6 +32,7 @@ impl SessionSource {
         match self {
             Self::Password | Self::WebPassword => (Self::PASSWORD, None),
             Self::AccessKey(id) => ("access_key", Some(id)),
+            Self::WorkloadOidc => ("workload_oidc", None),
             Self::Browser(id) => (Self::BROWSER, Some(id)),
             Self::McpOAuth(id) => (Self::MCP_OAUTH, Some(id)),
             Self::RestOAuth(id) => (Self::REST_OAUTH, Some(id)),
@@ -65,8 +67,9 @@ const KEY_PREFIX_LENGTH: usize = 12;
 const KEY_SECRET_LENGTH: usize = 48;
 pub(crate) const DEFAULT_SESSION_SECONDS: u32 = 12 * 3600;
 pub(crate) const ROOT_SESSION_SECONDS: u32 = 3600;
-const CLIENT_SESSION_SECONDS: u32 = 900;
-pub(crate) const SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> = 900..=129_600;
+const CLIENT_SESSION_SECONDS: u32 = 15 * 60;
+pub(crate) const SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> =
+    CLIENT_SESSION_SECONDS..=36 * 3600;
 
 pub(crate) fn session_expiry(
     now: chrono::DateTime<chrono::FixedOffset>,
@@ -85,7 +88,11 @@ pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroEr
         return Ok(seconds);
     }
     Err(YorishiroError::ValidationFailed {
-        message: "duration_seconds must be between 900 and 129600".into(),
+        message: format!(
+            "duration_seconds must be between {} and {}",
+            SESSION_SECONDS_RANGE.start(),
+            SESSION_SECONDS_RANGE.end()
+        ),
         details: vec![],
         hint: "omit duration_seconds to use the 12-hour default".into(),
     })
@@ -401,17 +408,13 @@ pub struct CreatedTenantAccessKey {
 }
 
 impl CreatedTenantAccessKey {
-    /// The `STS`-style parts of a session: the public id, the secret and the token.
+    /// Returns the public ID, secret and token for a three-part session.
     #[must_use]
-    pub fn parts(&self) -> (&str, &str, &str) {
-        let (id_and_secret, token) = self
-            .plaintext
-            .rsplit_once('_')
-            .unwrap_or((&self.plaintext, ""));
-        let (id, secret) = id_and_secret
-            .rsplit_once('_')
-            .unwrap_or((id_and_secret, ""));
-        (id, secret, token)
+    pub fn parts(&self) -> Option<(&str, &str, &str)> {
+        let (id, rest) = self.plaintext.split_once('_')?;
+        let (secret, token) = rest.split_once('_')?;
+        (!id.is_empty() && !secret.is_empty() && !token.is_empty() && !token.contains('_'))
+            .then_some((id, secret, token))
     }
 }
 
