@@ -246,14 +246,17 @@ pub async fn reap_due(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<u64, YorishiroError> {
     use crate::models::_entities::tenant_tenants::Column;
-    let mut scheduled = super::Entity::find()
+    use sea_orm::sea_query::{Expr, ExprTrait};
+
+    // SQLite stores timestamps as text that may carry different offsets, so both sides compare through `julianday` there.
+    let instant = |value| crate::db::dialect::instant(db, value);
+    let scheduled = super::Entity::find()
         .filter(Column::DeleteScheduledAt.is_not_null())
-        .filter(Column::Id.ne(super::INFRASTRUCTURE_TENANT_ID));
-    // PostgreSQL compares instants directly; SQLite stores text that may carry different offsets.
-    if !crate::db::is_sqlite(db) {
-        scheduled = scheduled.filter(Column::DeleteScheduledAt.lte(now));
-    }
-    let scheduled = scheduled.all(db).await.internal()?;
+        .filter(Column::Id.ne(super::INFRASTRUCTURE_TENANT_ID))
+        .filter(instant(Expr::col(Column::DeleteScheduledAt)).lte(instant(Expr::value(now))))
+        .all(db)
+        .await
+        .internal()?;
     let mut deleted = 0u64;
     for candidate in scheduled {
         if candidate
