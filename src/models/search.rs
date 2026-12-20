@@ -344,11 +344,6 @@ pub async fn search_by_vector(
         }
     };
     rows.retain(|row| row.matches_filter && row.distance.is_some_and(f64::is_finite));
-    if backend == sea_orm::DatabaseBackend::Sqlite
-        && let Some(filter) = &query.filter
-    {
-        rows.retain(|row| super::json_containment::contains(&row.entity.data, filter));
-    }
     rows.sort_by(|a, b| {
         a.distance
             .unwrap_or(f64::INFINITY)
