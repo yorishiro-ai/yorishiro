@@ -80,7 +80,7 @@ async fn role_policy_attachments_can_be_managed() {
             .add_header("Authorization", &root)
             .await;
         listed.assert_status_ok();
-        assert!(listed.json::<Vec<Value>>().is_empty());
+        assert_eq!(listed.json::<Value>(), json!([]));
     })
     .await;
 }
