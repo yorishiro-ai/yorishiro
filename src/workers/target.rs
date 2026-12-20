@@ -181,7 +181,9 @@ pub(crate) async fn resolve_worker_class(
     ctx: &loco_rs::app::AppContext,
     workspace_id: Uuid,
 ) -> Result<WorkerClass, YorishiroError> {
-    Ok(crate::workspace_worker_class(&ctx.db, workspace_id)
-        .await?
-        .unwrap_or(WorkerClass::Shared))
+    Ok(
+        crate::models::workspace_worker_classes::assigned(&ctx.db, workspace_id)
+            .await?
+            .unwrap_or(WorkerClass::Shared),
+    )
 }

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use loco_rs::prelude::async_trait;
 use loco_rs::{Result, app::AppContext, task::Tasks};
 
 use crate::app::RouteMounts;
@@ -12,28 +13,27 @@ use crate::edition::ee::controllers;
 use crate::edition::ee::controllers::middleware::edition;
 use crate::workers::registry::WorkerRegistry;
 
-pub(crate) async fn quota_override(
-    ctx: &AppContext,
-    tenant_id: uuid::Uuid,
-) -> std::result::Result<Option<crate::data::quotas::Quotas>, crate::YorishiroError> {
-    use crate::edition::ee::data::plan::{Plan, PlanPolicy};
-    if PlanPolicy::current(ctx)? == PlanPolicy::Disabled {
-        return Ok(None);
-    }
-    let plan = Plan::for_tenant(ctx, tenant_id).await?;
-    let caps = plan.caps();
-    Ok(Some(crate::data::quotas::Quotas {
-        workspaces: caps.max_workspaces,
-        entities: caps.default_max_entities,
-    }))
-}
+/// Plan-based quotas: the tenant's plan caps, unless plan policies are disabled.
+struct PlanQuotas;
 
-pub(crate) async fn workspace_worker_class(
-    conn: &sea_orm::DatabaseConnection,
-    workspace_id: uuid::Uuid,
-) -> std::result::Result<Option<crate::workers::embedding_sync::WorkerClass>, crate::YorishiroError>
-{
-    crate::edition::ee::models::workspace_worker_classes::get(conn, workspace_id).await
+#[async_trait]
+impl crate::data::quotas::QuotaPolicy for PlanQuotas {
+    async fn quotas(
+        &self,
+        ctx: &AppContext,
+        tenant_id: uuid::Uuid,
+    ) -> std::result::Result<crate::data::quotas::Quotas, crate::YorishiroError> {
+        use crate::edition::ee::data::plan::{Plan, PlanPolicy};
+        if PlanPolicy::current(ctx)? == PlanPolicy::Disabled {
+            return Ok(crate::data::quotas::Quotas::default());
+        }
+        let plan = Plan::for_tenant(ctx, tenant_id).await?;
+        let caps = plan.caps();
+        Ok(crate::data::quotas::Quotas {
+            workspaces: caps.max_workspaces,
+            entities: caps.default_max_entities,
+        })
+    }
 }
 
 pub(crate) async fn workspace_embedding_provider(
@@ -84,6 +84,8 @@ pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
     let reindex: Arc<dyn crate::workers::reindex::ReindexStrategy> =
         Arc::new(crate::edition::ee::workers::reindex::PartitionedReindex);
     ctx.shared_store.insert(reindex);
+    let quotas: Arc<dyn crate::data::quotas::QuotaPolicy> = Arc::new(PlanQuotas);
+    ctx.shared_store.insert(quotas);
     crate::edition::ee::initializers::queue::install(ctx)?;
     crate::edition::ee::initializers::licence::install(ctx);
     Ok(())

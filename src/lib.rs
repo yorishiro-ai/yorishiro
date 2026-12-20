@@ -26,13 +26,6 @@ pub mod edition {
     #[cfg(feature = "enterprise")]
     use ee::app as active;
 
-    pub(crate) async fn quota_override(
-        ctx: &AppContext,
-        tenant_id: uuid::Uuid,
-    ) -> std::result::Result<Option<crate::data::quotas::Quotas>, crate::YorishiroError> {
-        active::quota_override(ctx, tenant_id).await
-    }
-
     #[must_use]
     pub fn workers() -> WorkerRegistry {
         active::workers(WorkerRegistry::community())
@@ -65,16 +58,6 @@ pub mod edition {
         active::publish_official_templates(ctx).await;
     }
 
-    pub(crate) async fn workspace_worker_class(
-        conn: &sea_orm::DatabaseConnection,
-        workspace_id: uuid::Uuid,
-    ) -> std::result::Result<
-        Option<crate::workers::embedding_sync::WorkerClass>,
-        crate::YorishiroError,
-    > {
-        active::workspace_worker_class(conn, workspace_id).await
-    }
-
     pub(crate) async fn workspace_embedding_provider(
         ctx: &AppContext,
         workspace_id: uuid::Uuid,
@@ -102,32 +85,6 @@ pub mod edition {
         use crate::app::RouteMounts;
         use crate::controllers::mcp::McpToolSet;
         use crate::workers::registry::WorkerRegistry;
-
-        #[expect(
-            clippy::unused_async,
-            reason = "edition contributions share an async quota lookup contract"
-        )]
-        pub(super) async fn quota_override(
-            _ctx: &AppContext,
-            _tenant_id: uuid::Uuid,
-        ) -> std::result::Result<Option<crate::data::quotas::Quotas>, crate::YorishiroError>
-        {
-            Ok(None)
-        }
-
-        #[expect(
-            clippy::unused_async,
-            reason = "edition contributions share an async workspace lookup contract"
-        )]
-        pub(super) async fn workspace_worker_class(
-            _conn: &sea_orm::DatabaseConnection,
-            _workspace_id: uuid::Uuid,
-        ) -> std::result::Result<
-            Option<crate::workers::embedding_sync::WorkerClass>,
-            crate::YorishiroError,
-        > {
-            Ok(None)
-        }
 
         #[expect(
             clippy::unused_async,
@@ -218,8 +175,5 @@ pub mod tasks;
 pub mod workers;
 
 pub use app::App;
-pub(crate) use edition::{
-    quota_override, workspace_embedding_metadata, workspace_embedding_provider,
-    workspace_worker_class,
-};
+pub(crate) use edition::{workspace_embedding_metadata, workspace_embedding_provider};
 pub use error::YorishiroError;
