@@ -35,9 +35,9 @@ Rust-analyzer 1.100.0 reads local diagnostic settings from `rust-analyzer.toml`,
 
 Linux builds use the repository `.cargo/config.toml`, which requires `mold`.
 Install it, and `uv` for the Python checks, before running Cargo locally.
-Run `make -j2 build-ce build-ee` to build both editions concurrently.
-Make writes the CE binary under `target/debug` and the EE binary under `target/ee/debug` by default.
-Set `CARGO_TARGET_DIR` or `CARGO_EE_TARGET_DIR` to override either output location.
+Run `make build-ce` or `make build-ee` to build the edition you need.
+Both editions share Cargo's `target` directory by default, and the last build supplies `target/debug/yorishiro`.
+Set `CARGO_TARGET_DIR` to override the shared output location.
 Run `make docker-image EDITION=ce` for one local image, or `make docker-release` to package the release binaries in `dist-binary/ce` and `dist-binary/ee` into both release images with Bake.
 
 ```console
