@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::YorishiroError;
 use crate::services::embedding::EmbeddingProviderAvailability;
 use crate::workers::embedding_sync::WorkerClass;
+use crate::workers::lifecycle::WorkStatus;
 
 const MAX_REINDEX_ATTEMPTS: usize = 3;
 
@@ -162,6 +163,19 @@ pub(crate) async fn note_publication(
     Ok(())
 }
 
+/// Reinterprets a reindex job for an edition that partitions the work.
+///
+/// An edition installs one in `shared_store`; the worker asks it first and falls back to the whole-workspace path when it declines.
+#[async_trait]
+pub(crate) trait ReindexStrategy: Send + Sync {
+    /// Takes over the job when it returns an outcome; `None` leaves the job to the whole-workspace path.
+    async fn perform(
+        &self,
+        ctx: &AppContext,
+        args: &ReindexArgs,
+    ) -> loco_rs::Result<Option<WorkStatus>>;
+}
+
 /// It declares no tags and no queue: the durable dispatcher records the resolved target in the outbox.
 pub struct ReindexWorker {
     ctx: AppContext,
@@ -174,8 +188,6 @@ impl BackgroundWorker<ReindexArgs> for ReindexWorker {
     }
 
     async fn perform(&self, args: ReindexArgs) -> loco_rs::Result<()> {
-        use crate::workers::lifecycle::WorkStatus;
-
         crate::workers::lifecycle::perform_with_lifecycle(
             &self.ctx,
             args.lifecycle_id,
@@ -183,7 +195,12 @@ impl BackgroundWorker<ReindexArgs> for ReindexWorker {
             args.workspace_id,
             Self::class_name(),
             || async {
-                if let Some(outcome) = crate::perform_partitioned_reindex(&self.ctx, &args).await? {
+                if let Some(strategy) = self
+                    .ctx
+                    .shared_store
+                    .get::<std::sync::Arc<dyn ReindexStrategy>>()
+                    && let Some(outcome) = strategy.perform(&self.ctx, &args).await?
+                {
                     return Ok(outcome);
                 }
                 perform_reindex(&self.ctx, &args).await?;
