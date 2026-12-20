@@ -195,7 +195,7 @@ pub struct KeyGrant {
     pub identity_kind: &'static str,
     /// How the credential works: `long_term`, `temporary`, `web_session`, `mcp_oauth`, `rest_oauth` or `legacy`.
     pub credential_kind: String,
-    /// How a session was obtained, such as `password`, `access_key` or `workload_oidc`; absent for long-term keys.
+    /// How a session was obtained, such as `password`, `access_key` or an OAuth source; absent for long-term keys.
     pub session_source: Option<String>,
     /// The key or session this session was issued from, when there is one.
     pub session_issuer_key_id: Option<Uuid>,
