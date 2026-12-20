@@ -181,6 +181,24 @@ impl PresentedCredential<'_> {
 }
 
 db_enum! {
+    /// Who a credential acts as.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IdentityKind {
+        User = "user",
+        Service = "service",
+    }
+}
+
+impl IdentityKind {
+    pub(crate) const fn of(user_id: Option<Uuid>) -> Self {
+        match user_id {
+            Some(_) => Self::User,
+            None => Self::Service,
+        }
+    }
+}
+
+db_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CredentialKind {
         Legacy = "legacy",
@@ -206,11 +224,11 @@ pub struct KeyGrant {
     pub enabled: bool,
     pub tenant_id: Uuid,
     pub user_id: Option<Uuid>,
-    pub identity_kind: &'static str,
+    pub identity_kind: IdentityKind,
     /// How the credential works: `long_term`, `temporary`, `web_session`, `mcp_oauth`, `rest_oauth` or `legacy`.
-    pub credential_kind: String,
+    pub credential_kind: CredentialKind,
     /// How a session was obtained, such as `password`, `access_key` or an OAuth source; absent for long-term keys.
-    pub session_source: Option<String>,
+    pub session_source: Option<SessionSourceKind>,
     /// The key or session this session was issued from, when there is one.
     pub session_issuer_key_id: Option<Uuid>,
     /// The IAM role a role session was issued for.
@@ -280,8 +298,8 @@ impl Model {
         .await
     }
 
-    pub(crate) fn grant_metadata(&self) -> KeyGrant {
-        KeyGrant {
+    pub(crate) fn grant_metadata(&self) -> Result<KeyGrant, YorishiroError> {
+        Ok(KeyGrant {
             state: if self.revoked_at.is_some() {
                 KeyState::Revoked
             } else if !self.enabled {
@@ -296,16 +314,16 @@ impl Model {
             enabled: self.enabled,
             tenant_id: self.tenant_id,
             user_id: self.user_id,
-            identity_kind: if self.user_id.is_some() {
-                "user"
-            } else {
-                "service"
-            },
-            credential_kind: self.kind.clone(),
-            session_source: self.session_source.clone(),
+            identity_kind: IdentityKind::of(self.user_id),
+            credential_kind: CredentialKind::from_db_str(&self.kind).ok_or_else(|| {
+                YorishiroError::Internal(
+                    format!("unknown credential kind in database: {}", self.kind).into(),
+                )
+            })?,
+            session_source: SessionSourceKind::of(self.session_source.as_deref()),
             session_issuer_key_id: self.session_issuer_key_id,
             role_id: self.role_id,
-        }
+        })
     }
 }
 
