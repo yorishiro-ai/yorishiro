@@ -5,33 +5,49 @@ use super::{
     FromQueryResult, Model, PresentedCredential, QueryFilter, ResultExt, Uuid, YorishiroError,
 };
 
+/// What a verified credential says about its owner, before the workspace is resolved.
+struct ResolvedKey {
+    id: Uuid,
+    tenant_id: Uuid,
+    user_id: Option<Uuid>,
+}
+
+/// A signed request's key, with what the signature is checked against.
+#[derive(FromQueryResult)]
+struct SignedKey {
+    id: Uuid,
+    tenant_id: Uuid,
+    user_id: Option<Uuid>,
+    secret_ciphertext: Option<Vec<u8>>,
+    session_token_hash: Option<Vec<u8>>,
+}
+
 impl Entity {
     pub(crate) async fn authenticate_for_app(
         app: &loco_rs::app::AppContext,
         presented_key: &PresentedCredential<'_>,
         requested_workspace: Option<Uuid>,
     ) -> Result<AuthContext, YorishiroError> {
-        if crate::db::is_sqlite(&app.db) {
-            Self::authenticate_sqlite(&app.db, presented_key, requested_workspace).await
+        let key = if crate::db::is_sqlite(&app.db) {
+            Self::credential_sqlite(&app.db, presented_key)
+                .await?
+                .ok_or(YorishiroError::Unauthenticated)?
         } else {
-            let db = DbHandle::of(app)?;
-            Self::authenticate(&db, presented_key, requested_workspace).await
-        }
+            Self::credential(&DbHandle::of(app)?, presented_key).await?
+        };
+        Self::authorized(app, key, requested_workspace).await
     }
 
     /// Verifies a presented raw access key and resolves the tenant it belongs to and the workspace it acts on.
     ///
     /// The tenant is not known yet, so the RLS session variables cannot be set, which is why this takes the whole [`DbHandle`] rather than a scoped connection.
     /// The `authenticate_access_key` SECURITY DEFINER function reads through RLS and returns only `id`, `tenant_id` and `user_id`, never `key_hash`.
-    ///
-    /// The workspace is `requested_workspace` when present, otherwise the tenant's only workspace, otherwise none.
-    pub async fn authenticate(
+    async fn credential(
         db: &DbHandle,
         presented_key: &PresentedCredential<'_>,
-        requested_workspace: Option<Uuid>,
-    ) -> Result<AuthContext, YorishiroError> {
+    ) -> Result<ResolvedKey, YorishiroError> {
         use sea_orm::sea_query::{Alias, Expr, Func, Query};
-        #[derive(sea_orm::FromQueryResult)]
+        #[derive(FromQueryResult)]
         struct Credential {
             id: Uuid,
             tenant_id: Uuid,
@@ -54,21 +70,48 @@ impl Entity {
             .one(&conn)
             .await
             .internal()?;
-
-        let row = row.ok_or(YorishiroError::Unauthenticated)?;
-        let workspace_id = Self::resolve_key_workspace(
-            &db.identity_connection(),
-            row.tenant_id,
-            requested_workspace,
-        )
-        .await?;
-        AuthContext {
-            access_key_id: row.id,
-            workspace_id,
+        row.map(|row| ResolvedKey {
+            id: row.id,
             tenant_id: row.tenant_id,
             user_id: row.user_id,
+        })
+        .ok_or(YorishiroError::Unauthenticated)
+    }
+
+    /// SQLite equivalent of [`Self::credential`], for a deployment with no `DbHandle`.
+    ///
+    /// SQLite has no RLS, so this queries the tables directly instead of calling the SECURITY DEFINER function.
+    async fn credential_sqlite(
+        conn: &impl ConnectionTrait,
+        presented_key: &PresentedCredential<'_>,
+    ) -> Result<Option<ResolvedKey>, YorishiroError> {
+        Ok(Self::find_sqlite_auth_context(conn, presented_key)
+            .await?
+            .map(|key| ResolvedKey {
+                id: key.id,
+                tenant_id: key.tenant_id,
+                user_id: key.user_id,
+            }))
+    }
+
+    /// Resolves the requested workspace and the caller's membership on the control-plane connection.
+    ///
+    /// The workspace is `requested_workspace` when it belongs to the tenant, otherwise none.
+    async fn authorized(
+        app: &loco_rs::app::AppContext,
+        key: ResolvedKey,
+        requested_workspace: Option<Uuid>,
+    ) -> Result<AuthContext, YorishiroError> {
+        let conn = crate::db::identity_connection(app)?;
+        let workspace_id =
+            Self::resolve_key_workspace(&conn, key.tenant_id, requested_workspace).await?;
+        AuthContext {
+            access_key_id: key.id,
+            workspace_id,
+            tenant_id: key.tenant_id,
+            user_id: key.user_id,
         }
-        .with_current_membership(&db.identity_connection())
+        .with_current_membership(&conn)
         .await
     }
 
@@ -86,29 +129,6 @@ impl Entity {
         Ok(None)
     }
 
-    /// SQLite equivalent of [`Self::authenticate`], for a deployment with no `DbHandle`.
-    ///
-    /// SQLite has no RLS, so this queries the tables directly instead of calling the SECURITY DEFINER function.
-    pub async fn authenticate_sqlite(
-        conn: &impl ConnectionTrait,
-        presented_key: &PresentedCredential<'_>,
-        requested_workspace: Option<Uuid>,
-    ) -> Result<AuthContext, YorishiroError> {
-        let key = Self::find_sqlite_auth_context(conn, presented_key)
-            .await?
-            .ok_or(YorishiroError::Unauthenticated)?;
-        let workspace_id =
-            Self::resolve_key_workspace(conn, key.tenant_id, requested_workspace).await?;
-        AuthContext {
-            access_key_id: key.id,
-            workspace_id,
-            tenant_id: key.tenant_id,
-            user_id: key.user_id,
-        }
-        .with_current_membership(conn)
-        .await
-    }
-
     /// Verifies an `AWS4-HMAC-SHA256` request and resolves the key that signed it.
     ///
     /// The `AccessKeyId` in the signature scope is the key's public prefix. PostgreSQL
@@ -123,15 +143,6 @@ impl Entity {
         headers: &[(String, String)],
         requested_workspace: Option<Uuid>,
     ) -> Result<AuthContext, YorishiroError> {
-        use sea_orm::sea_query::{Alias, Expr, Func, Query};
-        #[derive(FromQueryResult)]
-        struct SignedKey {
-            id: Uuid,
-            tenant_id: Uuid,
-            user_id: Option<Uuid>,
-            secret_ciphertext: Option<Vec<u8>>,
-            session_token_hash: Option<Vec<u8>>,
-        }
         let authorization = super::sigv4::parse(header)?;
         let presented_token = headers
             .iter()
@@ -140,6 +151,43 @@ impl Entity {
         if presented_token.is_some() && !authorization.covers("x-amz-security-token") {
             return Err(YorishiroError::Unauthenticated);
         }
+        let key = Self::signed_key(app, &authorization).await?;
+        if !Self::session_token_matches(key.session_token_hash.as_deref(), presented_token) {
+            return Err(YorishiroError::Unauthenticated);
+        }
+        let ciphertext = key
+            .secret_ciphertext
+            .as_deref()
+            .ok_or(YorishiroError::Unauthenticated)?;
+        let secret = super::secret::decrypt(ciphertext)?;
+        super::sigv4::verify(
+            &authorization,
+            &super::sigv4::SignedRequest {
+                method: method.as_str(),
+                uri,
+                headers,
+            },
+            &secret,
+            crate::data::time::now().to_utc(),
+        )?;
+        Self::authorized(
+            app,
+            ResolvedKey {
+                id: key.id,
+                tenant_id: key.tenant_id,
+                user_id: key.user_id,
+            },
+            requested_workspace,
+        )
+        .await
+    }
+
+    /// The key a signed request names, read through the backend's own path.
+    async fn signed_key(
+        app: &loco_rs::app::AppContext,
+        authorization: &super::sigv4::Authorization<'_>,
+    ) -> Result<SignedKey, YorishiroError> {
+        use sea_orm::sea_query::{Alias, Expr, Func, Query};
         if crate::db::is_sqlite(&app.db) {
             use crate::models::_entities::access_keys::Column;
             let key = Self::find()
@@ -149,22 +197,14 @@ impl Entity {
                 .internal()?
                 .filter(Model::is_active)
                 .ok_or(YorishiroError::Unauthenticated)?;
-            if !Self::session_token_matches(key.session_token_hash.as_deref(), presented_token) {
-                return Err(YorishiroError::Unauthenticated);
-            }
-            Self::verify_signed_key(&key, &authorization, method, uri, headers)?;
-            let workspace_id =
-                Self::resolve_key_workspace(&app.db, key.tenant_id, requested_workspace).await?;
-            return AuthContext {
-                access_key_id: key.id,
-                workspace_id,
+            return Ok(SignedKey {
+                id: key.id,
                 tenant_id: key.tenant_id,
                 user_id: key.user_id,
-            }
-            .with_current_membership(&app.db)
-            .await;
+                secret_ciphertext: key.secret_ciphertext,
+                session_token_hash: key.session_token_hash,
+            });
         }
-
         let db = DbHandle::of(app)?;
         let query = Query::select()
             .columns(
@@ -185,43 +225,11 @@ impl Entity {
             .to_owned();
         let conn =
             sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.tenant.pool().clone());
-        let key = SignedKey::find_by_statement(conn.get_database_backend().build(&query))
+        SignedKey::find_by_statement(conn.get_database_backend().build(&query))
             .one(&conn)
             .await
             .internal()?
-            .ok_or(YorishiroError::Unauthenticated)?;
-        if !Self::session_token_matches(key.session_token_hash.as_deref(), presented_token) {
-            return Err(YorishiroError::Unauthenticated);
-        }
-        let ciphertext = key
-            .secret_ciphertext
-            .as_deref()
-            .ok_or(YorishiroError::Unauthenticated)?;
-        let secret = super::secret::decrypt(ciphertext)?;
-        super::sigv4::verify(
-            &authorization,
-            &super::sigv4::SignedRequest {
-                method: method.as_str(),
-                uri,
-                headers,
-            },
-            &secret,
-            crate::data::time::now().to_utc(),
-        )?;
-        let workspace_id = Self::resolve_key_workspace(
-            &db.identity_connection(),
-            key.tenant_id,
-            requested_workspace,
-        )
-        .await?;
-        AuthContext {
-            access_key_id: key.id,
-            workspace_id,
-            tenant_id: key.tenant_id,
-            user_id: key.user_id,
-        }
-        .with_current_membership(&db.identity_connection())
-        .await
+            .ok_or(YorishiroError::Unauthenticated)
     }
 
     /// A key with a session token requires the matching `x-amz-security-token`.
@@ -229,31 +237,6 @@ impl Entity {
         expected.is_none_or(|expected| {
             presented.is_some_and(|token| super::hash_key(token) == expected)
         })
-    }
-
-    /// Checks the signature of a key read on SQLite.
-    fn verify_signed_key(
-        key: &Model,
-        authorization: &super::sigv4::Authorization<'_>,
-        method: &axum::http::Method,
-        uri: &axum::http::Uri,
-        headers: &[(String, String)],
-    ) -> Result<(), YorishiroError> {
-        let ciphertext = key
-            .secret_ciphertext
-            .as_deref()
-            .ok_or(YorishiroError::Unauthenticated)?;
-        let secret = super::secret::decrypt(ciphertext)?;
-        super::sigv4::verify(
-            authorization,
-            &super::sigv4::SignedRequest {
-                method: method.as_str(),
-                uri,
-                headers,
-            },
-            &secret,
-            crate::data::time::now().to_utc(),
-        )
     }
 
     /// Records authenticated usage outside the request transaction, preserving read-only requests' timestamps.
@@ -322,7 +305,7 @@ impl Entity {
         Ok(())
     }
 
-    pub(crate) async fn find_sqlite_auth_context(
+    async fn find_sqlite_auth_context(
         conn: &impl ConnectionTrait,
         presented_key: &PresentedCredential<'_>,
     ) -> Result<Option<Model>, YorishiroError> {
