@@ -15,6 +15,7 @@ use crate::models::iam::policy::Action;
 use crate::services::embedding::{
     EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
+use loco_rs::prelude::async_trait;
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::Serialize;
 use uuid::Uuid;
@@ -303,4 +304,26 @@ pub(crate) async fn get(
         })
     })
     .transpose()
+}
+
+/// The enterprise resolver: a workspace's stored key overrides the deployment provider.
+pub(crate) struct StoredEmbeddingKeys;
+
+#[async_trait]
+impl crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver for StoredEmbeddingKeys {
+    async fn provider(
+        &self,
+        ctx: &loco_rs::app::AppContext,
+        workspace_id: Uuid,
+    ) -> Result<Option<Arc<dyn EmbeddingProvider>>, YorishiroError> {
+        resolve(ctx, workspace_id).await
+    }
+
+    async fn metadata(
+        &self,
+        ctx: &loco_rs::app::AppContext,
+        workspace_id: Uuid,
+    ) -> Result<Option<crate::services::embedding::EmbeddingMetadata>, YorishiroError> {
+        metadata(&ctx.db, workspace_id).await
+    }
 }

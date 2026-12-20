@@ -36,24 +36,6 @@ impl crate::data::quotas::QuotaPolicy for PlanQuotas {
     }
 }
 
-pub(crate) async fn workspace_embedding_provider(
-    ctx: &AppContext,
-    workspace_id: uuid::Uuid,
-) -> std::result::Result<
-    Option<Arc<dyn crate::services::embedding::EmbeddingProvider>>,
-    crate::YorishiroError,
-> {
-    crate::edition::ee::models::workspace_embedding_keys::resolve(ctx, workspace_id).await
-}
-
-pub(crate) async fn workspace_embedding_metadata(
-    conn: &sea_orm::DatabaseConnection,
-    workspace_id: uuid::Uuid,
-) -> std::result::Result<Option<crate::services::embedding::EmbeddingMetadata>, crate::YorishiroError>
-{
-    crate::edition::ee::models::workspace_embedding_keys::metadata(conn, workspace_id).await
-}
-
 pub(crate) fn tenant_creation_cap(
     configured: i32,
     ctx: &AppContext,
@@ -86,6 +68,9 @@ pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
     ctx.shared_store.insert(reindex);
     let quotas: Arc<dyn crate::data::quotas::QuotaPolicy> = Arc::new(PlanQuotas);
     ctx.shared_store.insert(quotas);
+    let embedding: Arc<dyn crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver> =
+        Arc::new(crate::edition::ee::models::workspace_embedding_keys::StoredEmbeddingKeys);
+    ctx.shared_store.insert(embedding);
     crate::edition::ee::initializers::queue::install(ctx)?;
     crate::edition::ee::initializers::licence::install(ctx);
     Ok(())
