@@ -81,12 +81,13 @@ pub(crate) fn tenant_cap_for_licence(configured: i32, licensed: bool) -> Option<
 }
 
 pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
+    let reindex: Arc<dyn crate::workers::reindex::ReindexStrategy> =
+        Arc::new(crate::edition::ee::workers::reindex::PartitionedReindex);
+    ctx.shared_store.insert(reindex);
     crate::edition::ee::initializers::queue::install(ctx)?;
     crate::edition::ee::initializers::licence::install(ctx);
     Ok(())
 }
-
-pub(crate) use super::workers::reindex::perform_partitioned_reindex;
 
 /// The enterprise worker hook; no enterprise-only worker exists today.
 pub(crate) const fn workers(registry: WorkerRegistry) -> WorkerRegistry {

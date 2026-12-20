@@ -1,18 +1,33 @@
 use std::time::Duration;
 
 use loco_rs::app::AppContext;
+use loco_rs::prelude::async_trait;
 
 use crate::YorishiroError;
 use crate::models::access_keys::AuthContext;
 use crate::workers::embedding_sync::WorkerClass;
 use crate::workers::lifecycle::WorkStatus;
-use crate::workers::reindex::{ReindexArgs, note_publication};
+use crate::workers::reindex::{ReindexArgs, ReindexStrategy, note_publication};
 
 use super::super::models::compute_chunks::{self, ReindexPreparation};
 
 const WAITING: WorkStatus = WorkStatus {
     retry_after: Some(Duration::from_secs(5)),
 };
+
+/// The enterprise strategy: partitions a tenant-private reindex the base worker would otherwise run whole.
+pub(crate) struct PartitionedReindex;
+
+#[async_trait]
+impl ReindexStrategy for PartitionedReindex {
+    async fn perform(
+        &self,
+        ctx: &AppContext,
+        args: &ReindexArgs,
+    ) -> loco_rs::Result<Option<WorkStatus>> {
+        perform_partitioned_reindex(ctx, args).await
+    }
+}
 
 pub(crate) async fn perform_partitioned_reindex(
     ctx: &AppContext,

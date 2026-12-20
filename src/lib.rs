@@ -95,13 +95,6 @@ pub mod edition {
         active::workspace_embedding_metadata(conn, workspace_id).await
     }
 
-    pub(crate) async fn perform_partitioned_reindex(
-        ctx: &AppContext,
-        args: &crate::workers::reindex::ReindexArgs,
-    ) -> Result<Option<crate::workers::lifecycle::WorkStatus>> {
-        active::perform_partitioned_reindex(ctx, args).await
-    }
-
     #[cfg(not(feature = "enterprise"))]
     mod community {
         use loco_rs::{Result, app::AppContext, task::Tasks};
@@ -214,17 +207,6 @@ pub mod edition {
             clippy::unused_async,
             reason = "matches the application composition seam"
         )]
-        pub(super) async fn perform_partitioned_reindex(
-            _ctx: &AppContext,
-            _args: &crate::workers::reindex::ReindexArgs,
-        ) -> Result<Option<crate::workers::lifecycle::WorkStatus>> {
-            Ok(None)
-        }
-
-        #[expect(
-            clippy::unused_async,
-            reason = "matches the application composition seam"
-        )]
         pub(super) async fn publish_official_templates(_ctx: &AppContext) {}
     }
 }
@@ -237,7 +219,7 @@ pub mod workers;
 
 pub use app::App;
 pub(crate) use edition::{
-    perform_partitioned_reindex, quota_override, workspace_embedding_metadata,
-    workspace_embedding_provider, workspace_worker_class,
+    quota_override, workspace_embedding_metadata, workspace_embedding_provider,
+    workspace_worker_class,
 };
 pub use error::YorishiroError;
