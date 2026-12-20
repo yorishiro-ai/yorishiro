@@ -149,16 +149,14 @@ impl Entity {
         Ok(records)
     }
 
+    /// The tenant's long-term keys, oldest first. Sessions are not IAM access keys.
     pub(crate) async fn list_for_tenant(
         conn: &impl ConnectionTrait,
         tenant_id: Uuid,
     ) -> Result<Vec<Model>, YorishiroError> {
         Self::find()
             .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::Kind.is_not_in([
-                super::CredentialKind::BrowserCode.as_db_str(),
-                super::CredentialKind::McpRefresh.as_db_str(),
-            ]))
+            .filter(Column::Kind.eq(super::CredentialKind::LongTerm.as_db_str()))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(conn)
@@ -251,6 +249,12 @@ impl Entity {
             .ok_or_else(|| {
                 YorishiroError::not_found(format!("access key '{access_key_id}' was not found"))
             })?;
+        if key.kind != super::CredentialKind::LongTerm.as_db_str() {
+            // Sessions end by expiry or by ending what issued them, as in AWS.
+            return Err(YorishiroError::not_found(format!(
+                "access key '{access_key_id}' was not found"
+            )));
+        }
         if key.has_root_principal(txn).await?
             && !Model::is_root_credential(txn, actor.access_key_id).await?
         {

@@ -60,7 +60,9 @@ impl YorishiroMcpServer {
         render(created.map(|created| render_created(self.app_context(), created)))
     }
 
-    #[tool(description = "List access keys, including revoked and expired ones, without secrets.")]
+    #[tool(
+        description = "List long-term access keys, including revoked and expired ones, without secrets."
+    )]
     pub(crate) async fn list_access_keys(
         &self,
         Extension(parts): Extension<Parts>,
@@ -80,7 +82,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Change a key's tags or enabled flag; a disabled key no longer authenticates."
+        description = "Change a long-term key's tags or enabled flag; a disabled key no longer authenticates."
     )]
     pub(crate) async fn update_access_key(
         &self,
@@ -102,7 +104,7 @@ impl YorishiroMcpServer {
     }
 
     #[tool(
-        description = "Delete an access key so it can no longer authenticate; its history is kept without the secret."
+        description = "Delete a long-term access key so it can no longer authenticate; its history is kept without the secret."
     )]
     pub(crate) async fn delete_access_key(
         &self,

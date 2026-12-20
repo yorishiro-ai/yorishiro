@@ -114,14 +114,14 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/",
-            aide::axum::routing::get_with(list, |op| op.id("ListAccessKeys").description("List access keys, including revoked and expired ones, without secrets.")),
+            aide::axum::routing::get_with(list, |op| op.id("ListAccessKeys").description("List long-term access keys, including revoked and expired ones, without secrets.")),
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::patch_with(update, |op| op.id("UpdateAccessKey").description("Change a key's tags or enabled flag; a disabled key no longer authenticates.")),
+            aide::axum::routing::patch_with(update, |op| op.id("UpdateAccessKey").description("Change a long-term key's tags or enabled flag; a disabled key no longer authenticates.")),
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::delete_with(delete, |op| op.id("DeleteAccessKey").description("Delete an access key so it can no longer authenticate; its history is kept without the secret.")),
+            aide::axum::routing::delete_with(delete, |op| op.id("DeleteAccessKey").description("Delete a long-term access key so it can no longer authenticate; its history is kept without the secret.")),
         )
 }
