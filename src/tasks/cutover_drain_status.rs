@@ -47,10 +47,13 @@ impl Task for CutoverDrainStatus {
             if timeout.is_zero() || Instant::now() >= deadline {
                 return Err(work_remains().into());
             }
-            sleep_until((Instant::now() + Duration::from_secs(1)).min(deadline)).await;
+            sleep_until((Instant::now() + POLL_INTERVAL).min(deadline)).await;
         }
     }
 }
+
+/// How often the drain status is re-read while waiting.
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 fn work_remains() -> YorishiroError {
     YorishiroError::Conflict {
