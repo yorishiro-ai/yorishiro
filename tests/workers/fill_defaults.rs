@@ -312,9 +312,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .add_header("Authorization", format!("Bearer {}", revoked.plaintext)).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
         let denied_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
-        request.delete(&format!("/api/access-keys/{}", revoked.id))
-            .add_header("Authorization", format!("Bearer {iam_key}"))
-            .await.assert_status(StatusCode::NO_CONTENT);
+        crate::requests::fixtures::revoke_key(&ctx, revoked.id).await;
         finish_job(&ctx, denied_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{denied_id}")))).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, reset);
 
@@ -395,9 +393,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .add_header("Authorization", format!("Bearer {}", revoked.plaintext)).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
         let denied_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
-        request.delete(&format!("/api/access-keys/{}", revoked.id))
-            .add_header("Authorization", format!("Bearer {iam_key}"))
-            .await.assert_status(StatusCode::NO_CONTENT);
+        crate::requests::fixtures::revoke_key(&ctx, revoked.id).await;
         finish_job(&ctx, denied_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{denied_id}")))).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after_v3);
         let undo_document = json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["migration:UndoMigrationJob"],
