@@ -397,12 +397,9 @@ async fn production_defaults_follow_the_database_and_queue_topology() {
         }
         let config = load(&Environment::Production).unwrap();
         assert_eq!(config.database.max_connections, pool, "{database} pool");
-        let actual = match config.queue.unwrap() {
-            QueueConfig::Sqlite(queue) => queue.num_workers,
-            QueueConfig::Redis(queue) => queue.num_workers,
-            QueueConfig::Postgres(queue) => queue.num_workers,
-            other => panic!("unexpected queue {other:?}"),
-        };
+        let queue = config.queue.unwrap();
+        let actual = yorishiro::data::config::queue_workers(&queue)
+            .unwrap_or_else(|| panic!("unexpected queue {queue:?}"));
         assert_eq!(actual, workers, "{database} {kind:?} workers");
     }
 }
