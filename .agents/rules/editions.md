@@ -36,8 +36,8 @@ The files stay at the repository root where `ee/LICENSE` scopes them while compi
 The root workspace lists `"."` only; there is one binary, `yorishiro`.
 
 
-**There is one `Hooks` impl, inline in `src/lib.rs`, re-exported as `yorishiro::App`.**
-It delegates base behaviour to `src/app.rs` and overlay contributions to `ee/app.rs`, using `RouteMounts`, `McpToolSet` and the worker registry.
+**There is one `Hooks` impl, in `src/app.rs`, re-exported as `yorishiro::App`.**
+It keeps base behaviour in `src/app.rs` and takes overlay contributions from the `edition` module in `src/lib.rs`, using `RouteMounts`, `McpToolSet` and the worker registry.
 
 The active contribution is `ee/app.rs` with the `enterprise` feature and the inline community module otherwise.
 They expose identical functions, checked by both builds.

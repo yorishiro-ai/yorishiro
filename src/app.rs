@@ -1,16 +1,19 @@
-//! The base application's wiring, one function per Loco `Hooks` method.
+//! The application: the single Loco `Hooks` implementation and the wiring it uses.
 //!
-//! This crate has exactly one `Hooks` implementation, and it lives in `crate::edition`.
-//! That implementation calls the functions below for the base behaviour and adds whatever its edition contributes.
+//! [`App`] is the type Loco boots. Its `Hooks` methods keep the base behaviour in this module and take whatever the compiled edition contributes from [`crate::edition`].
 //! Nothing here knows which editions exist: the types this module hands out (`RouteMounts`, [`crate::workers::registry::WorkerRegistry`], [`McpToolSet`]) are how an edition adds to the base.
+
+use std::path::Path;
 
 use loco_rs::{
     Result,
     app::{AppContext, Hooks, Initializer},
+    bgworker::Queue,
     boot::{BootResult, StartMode, create_app},
     config::Config,
     controller::AppRoutes,
     environment::Environment,
+    prelude::async_trait,
     task::Tasks,
 };
 use migration::Migrator;
@@ -20,57 +23,152 @@ use crate::controllers::mcp::McpToolSet;
 use crate::initializers;
 use crate::tasks;
 
-pub(crate) fn app_version() -> String {
-    format!(
-        "{} ({})",
-        env!("CARGO_PKG_VERSION"),
-        option_env!("BUILD_SHA")
-            .or(option_env!("GITHUB_SHA"))
-            .unwrap_or("dev")
-    )
-}
+/// The Yorishiro application, as Loco boots it.
+pub struct App;
 
-pub(crate) async fn boot<H: Hooks>(
-    mode: StartMode,
-    environment: &Environment,
-    config: Config,
-) -> Result<BootResult> {
-    // Register sqlite-vec for the test harness path (the test binary never runs main.rs).
-    // The call site in main.rs already covers all CLI subcommands.
-    crate::db::register_sqlite_extensions();
-    Box::pin(create_app::<H, Migrator>(mode, environment, config)).await
-}
-
-pub(crate) async fn before_run(ctx: &AppContext) {
-    for advisory in crate::data::config::topology_advisories(&ctx.config) {
-        tracing::warn!("{advisory}");
+#[async_trait]
+impl Hooks for App {
+    fn app_name() -> &'static str {
+        env!("CARGO_CRATE_NAME")
     }
-    // The templates are not needed to serve a request, so a failure is logged and the process starts.
-    match crate::models::template_templates::seed_official_library(&ctx.db).await {
-        Ok(templates) => tracing::info!(
-            target: "yorishiro::templates",
-            count = templates.len(),
-            "official templates are in the library"
-        ),
-        Err(error) => tracing::error!(
-            target: "yorishiro::templates",
-            %error,
-            "writing the official templates into the library failed; tenants see no official templates until a start succeeds"
-        ),
+
+    async fn load_config(env: &Environment) -> Result<Config> {
+        crate::data::config::load(env)
     }
-}
 
-pub(crate) fn initializers() -> Vec<Box<dyn Initializer>> {
-    vec![Box::new(initializers::db_load_guard::LoadGuard)]
-}
+    fn app_version() -> String {
+        format!(
+            "{} ({})",
+            env!("CARGO_PKG_VERSION"),
+            option_env!("BUILD_SHA")
+                .or(option_env!("GITHUB_SHA"))
+                .unwrap_or("dev")
+        )
+    }
 
-/// An edition that brings its own rule for a seam inserts its own `Arc<dyn Trait>` afterwards: the store is keyed by `TypeId`, so the later insert wins without changing any call site.
-pub(crate) async fn after_context(ctx: AppContext) -> Result<AppContext> {
-    initializers::database::install(&ctx).await?;
-    initializers::credentials::install(&ctx)?;
-    let ctx = install_services(ctx)?;
-    initializers::queue::install(&ctx);
-    Ok(ctx)
+    fn configure_start(mode: &StartMode, config: &mut Config) -> Result<()> {
+        crate::workers::start::configure(config, mode)
+    }
+
+    async fn boot(
+        mode: StartMode,
+        environment: &Environment,
+        config: Config,
+    ) -> Result<BootResult> {
+        // Register sqlite-vec for the test harness path (the test binary never runs main.rs).
+        // The call site in main.rs already covers all CLI subcommands.
+        crate::db::register_sqlite_extensions();
+        Box::pin(create_app::<Self, Migrator>(mode, environment, config)).await
+    }
+
+    async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
+        Ok(vec![Box::new(initializers::db_load_guard::LoadGuard)])
+    }
+
+    async fn before_run(ctx: &AppContext) -> Result<()> {
+        for advisory in crate::data::config::topology_advisories(&ctx.config) {
+            tracing::warn!("{advisory}");
+        }
+        // The templates are not needed to serve a request, so a failure is logged and the process starts.
+        match crate::models::template_templates::seed_official_library(&ctx.db).await {
+            Ok(templates) => tracing::info!(
+                target: "yorishiro::templates",
+                count = templates.len(),
+                "official templates are in the library"
+            ),
+            Err(error) => tracing::error!(
+                target: "yorishiro::templates",
+                %error,
+                "writing the official templates into the library failed; tenants see no official templates until a start succeeds"
+            ),
+        }
+        crate::edition::publish_official_templates(ctx).await;
+        Ok(())
+    }
+
+    async fn after_context(ctx: AppContext) -> Result<AppContext> {
+        initializers::database::install(&ctx).await?;
+        initializers::credentials::install(&ctx)?;
+        let ctx = install_services(ctx)?;
+        initializers::queue::install(&ctx);
+        ctx.shared_store
+            .insert(std::sync::Arc::new(crate::edition::workers()));
+        crate::edition::compose_context(&ctx)?;
+        let settings = crate::data::settings::configured(&ctx)?;
+        let cap = crate::edition::tenant_creation_cap(settings.max_tenants, &ctx);
+        ctx.shared_store
+            .insert(crate::data::tenant_policy::TenantCap::new(cap));
+        Ok(ctx)
+    }
+
+    fn routes(ctx: &AppContext) -> AppRoutes {
+        let mut mounts = RouteMounts::community();
+        crate::edition::mount_routes(&mut mounts, ctx);
+        mounts.finish(ctx)
+    }
+
+    async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
+        mount_router(
+            router,
+            ctx,
+            crate::edition::mcp_tools(McpToolSet::community()),
+        )
+    }
+
+    fn middlewares(
+        ctx: &AppContext,
+    ) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
+        use loco_rs::controller::middleware::{MiddlewareStackExt, default_middleware_stack};
+
+        // Apply these after the MCP transport is mounted so they cover REST and MCP.
+        let mut stack = default_middleware_stack(ctx);
+        stack.delete("cors").delete("logger").delete("request_id");
+        stack
+    }
+
+    async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
+        let settings = crate::data::settings::configured(ctx)?;
+        let role = settings.consumer_role;
+        tracing::info!(
+            role = if role == crate::data::settings::ConsumerRole::Embedding { "embedding" } else { "jobs" },
+            queues = ?settings.served_queues(),
+            version = env!("CARGO_PKG_VERSION"),
+            "worker starting"
+        );
+        if role == crate::data::settings::ConsumerRole::Embedding {
+            initializers::embedding::install_provider(ctx).await?;
+        }
+        crate::workers::registry::configured(ctx)?
+            .connect(ctx, queue, role)
+            .await?;
+        initializers::queue::start_relay(ctx)?;
+        if role == crate::data::settings::ConsumerRole::Embedding {
+            crate::workers::startup_reindex::run(ctx).await;
+        }
+        Ok(())
+    }
+
+    fn register_tasks(tasks: &mut Tasks) {
+        register_base_tasks(tasks);
+        crate::edition::register_tasks(tasks);
+    }
+
+    async fn on_shutdown(ctx: &AppContext) {
+        initializers::queue::shutdown(ctx).await;
+        initializers::db_load_guard::shutdown(ctx).await;
+        // Loco drains queue workers after this hook; their contexts keep the pools alive.
+    }
+
+    async fn truncate(_ctx: &AppContext) -> Result<()> {
+        Ok(())
+    }
+
+    async fn seed(ctx: &AppContext, _base_path: &Path) -> Result<()> {
+        crate::models::template_templates::seed_official_library(&ctx.db)
+            .await
+            .map(|_| ())
+            .map_err(|error| loco_rs::Error::string(&error.to_string()))
+    }
 }
 
 /// An edition mounts its own route groups after the base ones, so it adds paths rather than replacing any.
@@ -169,7 +267,7 @@ impl RouteMounts {
 /// Rate limiting and the maintenance guard are layered here because `/mcp` is mounted here: `Hooks::routes` layers would not cover it.
 ///
 /// `rmcp`'s `StreamableHttpService` is a plain `tower::Service` that `Hooks::routes()` cannot carry, so it is mounted in this hook, which runs after Loco's own routes are built.
-pub(crate) fn after_routes(
+pub(crate) fn mount_router(
     router: axum::Router,
     ctx: &AppContext,
     tools: McpToolSet,
@@ -235,46 +333,7 @@ pub(crate) fn after_routes(
     })
 }
 
-pub(crate) fn middlewares(
-    ctx: &AppContext,
-) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
-    use loco_rs::controller::middleware::{MiddlewareStackExt, default_middleware_stack};
-
-    // Apply these after the MCP transport is mounted so they cover REST and MCP.
-    let mut stack = default_middleware_stack(ctx);
-    stack.delete("cors").delete("logger").delete("request_id");
-    stack
-}
-
-/// Loco calls this only for start modes that run workers.
-/// The check keeps that true if a caller ever connects twice.
-/// With the provider and workers in place, the startup reindex scan runs and a periodic recovery task starts.
-pub(crate) async fn connect_workers(
-    ctx: &AppContext,
-    queue: &loco_rs::bgworker::Queue,
-) -> Result<()> {
-    let settings = crate::data::settings::configured(ctx)?;
-    let role = settings.consumer_role;
-    tracing::info!(
-        role = if role == crate::data::settings::ConsumerRole::Embedding { "embedding" } else { "jobs" },
-        queues = ?settings.served_queues(),
-        version = env!("CARGO_PKG_VERSION"),
-        "worker starting"
-    );
-    if role == crate::data::settings::ConsumerRole::Embedding {
-        initializers::embedding::install_provider(ctx).await?;
-    }
-    crate::workers::registry::configured(ctx)?
-        .connect(ctx, queue, role)
-        .await?;
-    initializers::queue::start_relay(ctx)?;
-    if role == crate::data::settings::ConsumerRole::Embedding {
-        crate::workers::startup_reindex::run(ctx).await;
-    }
-    Ok(())
-}
-
-pub(crate) fn register_tasks(tasks: &mut Tasks) {
+pub(crate) fn register_base_tasks(tasks: &mut Tasks) {
     use tasks::Audited;
     tasks.register(
         Audited::operator(tasks::inspect_tenant_retirement::InspectTenantRetirement).reading(),
@@ -316,12 +375,6 @@ pub(crate) fn register_tasks(tasks: &mut Tasks) {
     ));
     tasks.register(Audited::service(tasks::reindex_scheduler::ReindexScheduler));
     tasks.register(tasks::db_load_guard::DbLoadGuard);
-}
-
-pub(crate) async fn on_shutdown(ctx: &AppContext) {
-    initializers::queue::shutdown(ctx).await;
-    initializers::db_load_guard::shutdown(ctx).await;
-    // Loco drains queue workers after this hook; their contexts keep the pools alive.
 }
 
 /// The embedding provider is deliberately not among them: it can hold a model of a gigabyte or more, and the API and MCP server, the scheduler, and every CLI command run without one.
