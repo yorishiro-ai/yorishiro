@@ -11,6 +11,7 @@ use crate::models::iam::policy::Action;
 use crate::workers::embedding_sync::WorkerClass;
 use crate::workers::target::WorkerTarget;
 use loco_rs::app::AppContext;
+use loco_rs::prelude::async_trait;
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::Serialize;
 use uuid::Uuid;
@@ -120,7 +121,46 @@ pub(crate) async fn describe(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
 ) -> Result<Option<WorkerClassAssignment>, YorishiroError> {
-    crate::models::workspace_worker_classes::assigned(conn, workspace_id)
+    get(conn, workspace_id)
         .await
         .map(|found| found.map(|worker_class| WorkerClassAssignment { worker_class }))
+}
+
+/// The persisted assignment used to route a queued job.
+/// `None` means the workspace has configured none, which the resolver reads as "fall back to `WorkerClass::Shared`".
+pub(crate) async fn get(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<Option<WorkerClass>, YorishiroError> {
+    let row = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .one(conn)
+        .await
+        .internal()?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    WorkerClass::from_db_str(&row.worker_class)
+        .map(Some)
+        .ok_or_else(|| {
+            YorishiroError::Internal(
+                format!("unknown worker class in database: {}", row.worker_class).into(),
+            )
+        })
+}
+
+/// The enterprise resolver: a workspace's stored assignment, or shared compute.
+pub(crate) struct AssignedWorkerClass;
+
+#[async_trait]
+impl crate::workers::target::WorkerClassResolver for AssignedWorkerClass {
+    async fn resolve(
+        &self,
+        conn: &sea_orm::DatabaseConnection,
+        workspace_id: Uuid,
+    ) -> Result<WorkerClass, YorishiroError> {
+        Ok(get(conn, workspace_id)
+            .await?
+            .unwrap_or(WorkerClass::Shared))
+    }
 }

@@ -157,6 +157,12 @@ fn validate_settings(config: &Config) -> Result<()> {
                 .into(),
         ));
     }
+    if dispatch.orphaned_grace_seconds == 0 || dispatch.orphaned_batch == 0 {
+        return Err(Error::Message(
+            "settings.dispatch.orphaned_grace_seconds and orphaned_batch must be greater than zero"
+                .into(),
+        ));
+    }
     if Duration::from_secs(dispatch.claim_lease_seconds.into()) <= dispatch.enqueue_timeout() {
         return Err(Error::Message(
             "settings.dispatch.claim_lease_seconds must exceed enqueue_timeout_ms".into(),
