@@ -217,6 +217,10 @@ pub(crate) fn after_routes(
             controllers::middleware::client_network::require_allowed_network,
         ))
     };
+    let router = router.layer(axum::middleware::from_fn_with_state(
+        ctx.clone(),
+        controllers::middleware::signed_payload::verify_signed_payload,
+    ));
     let router = controllers::middleware::access_log::layer(router, ctx);
     let router = router.layer(axum::middleware::from_fn_with_state(
         std::sync::Arc::<[ipnet::IpNet]>::from(settings.trusted_proxies),

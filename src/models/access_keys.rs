@@ -126,6 +126,20 @@ impl PresentedCredential<'_> {
         }
     }
 
+    /// The hash of the session token this credential presents, when it carries one.
+    ///
+    /// A temporary credential is `id_secret_token`; a legacy two-part one ends
+    /// with its secret, and its row has no token hash to match.
+    pub(crate) fn session_token_hash(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Bearer(value)
+            | Self::WebSession(value)
+            | Self::McpOAuth(value)
+            | Self::RestOAuth(value) => value.rsplit_once('_').map(|(_, token)| hash_key(token)),
+            Self::Basic(_) | Self::SigV4(_) => None,
+        }
+    }
+
     fn hash_and_kind(&self) -> (Vec<u8>, CredentialKind) {
         match self {
             Self::Bearer(value) if value.starts_with("YSIA") => {

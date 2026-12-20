@@ -543,26 +543,72 @@ async fn update_rejects_invalid_key_metadata() {
     .await;
 }
 
-/// Signs a request as an AWS SDK would, so the server verifies the signature it stored a secret for.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
+}
+
+fn hmac(key: &[u8], data: &str) -> Vec<u8> {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).unwrap();
+    mac.update(data.as_bytes());
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn empty_payload_hash() -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(b""))
+}
+
+/// Signs a GET with `AWS4-HMAC-SHA256` the way an AWS SDK does.
+///
+/// Returns the Authorization header and the `x-amz-date` to send.
+fn sign(
+    access_key_id: &str,
+    secret: &str,
+    host: &str,
+    path: &str,
+    token: Option<&str>,
+) -> (String, String) {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let now = chrono::Utc::now();
+    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+    let date = now.format("%Y%m%d").to_string();
+    let payload_hash = empty_payload_hash();
+    let mut signed_headers = "host;x-amz-content-sha256;x-amz-date".to_owned();
+    let mut canonical_headers =
+        format!("host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n");
+    if let Some(token) = token {
+        signed_headers.push_str(";x-amz-security-token");
+        let _ = writeln!(canonical_headers, "x-amz-security-token:{token}");
+    }
+    let canonical_request =
+        format!("GET\n{path}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}");
+    let scope = format!("{date}/us-east-1/yorishiro/aws4_request");
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+        hex(&Sha256::digest(canonical_request.as_bytes()))
+    );
+    let mut key = format!("AWS4{secret}").into_bytes();
+    for part in scope.split('/').take(3) {
+        key = hmac(&key, part);
+    }
+    key = hmac(&key, "aws4_request");
+    let signature = hex(&hmac(&key, &string_to_sign));
+    (
+        format!(
+            "AWS4-HMAC-SHA256 Credential={access_key_id}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
+        ),
+        amz_date,
+    )
+}
+
 #[tokio::test]
 async fn a_sigv4_signed_request_authenticates_with_the_issued_secret() {
-    use hmac::{Hmac, KeyInit, Mac};
-    use sha2::{Digest, Sha256};
-
-    fn hex(bytes: &[u8]) -> String {
-        use std::fmt::Write;
-        bytes.iter().fold(String::new(), |mut out, byte| {
-            let _ = write!(out, "{byte:02x}");
-            out
-        })
-    }
-
-    fn hmac(key: &[u8], data: &str) -> Vec<u8> {
-        let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-        mac.update(data.as_bytes());
-        mac.finalize().into_bytes().to_vec()
-    }
-
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator =
@@ -577,45 +623,23 @@ async fn a_sigv4_signed_request_authenticates_with_the_issued_secret() {
         let created: Value = created.json();
         let access_key_id = created["credentials"]["YORISHIRO_ACCESS_KEY_ID"]
             .as_str()
-            .unwrap()
-            .to_owned();
+            .unwrap();
         let secret = created["credentials"]["YORISHIRO_SECRET_ACCESS_KEY"]
             .as_str()
-            .unwrap()
-            .to_owned();
+            .unwrap();
 
         // The test client sends the server it is bound to as Host.
-        let address = request.server_address().expect("the test server has an address");
+        let address = request
+            .server_address()
+            .expect("the test server has an address");
         let host = format!(
             "{}:{}",
             address.host_str().unwrap(),
             address.port().unwrap()
         );
-        let now = chrono::Utc::now();
-        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-        let date = now.format("%Y%m%d").to_string();
-        let payload_hash = hex(&Sha256::digest(b""));
-        let signed_headers = "host;x-amz-content-sha256;x-amz-date";
-        let canonical_headers = format!(
-            "host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
-        );
-        let canonical_request = format!(
-            "GET\n/api/caller-identity\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
-        );
-        let scope = format!("{date}/us-east-1/yorishiro/aws4_request");
-        let string_to_sign = format!(
-            "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
-            hex(&Sha256::digest(canonical_request.as_bytes()))
-        );
-        let mut key = format!("AWS4{secret}").into_bytes();
-        for part in scope.split('/').take(3) {
-            key = hmac(&key, part);
-        }
-        key = hmac(&key, "aws4_request");
-        let signature = hex(&hmac(&key, &string_to_sign));
-        let authorization = format!(
-            "AWS4-HMAC-SHA256 Credential={access_key_id}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
-        );
+        let (authorization, amz_date) =
+            sign(access_key_id, secret, &host, "/api/caller-identity", None);
+        let payload_hash = empty_payload_hash();
 
         let identity = request
             .get("/api/caller-identity")
@@ -624,14 +648,87 @@ async fn a_sigv4_signed_request_authenticates_with_the_issued_secret() {
             .add_header("x-amz-content-sha256", payload_hash.clone())
             .await;
         identity.assert_status(StatusCode::OK);
-        assert_eq!(identity.json::<Value>()["tenant_id"], tenant.tenant_id.to_string());
+        assert_eq!(
+            identity.json::<Value>()["tenant_id"],
+            tenant.tenant_id.to_string()
+        );
 
-        let tampered = authorization.replace(&signature, &"0".repeat(64));
+        let (head, _) = authorization.rsplit_once("Signature=").unwrap();
         request
             .get("/api/caller-identity")
-            .add_header("Authorization", tampered)
-            .add_header("x-amz-date", amz_date.clone())
+            .add_header(
+                "Authorization",
+                format!("{head}Signature={}", "0".repeat(64)),
+            )
+            .add_header("x-amz-date", amz_date)
+            .add_header("x-amz-content-sha256", payload_hash)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    })
+    .await;
+}
+
+/// A session is three parts, and a signed request must present its token.
+#[tokio::test]
+async fn a_signed_session_request_requires_its_token() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let administrator =
+            fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
+        let session = fixtures::issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await;
+        let (id_and_secret, token) = session.plaintext.rsplit_once('_').unwrap();
+        let (access_key_id, secret) = id_and_secret.rsplit_once('_').unwrap();
+        let address = request
+            .server_address()
+            .expect("the test server has an address");
+        let host = format!(
+            "{}:{}",
+            address.host_str().unwrap(),
+            address.port().unwrap()
+        );
+        let payload_hash = empty_payload_hash();
+
+        let (authorization, amz_date) = sign(
+            access_key_id,
+            secret,
+            &host,
+            "/api/caller-identity",
+            Some(token),
+        );
+        request
+            .get("/api/caller-identity")
+            .add_header("Authorization", authorization)
+            .add_header("x-amz-date", amz_date)
             .add_header("x-amz-content-sha256", payload_hash.clone())
+            .add_header("x-amz-security-token", token.to_owned())
+            .await
+            .assert_status(StatusCode::OK);
+
+        // The same secret without its token is not enough.
+        let (authorization, amz_date) =
+            sign(access_key_id, secret, &host, "/api/caller-identity", None);
+        request
+            .get("/api/caller-identity")
+            .add_header("Authorization", authorization)
+            .add_header("x-amz-date", amz_date)
+            .add_header("x-amz-content-sha256", payload_hash.clone())
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+
+        // A token the key was not issued with is rejected after the signature verifies.
+        let (authorization, amz_date) = sign(
+            access_key_id,
+            secret,
+            &host,
+            "/api/caller-identity",
+            Some("wrong-token"),
+        );
+        request
+            .get("/api/caller-identity")
+            .add_header("Authorization", authorization)
+            .add_header("x-amz-date", amz_date)
+            .add_header("x-amz-content-sha256", payload_hash)
+            .add_header("x-amz-security-token", "wrong-token")
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
     })

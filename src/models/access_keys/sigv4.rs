@@ -37,6 +37,11 @@ impl<'a> Authorization<'a> {
     fn scope_date(&self) -> &'a str {
         self.scope.split('/').next().unwrap_or_default()
     }
+
+    /// Whether the signature covers this header.
+    pub(crate) fn covers(&self, name: &str) -> bool {
+        self.signed_headers.contains(&name)
+    }
 }
 
 const fn unauthenticated() -> YorishiroError {
@@ -185,6 +190,11 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
         out
     })
+}
+
+/// The lowercase hex SHA-256 of `bytes`, as `SigV4` spells a payload hash.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {

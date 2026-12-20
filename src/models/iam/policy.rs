@@ -297,10 +297,10 @@ impl Action {
     pub fn parse(text: &str) -> Option<Self> {
         let (service, name) = text.split_once(':')?;
         let service = Service::from_prefix(service)?;
-        Self::ALL.iter().copied().find(|action| {
-            action.service() == service
-                && names(*action).any(|candidate| candidate.eq_ignore_ascii_case(name))
-        })
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|action| action.service() == service && action.name().eq_ignore_ascii_case(name))
     }
 
     pub(crate) const fn applies_to(self, resource: Resource) -> bool {
@@ -351,23 +351,6 @@ fn glob(pattern: &str, text: &str) -> bool {
     pattern[p..].iter().all(|c| *c == '*')
 }
 
-/// The names an action answers to: its own, then any it had before a rename.
-fn names(action: Action) -> impl Iterator<Item = &'static str> {
-    std::iter::once(action.name()).chain(former_names(action).iter().copied())
-}
-
-/// Names an action had before a rename.
-///
-/// Policy documents are stored data, so a document that still holds one keeps resolving.
-const fn former_names(action: Action) -> &'static [&'static str] {
-    match action {
-        Action::CreateRole => &["CreateWorkloadRole"],
-        Action::ListRoles => &["ListWorkloadRoles"],
-        Action::DeleteRole => &["DeleteWorkloadRole"],
-        _ => &[],
-    }
-}
-
 /// Expands one action selector into the actions it names.
 fn select_actions(selector: &str) -> Result<Vec<Action>, YorishiroError> {
     if selector == "*" {
@@ -381,9 +364,7 @@ fn select_actions(selector: &str) -> Result<Vec<Action>, YorishiroError> {
     let matched: Vec<Action> = Action::ALL
         .iter()
         .copied()
-        .filter(|action| {
-            action.service() == service && names(*action).any(|candidate| glob(name, candidate))
-        })
+        .filter(|action| action.service() == service && glob(name, action.name()))
         .collect();
     if matched.is_empty() {
         return Err(invalid("action matches no known action"));
