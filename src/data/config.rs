@@ -190,6 +190,20 @@ fn validate_embedding(config: &Config, embedding: &crate::data::settings::Embedd
     Ok(())
 }
 
+/// The configured worker count of the selected queue provider.
+///
+/// The SQL and Redis-compatible providers all carry `num_workers`; a provider added later must
+/// decide its own value here rather than at each call site.
+#[must_use]
+pub const fn queue_workers(queue: &QueueConfig) -> Option<u32> {
+    match queue {
+        QueueConfig::Postgres(queue) => Some(queue.num_workers),
+        QueueConfig::Redis(queue) => Some(queue.num_workers),
+        QueueConfig::Sqlite(queue) => Some(queue.num_workers),
+        _ => None,
+    }
+}
+
 pub fn validate_queue_policy(config: &Config) -> Result<()> {
     if config.workers.mode != WorkerMode::BackgroundQueue {
         return Err(Error::Message(
@@ -220,16 +234,8 @@ pub fn validate_queue_policy(config: &Config) -> Result<()> {
         }
         .into());
     }
-    let workers = match queue {
-        QueueConfig::Postgres(queue) => queue.num_workers,
-        QueueConfig::Redis(queue) => queue.num_workers,
-        QueueConfig::Sqlite(queue) => queue.num_workers,
-        _ => {
-            return Err(Error::Message(
-                "queue provider is not supported by this build".into(),
-            ));
-        }
-    };
+    let workers = queue_workers(queue)
+        .ok_or_else(|| Error::Message("queue provider is not supported by this build".into()))?;
     if workers == 0 {
         return Err(Error::Message(
             "queue.num_workers must be greater than zero for deterministic scheduling".into(),
