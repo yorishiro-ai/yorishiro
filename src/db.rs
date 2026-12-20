@@ -12,6 +12,7 @@ use sea_orm::{
 use sqlite_vec::sqlite3_vec_init;
 use uuid::Uuid;
 
+pub(crate) mod dialect;
 /// Acquires a PostgreSQL session lock on a detached connection.
 /// Dropping the connection ends the session instead of returning a locked session to the pool.
 pub(crate) async fn postgres_session_lock(

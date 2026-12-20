@@ -35,19 +35,8 @@ pub(crate) async fn job_result(
 ) -> Result<Option<serde_json::Value>, YorishiroError> {
     use crate::models::_entities::job_results::Column;
     use sea_orm::QuerySelect;
-    use sea_orm::{
-        ExprTrait,
-        sea_query::{
-            Expr,
-            extension::{postgres::PgExpr, sqlite::SqliteExpr},
-        },
-    };
-    let job = match conn.get_database_backend() {
-        sea_orm::DatabaseBackend::Postgres => {
-            PgExpr::cast_json_field(Expr::col(Column::Detail), "job_id")
-        }
-        _ => SqliteExpr::cast_json_field(Expr::col(Column::Detail), "job_id"),
-    };
+    use sea_orm::{ExprTrait, sea_query::Expr};
+    let job = crate::db::dialect::json_field(conn, Expr::col(Column::Detail), "job_id");
     Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::Action.eq(action.as_db_str()))
