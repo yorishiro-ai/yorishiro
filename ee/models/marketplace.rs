@@ -172,7 +172,7 @@ crate::models::db_enum::db_enum! {
 }
 
 impl TemplateVersionStatus {
-    fn from_stored(value: &str) -> Result<Self, YorishiroError> {
+    pub(crate) fn from_stored(value: &str) -> Result<Self, YorishiroError> {
         Self::from_db_str(value).ok_or_else(|| {
             YorishiroError::Internal(format!("unknown template version status: {value}").into())
         })

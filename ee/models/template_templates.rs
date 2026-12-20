@@ -49,14 +49,9 @@ pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, Yo
 
         match latest {
             Some(latest) => {
-                crate::edition::ee::models::marketplace::TemplateVersionStatus::from_db_str(
+                crate::edition::ee::models::marketplace::TemplateVersionStatus::from_stored(
                     &latest.status,
-                )
-                .ok_or_else(|| {
-                    YorishiroError::Internal(
-                        format!("unknown template version status: {}", latest.status).into(),
-                    )
-                })?;
+                )?;
                 if latest.definition == definition_json {
                     outcome.unchanged.push(name.clone());
                     continue;
