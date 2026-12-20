@@ -228,7 +228,10 @@ fn canonical_query(query: &str) -> String {
         .filter(|pair| !pair.is_empty())
         .map(|pair| {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (uri_encode(key, true), uri_encode(value, true))
+            (
+                uri_encode(&percent_decode(key), true),
+                uri_encode(&percent_decode(value), true),
+            )
         })
         .collect();
     pairs.sort();
@@ -237,4 +240,26 @@ fn canonical_query(query: &str) -> String {
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>()
         .join("&")
+}
+
+/// Decodes the percent escapes a client sent, so re-encoding is canonical.
+///
+/// `+` stays literal: the canonical form encodes it as `%2B`.
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16)
+        {
+            decoded.push(byte);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
