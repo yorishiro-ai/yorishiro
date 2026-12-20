@@ -44,6 +44,13 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         assert_eq!(token["token_type"], "Bearer");
         let access_token = token["access_token"].as_str().unwrap();
         assert!(access_token.starts_with("YSIA"));
+        // The parts are the same session, split the way an AWS SDK takes credentials.
+        let parts = [
+            token["access_key_id"].as_str().unwrap(),
+            token["secret_access_key"].as_str().unwrap(),
+            token["session_token"].as_str().unwrap(),
+        ];
+        assert_eq!(parts.join("_"), access_token);
         let bearer = format!("Bearer {access_token}");
         // The key list says which long-term key a temporary key came from.
         let listed = request

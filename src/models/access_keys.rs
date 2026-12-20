@@ -400,6 +400,21 @@ pub struct CreatedTenantAccessKey {
     pub plaintext: String,
 }
 
+impl CreatedTenantAccessKey {
+    /// The `STS`-style parts of a session: the public id, the secret and the token.
+    #[must_use]
+    pub fn parts(&self) -> (&str, &str, &str) {
+        let (id_and_secret, token) = self
+            .plaintext
+            .rsplit_once('_')
+            .unwrap_or((&self.plaintext, ""));
+        let (id, secret) = id_and_secret
+            .rsplit_once('_')
+            .unwrap_or((id_and_secret, ""));
+        (id, secret, token)
+    }
+}
+
 /// Hashes a presented key into the form stored in `access_keys.key_hash`.
 #[must_use]
 pub fn hash_key(raw: &str) -> Vec<u8> {
