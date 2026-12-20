@@ -2,7 +2,7 @@
 //! and under which `StringEquals` conditions.
 //!
 //! The document is stored data, so it is parsed with `serde` and validated
-//! before a role accepts it. Only the shape the verifier understands is
+//! before a role accepts it. Only the supported policy shape is
 //! accepted: a `Federated` principal, the
 //! `sts:AssumeRoleWithWebIdentity` action and `StringEquals` conditions.
 
@@ -28,7 +28,7 @@ struct Statement {
     #[serde(rename = "Sid", default)]
     _sid: Option<String>,
     #[serde(rename = "Effect")]
-    effect: Effect,
+    _effect: Effect,
     #[serde(rename = "Principal")]
     principal: Principal,
     #[serde(rename = "Action")]
@@ -67,34 +67,12 @@ impl<T> OneOrMany<T> {
             Self::Many(values) => values.iter(),
         }
     }
-
-    pub(super) fn into_vec(self) -> Vec<T> {
-        match self {
-            Self::One(value) => vec![value],
-            Self::Many(values) => values,
-        }
-    }
-}
-
-/// The claims the trust policy decides on.
-pub(super) struct Claims<'a> {
-    pub(super) issuer: &'a str,
-    pub(super) subject: &'a str,
-    pub(super) audiences: &'a [String],
 }
 
 impl TrustPolicy {
     pub(super) fn from_value(value: &serde_json::Value) -> Result<Self, YorishiroError> {
         serde_json::from_value(value.clone())
             .map_err(|_| invalid("assume_role_policy must be an IAM trust policy document"))
-    }
-
-    /// Every issuer a statement trusts, for the token's issuer validation.
-    pub(super) fn issuers(&self) -> Vec<&str> {
-        self.statements
-            .iter()
-            .flat_map(|statement| statement.principal.federated.iter().map(String::as_str))
-            .collect()
     }
 
     pub(super) fn validate(&self) -> Result<(), YorishiroError> {
@@ -168,65 +146,6 @@ impl TrustPolicy {
             }
         }
         Ok(())
-    }
-
-    /// Whether the claims are allowed. An explicit Deny wins over any Allow.
-    pub(super) fn allows(&self, claims: &Claims<'_>) -> Result<(), YorishiroError> {
-        let mut allowed = false;
-        for statement in self.statements.iter() {
-            if !statement.matches(claims) {
-                continue;
-            }
-            match statement.effect {
-                Effect::Deny => return Err(YorishiroError::Unauthenticated),
-                Effect::Allow => allowed = true,
-            }
-        }
-        if allowed {
-            Ok(())
-        } else {
-            Err(YorishiroError::Unauthenticated)
-        }
-    }
-}
-
-impl Statement {
-    fn matches(&self, claims: &Claims<'_>) -> bool {
-        if !self
-            .principal
-            .federated
-            .iter()
-            .any(|issuer| issuer == claims.issuer)
-        {
-            return false;
-        }
-        if !self
-            .action
-            .iter()
-            .any(|action| action == ASSUME_ROLE_WITH_WEB_IDENTITY)
-        {
-            return false;
-        }
-        let host = issuer_host(claims.issuer);
-        self.condition.iter().all(|(operator, entries)| {
-            operator == "StringEquals"
-                && entries.iter().all(|(key, values)| {
-                    let Some((key_host, claim)) = key.rsplit_once(':') else {
-                        return false;
-                    };
-                    if key_host.to_lowercase() != host {
-                        return false;
-                    }
-                    match claim {
-                        "aud" => claims
-                            .audiences
-                            .iter()
-                            .any(|audience| values.iter().any(|value| value == audience)),
-                        "sub" => values.iter().any(|value| value == claims.subject),
-                        _ => false,
-                    }
-                })
-        })
     }
 }
 

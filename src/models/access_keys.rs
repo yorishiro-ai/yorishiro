@@ -12,7 +12,6 @@ pub(crate) enum SessionSource {
     Password,
     WebPassword,
     AccessKey(Uuid),
-    WorkloadOidc,
     Browser(Uuid),
     McpOAuth(Uuid),
     RestOAuth(Uuid),
@@ -32,7 +31,6 @@ impl SessionSource {
         match self {
             Self::Password | Self::WebPassword => (Self::PASSWORD, None),
             Self::AccessKey(id) => ("access_key", Some(id)),
-            Self::WorkloadOidc => ("workload_oidc", None),
             Self::Browser(id) => (Self::BROWSER, Some(id)),
             Self::McpOAuth(id) => (Self::MCP_OAUTH, Some(id)),
             Self::RestOAuth(id) => (Self::REST_OAUTH, Some(id)),

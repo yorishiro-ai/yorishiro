@@ -107,7 +107,6 @@ impl RouteMounts {
             .guard_credentials("/auth/rest/token")
             .guard_credentials("/auth/rest/register")
             .guard_credentials("/auth/token")
-            .guard_credentials("/auth/workload/token")
             .guard_credentials("/setup");
 
         mounts.mount(controllers::access_keys::routes());

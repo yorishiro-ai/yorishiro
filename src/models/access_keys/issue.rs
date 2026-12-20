@@ -9,30 +9,6 @@ use super::{
 };
 
 impl Entity {
-    pub(crate) async fn create_role_key(
-        txn: &sea_orm::DatabaseTransaction,
-        tenant_id: Uuid,
-        role_id: Uuid,
-        expires_at: chrono::DateTime<chrono::FixedOffset>,
-    ) -> Result<CreatedTenantAccessKey, YorishiroError> {
-        insert_session(
-            txn,
-            ActiveModel {
-                tenant_id: ActiveValue::Set(tenant_id),
-                session_source: ActiveValue::Set(Some(
-                    SessionSource::WorkloadOidc.into_columns().0.into(),
-                )),
-                role_id: ActiveValue::Set(Some(role_id)),
-                ..Default::default()
-            },
-            // A role session is an ordinary temporary session; `role_id` is its principal.
-            CredentialKind::Temporary,
-            "YSIA",
-            expires_at,
-        )
-        .await
-    }
-
     pub(crate) async fn create_login_key(
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
