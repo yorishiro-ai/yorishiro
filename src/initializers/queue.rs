@@ -8,7 +8,7 @@ pub(crate) fn install(ctx: &AppContext) {
 }
 
 struct Relay {
-    stop: tokio::sync::watch::Sender<bool>,
+    stop: tokio_util::sync::CancellationToken,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -19,23 +19,26 @@ pub(crate) fn start_relay(ctx: &AppContext) -> loco_rs::Result<()> {
     let settings = crate::data::settings::configured(ctx)?;
     let poll_interval = settings.dispatch.poll_interval();
     let ctx_for_task = ctx.clone();
-    let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    let task = tokio::spawn(async move {
-        loop {
-            if *stopped.borrow() {
-                break;
-            }
-            if let Err(error) =
-                crate::workers::dispatch::recover_pending_while(&ctx_for_task, || {
-                    !*stopped.borrow()
-                })
-                .await
-            {
-                tracing::error!(%error, "dispatch outbox: recovery scan failed");
-            }
-            tokio::select! {
-                _ = stopped.changed() => break,
-                () = tokio::time::sleep(poll_interval) => {}
+    let stop = tokio_util::sync::CancellationToken::new();
+    let task = tokio::spawn({
+        let stop = stop.clone();
+        async move {
+            loop {
+                if stop.is_cancelled() {
+                    break;
+                }
+                if let Err(error) =
+                    crate::workers::dispatch::recover_pending_while(&ctx_for_task, || {
+                        !stop.is_cancelled()
+                    })
+                    .await
+                {
+                    tracing::error!(%error, "dispatch outbox: recovery scan failed");
+                }
+                tokio::select! {
+                    () = stop.cancelled() => break,
+                    () = tokio::time::sleep(poll_interval) => {}
+                }
             }
         }
     });
@@ -45,7 +48,7 @@ pub(crate) fn start_relay(ctx: &AppContext) -> loco_rs::Result<()> {
 
 pub(crate) async fn shutdown(ctx: &AppContext) {
     if let Some(Relay { stop, task }) = ctx.shared_store.remove::<Relay>() {
-        let _ = stop.send(true);
+        stop.cancel();
         if let Err(error) = task.await {
             tracing::error!(%error, "dispatch relay failed during shutdown");
         }
