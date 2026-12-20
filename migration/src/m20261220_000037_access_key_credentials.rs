@@ -1,8 +1,5 @@
-//! Verifies the session token of a temporary credential.
-//!
-//! `authenticate_access_key` now takes the hash of the presented token and
-//! matches it when the key has one. `access_key_by_prefix` returns the stored
-//! token hash so a signed request can be checked the same way.
+//! Stores credential material and installs the PostgreSQL lookup functions that read it.
+//! The function definitions and grants use PostgreSQL DDL because `SeaORM` does not express `SECURITY DEFINER` or function privileges.
 
 use sea_orm_migration::prelude::*;
 
@@ -18,6 +15,16 @@ impl MigrationTrait for Migration {
     }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["secret_ciphertext", "session_token_hash"] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new("access_keys"))
+                        .add_column(ColumnDef::new(Alias::new(column)).binary())
+                        .to_owned(),
+                )
+                .await?;
+        }
         helpers::pg_only(
             manager,
             "CREATE FUNCTION authenticate_access_key(p_key_hash bytea, p_kind text, p_session_token_hash bytea)
@@ -34,7 +41,6 @@ impl MigrationTrait for Migration {
                      -- Only the three-argument form is called; the two-argument one would be a second privileged way in.
                      DROP FUNCTION authenticate_access_key(bytea, text);
 
-                     DROP FUNCTION access_key_by_prefix(text);
                      CREATE FUNCTION access_key_by_prefix(p_prefix text)
                      RETURNS TABLE (id uuid, tenant_id uuid, user_id uuid, secret_ciphertext bytea, session_token_hash bytea)
                      LANGUAGE sql
@@ -57,20 +63,6 @@ impl MigrationTrait for Migration {
         helpers::pg_only(
             manager,
             "DROP FUNCTION access_key_by_prefix(text);
-             CREATE FUNCTION access_key_by_prefix(p_prefix text)
-             RETURNS TABLE (id uuid, tenant_id uuid, user_id uuid, secret_ciphertext bytea)
-             LANGUAGE sql
-             SECURITY DEFINER
-             SET search_path = pg_catalog, public, pg_temp
-             AS $$
-               SELECT k.id, k.tenant_id, k.user_id, k.secret_ciphertext
-               FROM access_keys k
-               WHERE k.key_prefix = p_prefix AND k.revoked_at IS NULL AND k.enabled
-                 AND (k.expires_at IS NULL OR k.expires_at > CURRENT_TIMESTAMP)
-             $$;
-             REVOKE ALL ON FUNCTION access_key_by_prefix(text) FROM PUBLIC;
-             GRANT EXECUTE ON FUNCTION access_key_by_prefix(text) TO yorishiro_app;
-
              CREATE FUNCTION authenticate_access_key(p_key_hash bytea, p_kind text)
              RETURNS TABLE (id uuid, tenant_id uuid, user_id uuid)
              LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
@@ -83,6 +75,17 @@ impl MigrationTrait for Migration {
              GRANT EXECUTE ON FUNCTION authenticate_access_key(bytea, text) TO yorishiro_app;
              DROP FUNCTION authenticate_access_key(bytea, text, bytea);",
         )
-        .await
+        .await?;
+        for column in ["session_token_hash", "secret_ciphertext"] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new("access_keys"))
+                        .drop_column(Alias::new(column))
+                        .to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
     }
 }

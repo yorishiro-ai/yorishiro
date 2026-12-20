@@ -19,7 +19,9 @@ impl Entity {
             txn,
             ActiveModel {
                 tenant_id: ActiveValue::Set(tenant_id),
-                session_source: ActiveValue::Set(Some("workload_oidc".into())),
+                session_source: ActiveValue::Set(Some(
+                    SessionSource::WorkloadOidc.into_columns().0.into(),
+                )),
                 role_id: ActiveValue::Set(Some(role_id)),
                 ..Default::default()
             },

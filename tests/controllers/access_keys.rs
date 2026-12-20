@@ -676,8 +676,7 @@ async fn a_signed_session_request_requires_its_token() {
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let session = fixtures::issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await;
-        let (id_and_secret, token) = session.plaintext.rsplit_once('_').unwrap();
-        let (access_key_id, secret) = id_and_secret.rsplit_once('_').unwrap();
+        let (access_key_id, secret, token) = session.parts().unwrap();
         let address = request
             .server_address()
             .expect("the test server has an address");

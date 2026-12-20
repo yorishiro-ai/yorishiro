@@ -41,6 +41,8 @@ pub(crate) struct WorkloadTokenRequest {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct WorkloadTokenResponse {
+    #[serde(flatten)]
+    pub(crate) credentials: super::auth::SessionCredentialParts,
     pub(crate) access_token: String,
     pub(crate) session_id: Uuid,
     pub(crate) token_type: &'static str,
