@@ -6,9 +6,9 @@
 
 use std::fmt::Write;
 
+use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::hmac::{HMAC_SHA256, Key, sign as hmac_sign};
 use chrono::{DateTime, Utc};
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::{Digest, Sha256};
 
 use crate::error::YorishiroError;
 
@@ -157,7 +157,7 @@ pub(crate) fn verify(
     let string_to_sign = format!(
         "{ALGORITHM}\n{timestamp}\n{}\n{}",
         authorization.scope,
-        hex(&Sha256::digest(canonical_request.as_bytes())),
+        hex(digest(&SHA256, canonical_request.as_bytes()).as_ref()),
     );
     let signature = hex(&sign(
         &format!("AWS4{secret}"),
@@ -180,9 +180,9 @@ fn sign(initial: &str, string_to_sign: &str, scope: &str) -> Vec<u8> {
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
-    mac.update(data);
-    mac.finalize().into_bytes().to_vec()
+    hmac_sign(&Key::new(HMAC_SHA256, key), data)
+        .as_ref()
+        .to_vec()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -194,7 +194,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The lowercase hex SHA-256 of `bytes`, as `SigV4` spells a payload hash.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
+    hex(digest(&SHA256, bytes).as_ref())
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {

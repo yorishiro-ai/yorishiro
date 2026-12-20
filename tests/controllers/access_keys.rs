@@ -552,15 +552,19 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn hmac(key: &[u8], data: &str) -> Vec<u8> {
-    use hmac::{Hmac, KeyInit, Mac};
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).unwrap();
-    mac.update(data.as_bytes());
-    mac.finalize().into_bytes().to_vec()
+    use aws_lc_rs::hmac::{HMAC_SHA256, Key, sign};
+    sign(&Key::new(HMAC_SHA256, key), data.as_bytes())
+        .as_ref()
+        .to_vec()
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use aws_lc_rs::digest::{SHA256, digest};
+    hex(digest(&SHA256, data).as_ref())
 }
 
 fn empty_payload_hash() -> String {
-    use sha2::{Digest, Sha256};
-    hex(&Sha256::digest(b""))
+    sha256_hex(b"")
 }
 
 /// Signs a GET with `AWS4-HMAC-SHA256` the way an AWS SDK does.
@@ -573,7 +577,6 @@ fn sign(
     path: &str,
     token: Option<&str>,
 ) -> (String, String) {
-    use sha2::{Digest, Sha256};
     use std::fmt::Write;
     let now = chrono::Utc::now();
     let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
@@ -591,7 +594,7 @@ fn sign(
     let scope = format!("{date}/us-east-1/yorishiro/aws4_request");
     let string_to_sign = format!(
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
-        hex(&Sha256::digest(canonical_request.as_bytes()))
+        sha256_hex(canonical_request.as_bytes())
     );
     let mut key = format!("AWS4{secret}").into_bytes();
     for part in scope.split('/').take(3) {
