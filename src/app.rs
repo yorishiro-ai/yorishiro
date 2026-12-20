@@ -92,6 +92,8 @@ impl Hooks for App {
         let ctx = install_services(ctx)?;
         initializers::queue::install(&ctx);
         ctx.shared_store
+            .insert(crate::data::quotas::default_policy());
+        ctx.shared_store
             .insert(std::sync::Arc::new(crate::edition::workers()));
         crate::edition::compose_context(&ctx)?;
         let settings = crate::data::settings::configured(&ctx)?;

@@ -120,31 +120,7 @@ pub(crate) async fn describe(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
 ) -> Result<Option<WorkerClassAssignment>, YorishiroError> {
-    get(conn, workspace_id)
+    crate::models::workspace_worker_classes::assigned(conn, workspace_id)
         .await
         .map(|found| found.map(|worker_class| WorkerClassAssignment { worker_class }))
-}
-
-/// The persisted assignment used to route a queued job.
-/// `None` means the workspace has configured none, which the resolver reads as "fall back to `WorkerClass::Shared`".
-pub(crate) async fn get(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-) -> Result<Option<WorkerClass>, YorishiroError> {
-    let row = Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .one(conn)
-        .await
-        .internal()?;
-
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    WorkerClass::from_db_str(&row.worker_class)
-        .map(Some)
-        .ok_or_else(|| {
-            YorishiroError::Internal(
-                format!("unknown worker class in database: {}", row.worker_class).into(),
-            )
-        })
 }
