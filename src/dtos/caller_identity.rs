@@ -12,7 +12,7 @@ pub(crate) struct CallerIdentityResponse {
     pub(crate) role_id: Option<Uuid>,
     pub(crate) workspace_name: Option<String>,
     pub(crate) tenant_name: Option<String>,
-    pub(crate) identity_kind: &'static str,
+    pub(crate) identity_kind: crate::models::access_keys::IdentityKind,
     /// Whether the credential is a key of the tenant root user.
     pub(crate) tenant_root: bool,
 }
@@ -25,11 +25,7 @@ impl From<crate::models::iam::access::AccessIdentity> for CallerIdentityResponse
             workspace_name: identity.workspace_name,
             tenant_name: identity.tenant_name,
             tenant_root: identity.tenant_root,
-            identity_kind: if ctx.user_id.is_some() {
-                "user"
-            } else {
-                "service"
-            },
+            identity_kind: crate::models::access_keys::IdentityKind::of(ctx.user_id),
             workspace_id: ctx.workspace_id,
             tenant_id: ctx.tenant_id,
             user_id: ctx.user_id,

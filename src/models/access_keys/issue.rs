@@ -177,7 +177,7 @@ impl Entity {
         .insert(&txn)
         .await
         .internal()?;
-        let grant = inserted.grant_metadata();
+        let grant = inserted.grant_metadata()?;
         crate::models::api_events::record(
             issuer,
             crate::models::iam::policy::Action::CreateAccessKey,

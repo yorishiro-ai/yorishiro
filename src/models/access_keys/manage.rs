@@ -146,7 +146,7 @@ impl Entity {
         .await?;
         let mut records = Vec::new();
         for key in Self::list_for_tenant(&txn, actor.tenant_id).await? {
-            let grant = key.grant_metadata();
+            let grant = key.grant_metadata()?;
             records.push((key, grant));
         }
         Ok(records)
@@ -226,7 +226,7 @@ impl Entity {
                 let updated = active.update(txn).await.map_err(|error| {
                     YorishiroError::not_found_on_missing(error, "access key was not found")
                 })?;
-                let grant = updated.grant_metadata();
+                let grant = updated.grant_metadata()?;
                 crate::models::api_events::record(
                     actor,
                     crate::models::iam::policy::Action::UpdateAccessKey,
