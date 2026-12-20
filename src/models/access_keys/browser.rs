@@ -191,7 +191,11 @@ async fn active_browser(txn: &DatabaseTransaction, id: Uuid) -> Result<Model, Yo
         .one(txn)
         .await
         .internal()?
-        .filter(|key| key.kind == CredentialKind::WebSession.as_db_str() && key.is_active())
+        .filter(|key| {
+            key.is_active()
+                && (key.kind == CredentialKind::WebSession.as_db_str()
+                    || key.session_source.as_deref() == Some(SessionSource::PASSWORD))
+        })
         .ok_or(YorishiroError::Unauthenticated)
 }
 

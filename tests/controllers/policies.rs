@@ -257,6 +257,86 @@ async fn policies_are_named_and_versioned_and_evaluate_their_default_version() {
     .await;
 }
 
+/// Keep each document digest paired with its published version ID.
+fn assert_managed_versions(listed: &[Value]) {
+    for (policy, (name, version_id, digest)) in listed.iter().zip([
+        (
+            "AdministratorAccess",
+            "6d170518-34d5-472d-9614-a12be1ce70cf",
+            "113496d8f8dd96a266c613bbe29e56385781f6c9323dab4dc33b9b64e27750e8",
+        ),
+        (
+            "PowerUserAccess",
+            "319f2f39-9ac7-4acd-a8e7-eb3f027bc4a0",
+            "ff8ffa232a2907ffb9632b719a3aa9f97c7de2ae56e75d0a1d34b3086027bd83",
+        ),
+        (
+            "ReadOnlyAccess",
+            "21a863d2-e3e6-4fea-a6f8-22cb49cb0da8",
+            "0a17ca893d09cc2c759508871f56bf66e3716ee9c5cab8f03e6e3e5fda2bbab9",
+        ),
+        (
+            "ViewOnlyAccess",
+            "982c94fd-543b-45c8-909b-6834273ff407",
+            "83a082592c00e83a4bf68c5452e8350e40ad2a70e9205e2333bb1a354d90ab0b",
+        ),
+        (
+            "IamAdminAccess",
+            "20873f18-6fc3-4d80-b44d-a48fad824b79",
+            "569b1db93bd79eed16542aa550284574de418a1c20623c66008c368b73e0bd97",
+        ),
+        (
+            "AuditReadAccess",
+            "c63b8beb-3418-40af-9fc0-3000eb282674",
+            "4149051ff10796543d7ed4582273088f83379ae70d971a5efa55a20ff155f8c2",
+        ),
+        (
+            "WorkspaceAdminAccess",
+            "ac7dd983-fe0c-4fcb-bb49-7e2104de2e9f",
+            "a410ff77c86a676ceb6df4648ae900729285d846a7084c5dd1c74532d1f2def9",
+        ),
+        (
+            "WorkspaceViewerAccess",
+            "95d8ed2a-9df8-4819-a778-ac70261ff539",
+            "63cb2803181ee0b7bdb239cb4b517c9d8ccd6893bd4de9fa46ceaad2ee57d398",
+        ),
+        (
+            "WorkspaceContributorAccess",
+            "f0e271a3-f0f8-4852-b44f-21fd0f9381d9",
+            "80f5e99015dc4dc6b04bc49cb2ef1ece359250b8838af97dc9e21ca662f650ad",
+        ),
+        (
+            "TemplateAuthorAccess",
+            "34197e89-f5f2-4cff-9f0c-792c30e0664f",
+            "fd559e60d9589c43e78bdf6eb175fe14634f97cf7f14500a4814915e1c483d28",
+        ),
+        (
+            "MarketplacePublisherAccess",
+            "d9b3b568-915d-4e4b-80af-4ebf19e09c85",
+            "715e761a90e842ce4f85732fd3a48ceb40973a044b1c2ff04186be6c79847516",
+        ),
+        (
+            "ComputeOperatorAccess",
+            "785a1c6a-862c-4c73-ac03-e9f909f231b3",
+            "3d83ff538bec871d9487d7f9602a34a21d57ec3d77af010fcd8b99219e0905af",
+        ),
+    ]) {
+        let mut document = policy["document"].clone();
+        document.sort_all_objects();
+        let hash =
+            aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, document.to_string().as_bytes());
+        assert_eq!(policy["name"], name);
+        assert_eq!(
+            (
+                policy["default_version_id"].as_str().unwrap(),
+                hex::encode(hash.as_ref())
+            ),
+            (version_id, digest.to_owned()),
+            "{name}: version ID and document digest must change together"
+        );
+    }
+}
+
 #[tokio::test]
 async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -274,8 +354,15 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
                 "AdministratorAccess",
                 "PowerUserAccess",
                 "ReadOnlyAccess",
+                "ViewOnlyAccess",
+                "IamAdminAccess",
+                "AuditReadAccess",
+                "WorkspaceAdminAccess",
                 "WorkspaceViewerAccess",
-                "WorkspaceContributorAccess"
+                "WorkspaceContributorAccess",
+                "TemplateAuthorAccess",
+                "MarketplacePublisherAccess",
+                "ComputeOperatorAccess"
             ]);
         assert!(listed.iter().all(|p| p["managed"] == true));
         let administrator = &listed[0];
@@ -297,20 +384,7 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
         assert_eq!(versions.len(), 1);
         assert_eq!(versions[0]["version_id"], administrator["default_version_id"]);
         assert_eq!(versions[0]["version_number"], 1);
-        // Keep each document digest paired with its published version ID.
-        for (policy, (name, version_id, digest)) in listed.iter().zip([
-            ("AdministratorAccess", "6d170518-34d5-472d-9614-a12be1ce70cf", "113496d8f8dd96a266c613bbe29e56385781f6c9323dab4dc33b9b64e27750e8"),
-            ("PowerUserAccess", "319f2f39-9ac7-4acd-a8e7-eb3f027bc4a0", "ff8ffa232a2907ffb9632b719a3aa9f97c7de2ae56e75d0a1d34b3086027bd83"),
-            ("ReadOnlyAccess", "21a863d2-e3e6-4fea-a6f8-22cb49cb0da8", "0a17ca893d09cc2c759508871f56bf66e3716ee9c5cab8f03e6e3e5fda2bbab9"),
-            ("WorkspaceViewerAccess", "95d8ed2a-9df8-4819-a778-ac70261ff539", "63cb2803181ee0b7bdb239cb4b517c9d8ccd6893bd4de9fa46ceaad2ee57d398"),
-            ("WorkspaceContributorAccess", "f0e271a3-f0f8-4852-b44f-21fd0f9381d9", "80f5e99015dc4dc6b04bc49cb2ef1ece359250b8838af97dc9e21ca662f650ad"),
-        ]) {
-            let mut document = policy["document"].clone();
-            document.sort_all_objects();
-            let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, document.to_string().as_bytes());
-            assert_eq!(policy["name"], name);
-            assert_eq!((policy["default_version_id"].as_str().unwrap(), hex::encode(hash.as_ref())), (version_id, digest.to_owned()), "{name}: version ID and document digest must change together");
-        }
+        assert_managed_versions(&listed);
         request
             .get(&format!("/api/policies/{policy_id}/versions/{policy_id}"))
             .add_header("Authorization", &auth)

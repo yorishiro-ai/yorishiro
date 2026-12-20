@@ -224,7 +224,7 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         let got = tool_result_json(&call(&request, &session, &key, "get_policy", json!({"policy_id":policy_id})).await);
         assert_eq!(got["default_version_id"], version_id);
         let policies = tool_result_json(&call(&request, &session, &key, "list_policies", json!({})).await);
-        assert_eq!(policies.as_array().unwrap().len(), 6);
+        assert_eq!(policies.as_array().unwrap().len(), 13);
 
         call(&request, &session, &key, "attach_group_policy", json!({"group_id":group_id,"policy_id":policy_id})).await;
         let attached = tool_result_json(&call(&request, &session, &key, "list_attached_group_policies", json!({"group_id":group_id})).await);
