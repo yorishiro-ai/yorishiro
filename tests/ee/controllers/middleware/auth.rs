@@ -41,11 +41,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         let authorization = crate::requests::fixtures::basic_authorization(&replacement);
         assert!(replacement["workspace_id"].is_null());
         assert_eq!(replacement["tenant_id"], tenant_id.to_string());
-        request
-            .delete(&format!("/api/access-keys/{}", tenant_key.id))
-            .add_header("Authorization", &authorization)
-            .await
-            .assert_status(StatusCode::NO_CONTENT);
+        crate::requests::fixtures::revoke_key(&ctx, tenant_key.id).await;
         request
             .get("/api/caller-identity")
             .add_header("Authorization", format!("Bearer {}", tenant_key.plaintext))
