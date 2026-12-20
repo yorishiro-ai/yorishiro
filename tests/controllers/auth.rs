@@ -306,7 +306,7 @@ async fn logout_revokes_only_the_presented_password_session_without_iam_grants()
     }).await;
 }
 #[tokio::test]
-async fn a_password_session_lasts_twelve_hours_and_can_be_shortened() {
+async fn a_password_session_uses_the_configured_lifetime_and_can_be_shortened() {
     use crate::requests::fixtures::{TenantArgs, TestTenant, issue_tenant_key};
     use serde_json::{Value, json};
 
@@ -316,19 +316,20 @@ async fn a_password_session_lasts_twelve_hours_and_can_be_shortened() {
             "Bearer {}",
             issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await
         );
-        // The per-user lifetime setting was removed, so an unknown field is rejected.
+        // The configured lifetime must be in range.
         request.post("/api/users").add_header("Authorization", &root).json(&json!({
-            "user_name":"duration-user","password":"a-test-user-password","session_seconds":7_200
+            "user_name":"duration-user","password":"a-test-user-password","session_seconds":3_599
         })).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         let created = request
             .post("/api/users")
             .add_header("Authorization", &root)
             .json(&json!({
-                "user_name":"duration-user","password":"a-test-user-password"
+                "user_name":"duration-user","password":"a-test-user-password","session_seconds":7_200
             }))
             .await;
         created.assert_status(StatusCode::CREATED);
-        assert!(created.json::<Value>().get("session_seconds").is_none());
+        let created = created.json::<Value>();
+        assert_eq!(created["session_seconds"], 7_200);
         let login = |requested: Option<u32>| {
             request.post("/auth/tenant/login").json(&json!({
                 "tenant_id":tenant.tenant_id,"user_name":"duration-user",
@@ -337,13 +338,35 @@ async fn a_password_session_lasts_twelve_hours_and_can_be_shortened() {
         };
         let signed_in = login(None).await;
         signed_in.assert_status_ok();
-        assert_eq!(signed_in.json::<Value>()["expires_in"], 43_200);
+        assert_eq!(signed_in.json::<Value>()["expires_in"], 7_200);
+        let capped = login(Some(43_200)).await;
+        capped.assert_status_ok();
+        assert_eq!(capped.json::<Value>()["expires_in"], 7_200);
         let shortened = login(Some(900)).await;
         shortened.assert_status_ok();
         assert_eq!(shortened.json::<Value>()["expires_in"], 900);
         login(Some(129_601))
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        let user_id = created["user_id"].as_str().unwrap();
+        let patch_duration = |seconds| request.patch(&format!("/api/users/{user_id}"))
+            .add_header("Authorization", &root)
+            .json(&json!({"session_seconds": seconds}));
+        patch_duration(7_776_001).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        patch_duration(3_600).await.assert_status_ok();
+        let minimum = login(None).await;
+        minimum.assert_status_ok();
+        assert_eq!(minimum.json::<Value>()["expires_in"], 3_600);
+        patch_duration(7_776_000).await.assert_status_ok();
+        let web = request.post("/auth/web/tenant/login")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({
+                "tenant_id":tenant.tenant_id,"user_name":"duration-user","password":"a-test-user-password"
+            }))
+            .await;
+        web.assert_status_ok();
+        assert_eq!(web.json::<Value>()["expires_in"], 7_776_000);
+        assert!(web.headers()["set-cookie"].to_str().unwrap().ends_with("Max-Age=7776000"));
     })
     .await;
 }

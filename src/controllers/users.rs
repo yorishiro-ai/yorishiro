@@ -43,6 +43,7 @@ async fn create_user(
         &body.user_name,
         &body.password,
         resource_tags,
+        body.session_seconds,
     )
     .await?;
     Ok(Created(UserRecord::render(&ctx, actor.tenant_id, user)))
@@ -63,9 +64,14 @@ async fn update_user(
     Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
     Json(mut body): Json<UpdateUserRequest>,
 ) -> Result<Json<UserRecord>, ApiError> {
-    let user =
-        crate::models::iam::users::update_as(&ctx.db, &actor, user_id, body.take_resource_tags())
-            .await?;
+    let user = crate::models::iam::users::update_as(
+        &ctx.db,
+        &actor,
+        user_id,
+        body.take_resource_tags(),
+        body.session_seconds,
+    )
+    .await?;
     Ok(Json(UserRecord::render(&ctx, actor.tenant_id, user)))
 }
 
@@ -165,7 +171,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{user_id}",
-            aide::axum::routing::patch_with(update_user, |op| op.id("UpdateUser").description("Update a user's resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag.")),
+            aide::axum::routing::patch_with(update_user, |op| op.id("UpdateUser").description("Update a user's password sign-in lifetime and resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag.")),
         )
         .add(
             "/{user_id}",

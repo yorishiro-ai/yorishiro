@@ -14,6 +14,8 @@ pub(crate) struct UserRecord {
     pub(crate) tenant_id: Uuid,
     pub(crate) email: Option<String>,
     pub(crate) user_name: Option<String>,
+    /// Administrator-set password sign-in lifetime in seconds. Null uses the default of 12 hours, or 1 hour for the root user.
+    pub(crate) session_seconds: Option<i32>,
     #[schemars(with = "BTreeMap<String, String>")]
     pub(crate) resource_tags: serde_json::Value,
     pub(crate) created_at: String,
@@ -31,6 +33,7 @@ impl UserRecord {
             tenant_id,
             email: user.email,
             user_name: user.user_name,
+            session_seconds: user.session_seconds,
             resource_tags: user.resource_tags,
             created_at: crate::data::time::render(ctx, &user.created_at).to_rfc3339(),
         }
@@ -44,6 +47,8 @@ pub(crate) struct CreateUserRequest {
     pub(crate) user_name: String,
     /// At least 12 characters.
     pub(crate) password: String,
+    /// Password sign-in lifetime in seconds, from 1 hour to 90 days. Omit to use 12 hours.
+    pub(crate) session_seconds: Option<i32>,
     /// Tags for the new user; `Name` is its display name.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, String>,
@@ -67,6 +72,8 @@ impl CreateUserRequest {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateUserRequest {
+    /// Set the password sign-in lifetime in seconds, from 1 hour to 90 days. Omit to keep the current value.
+    pub(crate) session_seconds: Option<i32>,
     /// Tag changes; keys are compared ignoring case. Omitted keys stay unchanged; null removes a key.
     /// `Name` sets the display name. The user name and YRN do not change.
     #[serde(default)]
@@ -106,6 +113,8 @@ pub(crate) struct UserId {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateUserArgs {
     pub user_id: Uuid,
+    /// Set the password sign-in lifetime in seconds, from 1 hour to 90 days. Omit to keep the current value.
+    pub(crate) session_seconds: Option<i32>,
     /// Tag changes; keys are compared ignoring case. Omitted keys stay unchanged; null removes a key.
     /// `Name` sets the display name. The user name and YRN do not change.
     #[serde(default)]
