@@ -6,7 +6,7 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Order, SelectSt
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use uuid::Uuid;
 
-/// Fetches the nearest candidates by exact distance.
+/// Fetches the nearest candidates by exact distance, applying the content filter SQLite cannot push into SQL.
 pub(super) async fn candidates(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -14,10 +14,14 @@ pub(super) async fn candidates(
     query: &SearchQuery,
 ) -> Result<Vec<SearchRow>, YorishiroError> {
     let statement = vector_candidates(workspace_id, vector, query);
-    SearchRow::find_by_statement(conn.get_database_backend().build(&statement))
+    let mut rows = SearchRow::find_by_statement(conn.get_database_backend().build(&statement))
         .all(conn)
         .await
-        .internal()
+        .internal()?;
+    if let Some(filter) = &query.filter {
+        rows.retain(|row| crate::models::json_containment::contains(&row.entity.data, filter));
+    }
+    Ok(rows)
 }
 
 /// The candidate query: sqlite-vec cosine distance over the workspace's embeddings.
