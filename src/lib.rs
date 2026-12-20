@@ -1,5 +1,5 @@
 //! The Yorishiro application: a Loco app with thin entry points, model-owned logic and background workers.
-//! This file is the only place that assembles the enterprise overlay and implements `Hooks`.
+//! This file assembles the edition overlay; the single `Hooks` implementation lives in [`crate::app`].
 
 pub mod app;
 pub mod controllers;
@@ -13,21 +13,9 @@ pub mod ee;
 
 /// Assembly stays in the crate root; base modules remain independent of the overlay.
 pub mod edition {
-    use std::path::Path;
+    use loco_rs::{Result, app::AppContext, task::Tasks};
 
-    use loco_rs::prelude::async_trait;
-    use loco_rs::{
-        Result,
-        app::{AppContext, Hooks, Initializer},
-        bgworker::Queue,
-        boot::{BootResult, StartMode},
-        config::Config,
-        controller::AppRoutes,
-        environment::Environment,
-        task::Tasks,
-    };
-
-    use crate::app::{self as base, RouteMounts};
+    use crate::app::RouteMounts;
     use crate::controllers::mcp::McpToolSet;
     use crate::workers::registry::WorkerRegistry;
 
@@ -37,8 +25,6 @@ pub mod edition {
     use community as active;
     #[cfg(feature = "enterprise")]
     use ee::app as active;
-
-    pub struct App;
 
     pub(crate) async fn quota_override(
         ctx: &AppContext,
@@ -50,6 +36,33 @@ pub mod edition {
     #[must_use]
     pub fn workers() -> WorkerRegistry {
         active::workers(WorkerRegistry::community())
+    }
+
+    pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
+        active::mount_routes(mounts, ctx);
+    }
+
+    pub(crate) fn mcp_tools(tools: McpToolSet) -> McpToolSet {
+        active::mcp_tools(tools)
+    }
+
+    pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
+        active::compose_context(ctx)
+    }
+
+    pub(crate) fn tenant_creation_cap(
+        configured: i32,
+        ctx: &AppContext,
+    ) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
+        active::tenant_creation_cap(configured, ctx)
+    }
+
+    pub(crate) fn register_tasks(tasks: &mut Tasks) {
+        active::register_tasks(tasks);
+    }
+
+    pub(crate) async fn publish_official_templates(ctx: &AppContext) {
+        active::publish_official_templates(ctx).await;
     }
 
     pub(crate) async fn workspace_worker_class(
@@ -87,94 +100,6 @@ pub mod edition {
         args: &crate::workers::reindex::ReindexArgs,
     ) -> Result<Option<crate::workers::lifecycle::WorkStatus>> {
         active::perform_partitioned_reindex(ctx, args).await
-    }
-
-    #[async_trait]
-    impl Hooks for App {
-        fn app_name() -> &'static str {
-            env!("CARGO_CRATE_NAME")
-        }
-
-        async fn load_config(env: &Environment) -> Result<Config> {
-            crate::data::config::load(env)
-        }
-
-        fn app_version() -> String {
-            base::app_version()
-        }
-
-        fn configure_start(mode: &StartMode, config: &mut Config) -> Result<()> {
-            crate::workers::start::configure(config, mode)
-        }
-
-        async fn boot(
-            mode: StartMode,
-            environment: &Environment,
-            config: Config,
-        ) -> Result<BootResult> {
-            base::boot::<Self>(mode, environment, config).await
-        }
-
-        async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
-            Ok(base::initializers())
-        }
-
-        async fn before_run(ctx: &AppContext) -> Result<()> {
-            base::before_run(ctx).await;
-            active::publish_official_templates(ctx).await;
-            Ok(())
-        }
-
-        async fn after_context(ctx: AppContext) -> Result<AppContext> {
-            let ctx = base::after_context(ctx).await?;
-            ctx.shared_store.insert(std::sync::Arc::new(workers()));
-            active::compose_context(&ctx)?;
-            let settings = crate::data::settings::configured(&ctx)?;
-            let cap = active::tenant_creation_cap(settings.max_tenants, &ctx);
-            ctx.shared_store
-                .insert(crate::data::tenant_policy::TenantCap::new(cap));
-            Ok(ctx)
-        }
-
-        fn routes(ctx: &AppContext) -> AppRoutes {
-            let mut mounts = RouteMounts::community();
-            active::mount_routes(&mut mounts, ctx);
-            mounts.finish(ctx)
-        }
-
-        async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
-            base::after_routes(router, ctx, active::mcp_tools(McpToolSet::community()))
-        }
-
-        fn middlewares(
-            ctx: &AppContext,
-        ) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
-            base::middlewares(ctx)
-        }
-
-        async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
-            base::connect_workers(ctx, queue).await
-        }
-
-        fn register_tasks(tasks: &mut Tasks) {
-            base::register_tasks(tasks);
-            active::register_tasks(tasks);
-        }
-
-        async fn on_shutdown(ctx: &AppContext) {
-            base::on_shutdown(ctx).await;
-        }
-
-        async fn truncate(_ctx: &AppContext) -> Result<()> {
-            Ok(())
-        }
-
-        async fn seed(ctx: &AppContext, _base_path: &Path) -> Result<()> {
-            crate::models::template_templates::seed_official_library(&ctx.db)
-                .await
-                .map(|_| ())
-                .map_err(|error| loco_rs::Error::string(&error.to_string()))
-        }
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -243,7 +168,11 @@ pub mod edition {
             clippy::unnecessary_wraps,
             reason = "edition context composition shares a fallible contract"
         )]
-        pub(super) const fn compose_context(_ctx: &AppContext) -> Result<()> {
+        #[expect(
+            clippy::missing_const_for_fn,
+            reason = "the enterprise implementation of this seam is not const"
+        )]
+        pub(super) fn compose_context(_ctx: &AppContext) -> Result<()> {
             Ok(())
         }
 
@@ -263,11 +192,23 @@ pub mod edition {
         pub(super) const fn workers(registry: WorkerRegistry) -> WorkerRegistry {
             registry
         }
-        pub(super) const fn mount_routes(_mounts: &mut RouteMounts, _ctx: &AppContext) {}
-        pub(super) const fn mcp_tools(tools: McpToolSet) -> McpToolSet {
+        #[expect(
+            clippy::missing_const_for_fn,
+            reason = "the enterprise implementation of this seam is not const"
+        )]
+        pub(super) fn mount_routes(_mounts: &mut RouteMounts, _ctx: &AppContext) {}
+        #[expect(
+            clippy::missing_const_for_fn,
+            reason = "the enterprise implementation of this seam is not const"
+        )]
+        pub(super) fn mcp_tools(tools: McpToolSet) -> McpToolSet {
             tools
         }
-        pub(super) const fn register_tasks(_tasks: &mut Tasks) {}
+        #[expect(
+            clippy::missing_const_for_fn,
+            reason = "the enterprise implementation of this seam is not const"
+        )]
+        pub(super) fn register_tasks(_tasks: &mut Tasks) {}
 
         #[expect(
             clippy::unused_async,
@@ -294,7 +235,7 @@ pub mod services;
 pub mod tasks;
 pub mod workers;
 
-pub use edition::App;
+pub use app::App;
 pub(crate) use edition::{
     perform_partitioned_reindex, quota_override, workspace_embedding_metadata,
     workspace_embedding_provider, workspace_worker_class,

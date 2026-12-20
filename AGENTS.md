@@ -20,8 +20,8 @@ CE therefore follows Loco's generator layout exactly; a directory Loco does not 
 | `src/initializers/` | Process-lifetime wiring |
 | `src/data/` | Typed settings and static data |
 | `src/services/` | External clients only, such as embedding providers |
-| `src/app.rs` | Community hooks and edition-neutral wiring |
-| `src/lib.rs` | Crate assembly and sole `Hooks` implementation |
+| `src/app.rs` | The single Loco `Hooks` implementation for `App`, and edition-neutral wiring |
+| `src/lib.rs` | Crate assembly, including the edition seam that selects what `src/app.rs` contributes |
 | `.github/packaging/` | Package definitions, service units, install hooks, and checks |
 
 Every entry point (REST, MCP, CLI) authenticates, parses input, calls model operations, and renders.
