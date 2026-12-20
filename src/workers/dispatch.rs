@@ -155,7 +155,7 @@ pub(crate) async fn recover_pending_while(
             ),
         }
     }).await;
-    retry_orphaned_deliveries(ctx, db).await
+    retry_orphaned_deliveries(ctx, db, timing, keep_running).await
 }
 
 /// How long a published delivery may wait without admission before its provider job is checked.
@@ -166,11 +166,14 @@ const ORPHANED_DELIVERY_BATCH: u64 = 50;
 /// Asks the provider to retry deliveries it marked failed before their lifecycle was admitted.
 ///
 /// `retry_failed` changes only rows the provider actually failed, so a delivery still waiting in
-/// the queue is left untouched. The lifecycle check cooldown bounds repeated provider calls for
-/// the same row.
+/// the queue is left untouched. Every attempt, including a failed or timed-out one, records the
+/// check so the cooldown bounds repeated provider calls for the same row and later rows still
+/// reach the batch. The stop request ends the scan between deliveries.
 async fn retry_orphaned_deliveries(
     ctx: &AppContext,
     db: &impl sea_orm::ConnectionTrait,
+    timing: crate::data::settings::Dispatch,
+    keep_running: impl Fn() -> bool,
 ) -> loco_rs::Result<()> {
     let Some(queue) = &ctx.queue_provider else {
         return Ok(());
@@ -182,8 +185,16 @@ async fn retry_orphaned_deliveries(
         .await
         .map_err(loco_rs::Error::wrap)?;
     for (lifecycle_id, provider_job_id) in deliveries {
-        match queue.retry_failed(Some(&provider_job_id)).await {
-            Ok(retried) => {
+        if !keep_running() {
+            break;
+        }
+        match tokio::time::timeout(
+            timing.enqueue_timeout(),
+            queue.retry_failed(Some(&provider_job_id)),
+        )
+        .await
+        {
+            Ok(Ok(retried)) => {
                 if retried > 0 {
                     tracing::info!(
                         lifecycle_id = %lifecycle_id,
@@ -191,16 +202,21 @@ async fn retry_orphaned_deliveries(
                         "retried a delivery the provider had failed before admission"
                     );
                 }
-                if let Err(error) = Entity::mark_delivery_checked(db, lifecycle_id).await {
-                    tracing::warn!(lifecycle_id = %lifecycle_id, error = %error, "could not record a delivery check");
-                }
             }
-            Err(error) => tracing::warn!(
+            Ok(Err(error)) => tracing::warn!(
                 lifecycle_id = %lifecycle_id,
                 provider_job_id = %provider_job_id,
                 error = %error,
                 "could not retry a failed delivery"
             ),
+            Err(_) => tracing::warn!(
+                lifecycle_id = %lifecycle_id,
+                provider_job_id = %provider_job_id,
+                "retrying a failed delivery timed out; provider outcome may be ambiguous"
+            ),
+        }
+        if let Err(error) = Entity::mark_delivery_checked(db, lifecycle_id).await {
+            tracing::warn!(lifecycle_id = %lifecycle_id, error = %error, "could not record a delivery check");
         }
     }
     Ok(())
