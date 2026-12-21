@@ -90,12 +90,7 @@ impl YorishiroMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
         let db = &self.app_context().db;
-        crate::dtos::legacy::name_change_into_tags(
-            &mut input.resource_tags,
-            "display_name",
-            input.display_name.take(),
-        );
-        let tags = std::mem::take(&mut input.resource_tags);
+        let tags = input.take_resource_tags();
         render(
             crate::models::iam::users::update_as(
                 db,

@@ -125,6 +125,17 @@ pub(crate) struct UpdateUserArgs {
     pub(crate) display_name: Option<String>,
 }
 
+impl UpdateUserArgs {
+    pub(crate) fn take_resource_tags(&mut self) -> BTreeMap<String, Option<String>> {
+        crate::dtos::legacy::name_change_into_tags(
+            &mut self.resource_tags,
+            "display_name",
+            self.display_name.take(),
+        );
+        std::mem::take(&mut self.resource_tags)
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateLoginProfileArgs {
