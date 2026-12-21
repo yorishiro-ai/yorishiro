@@ -1,7 +1,6 @@
 //! The community MCP server: tool router composition, result rendering and the `/mcp` transport mount.
 //! Each submodule defines the tools of one feature, and the overlay adds its own through `McpToolSet`.
 
-mod access_keys;
 pub(crate) mod authorize;
 mod entities;
 mod export;
@@ -57,7 +56,6 @@ pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
         YorishiroMcpServer::tool_router_schemas(),
         YorishiroMcpServer::tool_router_template_library(),
         YorishiroMcpServer::tool_router_workspaces(),
-        YorishiroMcpServer::tool_router_access_keys(),
         YorishiroMcpServer::tool_router_users(),
     ])
 }
