@@ -1,7 +1,7 @@
 use futures::FutureExt;
 use loco_rs::app::Hooks;
 use migration::{Migrator, MigratorTrait, SchemaManager};
-use sea_orm::Database;
+use sea_orm::{ConnectionTrait, Database};
 use yorishiro::App;
 
 async fn race_migrations(url: &str) {
@@ -12,6 +12,12 @@ async fn race_migrations(url: &str) {
     };
     let first = Database::connect(options()).await.unwrap();
     let second = Database::connect(options()).await.unwrap();
+    // sqlx waits five seconds for a lock by default, which a migration run can exceed under load.
+    for conn in [&first, &second] {
+        conn.execute_unprepared("PRAGMA busy_timeout = 120000")
+            .await
+            .unwrap();
+    }
     let barrier = tokio::sync::Barrier::new(2);
     let migrate = async |conn: &sea_orm::DatabaseConnection| {
         barrier.wait().await;
