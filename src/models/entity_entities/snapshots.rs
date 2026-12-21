@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::{EntitySnapshot, UndoReport};
 use crate::error::{ResultExt, YorishiroError};
+use crate::models::_entities::entity_entities::Column;
 
 pub(crate) async fn require_job_snapshots(
     conn: &impl ConnectionTrait,
@@ -120,25 +121,30 @@ pub async fn undo_job(
     let mut missing = 0i64;
     let mut changed_since_job = 0i64;
 
+    // One read for every snapshot instead of one per snapshot.
+    let current_tokens: std::collections::HashMap<Uuid, String> = super::Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
+        .filter(Column::Id.is_in(snapshots.iter().map(|snapshot| snapshot.entity_id)))
+        .select_only()
+        .column(Column::Id)
+        .column(Column::EmbeddingSyncToken)
+        .into_tuple::<(Uuid, String)>()
+        .all(conn)
+        .await
+        .internal()?
+        .into_iter()
+        .collect();
+
     for snap in &snapshots {
-        use crate::models::_entities::entity_entities::Column;
-        let current = super::Entity::find_by_id(snap.entity_id)
-            .filter(Column::WorkspaceId.eq(workspace_id))
-            .filter(Column::DeletedAt.is_null())
-            .select_only()
-            .column(Column::EmbeddingSyncToken)
-            .into_tuple::<String>()
-            .one(conn)
-            .await
-            .internal()?;
-        let Some(current) = current else {
+        let Some(current) = current_tokens.get(&snap.entity_id) else {
             missing += 1;
             continue;
         };
         // Older fill jobs have no proof of what they wrote and may even have no-op snapshots.
         if fill_tokens
             .as_ref()
-            .is_some_and(|tokens| tokens.get(&snap.entity_id) != Some(&current))
+            .is_some_and(|tokens| tokens.get(&snap.entity_id) != Some(current))
         {
             changed_since_job += 1;
             continue;
@@ -158,7 +164,7 @@ pub async fn undo_job(
                 schema_version: snap.schema_version,
                 data: snap.data.clone(),
                 updated_by: ActiveValue::NotSet,
-                expected_token: current,
+                expected_token: current.clone(),
             },
         )
         .await?;
