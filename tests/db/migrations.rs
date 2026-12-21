@@ -14,9 +14,11 @@ async fn race_migrations(url: &str) {
     let second = Database::connect(options()).await.unwrap();
     // sqlx waits five seconds for a lock by default, which a migration run can exceed under load.
     for conn in [&first, &second] {
-        conn.execute_unprepared("PRAGMA busy_timeout = 120000")
-            .await
-            .unwrap();
+        if conn.get_database_backend() == sea_orm::DbBackend::Sqlite {
+            conn.execute_unprepared("PRAGMA busy_timeout = 120000")
+                .await
+                .unwrap();
+        }
     }
     let barrier = tokio::sync::Barrier::new(2);
     let migrate = async |conn: &sea_orm::DatabaseConnection| {
