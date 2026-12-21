@@ -7,6 +7,7 @@
 use crate::controllers::ApiError;
 use crate::controllers::Created;
 use crate::controllers::extractors::AuthContext;
+use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -140,21 +141,29 @@ pub fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(list_marketplace, |op| {
-                op.id("ListMarketplaceTemplates")
-                    .description("List community-visible marketplace templates")
+                document_tool(
+                    op.id("ListMarketplaceTemplates"),
+                    "list_marketplace_templates",
+                    "List community-visible marketplace templates",
+                )
             }),
         )
         .add(
             "/{template_id}",
             aide::axum::routing::get_with(get_marketplace_template, |op| {
-                op.id("GetMarketplaceTemplate")
-                    .description("Read one listed marketplace template")
+                document_tool(
+                    op.id("GetMarketplaceTemplate"),
+                    "get_marketplace_template",
+                    "Read one listed marketplace template",
+                )
             }),
         )
         .add(
             "/{template_id}/versions/{version}",
             aide::axum::routing::get_with(get_marketplace_version, |op| {
-                op.id("GetMarketplaceVersion").description(
+                document_tool(
+                    op.id("GetMarketplaceVersion"),
+                    "get_marketplace_version",
                     "Read a visible marketplace template version by its version number",
                 )
             }),
@@ -162,43 +171,61 @@ pub fn routes() -> Routes {
         .add(
             "/{template_id}/versions",
             aide::axum::routing::get_with(list_versions, |op| {
-                op.id("ListMarketplaceVersions")
-                    .description("List a template's published versions and your own drafts.")
+                document_tool(
+                    op.id("ListMarketplaceVersions"),
+                    "list_marketplace_versions",
+                    "List a template's published versions and your own drafts.",
+                )
             }),
         )
         .add(
             "/{template_id}/versions",
             aide::axum::routing::post_with(publish_version, |op| {
-                op.id("PublishMarketplaceVersion")
-                    .description("Publish a version of your template.")
+                document_tool(
+                    op.id("PublishMarketplaceVersion"),
+                    "publish_marketplace_version",
+                    "Publish a version of your template.",
+                )
             }),
         )
         .add(
             "/{template_id}/reviews",
             aide::axum::routing::get_with(list_reviews, |op| {
-                op.id("ListMarketplaceReviews")
-                    .description("List a marketplace template's reviews")
+                document_tool(
+                    op.id("ListMarketplaceReviews"),
+                    "list_marketplace_reviews",
+                    "List a marketplace template's reviews",
+                )
             }),
         )
         .add(
             "/{template_id}/reviews",
             aide::axum::routing::post_with(submit_review, |op| {
-                op.id("CreateMarketplaceReview")
-                    .description(SUBMIT_REVIEW_DESCRIPTION)
+                document_tool(
+                    op.id("CreateMarketplaceReview"),
+                    "create_marketplace_review",
+                    SUBMIT_REVIEW_DESCRIPTION,
+                )
             }),
         )
         .add(
             "/{template_id}/fork",
             aide::axum::routing::post_with(fork_template, |op| {
-                op.id("ForkMarketplaceTemplate")
-                    .description("Fork a published marketplace version into your template library.")
+                document_tool(
+                    op.id("ForkMarketplaceTemplate"),
+                    "fork_marketplace_template",
+                    "Fork a published marketplace version into your template library.",
+                )
             }),
         )
         .add(
             "/{template_id}/visibility",
             aide::axum::routing::put_with(set_visibility, |op| {
-                op.id("UpdateMarketplaceVisibility")
-                    .description("Change your template's marketplace visibility.")
+                document_tool(
+                    op.id("UpdateMarketplaceVisibility"),
+                    "update_marketplace_visibility",
+                    "Change your template's marketplace visibility.",
+                )
             }),
         )
 }

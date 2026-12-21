@@ -1,7 +1,6 @@
 //! The enterprise MCP tool set and the policy that classifies and gates its tools.
 //! Each submodule defines the tools of one enterprise feature, and `tool_router` composes them for the overlay.
 
-mod marketplace;
 mod origin;
 
 use std::sync::Arc;
@@ -54,10 +53,7 @@ impl McpToolPolicy for ManagementToolPolicy {
 /// The complete enterprise-only MCP tool set.
 #[must_use]
 pub fn tool_router() -> ToolRouter<YorishiroMcpServer> {
-    compose_tool_routers([
-        YorishiroMcpServer::tool_router_origin(),
-        YorishiroMcpServer::tool_router_marketplace(),
-    ])
+    compose_tool_routers([YorishiroMcpServer::tool_router_origin()])
 }
 
 pub(crate) fn tool_policy() -> Arc<dyn McpToolPolicy> {
