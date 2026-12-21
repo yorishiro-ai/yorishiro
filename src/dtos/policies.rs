@@ -36,45 +36,10 @@ pub(crate) struct CreatePolicyVersionRequest {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CreatePolicyVersionArgs {
-    pub policy_id: Uuid,
-    /// The new version's document: `{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "iam:List*", "Resource": "*"}]}`.
-    /// A policy holds at most 5 versions.
-    #[schemars(with = "crate::models::iam::policy::RawDocument")]
-    pub document: serde_json::Value,
-    /// Makes the new version the default version, which evaluation uses.
-    #[serde(default)]
-    pub set_as_default: bool,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PolicyId {
-    pub policy_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct UpdatePolicyRequest {
     /// Case-sensitive tag changes. `Name` is the display name; omission keeps a key and null removes it.
     #[serde(default)]
     pub resource_tags: BTreeMap<String, Option<String>>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct UpdatePolicyArgs {
-    pub policy_id: Uuid,
-    /// Case-sensitive tag changes. `Name` is the display name; omission keeps a key and null removes it.
-    #[serde(default)]
-    pub resource_tags: BTreeMap<String, Option<String>>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PolicyVersionId {
-    pub policy_id: Uuid,
-    pub version_id: Uuid,
 }
 
 #[derive(Deserialize, JsonSchema)]
