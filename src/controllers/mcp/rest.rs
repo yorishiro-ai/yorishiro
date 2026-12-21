@@ -222,6 +222,9 @@ impl RestOperation {
                 .expect("input schema is an object")
                 .entry("additionalProperties")
                 .or_insert(Value::Bool(false));
+        } else {
+            // A union of objects is still an object; MCP clients read the type.
+            input["type"] = Value::String("object".into());
         }
         let input = standalone_schema(input, document);
         let validator = jsonschema::validator_for(&input)
