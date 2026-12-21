@@ -52,26 +52,41 @@ pub(crate) fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(detail, |op| {
-                op.id("GetTenant").description("Read the tenant's metadata and manual workspace cap.").security_requirement("bearer_auth")
+                super::mcp::document_tool(
+                    op.id("GetTenant"),
+                    "get_tenant",
+                    "Read the tenant's metadata and manual workspace cap.",
+                )
             }),
         )
         .add(
             "/",
             aide::axum::routing::patch_with(update, |op| {
-                op.id("UpdateTenant").description("Update the tenant's resource tags (including the display name Name) or manual workspace cap.").security_requirement("bearer_auth")
+                super::mcp::document_tool(
+                    op.id("UpdateTenant"),
+                    "update_tenant",
+                    "Update the tenant's resource tags (including the display name Name) or manual workspace cap.",
+                )
             }),
         )
         .add(
             "/retirement",
             aide::axum::routing::get_with(inventory, |op| {
-                op.id("GetTenantRetirementInventory").description("Inspect what retiring the tenant would remove, without changing data.")
-                    .security_requirement("bearer_auth")
+                super::mcp::document_tool(
+                    op.id("GetTenantRetirementInventory"),
+                    "get_tenant_retirement_inventory",
+                    "Inspect what retiring the tenant would remove, without changing data.",
+                )
             }),
         )
         .add(
             "/disable",
             aide::axum::routing::post_with(disable, |op| {
-                op.id("DisableTenant").description("Confirm the tenant UUID to disable it, revoke its credentials and cancel its work. Data, identities and quota usage remain.").security_requirement("bearer_auth")
+                super::mcp::document_tool(
+                    op.id("DisableTenant"),
+                    "disable_tenant",
+                    "Confirm the tenant UUID to disable it, revoke its credentials and cancel its work. Data, identities and quota usage remain.",
+                )
             }),
         )
 }

@@ -15,7 +15,6 @@ mod rest;
 mod schemas;
 mod server;
 mod template_library;
-mod tenants;
 mod users;
 mod workspaces;
 
@@ -57,7 +56,6 @@ pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
         YorishiroMcpServer::tool_router_policies(),
         YorishiroMcpServer::tool_router_schemas(),
         YorishiroMcpServer::tool_router_template_library(),
-        YorishiroMcpServer::tool_router_tenants(),
         YorishiroMcpServer::tool_router_workspaces(),
         YorishiroMcpServer::tool_router_access_keys(),
         YorishiroMcpServer::tool_router_users(),
