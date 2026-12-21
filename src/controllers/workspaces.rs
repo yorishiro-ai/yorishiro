@@ -21,11 +21,8 @@ pub(crate) async fn list_workspaces(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
 ) -> Result<Json<Vec<WorkspaceRecord>>, ApiError> {
-    let mut records = Vec::new();
-    for record in workspace_workspaces::list_for_actor(&ctx.db, &actor).await? {
-        records.push(record.present(&ctx).await);
-    }
-    Ok(Json(records))
+    let records = workspace_workspaces::list_for_actor(&ctx.db, &actor).await?;
+    Ok(Json(WorkspaceRecord::present_many(records, &ctx).await))
 }
 
 async fn create_workspace(

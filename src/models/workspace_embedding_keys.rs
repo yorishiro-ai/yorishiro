@@ -1,5 +1,6 @@
 pub use crate::models::_entities::workspace_embedding_keys::{ActiveModel, Entity, Model};
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -43,6 +44,21 @@ pub(crate) trait WorkspaceEmbeddingResolver: Send + Sync {
         ctx: &AppContext,
         workspace_id: Uuid,
     ) -> Result<Option<EmbeddingMetadata>, YorishiroError>;
+
+    /// The overrides of several workspaces at once; a resolver that stores them batches the lookup.
+    async fn metadata_many(
+        &self,
+        ctx: &AppContext,
+        workspace_ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError> {
+        let mut resolved = BTreeMap::new();
+        for workspace_id in workspace_ids {
+            if let Some(metadata) = self.metadata(ctx, *workspace_id).await? {
+                resolved.insert(*workspace_id, metadata);
+            }
+        }
+        Ok(resolved)
+    }
 }
 
 /// The workspace override on the deployment provider, when an edition supplies one.
@@ -70,5 +86,19 @@ pub(crate) async fn configured_metadata(
     {
         Some(resolver) => resolver.metadata(ctx, workspace_id).await,
         None => Ok(None),
+    }
+}
+
+/// The workspace overrides of several workspaces, in one lookup when the edition's resolver can batch it.
+pub(crate) async fn configured_metadata_many(
+    ctx: &AppContext,
+    workspace_ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError> {
+    match ctx
+        .shared_store
+        .get::<Arc<dyn WorkspaceEmbeddingResolver>>()
+    {
+        Some(resolver) => resolver.metadata_many(ctx, workspace_ids).await,
+        None => Ok(BTreeMap::new()),
     }
 }

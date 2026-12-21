@@ -744,13 +744,68 @@ pub(crate) struct WorkspaceRecord {
 impl WorkspaceRecord {
     /// The record as a caller sees it: the display timezone, and the embedding the workspace uses.
     /// The stored model is stamped by the first embedded write, so a workspace that has none yet would read as having no embedding although the deployment default applies.
-    pub(crate) async fn present(mut self, ctx: &loco_rs::app::AppContext) -> Self {
-        self.created_at = crate::data::time::render(ctx, &self.created_at).fixed_offset();
-        if self.embedding_model.is_none()
+    pub(crate) async fn present(self, ctx: &loco_rs::app::AppContext) -> Self {
+        let record = self.with_rendered_time(ctx);
+        if record.embedding_model.is_none()
             && let Ok(settings) = crate::data::settings::configured(ctx)
-            && let Ok(Some(metadata)) = effective_embedding_metadata(ctx, self.id, &settings).await
+            && let Ok(Some(metadata)) =
+                effective_embedding_metadata(ctx, record.id, &settings).await
         {
-            self.embedding_model = Some(metadata.model);
+            return record.with_metadata(Some(&metadata));
+        }
+        record
+    }
+
+    /// Presents a list: every workspace without a stored embedding resolves its identity in one lookup.
+    pub(crate) async fn present_many(
+        records: Vec<Self>,
+        ctx: &loco_rs::app::AppContext,
+    ) -> Vec<Self> {
+        let records: Vec<Self> = records
+            .into_iter()
+            .map(|record| record.with_rendered_time(ctx))
+            .collect();
+        let Ok(settings) = crate::data::settings::configured(ctx) else {
+            return records;
+        };
+        let missing: Vec<Uuid> = records
+            .iter()
+            .filter(|record| record.embedding_model.is_none())
+            .map(|record| record.id)
+            .collect();
+        if missing.is_empty() {
+            return records;
+        }
+        let overrides =
+            crate::models::workspace_embedding_keys::configured_metadata_many(ctx, &missing)
+                .await
+                .unwrap_or_default();
+        let deployment = crate::services::embedding::deployment_embedding_metadata(&settings)
+            .ok()
+            .flatten();
+        records
+            .into_iter()
+            .map(|record| {
+                if record.embedding_model.is_some() {
+                    return record;
+                }
+                let metadata = overrides.get(&record.id).or(deployment.as_ref());
+                record.with_metadata(metadata)
+            })
+            .collect()
+    }
+
+    fn with_rendered_time(mut self, ctx: &loco_rs::app::AppContext) -> Self {
+        self.created_at = crate::data::time::render(ctx, &self.created_at).fixed_offset();
+        self
+    }
+
+    fn with_metadata(
+        mut self,
+        metadata: Option<&crate::services::embedding::EmbeddingMetadata>,
+    ) -> Self {
+        if let Some(metadata) = metadata {
+            self.embedding_model = Some(metadata.model.clone());
             self.embedding_dimensions = i32::try_from(metadata.dimensions).ok();
         }
         self
