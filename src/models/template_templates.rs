@@ -217,6 +217,26 @@ pub async fn seed_official_library(
     Ok(seeded)
 }
 
+/// The official templates already in the library.
+pub async fn official_library(
+    conn: &impl ConnectionTrait,
+) -> Result<Vec<OfficialTemplate>, YorishiroError> {
+    let rows = Entity::find()
+        .filter(Column::TenantId.eq(OFFICIAL_TENANT_ID))
+        .order_by_asc(Column::Id)
+        .all(conn)
+        .await
+        .internal()?;
+    Ok(rows
+        .into_iter()
+        .map(|row| OfficialTemplate {
+            id: row.id,
+            title: row.title,
+            definition: row.definition,
+        })
+        .collect())
+}
+
 /// Idempotent (`ON CONFLICT DO NOTHING` on the fixed id).
 async fn ensure_official_tenant(conn: &impl ConnectionTrait) -> Result<(), YorishiroError> {
     use crate::models::_entities::tenant_tenants;

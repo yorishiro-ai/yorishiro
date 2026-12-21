@@ -19,16 +19,34 @@ pub struct SeedOutcome {
     pub unchanged: Vec<String>,
 }
 
-/// Publishes every official template as a stable marketplace version.
+/// Publishes every official template as a stable marketplace version, writing the library first.
 ///
 /// Idempotent: a new version is published only when the definition differs from the latest one already published.
-/// Writes the library rows itself, so this still works standalone.
 pub async fn seed_official_templates(ctx: &AppContext) -> Result<SeedOutcome, YorishiroError> {
+    let templates = crate::models::template_templates::seed_official_library(&ctx.db).await?;
+    publish(ctx, templates).await
+}
+
+/// Publishes the library as the start hook left it.
+///
+/// The hook writes the library before initializers run; a task does not run it, so it calls [`seed_official_templates`] instead.
+pub async fn publish_official_templates(ctx: &AppContext) -> Result<SeedOutcome, YorishiroError> {
+    let templates = crate::models::template_templates::official_library(&ctx.db).await?;
+    publish(ctx, templates).await
+}
+
+/// Publishes each template as a stable marketplace version.
+///
+/// Idempotent: a new version is published only when the definition differs from the latest one already published.
+async fn publish(
+    ctx: &AppContext,
+    templates: Vec<crate::models::template_templates::OfficialTemplate>,
+) -> Result<SeedOutcome, YorishiroError> {
     super::marketplace::require_postgres(&ctx.db, "publishing a template version")?;
 
     let mut outcome = SeedOutcome::default();
 
-    for template in crate::models::template_templates::seed_official_library(&ctx.db).await? {
+    for template in templates {
         let (template_id, name, definition_json) =
             (template.id, template.title, template.definition);
 
