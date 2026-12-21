@@ -15,52 +15,12 @@ pub(crate) struct CreateGroup {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct GroupId {
-    pub group_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct UpdateGroupRequest {
     /// Tag changes; keys are case-sensitive. Omitted keys stay unchanged; null removes a key.
     /// `Name` sets the display name without changing the group name or YRN.
     #[serde(default)]
     pub resource_tags: BTreeMap<String, Option<String>>,
 }
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct UpdateGroupArgs {
-    pub group_id: Uuid,
-    /// Tag changes; keys are case-sensitive. Omitted keys stay unchanged; null removes a key.
-    /// `Name` sets the display name without changing the group name or YRN.
-    #[serde(default)]
-    pub resource_tags: BTreeMap<String, Option<String>>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct GroupMember {
-    pub group_id: Uuid,
-    pub user_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct GroupPolicy {
-    pub group_id: Uuid,
-    pub policy_id: Uuid,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ListGroupAssociations {
-    pub group_id: Uuid,
-    pub limit: Option<i64>,
-    pub offset: Option<i64>,
-}
-
-crate::dtos::common::list_params_from!(ListGroupAssociations);
 
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct GroupRecord {
