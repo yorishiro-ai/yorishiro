@@ -83,13 +83,6 @@ pub(crate) struct PolicyVersionIdPath<T = Uuid> {
     pub version_id: T,
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct UserPolicy {
-    pub user_id: Uuid,
-    pub policy_id: Uuid,
-}
-
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct PolicyRecord {
     pub policy_id: Uuid,

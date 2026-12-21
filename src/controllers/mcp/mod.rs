@@ -13,7 +13,6 @@ mod rest;
 mod schemas;
 mod server;
 mod template_library;
-mod users;
 mod workspaces;
 
 use std::collections::HashSet;
@@ -54,7 +53,6 @@ pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
         YorishiroMcpServer::tool_router_schemas(),
         YorishiroMcpServer::tool_router_template_library(),
         YorishiroMcpServer::tool_router_workspaces(),
-        YorishiroMcpServer::tool_router_users(),
     ])
 }
 
