@@ -4,7 +4,7 @@
 //! The master key comes from the deployment's settings and is installed once at
 //! boot. Without it no secret is stored, and decryption fails.
 
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use base64::Engine;
 use uuid::Uuid;
 
@@ -34,15 +34,16 @@ pub(crate) fn encrypt(plaintext: &str) -> Result<Option<Vec<u8>>, YorishiroError
     let Some(key) = KEY.get() else {
         return Ok(None);
     };
-    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| invalid_key())?;
     // A random UUID gives a fresh nonce without another random source.
     let uuid = Uuid::new_v4();
-    let nonce = Nonce::try_from(&uuid.as_bytes()[..NONCE_LEN]).map_err(|_| invalid_key())?;
-    let sealed = cipher
-        .encrypt(&nonce, plaintext.as_bytes())
+    let nonce = Nonce::try_assume_unique_for_key(&uuid.as_bytes()[..NONCE_LEN])
+        .map_err(|_| invalid_key())?;
+    let mut sealed = plaintext.as_bytes().to_vec();
+    cipher(key)?
+        .seal_in_place_append_tag(nonce, Aad::empty(), &mut sealed)
         .map_err(|_| YorishiroError::Internal("credential secret encryption failed".into()))?;
-    let mut ciphertext = nonce.to_vec();
-    ciphertext.extend(sealed);
+    let mut ciphertext = uuid.as_bytes()[..NONCE_LEN].to_vec();
+    ciphertext.extend_from_slice(&sealed);
     Ok(Some(ciphertext))
 }
 
@@ -54,12 +55,18 @@ pub(crate) fn decrypt(ciphertext: &[u8]) -> Result<String, YorishiroError> {
     let (nonce, sealed) = ciphertext
         .split_at_checked(NONCE_LEN)
         .ok_or_else(invalid_ciphertext)?;
-    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| invalid_key())?;
-    let nonce = Nonce::try_from(nonce).map_err(|_| invalid_ciphertext())?;
-    let plaintext = cipher
-        .decrypt(&nonce, sealed)
+    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| invalid_ciphertext())?;
+    let mut sealed = sealed.to_vec();
+    let plaintext = cipher(key)?
+        .open_in_place(nonce, Aad::empty(), &mut sealed)
         .map_err(|_| invalid_ciphertext())?;
-    String::from_utf8(plaintext).map_err(|_| invalid_ciphertext())
+    String::from_utf8(plaintext.to_vec()).map_err(|_| invalid_ciphertext())
+}
+
+fn cipher(key: &[u8]) -> Result<LessSafeKey, YorishiroError> {
+    UnboundKey::new(&AES_256_GCM, key)
+        .map(LessSafeKey::new)
+        .map_err(|_| invalid_key())
 }
 
 fn invalid_key() -> YorishiroError {
