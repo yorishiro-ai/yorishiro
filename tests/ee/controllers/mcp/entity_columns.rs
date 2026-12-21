@@ -30,7 +30,7 @@ async fn entity_column_tools_match_rest_and_enforce_write_scope() {
         let unchanged = mcp_call(&request, &session, &read_key, 7, "tools/call", json!({"name":"list_workspace_entity_columns","arguments":{}})).await;
         assert_eq!(tool_result_json(&unchanged), tool_result_json(&listed));
         let reset = mcp_call(&request, &session, &tenant.api_key, 8, "tools/call", json!({"name":"delete_workspace_entity_columns","arguments":{"entity_type":"note"}})).await;
-        assert_eq!(tool_result_json(&reset)["reset"], true);
+        assert_eq!(tool_result_json(&reset)["deleted"], true);
         request.get("/api/workspace/entity-columns").add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_json(&json!([]));
     }).await;
 }

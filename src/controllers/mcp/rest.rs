@@ -484,9 +484,10 @@ fn parameter_segment(value: &Value) -> Option<String> {
     if let Some(number) = value.as_i64() {
         return Some(number.to_string());
     }
-    uuid::Uuid::parse_str(value.as_str()?)
-        .ok()
-        .map(|id| id.to_string())
+    let text = value.as_str()?;
+    let mut url = reqwest::Url::parse("http://localhost").ok()?;
+    url.path_segments_mut().ok()?.push(text);
+    Some(url.path().trim_start_matches('/').to_owned())
 }
 
 fn standalone_schema(mut schema: Value, document: &Value) -> Value {

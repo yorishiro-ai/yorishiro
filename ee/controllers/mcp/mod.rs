@@ -1,7 +1,6 @@
 //! The enterprise MCP tool set and the policy that classifies and gates its tools.
 //! Each submodule defines the tools of one enterprise feature, and `tool_router` composes them for the overlay.
 
-mod entity_columns;
 mod marketplace;
 mod origin;
 mod schema_forks;
@@ -57,7 +56,6 @@ impl McpToolPolicy for ManagementToolPolicy {
 pub fn tool_router() -> ToolRouter<YorishiroMcpServer> {
     compose_tool_routers([
         YorishiroMcpServer::tool_router_origin(),
-        YorishiroMcpServer::tool_router_entity_columns(),
         YorishiroMcpServer::tool_router_schema_forks(),
         YorishiroMcpServer::tool_router_marketplace(),
     ])
