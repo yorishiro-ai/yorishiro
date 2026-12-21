@@ -7,7 +7,6 @@ mod caller_identity;
 mod entities;
 mod export;
 mod groups;
-mod iam;
 mod import;
 mod oauth;
 mod policies;
@@ -60,7 +59,6 @@ pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
         YorishiroMcpServer::tool_router_schemas(),
         YorishiroMcpServer::tool_router_template_library(),
         YorishiroMcpServer::tool_router_tenants(),
-        YorishiroMcpServer::tool_router_iam(),
         YorishiroMcpServer::tool_router_caller_identity(),
         YorishiroMcpServer::tool_router_workspaces(),
         YorishiroMcpServer::tool_router_access_keys(),
