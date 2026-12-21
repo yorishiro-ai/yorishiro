@@ -277,8 +277,13 @@ impl RestOperation {
         if access_log::is_denial(status) {
             access_log::denied();
         }
-        if status == StatusCode::NO_CONTENT && self.method == Method::DELETE {
-            return super::ok_json(json!({"deleted": true}));
+        if status == StatusCode::NO_CONTENT {
+            // The REST operation removed or switched something and has nothing to render.
+            return super::ok_json(if self.method == Method::DELETE {
+                json!({"deleted": true})
+            } else {
+                json!({})
+            });
         }
         let body = to_bytes(response.into_body(), usize::MAX)
             .await
