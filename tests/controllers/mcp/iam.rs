@@ -167,7 +167,7 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         let listed = tool_result_json(&call(&request, &session, &key, "list_users", json!({})).await);
         assert!(listed.as_array().unwrap().iter().any(|u| u["user_id"] == user_id));
         let reset = call(&request, &session, &key, "update_login_profile", json!({"user_id":user_id,"password":"another-password"})).await;
-        assert_eq!(tool_result_json(&reset)["updated"], true);
+        assert_eq!(tool_result_json(&reset), json!({}));
 
         let group = tool_result_json(&call(&request, &session, &key, "create_group", json!({"name":"mcp-group"})).await);
         let group_id = group["group_id"].as_str().unwrap().to_owned();

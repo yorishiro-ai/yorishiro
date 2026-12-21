@@ -159,44 +159,48 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/users")
         .add(
             "/",
-            aide::axum::routing::get_with(list_users, |op| op.id("ListUsers").description("List users, excluding the tenant root; pass limit and offset to page, otherwise every user is returned.")),
+            aide::axum::routing::get_with(list_users, |op| super::mcp::document_tool(op.id("ListUsers"), "list_users", "List users, excluding the tenant root; pass limit and offset to page, otherwise every user is returned.")),
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_user, |op| op.id("CreateUser").description("Create a user with a tenant-local user name and password; the user starts with no permissions until policies or groups are attached")),
+            aide::axum::routing::post_with(create_user, |op| super::mcp::document_tool(op.id("CreateUser"), "create_user", "Create a user with a tenant-local user name and password; the user starts with no permissions until policies or groups are attached")),
         )
         .add(
             "/{user_id}",
-            aide::axum::routing::get_with(get_user, |op| op.id("GetUser").description("Get a user by id, including the caller itself")),
+            aide::axum::routing::get_with(get_user, |op| super::mcp::document_tool(op.id("GetUser"), "get_user", "Get a user by id, including the caller itself")),
         )
         .add(
             "/{user_id}",
-            aide::axum::routing::patch_with(update_user, |op| op.id("UpdateUser").description("Update a user's password sign-in lifetime and resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag.")),
+            aide::axum::routing::patch_with(update_user, |op| super::mcp::document_tool(op.id("UpdateUser"), "update_user", "Update a user's password sign-in lifetime and resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag.")),
         )
         .add(
             "/{user_id}",
-            aide::axum::routing::delete_with(delete_user, |op| op.id("DeleteUser").description("Delete a user, remove their IAM associations and revoke their access keys. The tenant root cannot be deleted.")),
+            aide::axum::routing::delete_with(delete_user, |op| super::mcp::document_tool(op.id("DeleteUser"), "delete_user", "Delete a user, remove their IAM associations and revoke their access keys. The tenant root cannot be deleted.")),
         )
         .add(
             "/{user_id}/login-profile",
-            aide::axum::routing::put_with(update_login_profile, |op| op.id("UpdateLoginProfile").description("Set the password of a user and revoke every access key issued to the user; tenant root recovery is CLI-only")),
+            aide::axum::routing::put_with(update_login_profile, |op| super::mcp::document_tool(op.id("UpdateLoginProfile"), "update_login_profile", "Set the password of a user and revoke every access key issued to the user; tenant root recovery is CLI-only")),
         )
         .add(
             "/{user_id}/groups",
-            aide::axum::routing::get_with(list_groups_for_user, |op| op.id("ListGroupsForUser").description("List the groups a user belongs to")),
+            aide::axum::routing::get_with(list_groups_for_user, |op| super::mcp::document_tool(op.id("ListGroupsForUser"), "list_groups_for_user", "List the groups a user belongs to")),
         )
         .add(
             "/{user_id}/policies",
             aide::axum::routing::get_with(list_attached_user_policies, |op| {
-                op.id("ListAttachedUserPolicies").description("List the policies attached directly to a user")
+                super::mcp::document_tool(
+                    op.id("ListAttachedUserPolicies"),
+                    "list_attached_user_policies",
+                    "List the policies attached directly to a user",
+                )
             }),
         )
         .add(
             "/{user_id}/policies/{policy_id}",
-            aide::axum::routing::put_with(attach_user_policy, |op| op.id("AttachUserPolicy").description("Attach a policy to a user; attaching AdministratorAccess requires holding it or being the tenant root")),
+            aide::axum::routing::put_with(attach_user_policy, |op| super::mcp::document_tool(op.id("AttachUserPolicy"), "attach_user_policy", "Attach a policy to a user; attaching AdministratorAccess requires holding it or being the tenant root")),
         )
         .add(
             "/{user_id}/policies/{policy_id}",
-            aide::axum::routing::delete_with(detach_user_policy, |op| op.id("DetachUserPolicy").description("Detach a policy from a user")),
+            aide::axum::routing::delete_with(detach_user_policy, |op| super::mcp::document_tool(op.id("DetachUserPolicy"), "detach_user_policy", "Detach a policy from a user")),
         )
 }
