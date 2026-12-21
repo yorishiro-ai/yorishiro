@@ -62,16 +62,10 @@ const REST_ONLY: &[(&str, &str)] = &[
 ];
 
 /// Tools whose REST description differs on purpose, because one MCP tool takes an argument that REST splits into another operation.
-const DESCRIPTION_DIFFERS: &[(&str, &str)] = &[
-    (
-        "delete_schema",
-        "REST deletes a body; one version is DeleteSchemaVersion",
-    ),
-    (
-        "update_schema_fork",
-        "REST edits a definition; following is FollowSchemaFork",
-    ),
-];
+const DESCRIPTION_DIFFERS: &[(&str, &str)] = &[(
+    "update_schema_fork",
+    "REST edits a definition; following is FollowSchemaFork",
+)];
 
 #[tokio::test]
 async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {

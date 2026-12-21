@@ -126,13 +126,11 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
             .add_header("Authorization", &auth)
             .await
             .assert_status(StatusCode::NOT_FOUND);
-        let recreated = call_tool(
-            &request,
-            &session,
-            &tenant.api_key,
-            "create_schema",
-            json!({"definition":definition,"schema_name":"Notes"}),
-        )
+        let recreated = call_tool(&request, &session, &tenant.api_key, "create_schema", {
+            let mut arguments = definition.clone();
+            arguments["schema_name"] = json!("Notes");
+            arguments
+        })
         .await;
         let recreated = &tool_result_json(&recreated)["schema"];
         assert_ne!(recreated["schema_id"], *body);
@@ -169,7 +167,7 @@ async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
         created.assert_status(StatusCode::CREATED);
         let body = created.json::<Value>()["schema"]["schema_id"].clone();
         let created = call_tool(&request, &session, &tenant.api_key, "create_schema",
-            json!({"definition": definition("second")})).await;
+            definition("second")).await;
         let second = &created["result"]["structuredContent"]["schema"];
         assert_eq!(second["schema_id"], body, "{created}");
         assert_eq!(second["status"], "active", "{created}");
@@ -214,7 +212,7 @@ async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
         archived.assert_status_ok();
         assert_eq!(archived.json::<Value>()["status"], "archived");
         assert_eq!(archived.json::<Value>()["schema_id"], body);
-        let deleted = call_tool(&request, &session, &tenant.api_key, "delete_schema", json!({"schema_id":body,"version":1})).await;
+        let deleted = call_tool(&request, &session, &tenant.api_key, "delete_schema_version", json!({"schema_id":body,"version":1})).await;
         assert_eq!(deleted["result"]["structuredContent"]["deleted"], true);
         request.get(&format!("{path}/versions/1")).add_header("Authorization", &auth)
             .await.assert_status(StatusCode::NOT_FOUND);
@@ -246,14 +244,7 @@ async fn rest_and_mcp_reject_a_definition_with_a_template() {
         );
 
         let session = initialize(&request).await;
-        let mcp = call_tool(
-            &request,
-            &session,
-            &tenant.api_key,
-            "create_schema",
-            json!({"definition": definition, "template_id": Uuid::new_v4()}),
-        )
-        .await;
+        let mcp = call_tool(&request, &session, &tenant.api_key, "create_schema", body).await;
         assert_eq!(mcp["result"]["isError"], true);
         assert_eq!(mcp["result"]["structuredContent"]["error"], rest_error);
         request
@@ -285,11 +276,11 @@ async fn create_schema_advertises_the_inline_definition_contract() {
             .expect("create_schema tool");
         let validator = jsonschema::validator_for(&create_schema["inputSchema"]).unwrap();
         assert!(!validator.is_valid(&json!({"definition": 42})));
-        assert!(!validator.is_valid(&json!({"definition": {"name": "notes"}})));
-        assert!(!validator.is_valid(&json!({"definition": {"entity_types": {}}})));
-        assert!(validator.is_valid(&json!({"definition": {
+        assert!(!validator.is_valid(&json!({"name": "notes"})));
+        assert!(!validator.is_valid(&json!({"entity_types": {}})));
+        assert!(validator.is_valid(&json!({
             "name": "notes", "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
-        }})));
+        })));
         assert!(validator.is_valid(&json!({"template_id": Uuid::new_v4()})));
     })
     .await;
@@ -380,7 +371,7 @@ async fn delete_schema_tool_enforces_scope_and_removes_an_archived_version() {
         let denied = mcp_call(&request, &session, &read_key, 2, "tools/call", json!({"name":"delete_schema","arguments":{"schema_id":v1_id}})).await;
         assert_eq!(denied["result"]["isError"], true);
         request.post(&format!("/api/schemas/{v1_id}/versions/2/archive")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status_ok();
-        let deleted = mcp_call(&request, &session, &tenant.api_key, 5, "tools/call", json!({"name":"delete_schema","arguments":{"schema_id":v1_id,"version":2}})).await;
+        let deleted = mcp_call(&request, &session, &tenant.api_key, 5, "tools/call", json!({"name":"delete_schema_version","arguments":{"schema_id":v1_id,"version":2}})).await;
         assert_eq!(tool_result_json(&deleted)["deleted"], true);
         request.get(&format!("/api/schemas/{v1_id}/versions/2")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::NOT_FOUND);
     }).await;

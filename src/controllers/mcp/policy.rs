@@ -184,6 +184,7 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
     match name {
         "get_schema_version" => Some(Action::GetSchema),
         "list_schema_versions" => Some(Action::ListSchemas),
+        "delete_schema_version" => Some(Action::DeleteSchema),
         _ => ACTIONS.get(name).copied(),
     }
 }

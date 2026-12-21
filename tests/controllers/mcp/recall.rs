@@ -24,14 +24,14 @@ where
             &session,
             &tenant.api_key,
             "create_schema",
-            json!({"definition": {
+            json!({
                 "name": "chain",
                 "entity_types": {"node": {"fields": {
                     "title": {"type": "string", "required": true, "x-embed": true},
                     "private": {"type": "string"}
                 }}},
                 "relation_types": {"links_to": {"source": "node", "target": "node"}}
-            }}),
+            }),
         )
         .await;
         let _ = tool_result_json(&response);
