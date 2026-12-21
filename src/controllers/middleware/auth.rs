@@ -85,6 +85,23 @@ pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>,
     Ok(pairs)
 }
 
+/// Resolves the caller of a browser approval: same origin, a web session cookie, and the user the page claims.
+pub(crate) async fn approve_caller(
+    app: &AppContext,
+    headers: &HeaderMap,
+    user_id: Uuid,
+) -> Result<AuthContext, YorishiroError> {
+    require_same_origin(headers)?;
+    let cookie = web_session_cookie(headers).ok_or(YorishiroError::Unauthenticated)?;
+    let actor = RequestAuth::new(app)
+        .resolve(&cookie, &header_pairs(headers)?)
+        .await?;
+    if actor.user_id != Some(user_id) {
+        return Err(YorishiroError::Unauthenticated);
+    }
+    Ok(actor)
+}
+
 pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredential<'_>> {
     let mut values = headers.get_all(header::AUTHORIZATION).iter();
     let value = values.next()?.to_str().ok()?;
