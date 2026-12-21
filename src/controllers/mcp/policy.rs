@@ -186,6 +186,7 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "get_schema_version" => Some(Action::GetSchema),
         "list_schema_versions" => Some(Action::ListSchemas),
         "delete_schema_version" => Some(Action::DeleteSchema),
+        "follow_schema_fork" => Some(Action::UpdateSchemaFork),
         "patch_entity" => Some(Action::UpdateEntity),
         _ => ACTIONS.get(name).copied(),
     }
