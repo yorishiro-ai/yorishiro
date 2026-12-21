@@ -5,6 +5,7 @@
 use crate::controllers::ApiError;
 use crate::controllers::Created;
 use crate::controllers::extractors::AuthContext;
+use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
 use crate::dtos::schemas::SchemaVersionPath;
 use crate::models::schema_schemas::UpstreamChange;
@@ -55,15 +56,31 @@ pub fn routes() -> Routes {
         .add(
             "/upstream-changes",
             aide::axum::routing::get_with(list_upstream_changes, |op| {
-                op.id("ListSchemaUpstreamChanges").description("List workspace schemas with pending updates from their origin templates.")
+                document_tool(
+                    op.id("ListSchemaUpstreamChanges"),
+                    "list_schema_upstream_changes",
+                    "List workspace schemas with pending updates from their origin templates.",
+                )
             }),
         )
         .add(
             "/{schema_id}/versions/{version}/merge-preview",
-            aide::axum::routing::get_with(merge_preview, |op| op.id("PreviewSchemaMerge").description("Preview changes and conflicts without writing a schema version. The workspace schema must originate from a template library item.")),
+            aide::axum::routing::get_with(merge_preview, |op| {
+                document_tool(
+                    op.id("PreviewSchemaMerge"),
+                    "preview_schema_merge",
+                    "Preview changes and conflicts without writing a schema version. The workspace schema must originate from a template library item.",
+                )
+            }),
         )
         .add(
             "/{schema_id}/versions/{version}/merge",
-            aide::axum::routing::post_with(merge_apply, |op| op.id("ApplySchemaMerge").description("Merge changes from the originating template library item into a new schema version. Reports breaking changes and refuses conflicts. A schema that did not come from a library template cannot be merged.")),
+            aide::axum::routing::post_with(merge_apply, |op| {
+                document_tool(
+                    op.id("ApplySchemaMerge"),
+                    "apply_schema_merge",
+                    "Merge changes from the originating template library item into a new schema version. Reports breaking changes and refuses conflicts. A schema that did not come from a library template cannot be merged.",
+                )
+            }),
         )
 }
