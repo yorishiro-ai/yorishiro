@@ -106,13 +106,10 @@ impl Model {
     ) -> Result<Vec<PolicyView>, YorishiroError> {
         crate::models::iam::access::run_tenant(db, actor, Action::ListPolicies, async |txn| {
             // Managed policies come first, then the tenant's own by name.
-            let managed: Vec<Self> = crate::models::iam::builtin::MANAGED_POLICY_NAMES
-                .iter()
-                .filter_map(|name| {
-                    crate::models::iam::builtin::managed_policy_id(name)
-                        .map(|id| Self::managed(actor.tenant_id, id, name))
-                })
+            let managed: Vec<Self> = crate::models::iam::builtin::managed_policies()
+                .map(|(name, id)| Self::managed(actor.tenant_id, id, name))
                 .collect();
+            let managed_count = managed.len() as u64;
             let (offset, limit) = (params.offset(), params.limit());
             let skipped = usize::try_from(offset)
                 .unwrap_or(usize::MAX)
@@ -127,9 +124,7 @@ impl Model {
                         .order_by_asc(Column::Name)
                         .order_by_asc(Column::Id)
                         .limit(remaining)
-                        .offset(offset.saturating_sub(
-                            crate::models::iam::builtin::MANAGED_POLICY_NAMES.len() as u64,
-                        ))
+                        .offset(offset.saturating_sub(managed_count))
                         .all(txn)
                         .await
                         .internal()?,

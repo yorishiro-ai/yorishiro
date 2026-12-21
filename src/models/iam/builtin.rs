@@ -23,22 +23,7 @@ pub(crate) const TEMPLATE_AUTHOR_ACCESS: &str = "TemplateAuthorAccess";
 pub(crate) const MARKETPLACE_PUBLISHER_ACCESS: &str = "MarketplacePublisherAccess";
 pub(crate) const COMPUTE_OPERATOR_ACCESS: &str = "ComputeOperatorAccess";
 
-pub(crate) const MANAGED_POLICY_NAMES: [&str; 12] = [
-    ADMINISTRATOR_ACCESS,
-    POWER_USER_ACCESS,
-    READ_ONLY_ACCESS,
-    VIEW_ONLY_ACCESS,
-    IAM_ADMIN_ACCESS,
-    AUDIT_READ_ACCESS,
-    WORKSPACE_ADMIN_ACCESS,
-    WORKSPACE_VIEWER_ACCESS,
-    WORKSPACE_CONTRIBUTOR_ACCESS,
-    TEMPLATE_AUTHOR_ACCESS,
-    MARKETPLACE_PUBLISHER_ACCESS,
-    COMPUTE_OPERATOR_ACCESS,
-];
-
-/// Fixed policy and version IDs shared by every tenant.
+/// Fixed policy and version IDs shared by every tenant, in presentation order.
 /// Assign a new version ID when a document changes.
 const MANAGED_POLICY_IDS: [(&str, Uuid, Uuid); 12] = [
     (
@@ -55,16 +40,6 @@ const MANAGED_POLICY_IDS: [(&str, Uuid, Uuid); 12] = [
         READ_ONLY_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0003),
         uuid::uuid!("21a863d2-e3e6-4fea-a6f8-22cb49cb0da8"),
-    ),
-    (
-        WORKSPACE_VIEWER_ACCESS,
-        Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0004),
-        uuid::uuid!("95d8ed2a-9df8-4819-a778-ac70261ff539"),
-    ),
-    (
-        WORKSPACE_CONTRIBUTOR_ACCESS,
-        Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0005),
-        uuid::uuid!("f0e271a3-f0f8-4852-b44f-21fd0f9381d9"),
     ),
     (
         VIEW_ONLY_ACCESS,
@@ -85,6 +60,16 @@ const MANAGED_POLICY_IDS: [(&str, Uuid, Uuid); 12] = [
         WORKSPACE_ADMIN_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0009),
         uuid::uuid!("ac7dd983-fe0c-4fcb-bb49-7e2104de2e9f"),
+    ),
+    (
+        WORKSPACE_VIEWER_ACCESS,
+        Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0004),
+        uuid::uuid!("95d8ed2a-9df8-4819-a778-ac70261ff539"),
+    ),
+    (
+        WORKSPACE_CONTRIBUTOR_ACCESS,
+        Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0005),
+        uuid::uuid!("f0e271a3-f0f8-4852-b44f-21fd0f9381d9"),
     ),
     (
         TEMPLATE_AUTHOR_ACCESS,
@@ -147,11 +132,14 @@ fn qualified_actions(predicate: impl Fn(&Action) -> bool) -> Vec<String> {
         .collect()
 }
 
+/// Every managed policy as its name and id, in fixed order.
+pub(crate) fn managed_policies() -> impl Iterator<Item = (&'static str, Uuid)> {
+    MANAGED_POLICY_IDS.iter().map(|(name, id, _)| (*name, *id))
+}
+
 /// Whether a new policy name matches a managed policy name, ignoring case.
 pub(crate) fn is_managed_policy_name(name: &str) -> bool {
-    MANAGED_POLICY_NAMES
-        .iter()
-        .any(|managed| managed.eq_ignore_ascii_case(name))
+    managed_policies().any(|(managed, _)| managed.eq_ignore_ascii_case(name))
 }
 
 /// Whether the id is a managed policy's. Identity is by id, so a stored policy that happens to carry a managed name is never treated as managed.

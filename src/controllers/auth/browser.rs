@@ -7,10 +7,7 @@ use axum::response::Html;
 use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
-use crate::controllers::middleware::auth::{
-    RequestAuth, header_pairs, require_same_origin, web_session_cookie,
-};
-use crate::error::YorishiroError;
+use crate::controllers::middleware::auth::approve_caller;
 use crate::models::access_keys::Entity;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -58,14 +55,7 @@ pub(super) async fn approve(
     headers: HeaderMap,
     Json(body): Json<Approval>,
 ) -> Result<(HeaderMap, Json<ApprovedCode>), ApiError> {
-    require_same_origin(&headers)?;
-    let cookie = web_session_cookie(&headers).ok_or(YorishiroError::Unauthenticated)?;
-    let actor = RequestAuth::new(&ctx)
-        .resolve(&cookie, &header_pairs(&headers)?)
-        .await?;
-    if actor.user_id != Some(body.user_id) {
-        return Err(YorishiroError::Unauthenticated.into());
-    }
+    let actor = approve_caller(&ctx, &headers, body.user_id).await?;
     let code = Entity::approve_browser_code(&ctx.db, &actor, &body.challenge, None).await?;
     Ok((
         super::credential_response_headers(),

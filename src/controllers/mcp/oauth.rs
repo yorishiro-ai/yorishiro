@@ -14,9 +14,7 @@ use loco_rs::app::AppContext;
 use serde_json::json;
 
 use crate::controllers::ApiError;
-use crate::controllers::middleware::auth::{
-    RequestAuth, header_pairs, require_same_origin, web_session_cookie,
-};
+use crate::controllers::middleware::auth::{approve_caller, header_pairs};
 use crate::data::settings::McpOAuth;
 use crate::error::YorishiroError;
 use crate::models::access_keys::{Entity, OAuthAudience};
@@ -285,15 +283,8 @@ async fn approve(
     headers: HeaderMap,
     Json(body): Json<Approval>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), ApiError> {
-    require_same_origin(&headers)?;
     let binding = oauth.binding(&body.client_id, &body.redirect_uri).await?;
-    let cookie = web_session_cookie(&headers).ok_or(YorishiroError::Unauthenticated)?;
-    let actor = RequestAuth::new(&oauth.ctx)
-        .resolve(&cookie, &header_pairs(&headers)?)
-        .await?;
-    if actor.user_id != Some(body.user_id) {
-        return Err(YorishiroError::Unauthenticated.into());
-    }
+    let actor = approve_caller(&oauth.ctx, &headers, body.user_id).await?;
     let code = Entity::approve_browser_code(
         &oauth.ctx.db,
         &actor,
