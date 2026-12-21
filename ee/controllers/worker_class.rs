@@ -4,6 +4,7 @@
 //! A workspace with none configured stays `WorkerClass::Shared`, so an existing deployment is unaffected until an operator sets one.
 
 use crate::controllers::ApiError;
+use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
 use crate::edition::ee::controllers::middleware::auth::WorkspaceAuthenticated;
 use crate::error::YorishiroError;
@@ -55,17 +56,31 @@ pub fn routes() -> Routes {
         .add(
             "/worker-class",
             aide::axum::routing::put_with(set_worker_class, |op| {
-                op.id("UpdateWorkspaceWorkerClass").description("Assign the workspace's worker class; the deployment must declare the destination target, and a worker may still be offline.")
+                document_tool(
+                    op.id("UpdateWorkspaceWorkerClass"),
+                    "update_workspace_worker_class",
+                    "Assign the workspace's worker class; the deployment must declare the destination target, and a worker may still be offline.",
+                )
             }),
         )
         .add(
             "/worker-class",
-            aide::axum::routing::get_with(get_worker_class, |op| op.id("GetWorkspaceWorkerClass").description("Read the workspace's worker-class assignment; without one it uses shared compute and this returns not found.")),
+            aide::axum::routing::get_with(get_worker_class, |op| {
+                document_tool(
+                    op.id("GetWorkspaceWorkerClass"),
+                    "get_workspace_worker_class",
+                    "Read the workspace's worker-class assignment; without one it uses shared compute and this returns not found.",
+                )
+            }),
         )
         .add(
             "/worker-class",
             aide::axum::routing::delete_with(delete_worker_class, |op| {
-                op.id("DeleteWorkspaceWorkerClass").description("Remove the assignment, so the workspace uses shared compute; queued jobs keep their routing.")
+                document_tool(
+                    op.id("DeleteWorkspaceWorkerClass"),
+                    "delete_workspace_worker_class",
+                    "Remove the assignment, so the workspace uses shared compute; queued jobs keep their routing.",
+                )
             }),
         )
 }
