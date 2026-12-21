@@ -281,39 +281,42 @@ pub(crate) async fn metadata(
         .transpose()
 }
 
-/// Resolves several workspaces' provider identities in one query, without selecting the secret keys.
+/// Kept well under every backend's bind-parameter limit: PostgreSQL allows 65535, and SQLite builds can allow as few as 999.
+const METADATA_LOOKUP_CHUNK: usize = 500;
+
+/// Resolves several workspaces' provider identities in batched queries, without selecting the secret keys.
 pub(crate) async fn metadata_many(
     conn: &impl ConnectionTrait,
     workspace_ids: &[Uuid],
 ) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError> {
-    if workspace_ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let rows = Entity::find()
-        .select_only()
-        .columns([
-            Column::WorkspaceId,
-            Column::Model,
-            Column::Dimensions,
-            Column::DocumentPrefix,
-        ])
-        .filter(Column::WorkspaceId.is_in(workspace_ids.iter().copied()))
-        .into_model::<EmbeddingMetadataRow>()
-        .all(conn)
-        .await
-        .internal()?;
-    rows.into_iter()
-        .map(|row| {
-            Ok((
+    let mut resolved = BTreeMap::new();
+    for chunk in workspace_ids.chunks(METADATA_LOOKUP_CHUNK) {
+        let rows = Entity::find()
+            .select_only()
+            .columns([
+                Column::WorkspaceId,
+                Column::Model,
+                Column::Dimensions,
+                Column::DocumentPrefix,
+            ])
+            .filter(Column::WorkspaceId.is_in(chunk.iter().copied()))
+            .into_model::<EmbeddingMetadataRow>()
+            .all(conn)
+            .await
+            .internal()?;
+        for row in rows {
+            let dimensions = usize::try_from(row.dimensions).internal()?;
+            resolved.insert(
                 row.workspace_id,
                 EmbeddingMetadata {
                     model: row.model,
-                    dimensions: usize::try_from(row.dimensions).internal()?,
+                    dimensions,
                     document_prefix: row.document_prefix,
                 },
-            ))
-        })
-        .collect()
+            );
+        }
+    }
+    Ok(resolved)
 }
 
 #[derive(sea_orm::FromQueryResult)]
