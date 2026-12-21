@@ -54,7 +54,7 @@ async fn login(
         super::issue_password_session(ctx, user, expected_tenant, None, SessionSource::WebPassword)
             .await?;
     Ok((
-        cookie_response(&session.plaintext, expires_in),
+        cookie_response(&session.plaintext, expires_in)?,
         Json(WebLoginResponse {
             tenant_id,
             user_id: user.id,
@@ -73,16 +73,18 @@ pub(super) async fn logout(
         .resolve(&session, &header_pairs(&headers)?)
         .await?;
     Entity::logout(&ctx.db, &actor).await?;
-    Ok((StatusCode::NO_CONTENT, cookie_response("", 0)))
+    Ok((StatusCode::NO_CONTENT, cookie_response("", 0)?))
 }
 
-fn cookie_response(secret: &str, max_age: u32) -> HeaderMap {
+fn cookie_response(secret: &str, max_age: u32) -> Result<HeaderMap, YorishiroError> {
     let mut headers = super::credential_response_headers();
-    let mut cookie = HeaderValue::from_str(&format!(
+    let mut cookie = HeaderValue::try_from(format!(
         "{WEB_SESSION_COOKIE}={secret}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={max_age}"
     ))
-    .expect("web session secrets contain only cookie-safe characters");
+    .map_err(|_| {
+        YorishiroError::Internal("the web session cookie is not a valid header value".into())
+    })?;
     cookie.set_sensitive(true);
     headers.insert(SET_COOKIE, cookie);
-    headers
+    Ok(headers)
 }
