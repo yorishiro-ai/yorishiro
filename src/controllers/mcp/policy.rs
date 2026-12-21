@@ -86,7 +86,7 @@ impl McpToolPolicy for AllowAllTools {
 
 /// Starts as the community tool set under `AllowAllTools`.
 ///
-/// An edition adds its own tools with [`McpToolSet::extend`], which replaces the policy because only the edition knows which of the tools it added need gating.
+/// An edition replaces the policy with [`McpToolSet::with_policy`]; its tools come from the REST bridge.
 #[derive(Clone)]
 pub struct McpToolSet {
     router: ToolRouter<YorishiroMcpServer>,
@@ -107,20 +107,6 @@ impl McpToolSet {
         Self {
             router: community_tool_router(),
             policy: Arc::new(AllowAllTools),
-        }
-    }
-
-    /// # Panics
-    /// Panics if `router` names a tool this set already has.
-    #[must_use]
-    pub fn extend(
-        self,
-        router: ToolRouter<YorishiroMcpServer>,
-        policy: Arc<dyn McpToolPolicy>,
-    ) -> Self {
-        Self {
-            router: compose_tool_routers([self.router, router]),
-            policy,
         }
     }
 

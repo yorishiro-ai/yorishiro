@@ -1,5 +1,6 @@
-//! The community MCP server: tool router composition, result rendering and the `/mcp` transport mount.
-//! Each submodule defines the tools of one feature, and the overlay adds its own through `McpToolSet`.
+//! The community MCP server: tool router composition, result conversion and the `/mcp` transport mount.
+//!
+//! The submodules define the tools of each feature, and the REST bridge turns selected REST operations into more.
 
 pub(crate) mod authorize;
 mod export;
