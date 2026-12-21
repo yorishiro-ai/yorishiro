@@ -6,6 +6,7 @@
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
+use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -56,16 +57,32 @@ pub fn routes() -> Routes {
         .prefix("api/workspace")
         .add(
             "/entity-columns",
-            aide::axum::routing::get_with(list_columns, |op| op.id("ListWorkspaceEntityColumns").description("List the workspace's entity-table column preferences, shared by its users.")),
+            aide::axum::routing::get_with(list_columns, |op| {
+                document_tool(
+                    op.id("ListWorkspaceEntityColumns"),
+                    "list_workspace_entity_columns",
+                    "List the workspace's entity-table column preferences, shared by its users.",
+                )
+            }),
         )
         .add(
             "/entity-columns/{entity_type}",
-            aide::axum::routing::put_with(set_columns, |op| op.id("UpdateWorkspaceEntityColumns").description("Replace the visible columns for one entity type; schema definitions are unchanged.")),
+            aide::axum::routing::put_with(set_columns, |op| {
+                document_tool(
+                    op.id("UpdateWorkspaceEntityColumns"),
+                    "update_workspace_entity_columns",
+                    "Replace the visible columns for one entity type; schema definitions are unchanged.",
+                )
+            }),
         )
         .add(
             "/entity-columns/{entity_type}",
             aide::axum::routing::delete_with(reset_columns, |op| {
-                op.id("DeleteWorkspaceEntityColumns").description("Reset the columns for one entity type to the schema defaults; only the display preference is removed.")
+                document_tool(
+                    op.id("DeleteWorkspaceEntityColumns"),
+                    "delete_workspace_entity_columns",
+                    "Reset the columns for one entity type to the schema defaults; only the display preference is removed.",
+                )
             }),
         )
 }
