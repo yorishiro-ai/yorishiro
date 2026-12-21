@@ -58,13 +58,12 @@ impl YorishiroMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let auth = verified!(self, parts);
         let result = async {
-            let mut records = Vec::new();
-            for record in
-                workspace_workspaces::list_for_actor(&self.app_context().db, &auth).await?
-            {
-                records.push(record.present(self.app_context()).await);
-            }
-            Ok::<_, crate::error::YorishiroError>(records)
+            let records =
+                workspace_workspaces::list_for_actor(&self.app_context().db, &auth).await?;
+            Ok::<_, crate::error::YorishiroError>(
+                workspace_workspaces::WorkspaceRecord::present_many(records, self.app_context())
+                    .await,
+            )
         }
         .await;
         render(result)

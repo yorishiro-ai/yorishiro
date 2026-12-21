@@ -4,6 +4,7 @@
 //!
 //! A missing assignment leaves the deployment-provider fallback to the caller.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::super::data::provider::{check_client, check_error, validate_credentials};
@@ -13,7 +14,7 @@ use crate::models::access_keys::AuthContext;
 use crate::models::entity_embeddings::MAX_EMBEDDING_DIMENSIONS;
 use crate::models::iam::policy::Action;
 use crate::services::embedding::{
-    EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+    EmbeddingMetadata, EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
 use loco_rs::prelude::async_trait;
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
@@ -267,17 +268,60 @@ pub(crate) async fn describe(
 pub(crate) async fn metadata(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-) -> Result<Option<crate::services::embedding::EmbeddingMetadata>, YorishiroError> {
+) -> Result<Option<EmbeddingMetadata>, YorishiroError> {
     describe(conn, workspace_id)
         .await?
         .map(|description| {
-            Ok(crate::services::embedding::EmbeddingMetadata {
+            Ok(EmbeddingMetadata {
                 model: description.model,
                 dimensions: usize::try_from(description.dimensions).internal()?,
                 document_prefix: description.document_prefix,
             })
         })
         .transpose()
+}
+
+/// Resolves several workspaces' provider identities in one query, without selecting the secret keys.
+pub(crate) async fn metadata_many(
+    conn: &impl ConnectionTrait,
+    workspace_ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError> {
+    if workspace_ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let rows = Entity::find()
+        .select_only()
+        .columns([
+            Column::WorkspaceId,
+            Column::Model,
+            Column::Dimensions,
+            Column::DocumentPrefix,
+        ])
+        .filter(Column::WorkspaceId.is_in(workspace_ids.iter().copied()))
+        .into_model::<EmbeddingMetadataRow>()
+        .all(conn)
+        .await
+        .internal()?;
+    rows.into_iter()
+        .map(|row| {
+            Ok((
+                row.workspace_id,
+                EmbeddingMetadata {
+                    model: row.model,
+                    dimensions: usize::try_from(row.dimensions).internal()?,
+                    document_prefix: row.document_prefix,
+                },
+            ))
+        })
+        .collect()
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct EmbeddingMetadataRow {
+    workspace_id: Uuid,
+    model: String,
+    dimensions: i32,
+    document_prefix: String,
 }
 
 /// The credentials themselves, for building a provider.
@@ -323,7 +367,15 @@ impl crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver for Sto
         &self,
         ctx: &loco_rs::app::AppContext,
         workspace_id: Uuid,
-    ) -> Result<Option<crate::services::embedding::EmbeddingMetadata>, YorishiroError> {
+    ) -> Result<Option<EmbeddingMetadata>, YorishiroError> {
         metadata(&ctx.db, workspace_id).await
+    }
+
+    async fn metadata_many(
+        &self,
+        ctx: &loco_rs::app::AppContext,
+        workspace_ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError> {
+        metadata_many(&ctx.db, workspace_ids).await
     }
 }
