@@ -157,9 +157,9 @@ pub(crate) fn verify(
     let string_to_sign = format!(
         "{ALGORITHM}\n{timestamp}\n{}\n{}",
         authorization.scope,
-        hex(digest(&SHA256, canonical_request.as_bytes()).as_ref()),
+        hex::encode(digest(&SHA256, canonical_request.as_bytes())),
     );
-    let signature = hex(&sign(
+    let signature = hex::encode(sign(
         &format!("AWS4{secret}"),
         &string_to_sign,
         authorization.scope,
@@ -185,16 +185,9 @@ fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
         .to_vec()
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
-}
-
 /// The lowercase hex SHA-256 of `bytes`, as `SigV4` spells a payload hash.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    hex(digest(&SHA256, bytes).as_ref())
+    hex::encode(digest(&SHA256, bytes))
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
