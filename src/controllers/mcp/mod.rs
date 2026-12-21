@@ -6,7 +6,6 @@ mod entities;
 mod export;
 mod import;
 mod oauth;
-mod policies;
 pub(crate) mod policy;
 mod prompts;
 mod rest;
@@ -50,7 +49,6 @@ pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
         YorishiroMcpServer::tool_router_export(),
         YorishiroMcpServer::tool_router_entities(),
         YorishiroMcpServer::tool_router_import(),
-        YorishiroMcpServer::tool_router_policies(),
         YorishiroMcpServer::tool_router_schemas(),
         YorishiroMcpServer::tool_router_template_library(),
         YorishiroMcpServer::tool_router_workspaces(),
