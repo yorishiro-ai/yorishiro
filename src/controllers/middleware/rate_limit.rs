@@ -81,7 +81,10 @@ impl RateLimiter {
     /// A single request larger than the whole window is still admitted, once: rejecting it would make that query permanently impossible rather than merely expensive, and the bucket is left exhausted so the next one waits.
     /// The window resets lazily on the first call after it elapses, rather than on a background timer.
     fn admit(&self, key: &str, cost: u32) -> Result<(), u32> {
-        let mut state = self.buckets.lock().expect("rate limiter mutex poisoned");
+        let mut state = self
+            .buckets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = Instant::now();
 
         // Lazy GC, at most once a window: a bucket older than the window is dead, and sweeping more often only repeats the same scan while an attacker keeps the map large.
