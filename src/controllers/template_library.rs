@@ -77,32 +77,32 @@ pub fn routes() -> Routes {
         .prefix("api/template-library")
         .add(
             "/",
-            aide::axum::routing::get_with(list_templates, |op| op.id("ListTemplateLibraryItems").description("List the template library: your templates and the community-visible ones, including the official templates.")),
+            aide::axum::routing::get_with(list_templates, |op| super::mcp::document_tool(op.id("ListTemplateLibraryItems"), "list_template_library_items", "List the template library: your templates and the community-visible ones, including the official templates.")),
         )
         .add(
             "/",
             aide::axum::routing::post_with(create_template, |op| {
-                op.id("CreateTemplateLibraryItem").description("Create a template in the tenant library; no workspace schema is created.")
+                super::mcp::document_tool(op.id("CreateTemplateLibraryItem"), "create_template_library_item", "Create a template in the tenant library; no workspace schema is created.")
             }),
         )
         .add(
             "/{template_id}",
-            aide::axum::routing::get_with(get_template, |op| op.id("GetTemplateLibraryItem").description("Get a template from the library by ID.")),
+            aide::axum::routing::get_with(get_template, |op| super::mcp::document_tool(op.id("GetTemplateLibraryItem"), "get_template_library_item", "Get a template from the library by ID.")),
         )
         .add(
             "/{template_id}",
             aide::axum::routing::patch_with(update_template, |op| {
-                op.id("UpdateTemplateLibraryItem").description("Update a template you own; existing workspace schemas are unchanged.")
+                super::mcp::document_tool(op.id("UpdateTemplateLibraryItem"), "update_template_library_item", "Update a template you own; existing workspace schemas are unchanged.")
             }),
         )
         .add(
             "/{template_id}",
             aide::axum::routing::delete_with(delete_template, |op| {
-                op.id("DeleteTemplateLibraryItem").description("Delete a template you own; existing workspace schemas are kept.")
+                super::mcp::document_tool(op.id("DeleteTemplateLibraryItem"), "delete_template_library_item", "Delete a template you own; existing workspace schemas are kept.")
             }),
         )
         .add(
             "/{template_id}/fork",
-            aide::axum::routing::post_with(fork_template, |op| op.id("ForkTemplateLibraryItem").description("Fork a visible template into your library.")),
+            aide::axum::routing::post_with(fork_template, |op| super::mcp::document_tool(op.id("ForkTemplateLibraryItem"), "fork_template_library_item", "Fork a visible template into your library.")),
         )
 }

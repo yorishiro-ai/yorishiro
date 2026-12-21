@@ -10,7 +10,6 @@ pub(crate) mod policy;
 mod prompts;
 mod rest;
 mod server;
-mod template_library;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -46,7 +45,6 @@ pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
         YorishiroMcpServer::tool_router_export(),
         YorishiroMcpServer::tool_router_entities(),
         YorishiroMcpServer::tool_router_import(),
-        YorishiroMcpServer::tool_router_template_library(),
     ])
 }
 
