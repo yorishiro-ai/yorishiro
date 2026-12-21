@@ -144,6 +144,8 @@ struct RestOperation {
     method: Method,
     parameters: Vec<Parameter>,
     body: RequestBody,
+    /// The media type the REST operation documents for its body.
+    content_type: header::HeaderValue,
     validator: jsonschema::Validator,
 }
 
@@ -157,6 +159,20 @@ enum RequestBody {
     Whole,
 }
 
+/// The media type and schema of a request body: JSON when documented, otherwise the only media type.
+fn body_media<'a>(name: &str, operation: &'a Value) -> loco_rs::Result<(&'a str, &'a Value)> {
+    let content = &operation["requestBody"]["content"];
+    let single = content
+        .as_object()
+        .filter(|media| media.len() == 1)
+        .and_then(|media| media.iter().next());
+    content
+        .get("application/json")
+        .map(|media| ("application/json", &media["schema"]))
+        .or_else(|| single.map(|(media_type, media)| (media_type.as_str(), &media["schema"])))
+        .ok_or_else(|| invalid_operation(name, "request body must document a JSON schema"))
+}
+
 impl RestOperation {
     fn register(
         name: &str,
@@ -166,17 +182,25 @@ impl RestOperation {
         document: &Value,
         router: Router,
     ) -> loco_rs::Result<ToolRoute<YorishiroMcpServer>> {
-        let body_schema = &operation["requestBody"]["content"]["application/json"]["schema"];
         let has_body = operation["requestBody"].is_object();
-        let resolved_body = resolve_schema(body_schema, document);
-        if has_body && !is_object_shape(resolved_body) {
+        let media = has_body.then(|| body_media(name, operation)).transpose()?;
+        let content_type = match media {
+            Some((media_type, _)) => header::HeaderValue::from_str(media_type).map_err(|_| {
+                invalid_operation(name, "request body media type is not a header value")
+            })?,
+            None => header::HeaderValue::from_static("application/json"),
+        };
+        let resolved_body = media.map_or(Value::Null, |(_, schema)| {
+            resolve_schema(schema, document).clone()
+        });
+        if has_body && !is_object_shape(&resolved_body) {
             return Err(invalid_operation(
                 name,
                 "request body must be a JSON object",
             ));
         }
         let mut input = if has_body {
-            resolved_body.clone()
+            resolved_body
         } else {
             json!({"type": "object"})
         };
@@ -246,6 +270,7 @@ impl RestOperation {
             method,
             parameters,
             body,
+            content_type,
             validator,
         });
         Ok(ToolRoute::new_dyn(tool, move |context| {
@@ -362,7 +387,7 @@ impl RestOperation {
         let body = match &self.body {
             RequestBody::None => Body::empty(),
             RequestBody::Fields(fields) => {
-                builder = builder.header(header::CONTENT_TYPE, "application/json");
+                builder = builder.header(header::CONTENT_TYPE, self.content_type.clone());
                 let body: Map<_, _> = fields
                     .iter()
                     .filter_map(|field| Some((field.clone(), arguments.get(field)?.clone())))
@@ -370,7 +395,7 @@ impl RestOperation {
                 Body::from(serde_json::to_vec(&body).map_err(mcp_internal)?)
             }
             RequestBody::Whole => {
-                builder = builder.header(header::CONTENT_TYPE, "application/json");
+                builder = builder.header(header::CONTENT_TYPE, self.content_type.clone());
                 let body: Map<_, _> = arguments
                     .as_object()
                     .into_iter()

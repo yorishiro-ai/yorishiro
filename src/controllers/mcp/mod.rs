@@ -2,7 +2,6 @@
 //! Each submodule defines the tools of one feature, and the overlay adds its own through `McpToolSet`.
 
 pub(crate) mod authorize;
-mod entities;
 mod export;
 mod import;
 mod oauth;
@@ -43,7 +42,6 @@ pub use server::YorishiroMcpServer;
 pub fn community_tool_router() -> ToolRouter<YorishiroMcpServer> {
     compose_tool_routers([
         YorishiroMcpServer::tool_router_export(),
-        YorishiroMcpServer::tool_router_entities(),
         YorishiroMcpServer::tool_router_import(),
     ])
 }

@@ -11,7 +11,7 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use super::*;
 
 #[tokio::test]
-async fn update_entity_advertises_either_replacement_or_merge_patch() {
+async fn update_entity_advertises_replacement_and_patch_entity_merge_patch() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
@@ -24,26 +24,25 @@ async fn update_entity_advertises_either_replacement_or_merge_patch() {
             json!({}),
         )
         .await;
-        let tool = tool_inventory(&listed)
+        let tools = tool_inventory(&listed);
+        let entity_id = Uuid::nil();
+        let update = tools
             .iter()
             .find(|tool| tool["name"] == "update_entity")
             .expect("update_entity tool");
-        let schema = &tool["inputSchema"];
-        let validator = jsonschema::validator_for(schema).unwrap();
-        let entity_id = Uuid::nil();
-        for args in [
-            json!({"entity_id": entity_id, "data": {}}),
-            json!({"entity_id": entity_id, "patch": {}}),
-        ] {
-            assert!(validator.is_valid(&args), "{args}: {schema}");
-        }
+        let validator = jsonschema::validator_for(&update["inputSchema"]).unwrap();
+        assert!(validator.is_valid(&json!({"entity_id": entity_id, "data": {}})));
         for args in [
             json!({"entity_id": entity_id}),
             json!({"entity_id": entity_id, "data": []}),
-            json!({"entity_id": entity_id, "patch": null}),
+            json!({"entity_id": entity_id, "patch": {}}),
             json!({"entity_id": entity_id, "data": {}, "patch": {}}),
         ] {
-            assert!(!validator.is_valid(&args), "{args}: {schema}");
+            assert!(
+                !validator.is_valid(&args),
+                "{args}: {}",
+                update["inputSchema"]
+            );
             let response =
                 call_tool(&request, &session, &tenant.api_key, "update_entity", args).await;
             assert!(
@@ -51,6 +50,12 @@ async fn update_entity_advertises_either_replacement_or_merge_patch() {
                 "{response}"
             );
         }
+        let patch = tools
+            .iter()
+            .find(|tool| tool["name"] == "patch_entity")
+            .expect("patch_entity tool");
+        let validator = jsonschema::validator_for(&patch["inputSchema"]).unwrap();
+        assert!(validator.is_valid(&json!({"entity_id": entity_id, "title": "merged"})));
     })
     .await;
 }
@@ -93,14 +98,14 @@ async fn merge_patch_shares_validation_and_concurrency_across_rest_and_mcp() {
         assert_eq!(patched["provenance"], initial["provenance"]);
 
         let session = initialize(&request).await;
-        let stale = call_tool(&request, &session, &tenant.api_key, "update_entity",
-            json!({"entity_id":id,"patch":{"title":"stale"},"expected_updated_at": initial["updated_at"]})).await;
+        let stale = call_tool(&request, &session, &tenant.api_key, "patch_entity",
+            json!({"entity_id":id,"title":"stale","expected_updated_at": initial["updated_at"]})).await;
         assert_eq!(stale["result"]["structuredContent"]["error"]["code"], "conflict", "{stale}");
         let invalid = request.patch(&path).add_header("Authorization", &auth)
             .text(r#"{"title":null}"#).content_type(media_type).await;
         invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        let patched_again = call_tool(&request, &session, &tenant.api_key, "update_entity",
-            json!({"entity_id":id,"patch":{"title":"updated"},"expected_updated_at":patched["updated_at"]})).await;
+        let patched_again = call_tool(&request, &session, &tenant.api_key, "patch_entity",
+            json!({"entity_id":id,"title":"updated","expected_updated_at":patched["updated_at"]})).await;
         let patched_again = tool_result_json(&patched_again);
         assert_eq!(patched_again["data"], json!({"title":"updated","details":{"keep":"a"},"tags":["z"]}));
         assert_eq!(patched_again["provenance"], initial["provenance"]);

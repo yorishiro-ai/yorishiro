@@ -287,7 +287,11 @@ pub fn routes() -> Routes {
         .add(
             "/{entity_id}",
             aide::axum::routing::put_with(update_entity, |op| {
-                op.id("UpdateEntity").description(&format!("{REPLACE_ENTITY_DATA_DESCRIPTION}\n\n{ENTITY_PROVENANCE_DESCRIPTION}\n\n{ENTITY_PRECONDITION_DESCRIPTION}"))
+                super::mcp::document_tool(
+                    op.id("UpdateEntity"),
+                    "update_entity",
+                    &format!("{REPLACE_ENTITY_DATA_DESCRIPTION}\n\n{ENTITY_PROVENANCE_DESCRIPTION}\n\n{ENTITY_PRECONDITION_DESCRIPTION}"),
+                )
             }),
         )
         .add(
@@ -300,7 +304,11 @@ pub fn routes() -> Routes {
                     body.content.insert(MERGE_PATCH_MEDIA_TYPE.into(), json);
                     body.description = Some(MERGE_ENTITY_DATA_DESCRIPTION.into());
                 }
-                op.id("PatchEntity").description(&format!("{MERGE_ENTITY_DATA_DESCRIPTION}\n\n{ENTITY_PRECONDITION_DESCRIPTION}"))
+                super::mcp::document_tool(
+                    op.id("PatchEntity"),
+                    "patch_entity",
+                    &format!("{MERGE_ENTITY_DATA_DESCRIPTION}\n\n{ENTITY_PRECONDITION_DESCRIPTION}"),
+                )
             }),
         )
         .add(
