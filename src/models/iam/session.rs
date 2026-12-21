@@ -32,20 +32,6 @@ enum SessionMode {
 }
 
 impl WorkspaceSession {
-    /// Opens the workspace transaction an authenticated caller already named.
-    pub async fn begin(
-        app: &loco_rs::app::AppContext,
-        ctx: AuthContext,
-        write: bool,
-    ) -> Result<Self, YorishiroError> {
-        let mode = if write {
-            SessionMode::Write
-        } else {
-            SessionMode::Read
-        };
-        Self::begin_in_mode(app, ctx, mode).await
-    }
-
     async fn begin_in_mode(
         app: &loco_rs::app::AppContext,
         ctx: AuthContext,

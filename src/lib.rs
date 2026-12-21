@@ -21,7 +21,7 @@ pub mod edition {
     use ee::app as active;
 
     pub(crate) use active::{
-        compose_context, initializers, mcp_tools, mount_routes, register_tasks, workers,
+        compose_context, initializers, mcp_tools, mount_routes, register_tasks,
     };
 
     #[cfg(not(feature = "enterprise"))]
@@ -30,7 +30,6 @@ pub mod edition {
 
         use crate::app::RouteMounts;
         use crate::controllers::mcp::McpToolSet;
-        use crate::workers::registry::WorkerRegistry;
 
         #[expect(
             clippy::unnecessary_wraps,
@@ -38,10 +37,6 @@ pub mod edition {
         )]
         pub(crate) const fn compose_context(_ctx: &AppContext) -> Result<()> {
             Ok(())
-        }
-
-        pub(crate) const fn workers(registry: WorkerRegistry) -> WorkerRegistry {
-            registry
         }
 
         pub(crate) fn initializers(
