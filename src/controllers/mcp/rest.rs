@@ -143,8 +143,18 @@ struct RestOperation {
     path: String,
     method: Method,
     parameters: Vec<Parameter>,
-    body_fields: Option<Vec<String>>,
+    body: RequestBody,
     validator: jsonschema::Validator,
+}
+
+/// How the tool arguments become the REST request body.
+enum RequestBody {
+    /// The operation takes no body.
+    None,
+    /// The body holds these fields, taken from the arguments.
+    Fields(Vec<String>),
+    /// The body is an open object; every argument that is not a path or query parameter goes into it.
+    Whole,
 }
 
 impl RestOperation {
@@ -156,23 +166,29 @@ impl RestOperation {
         document: &Value,
         router: Router,
     ) -> loco_rs::Result<ToolRoute<YorishiroMcpServer>> {
-        let body = &operation["requestBody"]["content"]["application/json"]["schema"];
-        let mut input = if operation["requestBody"].is_object() {
-            let schema = resolve_schema(body, document);
-            if schema["type"] != "object" || !schema["properties"].is_object() {
-                return Err(invalid_operation(
-                    name,
-                    "request body must be a JSON object",
-                ));
-            }
-            schema.clone()
+        let body_schema = &operation["requestBody"]["content"]["application/json"]["schema"];
+        let has_body = operation["requestBody"].is_object();
+        let resolved_body = resolve_schema(body_schema, document);
+        if has_body && !is_object_shape(resolved_body) {
+            return Err(invalid_operation(
+                name,
+                "request body must be a JSON object",
+            ));
+        }
+        let mut input = if has_body {
+            resolved_body.clone()
         } else {
             json!({"type": "object"})
         };
+        let plain_body = input["type"] == "object";
         let mut properties = input["properties"].as_object().cloned().unwrap_or_default();
-        let body_fields = body
-            .is_object()
-            .then(|| properties.keys().cloned().collect());
+        let body = if !has_body {
+            RequestBody::None
+        } else if plain_body && !is_open_object(&input) {
+            RequestBody::Fields(properties.keys().cloned().collect())
+        } else {
+            RequestBody::Whole
+        };
         let mut required = input["required"].as_array().cloned().unwrap_or_default();
         let mut parameters = Vec::new();
         for parameter in operation["parameters"].as_array().into_iter().flatten() {
@@ -190,15 +206,23 @@ impl RestOperation {
             }
             parameters.push(parsed);
         }
-        input["properties"] = Value::Object(properties);
-        input["required"] = Value::Array(required);
-        // The REST extractors reject unknown fields, so a misspelled argument
-        // must not silently run the operation without that filter.
-        input
-            .as_object_mut()
-            .expect("input schema is an object")
-            .entry("additionalProperties")
-            .or_insert(Value::Bool(false));
+        if !parameters.is_empty() && !plain_body {
+            return Err(invalid_operation(
+                name,
+                "a union request body cannot carry path or query parameters",
+            ));
+        }
+        if plain_body {
+            input["properties"] = Value::Object(properties);
+            input["required"] = Value::Array(required);
+            // The REST extractors reject unknown fields, so a misspelled argument
+            // must not silently run the operation without that filter.
+            input
+                .as_object_mut()
+                .expect("input schema is an object")
+                .entry("additionalProperties")
+                .or_insert(Value::Bool(false));
+        }
         let input = standalone_schema(input, document);
         let validator = jsonschema::validator_for(&input)
             .map_err(|error| invalid_operation(name, &error.to_string()))?;
@@ -218,7 +242,7 @@ impl RestOperation {
             path: path.to_owned(),
             method,
             parameters,
-            body_fields,
+            body,
             validator,
         });
         Ok(ToolRoute::new_dyn(tool, move |context| {
@@ -332,15 +356,32 @@ impl RestOperation {
             write!(path, "?{query}").map_err(mcp_internal)?;
         }
         let mut builder = Request::builder().uri(path).method(self.method.clone());
-        let body = if let Some(fields) = &self.body_fields {
-            builder = builder.header(header::CONTENT_TYPE, "application/json");
-            let body: Map<_, _> = fields
-                .iter()
-                .filter_map(|field| Some((field.clone(), arguments.get(field)?.clone())))
-                .collect();
-            Body::from(serde_json::to_vec(&body).map_err(mcp_internal)?)
-        } else {
-            Body::empty()
+        let body = match &self.body {
+            RequestBody::None => Body::empty(),
+            RequestBody::Fields(fields) => {
+                builder = builder.header(header::CONTENT_TYPE, "application/json");
+                let body: Map<_, _> = fields
+                    .iter()
+                    .filter_map(|field| Some((field.clone(), arguments.get(field)?.clone())))
+                    .collect();
+                Body::from(serde_json::to_vec(&body).map_err(mcp_internal)?)
+            }
+            RequestBody::Whole => {
+                builder = builder.header(header::CONTENT_TYPE, "application/json");
+                let body: Map<_, _> = arguments
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(name, _)| {
+                        !self
+                            .parameters
+                            .iter()
+                            .any(|parameter| parameter.name == name.as_str())
+                    })
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect();
+                Body::from(serde_json::to_vec(&body).map_err(mcp_internal)?)
+            }
         };
         let mut request = builder.body(body).map_err(mcp_internal)?;
         request.extensions_mut().insert(super::McpRestRequest);
@@ -376,6 +417,22 @@ fn resolve_schema<'a>(schema: &'a Value, document: &'a Value) -> &'a Value {
         .as_str()
         .and_then(|reference| document.pointer(reference.strip_prefix('#')?))
         .unwrap_or(schema)
+}
+
+/// Whether a schema describes a JSON object, directly or as a union of objects.
+fn is_object_shape(schema: &Value) -> bool {
+    schema["type"] == "object"
+        || ["anyOf", "oneOf", "allOf"].iter().any(|key| {
+            schema[*key].as_array().is_some_and(|branches| {
+                !branches.is_empty() && branches.iter().all(is_object_shape)
+            })
+        })
+}
+
+/// Whether an object schema accepts properties it does not declare.
+fn is_open_object(schema: &Value) -> bool {
+    schema["additionalProperties"].is_object()
+        || schema["additionalProperties"] == Value::Bool(true)
 }
 
 fn output_schema(operation: &Value, document: &Value) -> Option<Arc<Map<String, Value>>> {
