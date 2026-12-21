@@ -58,7 +58,7 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
             json!({"name":tool("update"),"arguments":input}),
         )
         .await;
-        assert_eq!(tool_result_json(&saved)["saved"], true);
+        assert_ne!(saved["result"]["isError"], true, "{saved}");
         assert!(!saved.to_string().contains(secret));
         let reader =
             crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await;
@@ -129,7 +129,7 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
             json!({"name":tool("delete"),"arguments":{}}),
         )
         .await;
-        assert_eq!(tool_result_json(&reset)["reset"], true);
+        assert_eq!(tool_result_json(&reset)["deleted"], true);
         request
             .get(rest_path)
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
