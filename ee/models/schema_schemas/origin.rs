@@ -41,6 +41,21 @@ pub(crate) async fn merge_preview(
     ))
 }
 
+/// Why merging this template revision into the local definition is refused, if it is.
+///
+/// A merge does not carry relation types, so a revision that changes them needs the local side to already match.
+pub(crate) fn relation_merge_blocker(
+    base: &MetaSchemaDefinition,
+    upstream: &MetaSchemaDefinition,
+    local: &MetaSchemaDefinition,
+) -> Option<&'static str> {
+    (base.relation_types != upstream.relation_types
+        && local.relation_types != upstream.relation_types)
+        .then_some(
+            "this template revision changes relation types, which are not merged automatically",
+        )
+}
+
 /// Refuses a template revision that changes relation types, which a merge does not carry.
 ///
 /// Only the caller that merges asks; accepting the upstream definition wholesale does not.
@@ -49,21 +64,16 @@ fn check_relation_merge(
     upstream: &MetaSchemaDefinition,
     local: &MetaSchemaDefinition,
 ) -> Result<(), YorishiroError> {
-    if base.relation_types != upstream.relation_types
-        && local.relation_types != upstream.relation_types
-    {
-        return Err(YorishiroError::ValidationFailed {
-            message:
-                "this template revision changes relation types, which are not merged automatically"
-                    .into(),
-            details: vec![],
-            hint:
-                "apply the relation changes to the local schema before merging this revision, or \
-                   accept the upstream definition"
-                    .into(),
-        });
-    }
-    Ok(())
+    let Some(message) = relation_merge_blocker(base, upstream, local) else {
+        return Ok(());
+    };
+    Err(YorishiroError::ValidationFailed {
+        message: message.into(),
+        details: vec![],
+        hint: "apply the relation changes to the local schema before merging this revision, or \
+               accept the upstream definition"
+            .into(),
+    })
 }
 
 /// The three definitions a merge compares, resolved together so preview and apply refuse on the same grounds.
@@ -148,6 +158,15 @@ pub(crate) async fn merge_apply(
     strategy: MergeStrategy,
 ) -> Result<(SchemaRecord, VersioningDiff, MergeDiffSummary), YorishiroError> {
     let sides = merge_sides(schema_conn, ctx, tenant_id, workspace_id, target).await?;
+
+    // The target was read before the version lock; a version created meanwhile would be discarded unseen.
+    let active = schema_schemas::get_workspace_schema_locked(schema_conn, workspace_id).await?;
+    if active.version != target.1 {
+        return Err(YorishiroError::conflict(format!(
+            "schema {} is now at version {}; read it again before merging",
+            target.0, active.version
+        )));
+    }
 
     let (merged, summary) = match strategy {
         MergeStrategy::Merge => {

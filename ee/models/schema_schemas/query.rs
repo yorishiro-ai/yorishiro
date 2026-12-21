@@ -3,7 +3,7 @@
 //! Template metadata is joined on the control plane to page the candidates.
 //! Workspace schema definitions are loaded only on the RLS-scoped connection.
 
-use super::merge;
+use super::{merge, origin};
 use crate::error::OptionExt;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::pagination::ListParams;
@@ -101,6 +101,9 @@ pub(crate) async fn list_for_actor(
             let template_definition: MetaSchemaDefinition =
                 serde_json::from_value(row.template_definition).internal()?;
             let summary = merge::three_way(&base, &template_definition, &schema_definition).summary;
+            let blocked =
+                origin::relation_merge_blocker(&base, &template_definition, &schema_definition)
+                    .map(str::to_owned);
             Ok(UpstreamChange {
                 workspace_id: row.workspace_id,
                 schema_id: schema.schema_body_id,
@@ -111,6 +114,7 @@ pub(crate) async fn list_for_actor(
                 changed_at: row.changed_at,
                 pending_notification: row.origin_updated_at.is_none(),
                 summary,
+                blocked,
             })
         })
         .collect::<Result<Vec<_>, YorishiroError>>()
