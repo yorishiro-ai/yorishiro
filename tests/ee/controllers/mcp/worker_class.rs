@@ -21,7 +21,7 @@ async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
             json!({"name":"update_workspace_worker_class","arguments":{"worker_class":"shared"}}),
         )
         .await;
-        assert_eq!(tool_result_json(&saved)["saved"], true);
+        assert_eq!(tool_result_json(&saved), json!({}));
         let current = mcp_call(
             &request,
             &session,
@@ -68,7 +68,7 @@ async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
             json!({"name":"delete_workspace_worker_class","arguments":{}}),
         )
         .await;
-        assert_eq!(tool_result_json(&reset)["reset"], true);
+        assert_eq!(tool_result_json(&reset)["deleted"], true);
         request
             .get("/api/workspace/worker-class")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))

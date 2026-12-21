@@ -5,7 +5,6 @@ mod entity_columns;
 mod marketplace;
 mod origin;
 mod schema_forks;
-mod worker_class;
 
 use std::sync::Arc;
 
@@ -59,7 +58,6 @@ pub fn tool_router() -> ToolRouter<YorishiroMcpServer> {
     compose_tool_routers([
         YorishiroMcpServer::tool_router_origin(),
         YorishiroMcpServer::tool_router_entity_columns(),
-        YorishiroMcpServer::tool_router_worker_class(),
         YorishiroMcpServer::tool_router_schema_forks(),
         YorishiroMcpServer::tool_router_marketplace(),
     ])
