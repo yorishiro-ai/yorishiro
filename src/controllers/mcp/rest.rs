@@ -192,6 +192,13 @@ impl RestOperation {
         }
         input["properties"] = Value::Object(properties);
         input["required"] = Value::Array(required);
+        // The REST extractors reject unknown fields, so a misspelled argument
+        // must not silently run the operation without that filter.
+        input
+            .as_object_mut()
+            .expect("input schema is an object")
+            .entry("additionalProperties")
+            .or_insert(Value::Bool(false));
         let input = standalone_schema(input, document);
         let validator = jsonschema::validator_for(&input)
             .map_err(|error| invalid_operation(name, &error.to_string()))?;
@@ -261,6 +268,9 @@ impl RestOperation {
             access_log::denied();
             return Err(ErrorData::invalid_request("authentication failed", None));
         }
+        // A 500 can be a handler failure or a failed authentication lookup, and MCP keeps
+        // authentication failures at the protocol level (see the redaction test), so the
+        // bridge cannot turn it into a tool result without telling the two apart.
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             return Err(ErrorData::internal_error("internal server error", None));
         }
@@ -330,15 +340,22 @@ impl RestOperation {
                 header::HeaderValue::from_str(id).map_err(mcp_internal)?,
             );
         }
-        for name in [
-            header::AUTHORIZATION,
-            header::USER_AGENT,
-            header::HeaderName::from_static("x-tenant-id"),
-            header::HeaderName::from_static(crate::models::access_keys::WORKSPACE_HEADER),
-        ] {
-            for value in parts.headers.get_all(&name) {
-                request.headers_mut().append(name.clone(), value.clone());
+        // The inner request carries its own framing and request id; every other header
+        // (including any a custom Authenticator reads) must look like the original.
+        for (name, value) in &parts.headers {
+            if matches!(
+                *name,
+                header::HOST
+                    | header::CONTENT_LENGTH
+                    | header::CONTENT_TYPE
+                    | header::TRANSFER_ENCODING
+                    | header::CONNECTION
+                    | header::COOKIE
+            ) || name.as_str() == "x-request-id"
+            {
+                continue;
             }
+            request.headers_mut().append(name.clone(), value.clone());
         }
         Ok(request)
     }
