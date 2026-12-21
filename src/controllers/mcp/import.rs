@@ -1,4 +1,7 @@
-use crate::controllers::mcp::{render, try_tool, verified};
+//! The one import tool the REST bridge cannot serve: its body is raw JSON Lines, not a JSON object.
+//! `get_import_job` is served from `/api/import-jobs/{import_job_id}` like any other REST operation.
+
+use crate::controllers::mcp::{ok_json, try_tool, verified};
 use axum::http::request::Parts;
 use rmcp::ErrorData;
 use rmcp::handler::server::common::Extension;
@@ -9,18 +12,13 @@ use rmcp::tool_router;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{YorishiroMcpServer, ok_json};
-use crate::dtos::jobs::{ImportJobAccepted, ImportJobStatus};
+use super::YorishiroMcpServer;
+use crate::dtos::jobs::ImportJobAccepted;
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct ImportJsonlArgs {
     /// One `{"kind":"schema"|"entity"|"relation","record":{...}}` object per line, as returned by `export_workspace`.
     pub jsonl: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub(crate) struct ImportJobArgs {
-    import_job_id: uuid::Uuid,
 }
 
 #[tool_router(vis = "pub(crate)", router = tool_router_import)]
@@ -41,26 +39,5 @@ impl YorishiroMcpServer {
             crate::workers::import::enqueue_for_actor(self.app_context(), actor, args.jsonl).await
         );
         ok_json(ImportJobAccepted { import_job_id })
-    }
-
-    #[tool(description = "Poll a queued JSON Lines import by ID")]
-    pub(crate) async fn get_import_job(
-        &self,
-        Parameters(args): Parameters<ImportJobArgs>,
-        Extension(parts): Extension<Parts>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let actor = verified!(self, parts);
-        render(
-            crate::models::queue_job_lifecycles::import_job_status_for_actor(
-                self.app_context(),
-                actor,
-                args.import_job_id,
-            )
-            .await
-            .map(|status| ImportJobStatus {
-                import_job_id: args.import_job_id,
-                status,
-            }),
-        )
     }
 }

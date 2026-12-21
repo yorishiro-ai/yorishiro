@@ -5,6 +5,7 @@ use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
+use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
 use crate::dtos::jobs::{ImportJobAccepted, ImportJobStatus};
 
@@ -34,7 +35,13 @@ pub fn routes() -> Routes {
         )
         .add(
             "/api/import-jobs/{import_job_id}",
-            aide::axum::routing::get_with(import_job_status, |op| op.id("GetImportJob").description("Poll a queued JSON Lines import by ID")),
+            aide::axum::routing::get_with(import_job_status, |op| {
+                document_tool(
+                    op.id("GetImportJob"),
+                    "get_import_job",
+                    "Poll a queued JSON Lines import by ID",
+                )
+            }),
         )
 }
 

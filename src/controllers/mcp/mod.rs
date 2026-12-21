@@ -125,12 +125,6 @@ macro_rules! try_tool {
 
 pub(crate) use {try_tool, verified};
 
-pub(crate) fn render<T: serde::Serialize>(
-    result: Result<T, YorishiroError>,
-) -> Result<CallToolResult, ErrorData> {
-    result.map_or_else(|error| Ok(err_to_tool_result(error)), ok_json)
-}
-
 /// An object result also travels as `structuredContent`, so a client reads fields without parsing text.
 /// Any other value (a list, a scalar) stays a text block, as MCP requires `structuredContent` to be an object.
 pub(crate) fn ok_json(value: impl serde::Serialize) -> Result<CallToolResult, ErrorData> {

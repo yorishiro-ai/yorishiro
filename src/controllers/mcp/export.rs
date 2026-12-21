@@ -1,3 +1,5 @@
+//! The REST export answers newline-delimited JSON, which the bridge cannot read as one JSON value.
+
 use crate::controllers::mcp::{try_tool, verified};
 use axum::http::request::Parts;
 use rmcp::ErrorData;
