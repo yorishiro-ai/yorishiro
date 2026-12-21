@@ -384,6 +384,8 @@ pub struct UpstreamChange {
     /// Whether a push notification has been sent for this schema's upstream change.
     pub pending_notification: bool,
     pub summary: MergeDiffSummary,
+    /// Why following this revision is refused, when it is; accepting the upstream definition still works.
+    pub blocked: Option<String>,
 }
 
 /// Counts the decisions in a computed origin merge plan.

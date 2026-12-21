@@ -30,6 +30,40 @@ fn note_definition() -> serde_json::Value {
     crate::requests::fixtures::note_schema("library-note", false)
 }
 
+/// Waits until a request is queued on the PostgreSQL advisory lock `key`.
+///
+/// Observes `pg_locks`, so the ordering is the real lock wait rather than a fixed delay.
+async fn wait_for_advisory_lock(ctx: &loco_rs::app::AppContext, key: &str) {
+    use sea_orm::{FromQueryResult, Statement};
+    #[derive(FromQueryResult)]
+    struct LockWait {
+        waiting: bool,
+    }
+    let key = key.to_owned();
+    crate::requests::jobs::wait_until(
+        "request waits on the target advisory lock",
+        std::time::Duration::from_secs(10),
+        || {
+            let db = ctx.db.clone();
+            let key = key.clone();
+            async move {
+                let waiting = LockWait::find_by_statement(Statement::from_sql_and_values(
+                    sea_orm::DatabaseBackend::Postgres,
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid::bigint = ((hashtextextended($1, 0) >> 32) & 4294967295) AND objid::bigint = (hashtextextended($1, 0) & 4294967295) AND objsubid = 1) AS waiting",
+                    [key.into()],
+                ))
+                .one(&db)
+                .await
+                .expect("observe revision lock wait")
+                .expect("lock observation")
+                .waiting;
+                waiting.then_some(())
+            }
+        },
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused() {
     use serde_json::Value;
@@ -84,7 +118,14 @@ async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused(
             .add_header("Authorization", &auth)
             .await;
         pending.assert_status_ok();
-        assert_eq!(pending.json::<Vec<Value>>().len(), 1);
+        let pending_body = pending.json::<Vec<Value>>();
+        assert_eq!(pending_body.len(), 1);
+        assert!(
+            pending_body[0]["blocked"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("changes relation types")),
+            "the listing must say why following is refused: {pending_body:?}"
+        );
     })
     .await;
 }
@@ -329,6 +370,7 @@ async fn upstream_changes_preview_and_merge_round_trip() {
         );
         assert_eq!(after_body[0]["schema_id"], schema_id.to_string());
         assert_eq!(after_body[0]["pending_notification"], true);
+        assert_eq!(after_body[0]["blocked"], serde_json::Value::Null);
         assert_eq!(after_body[0]["summary"]["total_fields"], 2);
         assert_eq!(after_body[0]["summary"]["auto_add"], 1);
         assert_eq!(after_body[0]["summary"]["keep_local"], 1);
@@ -403,10 +445,6 @@ async fn upstream_changes_preview_and_merge_round_trip() {
 
 /// A publication racing with merge cannot be acknowledged by the merge that read the older revision.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "real advisory lock waits order a merge and competing publication before checking the newer upstream revision remains pending"
-)]
 async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
     // SQLite has no advisory lock to block publication behind the merge revision lock.
     if !crate::require_postgres_backend() {
@@ -414,13 +452,10 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
     }
     boot_request::<App, _, _>(|request, ctx| async move {
         let request = std::sync::Arc::new(request);
-        let setup = TestTenant::create(
-            &request,
-            &ctx,
-            TenantArgs::default(),
-        )
-        .await;
-        let library_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let library_key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
+                .await;
         let template = create_template(&request, &library_key, note_definition()).await;
         let create = request
             .post("/api/schemas")
@@ -449,47 +484,27 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
 
         // Hold only this workspace's schema lock so merge stops after taking the origin lock.
         let blocker = ctx.db.begin().await.expect("begin schema lock blocker");
-        yorishiro::models::schema_schemas::lock_version(
-            &blocker, setup.workspace_id,
-        ).await.expect("hold schema version lock");
+        yorishiro::models::schema_schemas::lock_version(&blocker, setup.workspace_id)
+            .await
+            .expect("hold schema version lock");
         let merge_request = request.clone();
         let merge_key = setup.api_key.clone();
         let merge = async move {
-            merge_request.post(&format!("/api/schemas/{schema_id}/versions/1/merge"))
+            merge_request
+                .post(&format!("/api/schemas/{schema_id}/versions/1/merge"))
                 .add_header("Authorization", format!("Bearer {merge_key}"))
                 .await
         };
 
-        // Observe the real lock waits, not a test hook or a fixed delay.
-        let wait_for_lock = |key: String| {
-            let db = ctx.db.clone();
-            async move {
-                use sea_orm::{FromQueryResult, Statement};
-                #[derive(FromQueryResult)]
-                struct LockWait { waiting: bool }
-                crate::requests::jobs::wait_until(
-                    "request waits on the target advisory lock",
-                    std::time::Duration::from_secs(10),
-                    || async {
-                        let waiting = LockWait::find_by_statement(Statement::from_sql_and_values(
-                            sea_orm::DatabaseBackend::Postgres,
-                            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid::bigint = ((hashtextextended($1, 0) >> 32) & 4294967295) AND objid::bigint = (hashtextextended($1, 0) & 4294967295) AND objsubid = 1) AS waiting",
-                            [key.clone().into()],
-                        )).one(&db).await.expect("observe revision lock wait")
-                            .expect("lock observation").waiting;
-                        waiting.then_some(())
-                    },
-                ).await;
-            }
-        };
         let publish_after_merge_waits = async {
-        wait_for_lock(format!("{}:schema", setup.workspace_id)).await;
-        let update_request = request.clone();
-        let update_key = library_key.clone();
-        let update = async move {
-            update_request.patch(&format!("/api/template-library/{template}"))
-                .add_header("Authorization", format!("Bearer {update_key}"))
-                .json(&json!({ "definition": {
+            wait_for_advisory_lock(&ctx, &format!("{}:schema", setup.workspace_id)).await;
+            let update_request = request.clone();
+            let update_key = library_key.clone();
+            let update = async move {
+                update_request
+                    .patch(&format!("/api/template-library/{template}"))
+                    .add_header("Authorization", format!("Bearer {update_key}"))
+                    .json(&json!({ "definition": {
                     "name": "library-note",
                     "entity_types": { "note": { "fields": {
                         "title": { "type": "string", "required": true },
@@ -497,15 +512,16 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
                         "status": { "type": "string" }
                     } } }
                 } }))
-                .await
-        };
-        let release = async {
-            // IAM serializes same-tenant publication before it reaches the origin lock.
-            wait_for_lock(format!("tenant-membership:{}", setup.tenant_id)).await;
-            blocker.rollback().await.expect("release schema lock");
-        };
-        let (published, ()) = tokio::join!(update, release);
-        published.assert_status(StatusCode::OK);
+                    .await
+            };
+            let release = async {
+                // IAM serializes same-tenant publication before it reaches the origin lock.
+                wait_for_advisory_lock(&ctx, &format!("tenant-membership:{}", setup.tenant_id))
+                    .await;
+                blocker.rollback().await.expect("release schema lock");
+            };
+            let (published, ()) = tokio::join!(update, release);
+            published.assert_status(StatusCode::OK);
         };
         let (merged, ()) = tokio::join!(merge, publish_after_merge_waits);
         merged.assert_status(StatusCode::CREATED);
@@ -598,6 +614,86 @@ async fn merging_a_conflicting_field_is_refused() {
         assert_eq!(pending_body.len(), 1);
         assert_eq!(pending_body[0]["pending_notification"], true);
         assert_eq!(pending_body[0]["summary"]["conflict"], 1);
+    })
+    .await;
+}
+
+/// A merge that read version 1 refuses once version 2 is created while it waits for the origin lock.
+#[tokio::test]
+async fn a_merge_refuses_when_a_newer_version_lands_while_it_waits() {
+    // SQLite has no advisory lock to order the merge and the competing version.
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let request = std::sync::Arc::new(request);
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let library_key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
+                .await;
+        let template = create_template(&request, &library_key, note_definition()).await;
+        let create = request
+            .post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {}", setup.api_key))
+            .json(&json!({ "template_id": template.to_string() }))
+            .await;
+        create.assert_status(StatusCode::CREATED);
+        let schema_id: Uuid = create.json::<serde_json::Value>()["schema"]["schema_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        request
+            .patch(&format!("/api/template-library/{template}"))
+            .add_header("Authorization", format!("Bearer {library_key}"))
+            .json(&json!({ "definition": {
+                "name": "library-note",
+                "entity_types": { "note": { "fields": {
+                    "title": { "type": "string", "required": true },
+                    "category": { "type": "string" }
+                } } }
+            } }))
+            .await
+            .assert_status(StatusCode::OK);
+
+        // Hold the origin lock so the merge stops after reading version 1.
+        let blocker = ctx.db.begin().await.expect("begin origin lock blocker");
+        yorishiro::db::lock_for_update(&blocker, &format!("template-origin:{template}"))
+            .await
+            .expect("hold origin lock");
+        let merge_request = request.clone();
+        let merge_key = setup.api_key.clone();
+        let merge = async move {
+            merge_request
+                .post(&format!("/api/schemas/{schema_id}/versions/1/merge"))
+                .add_header("Authorization", format!("Bearer {merge_key}"))
+                .await
+        };
+        let edit_and_release = async {
+            wait_for_advisory_lock(&ctx, &format!("template-origin:{template}")).await;
+
+            // A local version lands while the merge waits.
+            request
+                .post("/api/schemas")
+                .add_header("Authorization", format!("Bearer {}", setup.api_key))
+                .json(
+                    &json!({ "name": "library-note", "entity_types": { "note": { "fields": {
+                    "title": { "type": "string", "required": true },
+                    "local_only": { "type": "string" }
+                } } } }),
+                )
+                .await
+                .assert_status(StatusCode::CREATED);
+
+            blocker.rollback().await.expect("release origin lock");
+        };
+        let (merged, ()) = tokio::join!(merge, edit_and_release);
+        assert_eq!(
+            merged.status_code(),
+            StatusCode::CONFLICT,
+            "{}",
+            merged.text()
+        );
     })
     .await;
 }
