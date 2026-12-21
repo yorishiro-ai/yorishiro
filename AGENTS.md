@@ -79,8 +79,8 @@ Examples:
 
 ### MCP placement
 
-MCP is an entry point, so it is a controller: `src/controllers/mcp/` holds one file per tool group (the `#[tool_router]` implementations), `server.rs` (`YorishiroMcpServer`), `policy.rs` (which tools a request may see), `authorize.rs` (bearer key and scope checks) and, in `mod.rs`, the router composition and transport mount.
-Adding a tool group touches `mod.rs` and its own file.
+MCP is an entry point, so it is a controller: `src/controllers/mcp/` holds `server.rs` (`YorishiroMcpServer`), `policy.rs` (which tools a request may see), `authorize.rs` (bearer key and scope checks), `rest.rs` (the bridge that turns a documented REST operation into a tool), and, in `mod.rs`, the router composition and transport mount.
+A tool is declared on its REST operation with `document_tool`; a payload the bridge cannot express as JSON (raw JSON Lines) stays hand-written, as in `export.rs` and `import.rs`.
 Each tool authenticates, parses its arguments, calls a model operation, and renders a tool result, exactly like a REST handler.
 
 ## Architecture
