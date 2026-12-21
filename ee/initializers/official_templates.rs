@@ -18,7 +18,8 @@ impl Initializer for PublishOfficialTemplates {
         if !crate::db::is_postgres(&ctx.db) {
             return Ok(());
         }
-        match crate::edition::ee::models::template_templates::seed_official_templates(ctx).await {
+        match crate::edition::ee::models::template_templates::publish_official_templates(ctx).await
+        {
             Ok(outcome) => tracing::info!(
                 target: "yorishiro::marketplace",
                 published = outcome.published.len(),
