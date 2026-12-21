@@ -200,10 +200,15 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
         let updated = mcp_call(&request, &session, &tenant_key, 3, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"resource_tags":{"Name":"renamed"},"max_entities":42}})).await;
         assert_eq!(tool_result_json(&updated)["resource_tags"]["Name"],"renamed");
         assert_eq!(tool_result_json(&updated)["workspace_id"], json!(tenant.workspace_id));
-        let rejected = call_tool(&request, &session, &tenant_key, "update_workspace",
-            json!({"workspace_id":tenant.workspace_id,"name":"must not save","yrn":"replacement"})).await;
-        assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
-        assert!(rejected["error"]["message"].as_str().unwrap().contains("unknown field"), "{rejected}");
+        for (legacy, value) in [("name", json!("must not save")), ("replace_max_entities", json!(true)), ("yrn", json!("replacement"))] {
+            let mut arguments = serde_json::Map::new();
+            arguments.insert("workspace_id".into(), json!(tenant.workspace_id));
+            arguments.insert(legacy.into(), value);
+            let rejected = call_tool(&request, &session, &tenant_key, "update_workspace",
+                Value::Object(arguments)).await;
+            assert_eq!(rejected["error"]["code"], -32602, "{legacy}: {rejected}");
+            assert!(rejected["error"]["message"].as_str().unwrap().contains(legacy), "{legacy}: {rejected}");
+        }
         let rest = request.get(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {}",tenant.api_key)).await;
         let rest = rest.json::<Value>();
         assert_eq!(rest["max_entities"],42);
