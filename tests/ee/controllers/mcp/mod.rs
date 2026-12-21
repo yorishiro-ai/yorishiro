@@ -68,6 +68,8 @@ async fn tool_names_match_the_policy_action_catalog() {
         // Exact-version selectors authorize as GetSchema and ListSchemas.
         expected.insert("get_schema_version".to_owned());
         expected.insert("list_schema_versions".to_owned());
+        // Deleting one schema version authorizes as DeleteSchema.
+        expected.insert("delete_schema_version".to_owned());
         assert_eq!(names, expected);
     })
     .await;
