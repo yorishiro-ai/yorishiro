@@ -217,12 +217,16 @@ pub async fn seed_official_library(
     Ok(seeded)
 }
 
-/// The official templates already in the library.
+/// The current built-in official templates already in the library.
 pub async fn official_library(
     conn: &impl ConnectionTrait,
 ) -> Result<Vec<OfficialTemplate>, YorishiroError> {
+    let ids: Vec<Uuid> = crate::data::templates::templates()
+        .map(|template| template.id)
+        .collect();
     let rows = Entity::find()
         .filter(Column::TenantId.eq(OFFICIAL_TENANT_ID))
+        .filter(Column::Id.is_in(ids))
         .order_by_asc(Column::Id)
         .all(conn)
         .await
