@@ -120,10 +120,7 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
 }
 
 pub(crate) fn mcp_tools(tools: McpToolSet) -> McpToolSet {
-    tools.extend(
-        controllers::mcp::tool_router(),
-        controllers::mcp::tool_policy(),
-    )
+    tools.with_policy(controllers::mcp::tool_policy())
 }
 
 /// Registers enterprise tasks after the base tasks, preserving task-list order.

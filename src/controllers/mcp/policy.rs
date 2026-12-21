@@ -124,6 +124,12 @@ impl McpToolSet {
         }
     }
 
+    /// Replaces who may see and call the tools, keeping the tool set.
+    #[must_use]
+    pub fn with_policy(self, policy: Arc<dyn McpToolPolicy>) -> Self {
+        Self { policy, ..self }
+    }
+
     pub(crate) fn server(&self, ctx: AppContext) -> YorishiroMcpServer {
         YorishiroMcpServer::new(ctx, self.router.clone(), self.policy.clone())
     }
