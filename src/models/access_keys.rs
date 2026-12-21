@@ -274,15 +274,17 @@ impl Model {
         conn: &impl ConnectionTrait,
         presented: &AuthContext,
     ) -> Result<AuthContext, YorishiroError> {
+        use crate::models::_entities::access_keys::Column;
+        // The tenant and the revocation state are scoped in SQL as well as checked below:
+        // without RLS (SQLite) another tenant's row would otherwise be materialized first.
         let key = Entity::find_by_id(presented.access_key_id)
+            .filter(Column::TenantId.eq(presented.tenant_id))
+            .filter(Column::RevokedAt.is_null())
+            .filter(Column::Enabled.eq(true))
             .one(conn)
             .await
             .internal()?
-            .filter(|key| {
-                key.is_active()
-                    && key.tenant_id == presented.tenant_id
-                    && key.user_id == presented.user_id
-            })
+            .filter(|key| key.is_active() && key.user_id == presented.user_id)
             .ok_or(YorishiroError::Unauthenticated)?;
         if let Some(workspace_id) = presented.workspace_id {
             crate::models::iam::access::require_tenant_workspace(conn, key.tenant_id, workspace_id)
