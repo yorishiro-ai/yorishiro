@@ -36,11 +36,7 @@ pub mod edition {
             clippy::unnecessary_wraps,
             reason = "edition context composition shares a fallible contract"
         )]
-        #[expect(
-            clippy::missing_const_for_fn,
-            reason = "the enterprise implementation of this seam is not const"
-        )]
-        pub(crate) fn compose_context(_ctx: &AppContext) -> Result<()> {
+        pub(crate) const fn compose_context(_ctx: &AppContext) -> Result<()> {
             Ok(())
         }
 
@@ -53,23 +49,11 @@ pub mod edition {
         ) -> Vec<Box<dyn loco_rs::app::Initializer>> {
             base
         }
-        #[expect(
-            clippy::missing_const_for_fn,
-            reason = "the enterprise implementation of this seam is not const"
-        )]
-        pub(crate) fn mount_routes(_mounts: &mut RouteMounts, _ctx: &AppContext) {}
-        #[expect(
-            clippy::missing_const_for_fn,
-            reason = "the enterprise implementation of this seam is not const"
-        )]
-        pub(crate) fn mcp_tools(tools: McpToolSet) -> McpToolSet {
+        pub(crate) const fn mount_routes(_mounts: &mut RouteMounts, _ctx: &AppContext) {}
+        pub(crate) const fn mcp_tools(tools: McpToolSet) -> McpToolSet {
             tools
         }
-        #[expect(
-            clippy::missing_const_for_fn,
-            reason = "the enterprise implementation of this seam is not const"
-        )]
-        pub(crate) fn register_tasks(_tasks: &mut Tasks) {}
+        pub(crate) const fn register_tasks(_tasks: &mut Tasks) {}
     }
 }
 pub mod error;
