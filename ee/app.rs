@@ -11,7 +11,6 @@ use crate::controllers::mcp::McpToolSet;
 use crate::data::tenant_policy::DEFAULT_TENANT_CAP;
 use crate::edition::ee::controllers;
 use crate::edition::ee::controllers::middleware::edition;
-use crate::workers::registry::WorkerRegistry;
 
 /// Plan-based quotas: the tenant's plan caps, unless plan policies are disabled.
 struct PlanQuotas;
@@ -92,11 +91,6 @@ pub(crate) fn initializers(
         crate::edition::ee::initializers::official_templates::PublishOfficialTemplates,
     ));
     base
-}
-
-/// The enterprise worker hook; no enterprise-only worker exists today.
-pub(crate) const fn workers(registry: WorkerRegistry) -> WorkerRegistry {
-    registry
 }
 
 /// Adds route groups after the base routes and applies the licence requirement declared by each group.

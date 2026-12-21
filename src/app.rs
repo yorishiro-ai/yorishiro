@@ -96,10 +96,9 @@ impl Hooks for App {
             .insert(crate::data::quotas::default_policy());
         ctx.shared_store
             .insert(crate::workers::target::default_resolver());
-        ctx.shared_store
-            .insert(std::sync::Arc::new(crate::edition::workers(
-                crate::workers::registry::WorkerRegistry::community(),
-            )));
+        ctx.shared_store.insert(std::sync::Arc::new(
+            crate::workers::registry::WorkerRegistry::community(),
+        ));
         let settings = crate::data::settings::configured(&ctx)?;
         let cap = crate::data::tenant_policy::default_cap(settings.max_tenants);
         ctx.shared_store
