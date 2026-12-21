@@ -97,34 +97,42 @@ pub fn routes() -> Routes {
         .prefix("api/workspaces")
         .add(
             "/",
-            aide::axum::routing::get_with(list_workspaces, |op| op.id("ListWorkspaces").description("List the workspaces the caller can read.")),
+            aide::axum::routing::get_with(list_workspaces, |op| super::mcp::document_tool(op.id("ListWorkspaces"), "list_workspaces", "List the workspaces the caller can read.")),
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_workspace, |op| op.id("CreateWorkspace").description("Create a workspace.")),
+            aide::axum::routing::post_with(create_workspace, |op| super::mcp::document_tool(op.id("CreateWorkspace"), "create_workspace", "Create a workspace.")),
         )
         .add(
             "/{workspace_id}",
-            aide::axum::routing::get_with(get_workspace, |op| op.id("GetWorkspace").description("Get workspace details, counts, effective entity cap and the embedding in use")),
+            aide::axum::routing::get_with(get_workspace, |op| super::mcp::document_tool(op.id("GetWorkspace"), "get_workspace", "Get workspace details, counts, effective entity cap and the embedding in use")),
         )
         .add(
             "/{workspace_id}",
-            aide::axum::routing::patch_with(update_workspace, |op| op.id("UpdateWorkspace").description("Update a workspace's resource tags, including its display name (Name). Changing the manual entity cap also needs permission to update the tenant.")),
+            aide::axum::routing::patch_with(update_workspace, |op| super::mcp::document_tool(op.id("UpdateWorkspace"), "update_workspace", "Update a workspace's resource tags, including its display name (Name). Changing the manual entity cap also needs permission to update the tenant.")),
         )
         .add(
             "/{workspace_id}",
-            aide::axum::routing::delete_with(delete_workspace, |op| op.id("DeleteWorkspace").description("Permanently delete a workspace and its data. The tenant's last workspace cannot be deleted.")),
+            aide::axum::routing::delete_with(delete_workspace, |op| super::mcp::document_tool(op.id("DeleteWorkspace"), "delete_workspace", "Permanently delete a workspace and its data. The tenant's last workspace cannot be deleted.")),
         )
         .add(
             "/{workspace_id}/versioning",
             aide::axum::routing::get_with(get_workspace_versioning, |op| {
-                op.id("GetWorkspaceVersioning").description("Get a workspace's entity versioning state.")
+                super::mcp::document_tool(
+                    op.id("GetWorkspaceVersioning"),
+                    "get_workspace_versioning",
+                    "Get a workspace's entity versioning state.",
+                )
             }),
         )
         .add(
             "/{workspace_id}/versioning",
             aide::axum::routing::put_with(put_workspace_versioning, |op| {
-                op.id("PutWorkspaceVersioning").description("Enable, suspend or resume entity versioning for a workspace. Enabling is one-way; `suspended` keeps history and overwrites the live state.")
+                super::mcp::document_tool(
+                    op.id("PutWorkspaceVersioning"),
+                    "put_workspace_versioning",
+                    "Enable, suspend or resume entity versioning for a workspace. Enabling is one-way; `suspended` keeps history and overwrites the live state.",
+                )
             }),
         )
 }
