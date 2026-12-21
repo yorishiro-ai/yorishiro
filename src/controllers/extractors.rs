@@ -59,6 +59,11 @@ pub struct AuthContext(pub access_keys::AuthContext);
 #[derive(Clone)]
 pub(crate) struct InvalidAuthParameters(pub(crate) String);
 
+/// Marks a rejection produced while resolving the request's credential.
+/// The MCP adapter reports these at the protocol level, as the MCP layer does, instead of as a tool result.
+#[derive(Clone)]
+pub(crate) struct AuthenticationFailure;
+
 fn authentication_rejection(error: YorishiroError) -> Response {
     let invalid_parameters = match &error {
         YorishiroError::ValidationFailed { message, .. } => {
@@ -67,6 +72,7 @@ fn authentication_rejection(error: YorishiroError) -> Response {
         _ => None,
     };
     let mut response = ApiError(error).into_response();
+    response.extensions_mut().insert(AuthenticationFailure);
     if let Some(parameters) = invalid_parameters {
         response.extensions_mut().insert(parameters);
     }

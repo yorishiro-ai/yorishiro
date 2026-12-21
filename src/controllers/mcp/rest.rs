@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
 use super::YorishiroMcpServer;
-use crate::controllers::extractors::InvalidAuthParameters;
+use crate::controllers::extractors::{AuthenticationFailure, InvalidAuthParameters};
 use crate::controllers::middleware::access_log;
 use crate::error::mcp_internal;
 
@@ -268,10 +268,15 @@ impl RestOperation {
             access_log::denied();
             return Err(ErrorData::invalid_request("authentication failed", None));
         }
-        // A 500 can be a handler failure or a failed authentication lookup, and MCP keeps
-        // authentication failures at the protocol level (see the redaction test), so the
-        // bridge cannot turn it into a tool result without telling the two apart.
-        if status == StatusCode::INTERNAL_SERVER_ERROR {
+        // The outer MCP layer owns authentication failures at the protocol level (see the
+        // redaction test), and the extractor marks the inner ones. Every other failure,
+        // including a handler's 500, keeps the old tools' error-result shape.
+        if response
+            .extensions()
+            .get::<AuthenticationFailure>()
+            .is_some()
+            && status.is_server_error()
+        {
             return Err(ErrorData::internal_error("internal server error", None));
         }
         if access_log::is_denial(status) {
