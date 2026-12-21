@@ -3,6 +3,7 @@
 use crate::controllers::ApiError;
 use crate::controllers::Created;
 use crate::controllers::extractors::AuthContext;
+use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -89,26 +90,62 @@ pub fn routes() -> Routes {
         .prefix("api/schema-forks")
         .add(
             "",
-            aide::axum::routing::get_with(list, |op| op.id("ListSchemaForks").description("List schema forks, optionally for one workspace.")),
+            aide::axum::routing::get_with(list, |op| {
+                document_tool(
+                    op.id("ListSchemaForks"),
+                    "list_schema_forks",
+                    "List schema forks, optionally for one workspace.",
+                )
+            }),
         )
         .add(
             "",
-            aide::axum::routing::post_with(create, |op| op.id("CreateSchemaFork").description("Create a fork of a source schema in the same tenant; the source is not modified.")),
+            aide::axum::routing::post_with(create, |op| {
+                document_tool(
+                    op.id("CreateSchemaFork"),
+                    "create_schema_fork",
+                    "Create a fork of a source schema in the same tenant; the source is not modified.",
+                )
+            }),
         )
         .add(
             "/{fork_id}",
-            aide::axum::routing::get_with(get, |op| op.id("GetSchemaFork").description("Read a schema fork, including its current head.")),
+            aide::axum::routing::get_with(get, |op| {
+                document_tool(
+                    op.id("GetSchemaFork"),
+                    "get_schema_fork",
+                    "Read a schema fork, including its current head.",
+                )
+            }),
         )
         .add(
             "/{fork_id}",
-            aide::axum::routing::patch_with(update, |op| op.id("UpdateSchemaFork").description("Edit a schema fork by supplying a complete definition. To follow its upstream source, use POST /api/schema-forks/{fork_id}/follow.")),
+            aide::axum::routing::patch_with(update, |op| {
+                document_tool(
+                    op.id("UpdateSchemaFork"),
+                    "update_schema_fork",
+                    "Edit a schema fork by supplying a complete definition. To follow its upstream source, use follow_schema_fork.",
+                )
+            }),
         )
         .add(
             "/{fork_id}/follow",
-            aide::axum::routing::post_with(follow, |op| op.id("FollowSchemaFork")),
+            aide::axum::routing::post_with(follow, |op| {
+                document_tool(
+                    op.id("FollowSchemaFork"),
+                    "follow_schema_fork",
+                    "Follow the fork's upstream source, applying upstream changes; refuses to discard local edits unless force is true.",
+                )
+            }),
         )
         .add(
             "/{fork_id}",
-            aide::axum::routing::delete_with(delete, |op| op.id("DeleteSchemaFork").description("Delete a fork association; the source schema is kept.")),
+            aide::axum::routing::delete_with(delete, |op| {
+                document_tool(
+                    op.id("DeleteSchemaFork"),
+                    "delete_schema_fork",
+                    "Delete a fork association; the source schema is kept.",
+                )
+            }),
         )
 }

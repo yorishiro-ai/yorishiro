@@ -53,19 +53,12 @@ const REST_ONLY: &[(&str, &str)] = &[
         "DeleteSchemaVersion",
         "the MCP tool delete_schema deletes one version when it is given `version`",
     ),
-    (
-        "FollowSchemaFork",
-        "the MCP tool update_schema_fork follows the upstream source with action=follow",
-    ),
     ("get_auth_cli_login_js", "browser page script"),
     ("post_api_stripe_webhook", "called by Stripe"),
 ];
 
 /// Tools whose REST description differs on purpose, because one MCP tool takes an argument that REST splits into another operation.
-const DESCRIPTION_DIFFERS: &[(&str, &str)] = &[(
-    "update_schema_fork",
-    "REST edits a definition; following is FollowSchemaFork",
-)];
+const DESCRIPTION_DIFFERS: &[(&str, &str)] = &[];
 
 #[tokio::test]
 async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {

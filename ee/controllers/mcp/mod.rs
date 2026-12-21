@@ -3,7 +3,6 @@
 
 mod marketplace;
 mod origin;
-mod schema_forks;
 
 use std::sync::Arc;
 
@@ -25,6 +24,7 @@ const ENTERPRISE_WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "delete_workspace_embedding_provider",
     "delete_workspace_entity_columns",
     "delete_workspace_worker_class",
+    "follow_schema_fork",
     "get_schema_fork",
     "get_workspace_embedding_provider",
     "get_workspace_worker_class",
@@ -56,7 +56,6 @@ impl McpToolPolicy for ManagementToolPolicy {
 pub fn tool_router() -> ToolRouter<YorishiroMcpServer> {
     compose_tool_routers([
         YorishiroMcpServer::tool_router_origin(),
-        YorishiroMcpServer::tool_router_schema_forks(),
         YorishiroMcpServer::tool_router_marketplace(),
     ])
 }
