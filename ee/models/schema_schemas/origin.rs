@@ -10,13 +10,14 @@
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::schema_schemas::metaschema::{MetaSchemaDefinition, VersioningDiff};
-use crate::models::schema_schemas::{self, SchemaRecord};
+use crate::models::schema_schemas::{self, MergeDiffSummary, SchemaRecord};
 use crate::models::template_templates;
 use loco_rs::app::AppContext;
 use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
 use super::merge::{self, MergePlan};
+use crate::edition::ee::dtos::origin::MergeStrategy;
 
 /// What following the origin template would do to this schema.
 ///
@@ -32,11 +33,37 @@ pub(crate) async fn merge_preview(
     target: (Uuid, i32),
 ) -> Result<MergePlan, YorishiroError> {
     let sides = merge_sides(schema_conn, ctx, tenant_id, workspace_id, target).await?;
+    check_relation_merge(&sides.base, &sides.upstream, &sides.local.definition)?;
     Ok(merge::three_way(
         &sides.base,
         &sides.upstream,
         &sides.local.definition,
     ))
+}
+
+/// Refuses a template revision that changes relation types, which a merge does not carry.
+///
+/// Only the caller that merges asks; accepting the upstream definition wholesale does not.
+fn check_relation_merge(
+    base: &MetaSchemaDefinition,
+    upstream: &MetaSchemaDefinition,
+    local: &MetaSchemaDefinition,
+) -> Result<(), YorishiroError> {
+    if base.relation_types != upstream.relation_types
+        && local.relation_types != upstream.relation_types
+    {
+        return Err(YorishiroError::ValidationFailed {
+            message:
+                "this template revision changes relation types, which are not merged automatically"
+                    .into(),
+            details: vec![],
+            hint:
+                "apply the relation changes to the local schema before merging this revision, or \
+                   accept the upstream definition"
+                    .into(),
+        });
+    }
+    Ok(())
 }
 
 /// The three definitions a merge compares, resolved together so preview and apply refuse on the same grounds.
@@ -94,18 +121,6 @@ async fn merge_sides(
         .or_internal("linked schema has no merge base")?;
 
     let template = template_templates::get_template(&ctx.db, tenant_id, template_id).await?;
-    if base.relation_types != template.definition.relation_types
-        && schema.definition.relation_types != template.definition.relation_types
-    {
-        return Err(YorishiroError::ValidationFailed {
-            message:
-                "this template revision changes relation types, which are not merged automatically"
-                    .into(),
-            details: vec![],
-            hint: "apply the relation changes to the local schema before merging this revision"
-                .into(),
-        });
-    }
 
     Ok(MergeSides {
         base,
@@ -118,6 +133,7 @@ async fn merge_sides(
 /// Follows the origin template: writes the merged definition as the schema's next version.
 ///
 /// Refuses a merge with conflicts, for the reason [`merge::apply_plan`] gives.
+/// With [`MergeStrategy::AcceptUpstream`] it writes the template's definition instead: nothing is merged, so nothing can conflict.
 ///
 /// The result is a new version rather than an edit of the current one, so entities written against the previous definition keep validating against it.
 ///
@@ -129,18 +145,20 @@ pub(crate) async fn merge_apply(
     tenant_id: Uuid,
     workspace_id: Uuid,
     target: (Uuid, i32),
-) -> Result<
-    (
-        SchemaRecord,
-        VersioningDiff,
-        schema_schemas::MergeDiffSummary,
-    ),
-    YorishiroError,
-> {
+    strategy: MergeStrategy,
+) -> Result<(SchemaRecord, VersioningDiff, MergeDiffSummary), YorishiroError> {
     let sides = merge_sides(schema_conn, ctx, tenant_id, workspace_id, target).await?;
 
-    let plan = merge::three_way(&sides.base, &sides.upstream, &sides.local.definition);
-    let merged = merge::apply_plan(&plan, &sides.upstream, &sides.local.definition)?;
+    let (merged, summary) = match strategy {
+        MergeStrategy::Merge => {
+            check_relation_merge(&sides.base, &sides.upstream, &sides.local.definition)?;
+            let plan = merge::three_way(&sides.base, &sides.upstream, &sides.local.definition);
+            let merged = merge::apply_plan(&plan, &sides.upstream, &sides.local.definition)?;
+            (merged, plan.summary)
+        }
+        // Nothing is merged, so the summary stays empty; the diff reports what acceptance changes.
+        MergeStrategy::AcceptUpstream => (sides.upstream.clone(), MergeDiffSummary::default()),
+    };
 
     let (schema, diff) = schema_schemas::create_schema(
         schema_conn,
@@ -154,7 +172,7 @@ pub(crate) async fn merge_apply(
     )
     .await?;
 
-    Ok((schema, diff, plan.summary))
+    Ok((schema, diff, summary))
 }
 
 /// Opens the caller's read session and previews merging the schema's origin template.
@@ -190,6 +208,7 @@ pub(crate) async fn merge_apply_for_actor(
     actor: crate::models::access_keys::AuthContext,
     schema_id: Uuid,
     version: i32,
+    strategy: MergeStrategy,
 ) -> Result<crate::edition::ee::dtos::origin::MergeResponse, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
@@ -203,6 +222,7 @@ pub(crate) async fn merge_apply_for_actor(
                 session.ctx.tenant_id,
                 session.workspace_id()?,
                 (schema_id, version),
+                strategy,
             )
             .await?;
             Ok(crate::edition::ee::dtos::origin::MergeResponse {

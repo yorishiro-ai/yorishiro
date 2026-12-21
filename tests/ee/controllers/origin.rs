@@ -89,6 +89,87 @@ async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused(
     .await;
 }
 
+/// Accepting the upstream definition writes it as the next version even when relation types changed, discarding local edits.
+#[tokio::test]
+async fn accepting_upstream_writes_the_template_definition_over_local_edits() {
+    use serde_json::Value;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        let library_key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
+                .await;
+        let mut definition = note_definition();
+        definition["entity_types"]["topic"] = definition["entity_types"]["note"].clone();
+        let template = create_template(&request, &library_key, definition.clone()).await;
+        let created = request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"template_id": template}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let schema = created.json::<Value>()["schema"]["schema_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // The workspace adds a field of its own.
+        let mut local = definition.clone();
+        local["entity_types"]["note"]["fields"]["local_only"] = json!({"type": "string"});
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&local)
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        // The template revision changes relation types.
+        definition["relation_types"] = json!({"about": {"source": "note", "target": "topic"}});
+        request
+            .patch(&format!("/api/template-library/{template}"))
+            .add_header("Authorization", format!("Bearer {library_key}"))
+            .json(&json!({"definition": definition}))
+            .await
+            .assert_status_ok();
+
+        // A merge refuses the relation-type change...
+        request
+            .post(&format!("/api/schemas/{schema}/versions/2/merge"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+
+        // ...while accepting upstream writes the template definition as version 3.
+        let accepted = request
+            .post(&format!(
+                "/api/schemas/{schema}/versions/2/merge?strategy=accept_upstream"
+            ))
+            .add_header("Authorization", &auth)
+            .await;
+        accepted.assert_status(StatusCode::CREATED);
+        let body: Value = accepted.json();
+        assert_eq!(body["schema"]["version"], 3);
+        let accepted_definition: yorishiro::models::schema_schemas::metaschema::MetaSchemaDefinition =
+            serde_json::from_value(body["schema"]["definition"].clone()).expect("accepted definition");
+        let template_definition: yorishiro::models::schema_schemas::metaschema::MetaSchemaDefinition =
+            serde_json::from_value(definition.clone()).expect("template definition");
+        assert_eq!(
+            accepted_definition.relation_types,
+            template_definition.relation_types
+        );
+        assert!(
+            body["schema"]["definition"]["entity_types"]["note"]["fields"]
+                .get("local_only")
+                .is_none(),
+            "accepting upstream discards local edits: {}",
+            body["schema"]["definition"]
+        );
+        assert_eq!(body["summary"]["has_conflicts"], false);
+    })
+    .await;
+}
+
 /// A schema with no origin template reports nothing to follow, and merge-preview/merge both refuse it: the whole point of the origin/merge chain only applies to a schema copied from a template.
 #[tokio::test]
 async fn a_schema_with_no_origin_is_never_reported_or_mergeable() {

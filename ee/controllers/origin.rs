@@ -13,7 +13,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
 
-use crate::edition::ee::dtos::origin::MergeResponse;
+use crate::edition::ee::dtos::origin::{MergeParams, MergeResponse};
 use crate::edition::ee::models::schema_schemas as origin;
 use crate::edition::ee::models::schema_schemas::MergePlan;
 
@@ -43,9 +43,10 @@ async fn merge_apply(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
     Path(SchemaVersionPath { schema_id, version }): Path<SchemaVersionPath>,
+    Query(params): Query<MergeParams>,
 ) -> Result<Created<MergeResponse>, ApiError> {
     Ok(Created(
-        origin::merge_apply_for_actor(&ctx, actor, schema_id, version).await?,
+        origin::merge_apply_for_actor(&ctx, actor, schema_id, version, params.strategy).await?,
     ))
 }
 
