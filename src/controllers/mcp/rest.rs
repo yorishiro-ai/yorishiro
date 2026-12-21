@@ -301,7 +301,15 @@ impl RestOperation {
                 None,
             ));
         }
-        let arguments = Value::Object(context.arguments.unwrap_or_default());
+        let mut arguments = Value::Object(context.arguments.unwrap_or_default());
+        // REST treats a null query value as absent, so drop it before validation.
+        if let Value::Object(fields) = &mut arguments {
+            for parameter in &self.parameters {
+                if !parameter.path && fields.get(&parameter.name).is_some_and(Value::is_null) {
+                    fields.remove(&parameter.name);
+                }
+            }
+        }
         if let Err(error) = self.validator.validate(&arguments) {
             let message = match error.kind() {
                 jsonschema::error::ValidationErrorKind::AdditionalProperties { unexpected } => {

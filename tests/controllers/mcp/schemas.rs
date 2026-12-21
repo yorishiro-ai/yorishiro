@@ -376,3 +376,23 @@ async fn delete_schema_tool_enforces_scope_and_removes_an_archived_version() {
         request.get(&format!("/api/schemas/{v1_id}/versions/2")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::NOT_FOUND);
     }).await;
 }
+
+#[tokio::test]
+async fn a_null_page_argument_is_absent_for_bridged_tools() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let listed = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            2,
+            "tools/call",
+            json!({"name":"list_schemas","arguments":{"limit":null,"offset":null}}),
+        )
+        .await;
+        assert_ne!(listed["result"]["isError"], true, "{listed}");
+        assert!(tool_result_json(&listed).is_array());
+    })
+    .await;
+}
