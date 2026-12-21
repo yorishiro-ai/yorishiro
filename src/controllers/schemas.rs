@@ -150,52 +150,64 @@ pub fn routes() -> Routes {
         .prefix("api/schemas")
         .add(
             "/",
-            aide::axum::routing::get_with(list_schemas, |op| op.id("ListSchemas").description("List schema summaries, including archived versions and each result's workspace ID.")),
+            aide::axum::routing::get_with(list_schemas, |op| super::mcp::document_tool(op.id("ListSchemas"), "list_schemas", "List schema summaries, including archived versions and each result's workspace ID.")),
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_schema, |op| op.id("CreateSchema").description(CREATE_SCHEMA_DESCRIPTION)),
+            aide::axum::routing::post_with(create_schema, |op| super::mcp::document_tool(op.id("CreateSchema"), "create_schema", CREATE_SCHEMA_DESCRIPTION)),
         )
         .add(
             "/active",
-            aide::axum::routing::get_with(get_active_schema, |op| op.id("GetActiveSchema").description("Get the workspace's schema: its active version, with every entity type.")),
+            aide::axum::routing::get_with(get_active_schema, |op| super::mcp::document_tool(op.id("GetActiveSchema"), "get_active_schema", "Get the workspace's schema: its active version, with every entity type.")),
         )
         .add(
             "/{schema_id}",
-            aide::axum::routing::get_with(get_schema_body, |op| op.id("GetSchema").description("Get a schema body by UUID, including its active version number and resource tags.")),
+            aide::axum::routing::get_with(get_schema_body, |op| super::mcp::document_tool(op.id("GetSchema"), "get_schema", "Get a schema body by UUID, including its active version number and resource tags.")),
         )
         .add(
             "/{schema_id}",
-            aide::axum::routing::patch_with(update_schema, |op| op.id("UpdateSchema").description("Patch the resource tags on a schema body. A null value removes a tag.")),
+            aide::axum::routing::patch_with(update_schema, |op| super::mcp::document_tool(op.id("UpdateSchema"), "update_schema", "Patch the resource tags on a schema body. A null value removes a tag.")),
         )
         .add(
             "/{schema_id}/versions",
-            aide::axum::routing::get_with(list_schema_versions, |op| op.id("ListSchemaVersions").description("List versions of a schema by body UUID, including archived versions.")),
+            aide::axum::routing::get_with(list_schema_versions, |op| super::mcp::document_tool(op.id("ListSchemaVersions"), "list_schema_versions", "List versions of a schema by body UUID, including archived versions.")),
         )
         .add(
             "/{schema_id}/versions/{version}",
-            aide::axum::routing::get_with(get_schema_version, |op| op.id("GetSchemaVersion").description("Get one schema version by body UUID and version number.")),
+            aide::axum::routing::get_with(get_schema_version, |op| super::mcp::document_tool(op.id("GetSchemaVersion"), "get_schema_version", "Get one schema version by body UUID and version number.")),
         )
         .add(
             "/{schema_id}/versions/{version}",
             aide::axum::routing::delete_with(delete_schema_version, |op| {
-                op.id("DeleteSchemaVersion")
+                super::mcp::document_tool(
+                    op.id("DeleteSchemaVersion"),
+                    "delete_schema_version",
+                    "Delete one archived version of a schema",
+                )
             }),
         )
         .add(
             "/{schema_id}/versions/{version}/archive",
             aide::axum::routing::post_with(archive_schema_version, |op| {
-                op.id("ArchiveSchema").description("Archive a schema version without deleting entities, history or fork references. This does not reactivate an older version.")
+                super::mcp::document_tool(
+                    op.id("ArchiveSchema"),
+                    "archive_schema",
+                    "Archive a schema version without deleting entities, history or fork references. This does not reactivate an older version.",
+                )
             }),
         )
         .add(
             "/{schema_id}",
-            aide::axum::routing::delete_with(delete_schema, |op| op.id("DeleteSchema").description("Delete the schema body with every version when `all_versions` is true (a body with one version needs no flag). To delete one archived version, use DELETE /api/schemas/{schema_id}/versions/{version}. Refuses when entities, undo snapshots, or forks still reference it.")),
+            aide::axum::routing::delete_with(delete_schema, |op| super::mcp::document_tool(op.id("DeleteSchema"), "delete_schema", "Delete the schema body with every version when `all_versions` is true (a body with one version needs no flag). To delete one archived version, use DELETE /api/schemas/{schema_id}/versions/{version}. Refuses when entities, undo snapshots, or forks still reference it.")),
         )
         .add(
             "/active/entity-types/{entity_type}/json-schema",
             aide::axum::routing::get_with(get_entity_type_json_schema, |op| {
-                op.id("GetEntityTypeJsonSchema").description("Get the JSON Schema for an entity type in the active schema, including field types, required fields and enums.")
+                super::mcp::document_tool(
+                    op.id("GetEntityTypeJsonSchema"),
+                    "get_entity_type_json_schema",
+                    "Get the JSON Schema for an entity type in the active schema, including field types, required fields and enums.",
+                )
             }),
         )
 }
