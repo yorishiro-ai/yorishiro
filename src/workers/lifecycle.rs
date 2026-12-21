@@ -48,7 +48,10 @@ impl Start {
                 Ok(admission) => return Ok(Self::from_admission(db, id, admission)),
                 Err(error) => error,
             };
-            let Some(delay) = delays.next().filter(|_| is_transient(&error)) else {
+            let Some(delay) = delays
+                .next()
+                .filter(|_| crate::error::is_retryable_database_error(&error))
+            else {
                 // The provider marks this delivery failed and will not run it again,
                 // so nothing else would ever move its lifecycle out of in-flight.
                 close_failed_delivery(db, id, &error, resources).await;
@@ -80,19 +83,6 @@ impl Start {
 }
 
 /// Whether a failed admission is worth retrying: the database was busy, not the request invalid.
-fn is_transient(error: &DbErr) -> bool {
-    let message = error.to_string().to_lowercase();
-    [
-        "database is locked",
-        "database table is locked",
-        "sqlite_busy",
-        "deadlock",
-        "could not serialize",
-    ]
-    .iter()
-    .any(|needle| message.contains(needle))
-}
-
 async fn close_failed_delivery(
     db: &DatabaseConnection,
     id: Uuid,

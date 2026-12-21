@@ -431,6 +431,8 @@ impl Entity {
             let interval = std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECONDS);
             let mut ticker =
                 tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
+            // A slow renewal must not fire a burst of renewals right after it.
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 match Self::renew_at(
                     &db,

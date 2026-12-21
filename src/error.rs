@@ -443,6 +443,26 @@ fn is_sqlite_busy(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// Whether a database failure is transient contention a retry can resolve.
+/// SQLite reports `BUSY` or `LOCKED` while another connection writes; PostgreSQL reports a
+/// serialization failure or a deadlock with these SQLSTATEs.
+pub(crate) fn is_retryable_database_error(error: &sea_orm::DbErr) -> bool {
+    use sea_orm::{DbErr, RuntimeErr};
+    if is_sqlite_busy(error) {
+        return true;
+    }
+    matches!(
+        error,
+        DbErr::Exec(RuntimeErr::SqlxError(err))
+            | DbErr::Query(RuntimeErr::SqlxError(err))
+            | DbErr::Conn(RuntimeErr::SqlxError(err))
+            if err
+                .as_database_error()
+                .and_then(sea_orm::sqlx::error::DatabaseError::code)
+                .is_some_and(|code| matches!(code.as_ref(), "40001" | "40P01"))
+    )
+}
+
 /// Lets a `YorishiroError` cross into a Loco-owned path (a `Hooks` method, a task, a worker) that returns `loco_rs::Result`.
 /// Folds the whole `into_http_parts()` body into `ErrorDetail::errors`, since `ErrorDetail` has no dedicated `hint` field.
 impl From<YorishiroError> for loco_rs::Error {
