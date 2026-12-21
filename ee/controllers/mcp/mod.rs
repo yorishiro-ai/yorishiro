@@ -1,14 +1,8 @@
-//! The enterprise MCP tool set and the policy that classifies and gates its tools.
-//! Each submodule defines the tools of one enterprise feature, and `tool_router` composes them for the overlay.
-
+//! The enterprise MCP policy: which tools select a workspace and which need a licence.
 
 use std::sync::Arc;
 
-use rmcp::handler::server::router::tool::ToolRouter;
-
 use crate::controllers::mcp::McpToolPolicy;
-use crate::controllers::mcp::YorishiroMcpServer;
-use crate::controllers::mcp::compose_tool_routers;
 use crate::controllers::mcp::policy::action_for_tool;
 use crate::models::iam::policy::Service;
 
@@ -47,12 +41,6 @@ impl McpToolPolicy for ManagementToolPolicy {
             action_for_tool(name).is_some_and(|action| action.service() == Service::Marketplace);
         !gated || crate::edition::ee::controllers::middleware::edition::is_active(ctx)
     }
-}
-
-/// The complete enterprise-only MCP tool set.
-#[must_use]
-pub fn tool_router() -> ToolRouter<YorishiroMcpServer> {
-    ToolRouter::new()
 }
 
 pub(crate) fn tool_policy() -> Arc<dyn McpToolPolicy> {
