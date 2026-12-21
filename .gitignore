@@ -8,6 +8,8 @@
 /target
 /target-ee
 __pycache__/
+/.venv
+.ruff_cache/
 /coverage
 *.swp
 *.swo
@@ -19,8 +21,7 @@ __pycache__/
 *.sqlite3-wal
 *.sqlite3-shm
 .worktrees/
-/models/*
-!/models/.gitkeep
+/models/
 # Loco rebuild reference: the pre-rebuild tree, kept locally for porting. Never committed:
 # old/ee/** sits outside ee/, so committing it would relicense paid code as BUSL.
 /old
