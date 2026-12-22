@@ -29,6 +29,10 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "JsonBinary")]
     pub resource_tags: Json,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub listing_description: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub listing_tags: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -894,7 +894,12 @@ async fn an_unlisted_template_is_reachable_by_link_but_not_listed() {
         let created = request
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
-            .json(&json!({"title": "linked-note", "definition": note_definition()}))
+            .json(&json!({
+                "title": "linked-note",
+                "description": "library text",
+                "categories": ["library-tag"],
+                "definition": note_definition()
+            }))
             .await;
         created.assert_status(StatusCode::CREATED);
         let template_id = created.json::<serde_json::Value>()["template_id"]
@@ -921,11 +926,32 @@ async fn an_unlisted_template_is_reachable_by_link_but_not_listed() {
                 .all(|template| template["template_id"] != template_id.as_str()),
             "an unlisted template must not be listed: {listed:?}"
         );
-        request
+        let detail = request
             .get(&format!("/api/marketplace/{template_id}"))
             .add_header("Authorization", format!("Bearer {}", other.api_key))
+            .await;
+        detail.assert_status_ok();
+        let detail: serde_json::Value = detail.json();
+        assert_eq!(detail["description"], "library text");
+        assert_eq!(detail["categories"], json!(["library-tag"]));
+
+        request
+            .patch(&format!("/api/template-library/{template_id}"))
+            .add_header("Authorization", format!("Bearer {}", owner.api_key))
+            .json(&json!({
+                "listing_description": "marketplace text",
+                "listing_tags": ["marketplace-tag"]
+            }))
             .await
             .assert_status_ok();
+        let detail = request
+            .get(&format!("/api/marketplace/{template_id}"))
+            .add_header("Authorization", format!("Bearer {}", other.api_key))
+            .await;
+        detail.assert_status_ok();
+        let detail: serde_json::Value = detail.json();
+        assert_eq!(detail["description"], "marketplace text");
+        assert_eq!(detail["categories"], json!(["marketplace-tag"]));
         let versions: Vec<serde_json::Value> = request
             .get(&format!("/api/marketplace/{template_id}/versions"))
             .add_header("Authorization", format!("Bearer {}", other.api_key))

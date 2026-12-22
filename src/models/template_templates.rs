@@ -29,6 +29,10 @@ pub struct TemplateRecord {
     #[schemars(with = "serde_json::Value")]
     pub definition: MetaSchemaDefinition,
     pub categories: Vec<String>,
+    /// The marketplace listing's own description; the listing falls back to `description`.
+    pub listing_description: Option<String>,
+    /// The marketplace listing's tags; the listing falls back to `categories`.
+    pub listing_tags: Vec<String>,
     pub resource_tags: serde_json::Value,
     pub locale: Option<String>,
     pub visibility: TemplateVisibility,
@@ -40,7 +44,7 @@ pub struct TemplateRecord {
 }
 
 /// A template's categories as the JSON array the `categories` column holds on both backends.
-pub(crate) fn categories_to_json(categories: &[String]) -> serde_json::Value {
+pub(crate) fn string_list_to_json(categories: &[String]) -> serde_json::Value {
     serde_json::Value::Array(
         categories
             .iter()
@@ -51,7 +55,7 @@ pub(crate) fn categories_to_json(categories: &[String]) -> serde_json::Value {
 }
 
 /// The category list a `categories` column value holds.
-pub(crate) fn categories_from_json(
+pub(crate) fn string_list_from_json(
     value: serde_json::Value,
 ) -> Result<Vec<String>, YorishiroError> {
     serde_json::from_value(value).internal()
@@ -72,7 +76,13 @@ impl TryFrom<Model> for TemplateRecord {
             title: model.title,
             description: model.description,
             definition: serde_json::from_value(model.definition).internal()?,
-            categories: categories_from_json(model.categories)?,
+            categories: string_list_from_json(model.categories)?,
+            listing_description: model.listing_description,
+            listing_tags: model
+                .listing_tags
+                .map(string_list_from_json)
+                .transpose()?
+                .unwrap_or_default(),
             resource_tags: model.resource_tags,
             locale: model.locale,
             visibility,
@@ -334,6 +344,9 @@ pub(crate) struct CreateTemplateInput {
     pub definition: MetaSchemaDefinition,
     #[serde(default)]
     pub categories: Vec<String>,
+    pub listing_description: Option<String>,
+    #[serde(default)]
+    pub listing_tags: Vec<String>,
     pub resource_tags: BTreeMap<String, String>,
     pub locale: Option<String>,
     pub author: Option<String>,
@@ -348,6 +361,9 @@ pub struct UpdateTemplateInput {
     pub description: crate::dtos::common::NullableUpdate<String>,
     pub definition: Option<MetaSchemaDefinition>,
     pub categories: Option<Vec<String>>,
+    #[serde(default)]
+    pub listing_description: crate::dtos::common::NullableUpdate<String>,
+    pub listing_tags: Option<Vec<String>>,
     pub resource_tags: BTreeMap<String, Option<String>>,
     #[serde(default)]
     pub locale: crate::dtos::common::NullableUpdate<String>,
@@ -367,7 +383,9 @@ pub(crate) async fn create_template(
         title: ActiveValue::Set(input.title),
         description: ActiveValue::Set(input.description),
         definition: ActiveValue::Set(definition),
-        categories: ActiveValue::Set(categories_to_json(&input.categories)),
+        categories: ActiveValue::Set(string_list_to_json(&input.categories)),
+        listing_description: ActiveValue::Set(input.listing_description),
+        listing_tags: ActiveValue::Set(Some(string_list_to_json(&input.listing_tags))),
         resource_tags: ActiveValue::Set(crate::models::resource_tags::from_map(
             input.resource_tags,
             crate::models::resource_tags::Keys::Exact,
@@ -506,6 +524,8 @@ pub async fn update_template(
         && input.description.is_keep()
         && input.definition.is_none()
         && input.categories.is_none()
+        && input.listing_description.is_keep()
+        && input.listing_tags.is_none()
         && input.resource_tags.is_empty()
         && input.locale.is_keep()
     {
@@ -554,7 +574,13 @@ pub async fn update_template(
         active.definition = ActiveValue::Set(definition);
     }
     if let Some(categories) = input.categories {
-        active.categories = ActiveValue::Set(categories_to_json(&categories));
+        active.categories = ActiveValue::Set(string_list_to_json(&categories));
+    }
+    if let crate::dtos::common::NullableUpdate::Replace(description) = input.listing_description {
+        active.listing_description = ActiveValue::Set(description);
+    }
+    if let Some(tags) = input.listing_tags {
+        active.listing_tags = ActiveValue::Set(Some(string_list_to_json(&tags)));
     }
     if let crate::dtos::common::NullableUpdate::Replace(locale) = input.locale {
         active.locale = ActiveValue::Set(locale);
@@ -632,7 +658,7 @@ pub(crate) async fn fork_template(
         title: ActiveValue::Set(new_title),
         description: ActiveValue::Set(source.description),
         definition: ActiveValue::Set(definition),
-        categories: ActiveValue::Set(categories_to_json(&source.categories)),
+        categories: ActiveValue::Set(string_list_to_json(&source.categories)),
         resource_tags: ActiveValue::Set(serde_json::json!({})),
         locale: ActiveValue::Set(source.locale),
         author: ActiveValue::Set(source.author),
