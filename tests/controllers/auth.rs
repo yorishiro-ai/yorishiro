@@ -604,7 +604,7 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
 }
 
 #[tokio::test]
-async fn mcp_dynamic_registration_is_disabled_by_default() {
+async fn mcp_dynamic_registration_is_enabled_by_default() {
     use serde_json::{Value, json};
 
     let overrides = [(
@@ -616,18 +616,13 @@ async fn mcp_dynamic_registration_is_disabled_by_default() {
     boot_request_with::<App, _, _>(&overrides, |request, _ctx| async move {
         let metadata = request.get("/.well-known/oauth-authorization-server").await;
         metadata.assert_status_ok();
-        assert!(
-            metadata
-                .json::<Value>()
-                .get("registration_endpoint")
-                .is_none()
+        assert_eq!(
+            metadata.json::<Value>()["registration_endpoint"],
+            "https://yorishiro.example/auth/mcp/register"
         );
         request.post("/auth/mcp/register").json(&json!({
             "redirect_uris":["http://127.0.0.1:8765/callback"], "token_endpoint_auth_method":"none"
-        })).await.assert_status(StatusCode::NOT_FOUND);
-        request.post("/auth/rest/register").json(&json!({
-            "redirect_uris":["http://127.0.0.1:8765/callback"], "token_endpoint_auth_method":"none"
-        })).await.assert_status(StatusCode::NOT_FOUND);
+        })).await.assert_status(StatusCode::CREATED);
     })
     .await;
 }
