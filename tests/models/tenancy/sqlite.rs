@@ -1,4 +1,4 @@
-/// SQLite-specific tests for tenancy: single-tenant cap and invite ID generation.
+/// SQLite-specific tests for tenancy: the single-tenant cap.
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 use sea_orm::TransactionTrait;

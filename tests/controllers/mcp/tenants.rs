@@ -6,8 +6,7 @@ use crate::requests::fixtures::{TenantArgs, TestTenant};
 
 use super::*;
 
-/// `disable_tenant` is a REST operation that answers 204, so the bridge must render an empty
-/// result instead of trying to parse an empty body as JSON.
+/// `disable_tenant` is a REST operation that answers 204, so the bridge must render an empty result instead of trying to parse an empty body as JSON.
 #[tokio::test]
 async fn disable_tenant_over_mcp_reports_an_empty_result() {
     boot_request::<App, _, _>(|request, ctx| async move {

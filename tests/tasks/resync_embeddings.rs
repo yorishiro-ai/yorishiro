@@ -129,7 +129,6 @@ async fn http_provider(
     (provider, server)
 }
 
-/// An entity modified between `reindex_workspace`'s batch fetch and its write landing must be reported as a failure, not silently counted as reindexed, or the workspace would restamp while that row still holds a vector from before the concurrent modification: the exact stamp/data mismatch the write-time model check exists to catch, this time caused by the migration tool racing an ordinary write instead of a misconfigured deployment.
 #[expect(
     clippy::future_not_send,
     reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
@@ -196,6 +195,7 @@ async fn gated_provider(model: &str) -> GatedProvider {
 }
 
 /// Runs `reindex` and `modify` together and requires the run to be rejected because the workspace changed underneath it.
+/// A row modified between the batch fetch and the write must be reported as a failure, not silently counted as reindexed: the workspace would restamp while the row still holds a vector from before the concurrent modification, the exact stamp/data mismatch the write-time model check exists to catch.
 async fn rejected_by_concurrent_change<T, E: std::fmt::Display>(
     reindex: impl Future<Output = Result<T, E>>,
     modify: impl Future<Output = ()>,

@@ -8,8 +8,7 @@
 //! |---|---|---|
 //! | `shared` | `Shared` | `shared:shared` |
 //! | `official` | `Official` | `official:official` |
-//! | `tenant:<tenant-id>` | `TenantPrivate` | `tenant_private:tenant:<tenant-id>` |
-//!
+//! | `tenant:<tenant-id>` | `TenantPrivate` | `tenant_private:tenant:<tenant-id>` | !
 //! The lifecycle row records the class; worker selection uses the target tag.
 //! The concurrency key is the same name used for the tag, so the set of workers a job can reach and the set of jobs counted against its limit are always the same set.
 

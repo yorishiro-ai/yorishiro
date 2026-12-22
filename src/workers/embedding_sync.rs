@@ -4,7 +4,7 @@
 //! The configured Loco queue provider persists the job, so a re-deployed or restarted process resumes it instead of losing it.
 //!
 //! Every job this module enqueues carries exactly one tag, the `worker-target:<name>` of the target it is for (see [`crate::workers::target`]).
-//! An empty tag list makes loco's dequeue query `AND (tags IS NULL)` (confirmed against the pinned `loco-rs` 1.2.0 `bgworker/pg.rs`, and the matching logic in `sqlt.rs`/`redis.rs`), so a worker that names no target would take none of them.
+//! An empty tag list makes loco's dequeue query `AND (tags IS NULL)` (confirmed against the pinned `loco-rs` 1.4.0 `bgworker/pg.rs`, and the matching logic in `sqlt.rs`/`redis.rs`), so a worker that names no target would take none of them.
 //! `App::boot` therefore refuses a bare `--worker` and any tag that names no target.
 
 use loco_rs::app::AppContext;
@@ -159,8 +159,7 @@ async fn perform_embedding_with_lifecycle(
     let note = TrailNote {
         resources: vec![serde_json::json!({"detail": {"entity_id": args.entity_id}})],
         error: error.as_ref().map(|error| match error {
-            // Every validation failure here concerns the embedding the worker produced or expects,
-            // and the fixed text identifies it without repeating entity content.
+            // Every validation failure here concerns the embedding the worker produced or expects, and the fixed text identifies it without repeating entity content.
             YorishiroError::ValidationFailed { .. } => (
                 "validation_failed".to_owned(),
                 "the embedding provider's output does not fit this workspace's configured model or dimensions"

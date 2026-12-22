@@ -247,7 +247,6 @@ async fn a_request_is_invisible_to_another_workspace() {
 #[tokio::test]
 #[cfg(feature = "enterprise")]
 async fn postgres_row_level_security_scopes_requests_to_the_current_workspace() {
-    // Row-level security exists only on PostgreSQL.
     if !crate::require_postgres_backend() {
         return;
     }

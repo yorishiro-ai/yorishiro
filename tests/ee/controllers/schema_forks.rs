@@ -11,7 +11,6 @@ use yorishiro::models::_entities::{
 };
 
 // Fork heads are archived, so normal entity creation cannot reference them.
-// Inject an existing historical reference to exercise deletion's integrity guard.
 // Direct write (a): no operation creates an entity on an archived schema version.
 async fn insert_reference(
     ctx: &loco_rs::app::AppContext,

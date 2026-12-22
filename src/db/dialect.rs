@@ -20,8 +20,7 @@ pub(crate) fn json_field(conn: &impl ConnectionTrait, column: Expr, key: &str) -
 
 /// An expression comparable as an instant.
 ///
-/// SQLite stores timestamps as text in several accepted formats, so it compares through
-/// `julianday`; PostgreSQL compares its timestamp types directly.
+/// SQLite stores timestamps as text in several accepted formats, so it compares through `julianday`; PostgreSQL compares its timestamp types directly.
 pub(crate) fn instant(conn: &impl ConnectionTrait, expr: SimpleExpr) -> SimpleExpr {
     if is_sqlite(conn) {
         Func::cust(Alias::new("julianday")).arg(expr).into()

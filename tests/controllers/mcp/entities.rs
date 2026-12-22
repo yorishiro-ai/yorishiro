@@ -422,8 +422,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             .await
             .expect("read filled entity");
         assert_eq!(updated.data, json!({ "title": "before", "priority": 7 }));
-        // The filled fields come from the active definition, so the entity moves to it: on the older
-        // version the new field would be rejected by the next update.
+        // The filled fields come from the active definition, so the entity moves to it: on the older version the new field would be rejected by the next update.
         assert_eq!(updated.schema_version, 2);
         let job_id: Uuid = report["migration_job_id"]
             .as_str()

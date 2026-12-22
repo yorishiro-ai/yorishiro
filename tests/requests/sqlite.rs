@@ -26,7 +26,7 @@ pub(super) fn remove_sqlite_files(path: &str) {
 }
 
 /// SQLite variant of `close_app_pools`.
-/// On SQLite `after_context` builds no `DbHandle` (no RLS, no second tenant),
+/// On SQLite `after_context` builds no `DbHandle` (no RLS, no second tenant).
 /// The configured queue provider is shut down before SQLite files are removed.
 pub(crate) async fn close_app_pools_sqlite(ctx: &loco_rs::app::AppContext, db_path: &str) {
     yorishiro::App::on_shutdown(ctx).await;
@@ -69,7 +69,7 @@ where
 }
 
 /// SQLite variant of loco's `request_with_create_db`.
-/// Instead of `CREATE DATABASE` (which SQLite has no equivalent for), this generates a
+/// Instead of `CREATE DATABASE` (which SQLite has no equivalent for), this generates a unique database file per test.
 async fn request_with_create_sqlite<H: Hooks, F, Fut>(
     db_path: String,
     mut config: Config,

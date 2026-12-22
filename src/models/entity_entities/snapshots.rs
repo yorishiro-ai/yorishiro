@@ -73,11 +73,9 @@ pub async fn delete_snapshot(
 
 /// Puts every entity in `job_id` back to what it held before.
 ///
-/// An entity deleted since the snapshot is counted rather than failed: refusing the whole undo because one row
-/// is gone would leave the rest wrong.
+/// An entity deleted since the snapshot is counted rather than failed: refusing the whole undo because one row is gone would leave the rest wrong.
 ///
-/// Each restore goes through the entity write path, so the data is validated against the version the snapshot
-/// claims and the change appears in history like any other write. `updated_by` keeps its current attribution:
+/// Each restore goes through the entity write path, so the data is validated against the version the snapshot claims and the change appears in history like any other write. `updated_by` keeps its current attribution:
 /// a restore is not a user edit.
 pub async fn undo_job(
     conn: &impl ConnectionTrait,

@@ -152,8 +152,7 @@ impl PresentedCredential<'_> {
 
     /// The hash of the session token this credential presents, when it carries one.
     ///
-    /// A temporary credential is `id_secret_token`; a legacy two-part one ends
-    /// with its secret, and its row has no token hash to match.
+    /// A temporary credential is `id_secret_token`; a legacy two-part one ends with its secret, and its row has no token hash to match.
     pub(crate) fn session_token_hash(&self) -> Option<Vec<u8>> {
         match self {
             Self::Bearer(value)

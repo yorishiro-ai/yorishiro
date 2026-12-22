@@ -49,8 +49,7 @@ impl<S: Subscriber> Layer<S> for EmbeddingKeyQueries {
     }
 }
 
-// Runs on PostgreSQL only: SQLx executes statements on the caller's task there,
-// so the thread-local subscriber sees exactly this request's queries.
+// Runs on PostgreSQL only: SQLx executes statements on the caller's task there, so the thread-local subscriber sees exactly this request's queries.
 #[tokio::test]
 async fn listing_workspaces_resolves_embedding_metadata_once() {
     if !crate::require_postgres_backend() {

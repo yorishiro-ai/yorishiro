@@ -22,8 +22,7 @@ use crate::workers::lifecycle::WorkStatus;
 
 const MAX_REINDEX_ATTEMPTS: usize = 3;
 
-/// `worker_class` determines which tag the job lands under in the queue, so that
-/// tag-restricted worker processes dequeue only their own jobs.
+/// `worker_class` determines which tag the job lands under in the queue, so that tag-restricted worker processes dequeue only their own jobs.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ReindexArgs {
     #[serde(default)]

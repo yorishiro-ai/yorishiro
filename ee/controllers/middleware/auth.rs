@@ -11,7 +11,6 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext as Authenticated;
 use crate::models::access_keys::AuthContext;
 
-/// The header naming the workspace a request acts on.
 pub use crate::models::access_keys::WORKSPACE_HEADER;
 
 /// The caller **with its workspace**, selected with `x-workspace-id` or implied by the tenant's only workspace.

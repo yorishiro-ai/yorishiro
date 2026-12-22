@@ -478,8 +478,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
 }
 
 /// A fill takes its fields from the active definition, so it also moves the entity to it.
-/// Left on the old version, the field the fill added is one that version does not declare, and the next update
-/// rejects the data it is already holding.
+/// Left on the old version, the field the fill added is one that version does not declare, and the next update rejects the data it is already holding.
 #[tokio::test]
 async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updatable() {
     use axum::http::StatusCode;

@@ -13,12 +13,6 @@ pub(crate) struct CreatePolicy {
     /// A name cannot change, and the names of the managed policies are reserved.
     pub name: String,
     /// The first version of the policy, which becomes its default version.
-    /// A document is `{"Version": "2012-10-17", "Statement": [...]}`.
-    /// A statement holds an optional `Sid`, an `Effect` of `Allow` or `Deny`, exactly one of `Action` and `NotAction`, and a `Resource`.
-    /// `Action`, `NotAction` and `Resource` take one string or a list of strings.
-    /// An action is `*`, `<service>:*` or `<service>:<Name>` such as `iam:*`, `iam:CreateGroup` or `entity:Get*`, where the name may use the wildcards `*` and `?`.
-    /// A resource is `*`, the tenant YRN `yrn:tenant:<tenant-id>`, or a workspace YRN `yrn:workspace:<tenant-id>:<workspace-id>` where the id may be `*`.
-    /// An explicit `Deny` beats every `Allow`.
     #[schemars(with = "crate::models::iam::policy::RawDocument")]
     pub document: serde_json::Value,
 }

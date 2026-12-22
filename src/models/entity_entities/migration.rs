@@ -171,13 +171,9 @@ fn missing_fields_in_value(
     missing
 }
 
-/// Fills absent required fields in entities behind the active schema version and brings every entity the active
-/// version accepts to that version, so its data and the reference it claims stay in step. An entity that already
-/// holds the required values is migrated too: otherwise a schema change such as a new relation type could never
-/// apply to it. Snapshots each first so `undo_job` can reverse the batch.
+/// Fills absent required fields in entities behind the active schema version and brings every entity the active version accepts to that version, so its data and the reference it claims stay in step. An entity that already holds the required values is migrated too: otherwise a schema change such as a new relation type could never apply to it. Snapshots each first so `undo_job` can reverse the batch.
 ///
-/// An entity the active version still would not accept, because a type changed or a field it holds was removed,
-/// keeps what it has: moving it would leave a row no later write could save. Those are counted as skipped.
+/// An entity the active version still would not accept, because a type changed or a field it holds was removed, keeps what it has: moving it would leave a row no later write could save. Those are counted as skipped.
 ///
 /// `updated_by` is the acting user's ID, or `None` for an unattributed access key.
 pub(crate) async fn fill_defaults(

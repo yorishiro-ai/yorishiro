@@ -91,7 +91,7 @@ async fn insert_row(
     Ok(())
 }
 
-/// Returns the workspace's current balance: `SUM(amount)` across all rows.
+/// Returns the workspace's current balance.
 pub async fn balance(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

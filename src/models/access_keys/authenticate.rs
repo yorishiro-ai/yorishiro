@@ -131,10 +131,7 @@ impl Entity {
 
     /// Verifies an `AWS4-HMAC-SHA256` request and resolves the key that signed it.
     ///
-    /// The `AccessKeyId` in the signature scope is the key's public prefix. PostgreSQL
-    /// resolves it through the SECURITY DEFINER `access_key_by_prefix` function, which
-    /// returns the stored secret ciphertext for an active key; SQLite queries the table
-    /// directly. The signature is checked against the decrypted secret.
+    /// The `AccessKeyId` in the signature scope is the key's public prefix. PostgreSQL resolves it through the SECURITY DEFINER `access_key_by_prefix` function, which returns the stored secret ciphertext for an active key; SQLite queries the table directly. The signature is checked against the decrypted secret.
     pub(crate) async fn authenticate_signed(
         app: &loco_rs::app::AppContext,
         header: &str,

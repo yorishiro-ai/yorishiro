@@ -1076,7 +1076,6 @@ async fn signup_cannot_raise_the_community_tenant_cap_with_configuration() {
     .await;
 }
 
-/// `db::lock_for_update` is what serializes `create_tenant`'s cap check; this fails without it.
 #[tokio::test]
 async fn login_issues_tenant_key_after_credentials_are_verified() {
     use sea_orm::TransactionTrait;

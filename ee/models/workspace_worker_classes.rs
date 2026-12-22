@@ -1,6 +1,6 @@
 //! A workspace's own worker-class assignment: which compute its embedding-sync jobs run on.
 //!
-//! Reads and writes go through `ctx.db` (the migration-role connection), not the RLS-scoped tenant pool: `yorishiro_app` has no GRANT on this table, matching `workspace_llm_keys`/`workspace_embedding_keys`.
+//! Reads and writes go through `ctx.db` (the migration-role connection), not the RLS-scoped tenant pool: `yorishiro_app` has no GRANT on this table, matching `workspace_embedding_keys`.
 //!
 //! A missing assignment leaves the shared-compute fallback to the caller.
 
@@ -103,8 +103,7 @@ pub(crate) async fn describe_as(
     describe(&txn, actor.require_workspace()?).await
 }
 
-/// Removes a workspace's own assignment.
-/// It falls back to `WorkerClass::Shared` afterward.
+/// Falls back to `WorkerClass::Shared` afterward.
 pub(crate) async fn clear(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

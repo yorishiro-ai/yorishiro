@@ -71,8 +71,7 @@ async fn mcp_origin_tools_match_ungated_rest_when_same_session_licence_state_is_
     .await;
 }
 
-/// Origin tools read templates through the control-plane connection, keep schema work on an
-/// RLS-scoped transaction, enforce read/schema scopes, and explicitly commit a successful merge.
+/// Origin tools read templates through the control-plane connection, keep schema work on an RLS-scoped transaction, enforce read/schema scopes, and explicitly commit a successful merge.
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,

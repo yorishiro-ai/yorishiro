@@ -25,8 +25,7 @@ const PROMOTION_THRESHOLD: i64 = 2000;
 const HNSW_M: i32 = 32;
 const HNSW_EF_CONSTRUCTION: i32 = 128;
 
-/// One workspace row of the promotion aggregate: stamped width, reindex fence, stored vector
-/// count, and whether the workspace already carries an owned index.
+/// One workspace row of the promotion aggregate: stamped width, reindex fence, stored vector count, and whether the workspace already carries an owned index.
 #[derive(FromQueryResult)]
 struct CandidateRow {
     workspace_id: Uuid,
@@ -36,12 +35,10 @@ struct CandidateRow {
     indexed: bool,
 }
 
-/// Promotes workspaces that crossed the threshold, reconciles indexes after width changes,
-/// and retires the indexes of deleted or demoted workspaces.
+/// Promotes workspaces that crossed the threshold, reconciles indexes after width changes, and retires the indexes of deleted or demoted workspaces.
 /// SQLite has no HNSW indexes and is a no-op.
 ///
-/// A second concurrent invocation skips: the maintenance session holds a session-scoped
-/// advisory lock, and the skip is the documented outcome, not an error.
+/// A second concurrent invocation skips: the maintenance session holds a session-scoped advisory lock, and the skip is the documented outcome, not an error.
 pub async fn maintain_workspace_indexes(db: &DatabaseConnection) -> Result<(), YorishiroError> {
     use sea_orm::sqlx::AssertSqlSafe;
     let Some(pool) = crate::db::postgres_pool(db) else {
@@ -56,9 +53,7 @@ pub async fn maintain_workspace_indexes(db: &DatabaseConnection) -> Result<(), Y
         return Ok(());
     };
     let outcome: Result<(), YorishiroError> = async {
-        // One aggregate over workspaces, stored vectors, and the index catalog: only workspaces
-        // above the threshold or already indexed come back, so a busy database does not pay a
-        // per-workspace count for the workspaces that need nothing.
+        // One aggregate over workspaces, stored vectors, and the index catalog: only workspaces above the threshold or already indexed come back, so a busy database does not pay a per-workspace count for the workspaces that need nothing.
         let candidates = CandidateRow::find_by_statement(Statement::from_string(
             DatabaseBackend::Postgres,
             format!(
@@ -100,8 +95,7 @@ pub async fn maintain_workspace_indexes(db: &DatabaseConnection) -> Result<(), Y
             if candidate.embedded < PROMOTION_THRESHOLD && !candidate.indexed {
                 continue;
             }
-            // Promotion is sticky: a promoted workspace keeps its index through shrinkage
-            // until its stamped width changes to another value.
+            // Promotion is sticky: a promoted workspace keeps its index through shrinkage until its stamped width changes to another value.
             let name = format!("{prefix}d{dimensions}");
             wanted.insert(name.clone());
             if existing.iter().any(|(index, valid)| index == &name && *valid) {
@@ -177,11 +171,7 @@ async fn create_index(
     Ok(())
 }
 
-/// Up to the full-precision limit the original vector is indexed directly.
-/// Above it a normalized `halfvec`: normalizing keeps every component inside the half-float
-/// range, and cosine ranking is invariant under normalization.
-/// Above the half-precision limit the first 4,000 dimensions carry the index; the search
-/// reranks candidates in original full-precision coordinates.
+/// Normalizing keeps every component inside the half-float range, and cosine ranking is invariant under normalization.
 fn index_expression(dimensions: usize) -> String {
     let Some(indexed_dims) = hnsw_halfvec_dimensions(dimensions) else {
         return format!("(embedding::vector({dimensions})) vector_cosine_ops");

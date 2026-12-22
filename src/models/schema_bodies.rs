@@ -96,8 +96,7 @@ pub(crate) async fn name_is_available(
     if validate_name("schema", name, MAX_SCHEMA_NAME_CHARS).is_err() {
         return Ok(false);
     }
-    // Raw SQL on PostgreSQL: schema_bodies is isolated to the session's workspace, so a tenant-wide
-    // check must run through the SECURITY DEFINER function instead of the entity query.
+    // Raw SQL on PostgreSQL: schema_bodies is isolated to the session's workspace, so a tenant-wide check must run through the SECURITY DEFINER function instead of the entity query.
     if conn.get_database_backend() == sea_orm::DatabaseBackend::Postgres {
         let row = conn
             .query_one_raw(sea_orm::Statement::from_sql_and_values(

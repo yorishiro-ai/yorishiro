@@ -41,8 +41,7 @@ pub(crate) fn render<T: chrono::TimeZone>(
     ctx: &loco_rs::app::AppContext,
     instant: &DateTime<T>,
 ) -> DateTime<Tz> {
-    // A deployment always installs the configured zone at boot; rendering in UTC is
-    // preferable to panicking a request when one is missing (a test harness, for example).
+    // A deployment always installs the configured zone at boot; rendering in UTC is preferable to panicking a request when one is missing (a test harness, for example).
     let zone = ctx
         .shared_store
         .get_ref::<Tz>()

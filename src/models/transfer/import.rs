@@ -59,8 +59,7 @@ fn invalid_line(line_no: usize, message: &str, hint: &str) -> YorishiroError {
 
 /// The source schema body's fixed name, when a restored workspace may take it.
 ///
-/// An existing destination body keeps its name, so a later version never asks to rename it,
-/// and a name already used in the tenant is left to the generated one.
+/// An existing destination body keeps its name, so a later version never asks to rename it, and a name already used in the tenant is left to the generated one.
 async fn imported_body_name<'a>(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

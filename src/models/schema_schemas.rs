@@ -39,8 +39,7 @@ db_enum! {
 
 /// Serializes every producer of a schema version for one workspace: a workspace has one schema, so one lock covers its versions.
 ///
-/// Fork heads use this same lock as ordinary schema creation, so both paths
-/// observe one version sequence even when they run concurrently.
+/// Fork heads use this same lock as ordinary schema creation, so both paths observe one version sequence even when they run concurrently.
 pub async fn lock_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

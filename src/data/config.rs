@@ -198,8 +198,7 @@ fn validate_embedding(config: &Config, embedding: &crate::data::settings::Embedd
 
 /// The configured worker count of the selected queue provider.
 ///
-/// The SQL and Redis-compatible providers all carry `num_workers`; a provider added later must
-/// decide its own value here rather than at each call site.
+/// The SQL and Redis-compatible providers all carry `num_workers`; a provider added later must decide its own value here rather than at each call site.
 #[must_use]
 pub const fn queue_workers(queue: &QueueConfig) -> Option<u32> {
     match queue {

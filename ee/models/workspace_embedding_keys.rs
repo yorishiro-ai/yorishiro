@@ -1,6 +1,6 @@
 //! A workspace's own embedding provider assignment, for pointing a tenant at a different compute backend than the deployment default.
 //!
-//! Reads and writes go through `ctx.db` (the migration-role connection), not the RLS-scoped tenant pool: `yorishiro_app` has no GRANT on this table, matching `workspace_llm_keys`.
+//! Reads and writes go through `ctx.db` (the migration-role connection), not the RLS-scoped tenant pool: `yorishiro_app` has no GRANT on this table.
 //!
 //! A missing assignment leaves the deployment-provider fallback to the caller.
 
@@ -195,8 +195,7 @@ async fn touch_provider_revision(
     Ok(())
 }
 
-/// Removes a workspace's own assignment.
-/// It falls back to the deployment default afterward.
+/// Falls back to the deployment default afterward.
 pub(crate) async fn clear(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

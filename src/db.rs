@@ -365,8 +365,7 @@ pub(crate) async fn begin_write(db: &DatabaseConnection) -> Result<DatabaseTrans
 
 /// Begins a read-only snapshot for deployment-wide checks that must see one consistent state.
 ///
-/// SQLite has no isolation levels to set and serializes writers anyway; PostgreSQL takes a
-/// repeatable-read, read-only transaction so concurrent writers cannot split the reads.
+/// SQLite has no isolation levels to set and serializes writers anyway; PostgreSQL takes a repeatable-read, read-only transaction so concurrent writers cannot split the reads.
 pub(crate) async fn begin_read_snapshot(
     db: &DatabaseConnection,
 ) -> Result<DatabaseTransaction, crate::YorishiroError> {

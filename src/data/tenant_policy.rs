@@ -65,8 +65,7 @@ impl TenantCap {
 
 /// The cap of a deployment without an edition tenant policy: one tenant.
 ///
-/// The warning is deferred to the first resolve so an edition that installs its own cap, and so
-/// never calls this closure, does not report the configured value as ignored.
+/// The warning is deferred to the first resolve so an edition that installs its own cap, and so never calls this closure, does not report the configured value as ignored.
 pub(crate) fn default_cap(configured: i32) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
     let warned = std::sync::atomic::AtomicBool::new(false);
     move || {

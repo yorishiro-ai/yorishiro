@@ -21,7 +21,7 @@ const PUBLIC_KEY_PEM: &[u8] = include_bytes!("../../keys/licence-public.pem");
 
 /// What a licence key asserts.
 ///
-/// `plan` is recorded and logged but gates nothing yet: every valid, unexpired key unlocks every enterprise feature.
+/// `plan` is recorded and logged and selects the plan policy (quotas, queue concurrency); every valid, unexpired key unlocks every enterprise feature.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LicenceClaims {
     /// Who the licence was issued to.
@@ -71,7 +71,7 @@ pub struct LicenceState {
 impl LicenceState {
     /// Reads `initializers.licence_key` and verifies it against the compiled-in public key.
     ///
-    /// An absent, empty or invalid key all yield an unlicensed state rather than aborting startup: refusing to boot would take down the free half over a enterprise-feature misconfiguration.
+    /// An absent, empty or invalid key all yield an unlicensed state rather than aborting startup: refusing to boot would take down the free half over an enterprise-feature misconfiguration.
     /// An invalid one is logged at `warn`, since it almost certainly means someone expected enterprise features to be on.
     pub(crate) fn from_config(config: &loco_rs::config::Config) -> Self {
         let token = config

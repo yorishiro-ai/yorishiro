@@ -12,8 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some_and(|arg| arg == "login") {
         return login::run(args).await;
     }
-    // Register sqlite-vec before any SQLite connection opens: every CLI subcommand
-    // (task, db, scheduler) can open a database without calling App::boot.
+    // Register sqlite-vec before any SQLite connection opens: every CLI subcommand (task, db, scheduler) can open a database without calling App::boot.
     yorishiro::db::register_sqlite_extensions();
 
     Ok(Box::pin(cli::main::<App, Migrator>()).await?)

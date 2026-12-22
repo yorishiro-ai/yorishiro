@@ -304,8 +304,7 @@ async fn validate_relation_type(
     .await?;
 
     let Some(relation_def) = schema.definition.relation_types.get(relation_type) else {
-        // Existing relations keep the version they were made under, so a new relation is the
-        // place where a stale entity shows up. Say which versions are involved and how to move.
+        // Existing relations keep the version they were made under, so a new relation is the place where a stale entity shows up. Say which versions are involved and how to move.
         let active =
             crate::models::schema_schemas::get_workspace_schema(conn, workspace_id).await?;
         let message = if source.schema_version == active.version {
@@ -361,9 +360,7 @@ pub(crate) async fn create_with_stamps(
     status: RelationStatus,
     stamps: RelationStamps,
 ) -> Result<RelationRecord, YorishiroError> {
-    // Both endpoints are locked before they are read, in id order so two relations between the same
-    // pair cannot deadlock. A delete marks an endpoint under the same lock, so it cannot slip in between
-    // the existence check and the insert.
+    // Both endpoints are locked before they are read, in id order so two relations between the same pair cannot deadlock. A delete marks an endpoint under the same lock, so it cannot slip in between the existence check and the insert.
     let (first, second) = if input.source_id <= input.target_id {
         (input.source_id, input.target_id)
     } else {
@@ -384,8 +381,7 @@ pub(crate) async fn create_with_stamps(
     };
 
     // A new relation records what its target looked like at creation unless an import carries its own snapshot.
-    // A fresh exported snapshot is rebound to the imported target's identity; an already stale one keeps its old
-    // snapshot so that stale relations stay stale after import.
+    // A fresh exported snapshot is rebound to the imported target's identity; an already stale one keeps its old snapshot so that stale relations stay stale after import.
     let has_snapshot = stamps.reference_version.is_some() || stamps.reference_updated_at.is_some();
     let snapshot_created = !has_snapshot;
     let recapture = snapshot_created || !stamps.stale;
@@ -632,8 +628,7 @@ async fn list_workspaces(
     use crate::models::_entities::entity_entities as target;
     use crate::models::_entities::entity_relations::Column;
 
-    // The target's state is selected rather than fetched afterwards, so the stale filter and the
-    // `stale` flag of each returned record read the same snapshot.
+    // The target's state is selected rather than fetched afterwards, so the stale filter and the `stale` flag of each returned record read the same snapshot.
     let target_column = |column: target::Column| {
         let mut subquery = Query::select();
         subquery

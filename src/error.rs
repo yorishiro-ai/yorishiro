@@ -10,9 +10,7 @@ pub type BoxResult<T> = Result<T, BoxError>;
 
 /// Every application-level error that flows to an HTTP response or tool result.
 ///
-/// Adding a variant requires two things: a variant in this enum and a matching
-/// arm in `YorishiroErrorCode::from_variant`.  A new variant without a code
-/// fails to compile.
+/// Adding a variant requires two things: a variant in this enum and a matching arm in `YorishiroErrorCode::from_variant`.  A new variant without a code fails to compile.
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum YorishiroError {
@@ -46,8 +44,7 @@ pub enum YorishiroError {
     /// The deployment is in maintenance mode.
     ///
     /// `read_only` refuses writes (423), `full_lock` refuses everything (503);
-    /// `retry_after` is seconds, and reaches the caller as a header as well as
-    /// in the body, since agents retry on the header.
+    /// `retry_after` is seconds, and reaches the caller as a header as well as in the body, since agents retry on the header.
     #[error("maintenance: {message}")]
     Maintenance {
         message: String,
@@ -73,10 +70,7 @@ pub enum YorishiroError {
 
     /// A required backend component (queue provider, embedding provider) is not configured.
     ///
-    /// Distinct from `ProviderUnreachable` (502, provider is unreachable) and
-    /// `ProviderBusy` (503, provider is busy): this variant covers the "not
-    /// configured at all" case where no backend component exists to contact or
-    /// wait for.
+    /// Distinct from `ProviderUnreachable` (502, provider is unreachable) and `ProviderBusy` (503, provider is busy): this variant covers the "not configured at all" case where no backend component exists to contact or wait for.
     #[error("backend unavailable: {message}")]
     BackendUnavailable { message: String },
 
@@ -444,8 +438,7 @@ fn is_sqlite_busy(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// Whether a database failure is transient contention a retry can resolve.
-/// SQLite reports `BUSY` or `LOCKED` while another connection writes; PostgreSQL reports a
-/// serialization failure or a deadlock with these SQLSTATEs.
+/// SQLite reports `BUSY` or `LOCKED` while another connection writes; PostgreSQL reports a serialization failure or a deadlock with these SQLSTATEs.
 pub(crate) fn is_retryable_database_error(error: &sea_orm::DbErr) -> bool {
     use sea_orm::{DbErr, RuntimeErr};
     if is_sqlite_busy(error) {

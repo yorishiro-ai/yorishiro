@@ -104,8 +104,7 @@ async fn versioning_delete_marker_keeps_history() {
             .add_header("Authorization", &auth)
             .await
             .assert_status(StatusCode::NO_CONTENT);
-        // The marker carries a new sync token, so a vector still being computed from the live row cannot be
-        // published for an entity no read returns.
+        // The marker carries a new sync token, so a vector still being computed from the live row cannot be published for an entity no read returns.
         let marker = yorishiro::models::entity_entities::Entity::find_by_id(entity_id)
             .one(&ctx.db)
             .await

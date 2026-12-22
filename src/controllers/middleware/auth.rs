@@ -132,8 +132,7 @@ pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredent
 
 /// What a credential check can see of the request beyond the key itself.
 ///
-/// A caller without an HTTP request in hand passes no method or URI, and a
-/// credential that needs them (a signed request) is then rejected.
+/// A caller without an HTTP request in hand passes no method or URI, and a credential that needs them (a signed request) is then rejected.
 #[derive(Clone, Copy)]
 pub struct PresentedRequest<'a> {
     pub method: Option<&'a axum::http::Method>,
@@ -247,8 +246,7 @@ impl<'a> RequestAuth<'a> {
             .await
     }
 
-    /// Resolves a credential for a request whose method and URI are known,
-    /// which a signature check needs.
+    /// Resolves a credential for a request whose method and URI are known, which a signature check needs.
     pub(crate) async fn resolve_request(
         &self,
         key: &PresentedCredential<'_>,

@@ -52,8 +52,7 @@ impl Start {
                 .next()
                 .filter(|_| crate::error::is_retryable_database_error(&error))
             else {
-                // The provider marks this delivery failed and will not run it again,
-                // so nothing else would ever move its lifecycle out of in-flight.
+                // The provider marks this delivery failed and will not run it again, so nothing else would ever move its lifecycle out of in-flight.
                 close_failed_delivery(db, id, &error, resources).await;
                 return Err(error);
             };

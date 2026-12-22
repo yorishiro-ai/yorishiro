@@ -14,7 +14,7 @@ CE therefore follows Loco's generator layout exactly; a directory Loco does not 
 |---|---|
 | `src/controllers/` | REST and MCP handlers, request middleware, and extractors |
 | `src/tasks/` | CLI commands |
-| `src/dtos/` | Request and response types (`dtos/<plural>.rs`) |
+| `src/dtos/` | Request and response types (`dtos/<domain>.rs`) |
 | `src/models/` | Table modules, generated entities, and cross-table operations |
 | `src/workers/` | Background jobs and runtime routing |
 | `src/initializers/` | Process-lifetime wiring |
@@ -41,7 +41,7 @@ None of these is a branch: the base never calls into the overlay for them.
 
 ### Model ownership
 
-`src/models/mod.rs` groups the table modules by domain (tenants, IAM, schemas, entities, queue, billing); look a table up there first.
+`src/models/mod.rs` groups the table modules by domain; look a table up there first.
 `src/models/iam/access.rs` owns cross-table authorization decisions shared by REST, MCP, CLI and other model callers.
 Credential verification and table persistence remain in their table-owned models; access is not a repository or external service layer.
 
@@ -60,7 +60,7 @@ Cross-table IAM operations live under `src/models/iam/`, and the shared JSONL im
 - `migration/src/` and `src/db.rs` are database concerns, not model concerns. They stay outside `models/`.
 - `src/data/templates.rs` embeds the official templates from `src/templates/*.json`.
 - `Hooks::seed` loads the templates into the Official tenant's template library. On PostgreSQL, Enterprise startup also publishes them as marketplace versions.
-- `src/db.rs` handles connection pooling, two-pool architecture (identity pool for control plane, tenant pool for RLS-scoped requests), and session primitives (`SET ROLE`, `RESET`, `set_config`).
+- `src/db.rs` handles connection pooling and session primitives (`SET ROLE`, `RESET`, `set_config`); the two pools are described under Architecture.
 
 ### Raw SQL
 
@@ -79,7 +79,7 @@ Examples:
 
 ### MCP placement
 
-MCP is an entry point, so it is a controller: `src/controllers/mcp/` holds `server.rs` (`YorishiroMcpServer`), `policy.rs` (which tools a request may see), `authorize.rs` (bearer key and scope checks), `rest.rs` (the bridge that turns a documented REST operation into a tool), and, in `mod.rs`, the router composition and transport mount.
+MCP is an entry point, so it is a controller: `src/controllers/mcp/` holds `server.rs` (`YorishiroMcpServer`), `policy.rs` (which tools a request may see), `authorize.rs` (bearer key authentication; the IAM policy authorizes each call), `rest.rs` (the bridge that turns a documented REST operation into a tool), and, in `mod.rs`, the router composition and transport mount.
 A tool is declared on its REST operation with `document_tool`; a payload the bridge cannot express as JSON (raw JSON Lines) stays hand-written, as in `export.rs` and `import.rs`.
 Each tool authenticates, parses its arguments, calls a model operation, and renders a tool result, exactly like a REST handler.
 
