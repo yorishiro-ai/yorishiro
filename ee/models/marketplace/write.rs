@@ -133,6 +133,10 @@ pub(crate) async fn set_visibility(
     template_id: Uuid,
     visibility: TemplateVisibility,
 ) -> Result<(), YorishiroError> {
+    // SQLite keeps the two-value check; the marketplace itself is PostgreSQL-only.
+    if visibility == TemplateVisibility::Unlisted {
+        marketplace::require_postgres(&ctx.db, "sharing a template by link")?;
+    }
     let txn = crate::models::iam::access::begin_tenant(
         &ctx.db,
         actor,

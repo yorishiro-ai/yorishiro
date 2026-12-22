@@ -89,6 +89,8 @@ db_enum! {
     #[derive(Debug, Clone, Copy, Eq, PartialEq)]
     pub enum TemplateVisibility {
         Tenant = "tenant",
+        /// Reachable by direct link and forkable, but not listed.
+        Unlisted = "unlisted",
         Community = "community",
     }
 }
@@ -98,7 +100,7 @@ impl TemplateVisibility {
         Self::from_db_str(value).ok_or_else(|| YorishiroError::ValidationFailed {
             message: format!("unknown visibility '{value}'"),
             details: Vec::new(),
-            hint: "use 'tenant' to keep it private or 'community' to list it".into(),
+            hint: "use 'tenant' to keep it private, 'unlisted' to share it by link, or 'community' to list it".into(),
         })
     }
 }

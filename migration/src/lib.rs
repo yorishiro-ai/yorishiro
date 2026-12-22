@@ -37,6 +37,7 @@ mod m20261219_000033_role_rename;
 mod m20261219_000034_role_policy_attachments;
 mod m20261219_000035_role_trust_policy;
 mod m20261220_000036_access_key_credentials;
+mod m20261222_000037_template_visibility_unlisted;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -127,6 +128,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261219_000034_role_policy_attachments::Migration),
             Box::new(m20261219_000035_role_trust_policy::Migration),
             Box::new(m20261220_000036_access_key_credentials::Migration),
+            Box::new(m20261222_000037_template_visibility_unlisted::Migration),
             // inject-above (do not remove this comment)
         ]
     }

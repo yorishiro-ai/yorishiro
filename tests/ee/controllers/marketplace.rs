@@ -303,7 +303,7 @@ async fn publish_list_fork_and_review_round_trip() {
         );
         assert_eq!(
             invalid_body["error"]["hint"],
-            "use 'tenant' to keep it private or 'community' to list it"
+            "use 'tenant' to keep it private, 'unlisted' to share it by link, or 'community' to list it"
         );
 
         let unchanged = request
@@ -880,4 +880,66 @@ async fn assert_source_requires_read_permission(
         .json(&json!({"source_schema_name":"Inventory"}))
         .await
         .assert_status(StatusCode::FORBIDDEN);
+}
+
+/// An unlisted template is absent from the marketplace listing but its link still reads, lists versions and forks.
+#[tokio::test]
+async fn an_unlisted_template_is_reachable_by_link_but_not_listed() {
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    crate::requests::boot_multitenant_request(|request, ctx| async move {
+        let owner = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let created = request
+            .post("/api/template-library")
+            .add_header("Authorization", format!("Bearer {}", owner.api_key))
+            .json(&json!({"title": "linked-note", "definition": note_definition()}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let template_id = created.json::<serde_json::Value>()["template_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .post(&format!("/api/marketplace/{template_id}/versions"))
+            .add_header("Authorization", format!("Bearer {}", owner.api_key))
+            .json(&json!({"definition": note_definition(), "status": "stable"}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        request
+            .put(&format!("/api/marketplace/{template_id}/visibility"))
+            .add_header("Authorization", format!("Bearer {}", owner.api_key))
+            .json(&json!({"visibility": "unlisted"}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+
+        let listed = listings(&request, &other.api_key).await;
+        assert!(
+            listed
+                .iter()
+                .all(|template| template["template_id"] != template_id.as_str()),
+            "an unlisted template must not be listed: {listed:?}"
+        );
+        request
+            .get(&format!("/api/marketplace/{template_id}"))
+            .add_header("Authorization", format!("Bearer {}", other.api_key))
+            .await
+            .assert_status_ok();
+        let versions: Vec<serde_json::Value> = request
+            .get(&format!("/api/marketplace/{template_id}/versions"))
+            .add_header("Authorization", format!("Bearer {}", other.api_key))
+            .await
+            .json();
+        assert!(
+            !versions.is_empty(),
+            "a link must reach the published versions"
+        );
+        request
+            .post(&format!("/api/marketplace/{template_id}/fork"))
+            .add_header("Authorization", format!("Bearer {}", other.api_key))
+            .await
+            .assert_status(StatusCode::CREATED);
+    })
+    .await;
 }
