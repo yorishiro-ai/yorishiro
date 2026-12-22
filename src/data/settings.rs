@@ -11,6 +11,9 @@ pub enum ConsumerRole {
     Jobs,
 }
 
+/// Deployment settings.
+///
+/// A list setting left empty accepts everything; a default that restricts is documented where it is declared.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -29,6 +32,7 @@ pub struct Settings {
         deserialize_with = "super::time::deserialize_timezone"
     )]
     pub timezone: super::time::Timezone,
+    /// Tenants this deployment admits. The shipped configs start at one; a multi-tenant deployment raises it.
     #[serde(default = "default_max_tenants")]
     pub(crate) max_tenants: i32,
     #[serde(default)]
@@ -299,8 +303,11 @@ pub enum EmbeddingProvider {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct RateLimit {
+    /// Authentication attempts allowed per window.
     pub(crate) auth_max_requests: u32,
+    /// Length of that window.
     pub(crate) auth_window_seconds: u64,
+    /// Search embedding tokens allowed per minute.
     pub(crate) search_tokens_per_minute: u32,
 }
 
