@@ -221,10 +221,6 @@ const fn default_max_tenants() -> i32 {
     super::tenant_policy::DEFAULT_TENANT_CAP
 }
 
-const fn default_true() -> bool {
-    true
-}
-
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Mcp {
@@ -254,9 +250,6 @@ impl Default for Mcp {
 pub(crate) struct McpOAuth {
     pub(crate) origin: String,
     pub(crate) clients: std::collections::BTreeMap<String, String>,
-    /// Registers public clients that present a redirect URI; on unless a deployment turns it off.
-    #[serde(default = "default_true")]
-    pub(crate) dynamic_registration: bool,
 }
 
 #[derive(Clone, Deserialize)]

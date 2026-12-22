@@ -182,7 +182,6 @@ settings:
     oauth:
       origin: '<%= mcp_oauth_origin | replace(from="'", to="''") %>'
       clients: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS", default="{}") %>
-      dynamic_registration: <%= get_env(name="YORISHIRO_MCP_OAUTH_DYNAMIC_REGISTRATION", default="true") %>
 <% endif %>
   embedding:
     # Set query_timeout_ms to change the search wait (default 15000 ms, range 1–120000).

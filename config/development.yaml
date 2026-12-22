@@ -133,7 +133,6 @@ settings:
     oauth:
       origin: '<%= mcp_oauth_origin | replace(from="'", to="''") %>'
       clients: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS", default="{}") %>
-      dynamic_registration: <%= get_env(name="YORISHIRO_MCP_OAUTH_DYNAMIC_REGISTRATION", default="true") %>
 <% endif %>
   embedding:
     provider: '<%= get_env(name="YORISHIRO_EMBEDDING_PROVIDER", default="local") | replace(from="'", to="''") %>'

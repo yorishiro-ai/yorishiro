@@ -604,7 +604,7 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
 }
 
 #[tokio::test]
-async fn mcp_dynamic_registration_is_enabled_by_default() {
+async fn mcp_dynamic_registration_registers_public_clients() {
     use serde_json::{Value, json};
 
     let overrides = [(
@@ -642,7 +642,7 @@ async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
         ("settings.rate_limit.auth_max_requests", json!(40)),
         (
             "settings.mcp.oauth",
-            json!({"origin":"https://yorishiro.example","clients":{},"dynamic_registration":true}),
+            json!({"origin":"https://yorishiro.example","clients":{}}),
         ),
     ];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
@@ -745,7 +745,7 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         ("settings.rate_limit.auth_max_requests", json!(60)),
         (
             "settings.mcp.oauth",
-            json!({"origin":"https://yorishiro.example","clients":{"mcp-client":redirect},"dynamic_registration":true}),
+            json!({"origin":"https://yorishiro.example","clients":{"mcp-client":redirect}}),
         ),
     ];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
