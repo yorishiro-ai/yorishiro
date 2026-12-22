@@ -1317,7 +1317,7 @@ async fn verify_memory_provenance_migration(uri: &str) {
     // The role rename round trips too, with whatever migrations sit above it.
     let rename = Migrator::migrations()
         .iter()
-        .position(|migration| migration.name().starts_with("m20261219_000033"))
+        .position(|migration| migration.name().starts_with("m20261222_000033"))
         .unwrap();
     let steps = u32::try_from(Migrator::migrations().len() - rename).unwrap();
     Migrator::down(&db, Some(steps)).await.unwrap();

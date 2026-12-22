@@ -33,12 +33,9 @@ mod m20261212_000029_marketplace_schema_sources;
 mod m20261215_000030_schema_name_lookup;
 mod m20261217_000031_session_credentials;
 mod m20261218_000032_memory_provenance;
-mod m20261219_000033_role_rename;
-mod m20261219_000034_role_policy_attachments;
-mod m20261219_000035_role_trust_policy;
-mod m20261220_000036_access_key_credentials;
-mod m20261222_000037_template_visibility_unlisted;
-mod m20261222_000038_marketplace_listing_metadata;
+mod m20261222_000033_iam_roles;
+mod m20261222_000034_access_key_credentials;
+mod m20261222_000035_template_marketplace_metadata;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -125,12 +122,9 @@ impl MigratorTrait for Migrations {
             Box::new(m20261215_000030_schema_name_lookup::Migration),
             Box::new(m20261217_000031_session_credentials::Migration),
             Box::new(m20261218_000032_memory_provenance::Migration),
-            Box::new(m20261219_000033_role_rename::Migration),
-            Box::new(m20261219_000034_role_policy_attachments::Migration),
-            Box::new(m20261219_000035_role_trust_policy::Migration),
-            Box::new(m20261220_000036_access_key_credentials::Migration),
-            Box::new(m20261222_000037_template_visibility_unlisted::Migration),
-            Box::new(m20261222_000038_marketplace_listing_metadata::Migration),
+            Box::new(m20261222_000033_iam_roles::Migration),
+            Box::new(m20261222_000034_access_key_credentials::Migration),
+            Box::new(m20261222_000035_template_marketplace_metadata::Migration),
             // inject-above (do not remove this comment)
         ]
     }

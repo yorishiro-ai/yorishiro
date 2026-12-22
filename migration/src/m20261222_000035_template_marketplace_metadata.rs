@@ -1,4 +1,5 @@
-//! Widens the template visibility check to `unlisted`, which the marketplace serves only on PostgreSQL.
+//! Template marketplace metadata: the widened visibility check (`unlisted`, PostgreSQL only)
+//! and the listing description and tags that are separate from the library item's own.
 
 use sea_orm_migration::prelude::*;
 
@@ -35,10 +36,35 @@ impl MigrationTrait for Migration {
                CHECK (visibility IN ('tenant', 'unlisted', 'community')) NOT VALID;
              ALTER TABLE template_templates VALIDATE CONSTRAINT template_templates_visibility_check;",
         )
-        .await
+        .await?;
+        let description = ColumnDef::new(Alias::new("listing_description"))
+            .text()
+            .to_owned();
+        let tags = helpers::json_col(manager, Alias::new("listing_tags"));
+        for column in [description, tags] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new("template_templates"))
+                        .add_column(column)
+                        .to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["listing_description", "listing_tags"] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new("template_templates"))
+                        .drop_column(Alias::new(column))
+                        .to_owned(),
+                )
+                .await?;
+        }
         helpers::pg_only(
             manager,
             "UPDATE template_templates SET visibility = 'tenant' WHERE visibility = 'unlisted';
