@@ -221,11 +221,15 @@ const fn default_max_tenants() -> i32 {
     super::tenant_policy::DEFAULT_TENANT_CAP
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Mcp {
     pub(crate) oauth: Option<McpOAuth>,
-    /// Comma-separated Host authorities accepted in addition to loopback and the bind address.
+    /// Comma-separated Host authorities to accept; empty accepts any Host.
     pub(crate) allowed_hosts: Option<String>,
     /// Seconds between keep-alive pings on an event stream, so a proxy does not close an idle one. Zero sends none.
     pub(crate) sse_keep_alive_seconds: u64,
@@ -250,7 +254,8 @@ impl Default for Mcp {
 pub(crate) struct McpOAuth {
     pub(crate) origin: String,
     pub(crate) clients: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
+    /// Registers public clients that present a redirect URI; on unless a deployment turns it off.
+    #[serde(default = "default_true")]
     pub(crate) dynamic_registration: bool,
 }
 

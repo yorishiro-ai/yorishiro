@@ -546,7 +546,7 @@ async fn mcp_allowed_hosts_load_and_reject_wildcards() {
     clippy::significant_drop_tightening,
     reason = "environment overrides remain active until this scope ends"
 )]
-async fn mcp_network_policy_follows_binding_and_validates_origins() {
+async fn mcp_network_policy_defaults_to_any_host_and_validates_origins() {
     use axum::http::StatusCode;
     use rmcp::transport::streamable_http_server::{
         StreamableHttpService, session::local::LocalSessionManager,
@@ -576,6 +576,7 @@ async fn mcp_network_policy_follows_binding_and_validates_origins() {
     let production = load(&Environment::Production).unwrap();
     assert_eq!(production.server.binding, "localhost");
 
+    // An empty list accepts any Host, whatever the listener; only the Origin is still checked.
     for (binding, host, origin, expected) in [
         (
             "localhost",
@@ -584,32 +585,23 @@ async fn mcp_network_policy_follows_binding_and_validates_origins() {
             StatusCode::NOT_ACCEPTABLE,
         ),
         (
-            "127.0.0.1",
-            "127.0.0.1:5150",
-            None,
-            StatusCode::NOT_ACCEPTABLE,
-        ),
-        ("::1", "[::1]:5150", None, StatusCode::NOT_ACCEPTABLE),
-        (
             "localhost",
             "untrusted.example.com",
             None,
-            StatusCode::FORBIDDEN,
+            StatusCode::NOT_ACCEPTABLE,
         ),
         (
             "192.0.2.10",
-            "192.0.2.10:5150",
+            "192.0.2.11:5150",
             None,
             StatusCode::NOT_ACCEPTABLE,
         ),
-        ("192.0.2.10", "192.0.2.11:5150", None, StatusCode::FORBIDDEN),
         (
             "0.0.0.0",
             "example.com:5150",
             None,
             StatusCode::NOT_ACCEPTABLE,
         ),
-        ("::", "example.com:5150", None, StatusCode::NOT_ACCEPTABLE),
         (
             "0.0.0.0",
             "example.com",

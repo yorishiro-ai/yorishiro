@@ -181,23 +181,12 @@ pub fn transport_config(
     let settings = config.settings::<crate::data::settings::Settings>()?;
     let mut transport = StreamableHttpServerConfig::default().enforce_origin_validation();
     transport.sse_keep_alive = seconds(settings.mcp.sse_keep_alive_seconds);
-    let binding = config.server.binding.as_str();
     let configured: Vec<String> =
         comma_separated(settings.mcp.allowed_hosts.as_deref().unwrap_or_default()).collect();
-    let public = binding
-        .parse::<std::net::IpAddr>()
-        .is_ok_and(|ip| ip.is_unspecified());
-    if public && configured.is_empty() {
-        tracing::warn!(
-            binding,
-            "MCP accepts any Host on an explicitly public listener; set settings.mcp.allowed_hosts or use a Host-validating reverse proxy"
-        );
+    if configured.is_empty() {
+        // No list means any Host is accepted; the network or a reverse proxy is the boundary then.
         transport = transport.disable_allowed_hosts();
     } else {
-        // No client sends the unspecified address as its Host, so a public listener checks only the configured names.
-        if !public {
-            transport.allowed_hosts.push(binding.to_owned());
-        }
         transport.allowed_hosts.extend(configured);
     }
     if let Some(cors) = config
