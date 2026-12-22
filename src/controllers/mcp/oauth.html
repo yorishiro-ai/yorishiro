@@ -2,16 +2,16 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Authorize Yorishiro access</title>
+<title>Connect to Yorishiro</title>
 <main>
-  <h1>Authorize Yorishiro access</h1>
-  <p>Only continue if you started this from your own client. Access tokens last up to 15 minutes.</p>
+  <h1>Connect to Yorishiro</h1>
+  <p>Only continue if you started this from your own client.</p>
   <p id="callback"></p>
   <form id="login" hidden>
     <p><label>Tenant ID <input name="tenant_id" required></label></p>
     <p><label>User name <input name="user_name" autocomplete="username" required></label></p>
     <p><label>Password <input name="password" type="password" autocomplete="current-password" required></label></p>
-    <button>Sign in and authorize</button>
+    <button>Connect</button>
   </form>
   <p id="status" role="status"></p>
 </main>

@@ -34,7 +34,7 @@ form.addEventListener("submit", async (event) => {
     });
     location.assign(redirect);
   } catch {
-    status.textContent = "Sign-in or authorization failed. Check your IAM user credentials and try again.";
+    status.textContent = "Connection failed. Check the tenant, user name and password.";
   } finally {
     form.elements.password.value = "";
     button.disabled = false;
