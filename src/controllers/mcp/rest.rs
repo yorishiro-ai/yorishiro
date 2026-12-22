@@ -429,7 +429,7 @@ impl RestOperation {
                 header::HeaderValue::from_str(id).map_err(mcp_internal)?,
             );
         }
-        // The inner request carries its own framing and request id; every other header (including any a custom Authenticator reads) must look like the original.
+        // The inner request carries its own framing, encoding and request id; every other header (including any a custom Authenticator reads) must look like the original.
         for (name, value) in &parts.headers {
             if matches!(
                 *name,
@@ -439,6 +439,7 @@ impl RestOperation {
                     | header::TRANSFER_ENCODING
                     | header::CONNECTION
                     | header::COOKIE
+                    | header::ACCEPT_ENCODING
             ) || name.as_str() == "x-request-id"
             {
                 continue;
