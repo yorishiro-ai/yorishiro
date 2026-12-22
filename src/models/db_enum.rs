@@ -3,7 +3,8 @@
 
 /// Declares a closed enum whose variants each have one stored string.
 ///
-/// ```ignore db_enum! {
+/// ```ignore
+/// db_enum! {
 ///     #[derive(Clone, Copy, PartialEq, Eq)]
 ///     pub enum Mode { Off = "off", ReadOnly = "read_only", }
 /// }
