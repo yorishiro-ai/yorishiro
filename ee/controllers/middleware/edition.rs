@@ -21,7 +21,7 @@ const PUBLIC_KEY_PEM: &[u8] = include_bytes!("../../keys/licence-public.pem");
 
 /// What a licence key asserts.
 ///
-/// `plan` is recorded and logged and selects the plan policy (quotas, queue concurrency); every valid, unexpired key unlocks every enterprise feature.
+/// `plan` is recorded and logged; when plan policy is enabled it selects the plan (quotas, queue concurrency). Every valid, unexpired key unlocks every enterprise feature.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LicenceClaims {
     /// Who the licence was issued to.
