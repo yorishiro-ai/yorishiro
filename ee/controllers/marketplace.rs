@@ -28,7 +28,7 @@ use crate::edition::ee::models::marketplace::{
 };
 use crate::models::template_templates::TemplateVisibility;
 
-/// `GET /api/marketplace`: community-visible templates from every tenant, ordered by name then id.
+/// `GET /api/marketplace`: community-visible templates from every tenant, ordered by title then id.
 async fn list_marketplace(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,

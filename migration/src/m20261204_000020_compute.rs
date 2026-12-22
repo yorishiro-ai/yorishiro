@@ -168,8 +168,7 @@ async fn up_compute_nodes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .to_owned(),
         )
         .await?;
-    // Claims reference a node by (id, tenant_id), so a cross-tenant claim cannot
-    // resolve the foreign key at all.
+    // Claims reference a node by (id, tenant_id), so a cross-tenant claim cannot resolve the foreign key at all.
     manager
         .create_index(
             Index::create()
@@ -213,9 +212,7 @@ async fn up_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .col(helpers::uuid_pk(manager))
                 .col(helpers::uuid_col(manager, Alias::new("tenant_id")).not_null())
                 .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
-                // The parent job ledger row stays evidence after the lifecycle is
-                // cancelled or deleted, so there is deliberately no foreign key
-                // (the same shape as `import_staging.lifecycle_id`).
+                // The parent job ledger row stays evidence after the lifecycle is cancelled or deleted, so there is deliberately no foreign key (the same shape as `import_staging.lifecycle_id`).
                 .col(helpers::uuid_col(manager, Alias::new("parent_job_id")).not_null())
                 .col(
                     ColumnDef::new(Alias::new("split_order"))

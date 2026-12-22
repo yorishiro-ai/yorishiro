@@ -1,6 +1,6 @@
 //! The template marketplace: `template_templates`, `template_versions` and `template_reviews`.
 //!
-//! The tables belong to the community schema migration even though only `ee/` reads them.
+//! The tables belong to the community schema migration even though the marketplace API lives in `ee/`.
 //!
 //! Record shapes, input DTOs and reads live here.
 //! Write decisions live in the private `write` module.
@@ -211,7 +211,6 @@ struct MarketplaceListingDbRecord {
     copy_count: i64,
 }
 
-/// The marketplace tags of a listing, or its library categories when it has none.
 fn marketplace_tags(
     listing_tags: Option<Value>,
     categories: Value,
@@ -583,8 +582,7 @@ fn listing(row: MarketplaceListingDbRecord) -> Result<MarketplaceListing, Yorish
 
 /// Versions of a template that `tenant_id` is allowed to see.
 ///
-/// **Drafts are the caller's own only.**
-/// `template_versions` carries no RLS, so this WHERE clause is the only enforcement.
+/// **Drafts are the caller's own only.** `template_versions` carries no RLS, so this WHERE clause is the only enforcement.
 pub async fn list_versions(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

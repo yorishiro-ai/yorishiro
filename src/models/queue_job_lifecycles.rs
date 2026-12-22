@@ -553,8 +553,7 @@ impl Entity {
 
     /// Closes an in-flight delivery that failed before any attempt was admitted.
     ///
-    /// The filter keeps a concurrent admitted attempt intact. A failed lifecycle stays claimable,
-    /// so a later provider retry can still run the job.
+    /// The filter keeps a concurrent admitted attempt intact. A failed lifecycle stays claimable, so a later provider retry can still run the job.
     pub async fn fail_unadmitted(
         db: &impl ConnectionTrait,
         id: Uuid,
@@ -598,8 +597,7 @@ impl Entity {
 
     /// Published deliveries that have waited without admission long enough to check their provider job.
     ///
-    /// The outbox republishes only unpublished or lease-expired work, so a delivery its provider
-    /// marked failed while the lifecycle was still queued would otherwise stay in flight forever.
+    /// The outbox republishes only unpublished or lease-expired work, so a delivery its provider marked failed while the lifecycle was still queued would otherwise stay in flight forever.
     /// `UpdatedAt` doubles as the check cooldown: [`Self::mark_delivery_checked`] ages it after a check.
     pub async fn orphaned_deliveries(
         db: &impl ConnectionTrait,

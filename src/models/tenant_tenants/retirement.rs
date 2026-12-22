@@ -239,8 +239,6 @@ pub(crate) async fn root_deleted(
     )
 }
 
-/// # Errors
-/// Propagates database failures.
 pub async fn reap_due(
     db: &sea_orm::DatabaseConnection,
     now: chrono::DateTime<chrono::Utc>,

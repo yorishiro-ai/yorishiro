@@ -39,8 +39,7 @@ pub struct OpenAiCompatibleProvider {
 }
 
 impl OpenAiCompatibleProvider {
-    /// Builds the provider around its own HTTP client with the documented default deadlines,
-    /// for callers without deployment settings (tests, tools).
+    /// Builds the provider around its own HTTP client with the documented default deadlines, for callers without deployment settings (tests, tools).
     #[must_use]
     pub fn new(config: OpenAiCompatibleConfig) -> Self {
         Self::with_timeouts(config, crate::data::settings::HttpTimeouts::default())

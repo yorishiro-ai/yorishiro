@@ -31,7 +31,6 @@ db_enum! {
     /// Unknown stored values are rejected rather than treated as `Off`: reading a row this crate does not understand and concluding "serve everything" would turn a corrupt row into an outage of the protection itself.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum MaintenanceMode {
-        /// Serving normally.
         Off = "off",
         /// Reads served, writes refused with 423.
         ReadOnly = "read_only",

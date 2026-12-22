@@ -378,8 +378,7 @@ pub async fn create<C: ConnectionTrait>(
     if target.tenant_id != tenant_id {
         return Err(YorishiroError::not_found("workspace was not found"));
     }
-    // A single transaction-wide lock makes cycle validation atomic even when
-    // two requests try to create opposite edges at the same time.
+    // A single transaction-wide lock makes cycle validation atomic even when two requests try to create opposite edges at the same time.
     crate::db::lock_for_update(conn, "schema-fork-cycle")
         .await
         .internal()?;

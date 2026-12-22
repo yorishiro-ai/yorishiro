@@ -32,8 +32,7 @@ impl MigrationTrait for Migration {
         create_bodies(manager).await?;
         plan_version_renumbering(manager).await?;
         backfill_schema_references(manager).await?;
-        // Undo history may outlive its schema. Preserve an unresolved legacy ID for diagnosis
-        // without letting it resolve to a body that happens to have the same UUID.
+        // Undo history may outlive its schema. Preserve an unresolved legacy ID for diagnosis without letting it resolve to a body that happens to have the same UUID.
         manager
             .get_connection()
             .execute_unprepared(

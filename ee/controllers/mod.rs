@@ -1,7 +1,7 @@
 //! Enterprise REST handlers, MCP tools and request middleware.
 //! Each module mirrors a feature that only the enterprise edition serves.
 
-// Features: one module per REST handler set, with its MCP tools in `mcp/`.
+// Features: one module per REST handler set.
 pub mod compute;
 pub mod embedding;
 pub mod entity_columns;

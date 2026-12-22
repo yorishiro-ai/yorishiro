@@ -1,4 +1,4 @@
-//! Covers what is reachable without a live identity provider: the unconfigured/configured `status` shape, the `authorize`/`callback` unconfigured `404`, an unreachable issuer failing loudly rather than redirecting, `callback`'s rejection paths (provider error, missing `code`/`state`, a badly-signed `state`, an expired `state`), and `find_or_create`'s provisioning rules called directly against `ctx.db` (the tenant cap, matching how `tests/ee/controllers/stripe.rs` calls `tenant_billing::` functions directly alongside HTTP requests).
+//! Covers what is reachable without a live identity provider: the `status` shape, the unconfigured `404`s, an unreachable issuer failing loudly, `callback`'s rejection paths, and `find_or_create`'s provisioning rules called directly against `ctx.db` (matching how `tests/ee/controllers/stripe.rs` calls `tenant_billing::` functions).
 
 use crate::requests::boot_request;
 use crate::requests::boot_request_with;

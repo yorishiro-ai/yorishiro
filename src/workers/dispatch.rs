@@ -160,10 +160,7 @@ pub(crate) async fn recover_pending_while(
 
 /// Asks the provider to retry deliveries it marked failed before their lifecycle was admitted.
 ///
-/// `retry_failed` changes only rows the provider actually failed, so a delivery still waiting in
-/// the queue is left untouched. Every attempt, including a failed or timed-out one, records the
-/// check so the cooldown bounds repeated provider calls for the same row and later rows still
-/// reach the batch. The stop request ends the scan between deliveries.
+/// `retry_failed` changes only rows the provider actually failed, so a delivery still waiting in the queue is left untouched. Every attempt, including a failed or timed-out one, records the check so the cooldown bounds repeated provider calls for the same row and later rows still reach the batch. The stop request ends the scan between deliveries.
 async fn retry_orphaned_deliveries(
     ctx: &AppContext,
     db: &impl sea_orm::ConnectionTrait,

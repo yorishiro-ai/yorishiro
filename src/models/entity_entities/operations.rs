@@ -353,12 +353,9 @@ async fn write_update(
 
 /// Writes `data` under an exact schema version as one step: validation, the row, and its history.
 ///
-/// Fill-defaults and undo both change what an entity holds and which version it claims. Doing that as a plain
-/// row write would leave data no longer matching its declared version, which the next update and a re-import
-/// both reject, and would skip the history a normal write records.
+/// Fill-defaults and undo both change what an entity holds and which version it claims. Doing that as a plain row write would leave data no longer matching its declared version, which the next update and a re-import both reject, and would skip the history a normal write records.
 ///
-/// `expected_token` is the embedding sync token the caller read; a row that moved on since is left alone and
-/// `None` is returned. `updated_by` is `NotSet` for a restore that is not a user edit.
+/// `expected_token` is the embedding sync token the caller read; a row that moved on since is left alone and `None` is returned. `updated_by` is `NotSet` for a restore that is not a user edit.
 pub(crate) async fn write_at_schema_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

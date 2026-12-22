@@ -6,8 +6,7 @@ use crate::requests::boot_request_with;
 use yorishiro::App;
 use yorishiro::edition::ee::controllers::middleware::edition::LicenceState;
 
-/// One representative gated route, with a method that reaches the layer.
-/// what pins the gate's ordering (see `ee::controllers::middleware::edition::licence_gate` for why that ordering matters).
+/// One representative gated route, with a method that reaches the layer: 404 rather than 401 pins the gate's ordering (see `ee::controllers::middleware::edition::licence_gate` for why that ordering matters).
 const GATED: &[&str] = &["/api/marketplace", "/auth/oauth/status"];
 
 /// One per ungated controller. These must be served in both boots.
@@ -152,7 +151,7 @@ async fn missing_licence_state_closes_the_gate_again() {
     .await;
 }
 
-/// `stripe`'s webhook, which the four lists above cannot cover.
+/// `stripe`'s webhook, which the route lists above cannot cover.
 #[tokio::test]
 async fn stripe_webhook_is_gated() {
     boot_request::<App, _, _>(|request, ctx| async move {

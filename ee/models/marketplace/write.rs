@@ -56,8 +56,6 @@ pub(crate) async fn publish_version(
     Ok(record)
 }
 
-/// Records this tenant's review, replacing its previous one if it had left one.
-///
 /// `tenant_id` comes from the authenticated context, never from the request body.
 pub(crate) async fn submit_review(
     ctx: &AppContext,

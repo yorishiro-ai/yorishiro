@@ -63,9 +63,7 @@ fn original_distance(embedding: Expr, dimensions: usize, query: Expr) -> Expr {
 
 /// The expression a workspace HNSW index ranks by, for the query's dimension band.
 ///
-/// Up to pgvector's full-precision limit this is the original vector.
-/// Above it a normalized `halfvec`: normalizing keeps every value inside the half-float range, and cosine ranking is invariant under it.
-/// Above the half-precision limit, the first 4,000 dimensions carry the index and the search reranks in original coordinates.
+/// Normalizing keeps every value inside the half-float range, and cosine ranking is invariant under it.
 fn hnsw_distance(embedding: Expr, query: Expr, dimensions: usize) -> Expr {
     let Some(index_dims) = hnsw_halfvec_dimensions(dimensions) else {
         return original_distance(embedding, dimensions, query);

@@ -335,8 +335,7 @@ impl Default for DbLoadGuard {
     }
 }
 
-/// The context's config stays the source of truth: a context whose config was replaced after
-/// boot (a second application in one process, a reconfigured test context) reads its own values.
+/// The context's config stays the source of truth: a context whose config was replaced after boot (a second application in one process, a reconfigured test context) reads its own values.
 pub(crate) fn configured(ctx: &loco_rs::app::AppContext) -> loco_rs::Result<Settings> {
     ctx.config.settings::<Settings>()
 }

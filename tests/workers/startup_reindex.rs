@@ -369,7 +369,7 @@ async fn postgres_replicas_take_the_scan_lock_one_at_a_time() {
     .await;
 }
 
-/// The SQLite write lock is not a process lock, so duplicate prevention must be
+/// The SQLite write lock is not a process lock, so two concurrent requests in one process still contend for it.
 #[tokio::test]
 async fn concurrent_sqlite_scans_admit_only_one_reindex() {
     if !crate::require_sqlite_backend() {

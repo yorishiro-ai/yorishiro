@@ -7,9 +7,7 @@ pub(crate) struct MarketplaceVersionPath {
     pub(crate) version: i32,
 }
 
-/// `status` and `visibility` stay strings on the wire so an unknown value reaches the model's
-/// `parse_publish` / `parse_input` and is refused with the API's own validation envelope and hint,
-/// which a serde rejection would replace with a plain-text body.
+/// `status` and `visibility` stay strings on the wire so an unknown value reaches the model's `parse_publish` / `parse_input` and is refused with the API's own validation envelope and hint, which a serde rejection would replace with a plain-text body.
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct PublishVersionRequest {
     pub(crate) definition: Option<serde_json::Value>,

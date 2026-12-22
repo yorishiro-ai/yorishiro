@@ -174,7 +174,6 @@ pub async fn delete_by_operator(
         .internal()?;
     let outcome =
         crate::models::tenant_tenants::retirement::root_deleted(&txn, tenant_id, user_id).await?;
-    // Revoke before ON DELETE SET NULL can detach user attribution from authenticating keys.
     crate::models::access_keys::Entity::revoke_matching(
         &txn,
         Condition::all().add(crate::models::_entities::access_keys::Column::UserId.eq(user_id)),

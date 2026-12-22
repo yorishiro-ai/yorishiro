@@ -207,7 +207,6 @@ pub(crate) async fn merge_preview_for_actor(
         crate::models::iam::access::WorkspaceTarget::SchemaBody(schema_id),
         crate::models::iam::policy::Action::PreviewSchemaMerge,
         async |session| {
-            // The schema is read on the scoped transaction, the template through `ctx.db`.
             merge_preview(
                 session.txn(),
                 ctx,

@@ -16,9 +16,7 @@ use crate::models::access_keys::sigv4;
 /// The largest body any route accepts (the import and compute-chunk limit).
 const MAX_SIGNED_BODY: usize = 8 * 1024 * 1024;
 
-/// A `SigV4` request signs the hash of its body, so the body is read here and
-/// the claimed `x-amz-content-sha256` must match it. Other requests pass
-/// through untouched.
+/// A `SigV4` request signs the hash of its body, so the body is read here and the claimed `x-amz-content-sha256` must match it. Other requests pass through untouched.
 pub(crate) async fn verify_signed_payload(
     State(_ctx): State<AppContext>,
     request: Request,

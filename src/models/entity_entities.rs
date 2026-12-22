@@ -238,8 +238,7 @@ pub struct UnverifiedScope {
     pub reason: String,
 }
 
-/// Provenance attached to an entity when callers need to know how far a record can be used
-/// and what remains unverified.
+/// Provenance attached to an entity when callers need to know how far a record can be used and what remains unverified.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EntityProvenance {
@@ -414,8 +413,7 @@ pub(crate) struct FillDefaultsReport {
     pub schema_name: String,
     pub job_id: Uuid,
     pub entities_updated: i64,
-    /// Entities left as they were because the active version would not accept their data even after filling,
-    /// or because the entity type is gone from it. Moving them would leave a row no later write could save.
+    /// Entities left as they were because the active version would not accept their data even after filling, or because the entity type is gone from it. Moving them would leave a row no later write could save.
     pub entities_skipped: i64,
     pub fields_filled: i64,
     pub updated_tokens: std::collections::BTreeMap<Uuid, String>,

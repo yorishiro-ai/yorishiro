@@ -1,6 +1,5 @@
 //! The `limit`/`offset` pair every `list` function takes.
 
-/// `limit`/`offset` of a list.
 /// Without a `limit` a list returns everything; a cap is a choice of the caller, such as a page size in a UI.
 /// A table's own `ListXQuery` embeds this alongside its own filters.
 #[derive(Clone, Copy, Default)]

@@ -98,18 +98,12 @@ impl LocalEmbeddingProvider {
             .map_err(|err| internal(format!("failed to configure truncation: {err}")))?;
         // `PaddingParams::default()` pads with token id 0, which is XLM-RoBERTa's `<s>` (start) token, not multilingual-e5-base's own pad token (id 1, `pad_token_id` in its config.json).
         // This does not corrupt output regardless: `embed_blocking` builds the attention mask from the tokenizer's own padding, and masked positions are excluded before pooling in `mean_pool_normalized`, so which token id fills a padded position never reaches the pooled result.
-        // Confirmed by `embeds_texts_with_a_real_e5_model`'s batched call, which forces real padding rather than only exercising unpadded single-text calls.
         tokenizer.with_padding(Some(PaddingParams::default()));
 
         let device = Device::Cpu;
         // `from_buffered_safetensors` (a plain read, not `from_mmaped_safetensors`) is deliberate:
-        // the mmap variant is `unsafe` because the caller must guarantee the file is never mutated
-        // for as long as the mapping lives, and that guarantee only holds for `model_fetch`'s own
-        // managed tier (replaced solely by `rename` into a path this provider has not opened yet).
-        // An operator-chosen path would be outside that mechanism with no such guarantee, so an
-        // `unsafe` block here would be asserting a safety invariant this function cannot actually
-        // promise. The read happens once at startup and adds negligible cost compared to the model fetch it may
-        // follow.
+        // the mmap variant is `unsafe` because the caller must guarantee the file is never mutated for as long as the mapping lives, and that guarantee only holds for `model_fetch`'s own managed tier (replaced solely by `rename` into a path this provider has not opened yet).
+        // An operator-chosen path would be outside that mechanism with no such guarantee, so an `unsafe` block here would be asserting a safety invariant this function cannot actually promise. The read happens once at startup and adds negligible cost compared to the model fetch it may follow.
         let bytes = std::fs::read(&config.model_path).map_err(|err| {
             internal(format!(
                 "failed to read model weights '{}': {err}",

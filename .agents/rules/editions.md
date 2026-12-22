@@ -33,7 +33,7 @@ Fix the base API first, then adapt its overlay; temporary build failures during 
 **`ee/` is a module of the application crate, not a package of its own.**
 `src/lib.rs` declares it with `#[path = "../ee/mod.rs"]` behind the `enterprise` feature, and re-exports it through the inline `edition` module for existing callers.
 The files stay at the repository root where `ee/LICENSE` scopes them while compiling into the same crate.
-The root workspace lists `"."` only; there is one binary, `yorishiro`.
+The workspace has two packages, `.` and `migration/`; `ee/` is not one, and there is one binary, `yorishiro`.
 
 
 **There is one `Hooks` impl, in `src/app.rs`, re-exported as `yorishiro::App`.**
@@ -44,9 +44,9 @@ They expose identical functions, checked by both builds.
 No wiring trait is needed for compile-time selection.
 Runtime differences use `QueuePolicy`, `Authenticator` and `WorkerClassResolver` in `shared_store`.
 
-`WorkerRegistry::community()` supplies the base registry, and `ee/app.rs` can add workers through `register::<Args, Worker>()`.
+`WorkerRegistry::community()` supplies the registry; an edition can add workers through `register::<Args, Worker>()`.
 Each worker declares its tags and queue through `BackgroundWorker::tags()` and `queue()`.
-Loco registration, Redis queue configuration, and `yorishiro worker-tags` use the registry from `edition::workers()`; do not maintain separate lists.
+Loco registration and the Redis queue configuration use the registry installed in `shared_store`; do not maintain separate lists.
 
 The overlay calls base wiring directly, as when `ee/app.rs` uses `RouteMounts::guard_credentials` to rate-limit OAuth entry points.
 

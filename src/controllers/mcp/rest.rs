@@ -62,8 +62,7 @@ pub(super) fn tools(
                 "delete" => Method::DELETE,
                 _ => return Err(invalid_operation(name, "unsupported HTTP method")),
             };
-            // A licence-gated route is bridged only when the MCP policy hides its
-            // tool without a licence, which it does for marketplace actions.
+            // A licence-gated route is bridged only when the MCP policy hides its tool without a licence, which it does for marketplace actions.
             let licence_gated = operation["x-yorishiro-licence-required"] == true;
             let hidden_without_licence = super::policy::action_for_tool(name)
                 .is_some_and(|action| action.service() == Service::Marketplace);
@@ -245,8 +244,7 @@ impl RestOperation {
         if plain_body {
             input["properties"] = Value::Object(properties);
             input["required"] = Value::Array(required);
-            // The REST extractors reject unknown fields, so a misspelled argument
-            // must not silently run the operation without that filter.
+            // The REST extractors reject unknown fields, so a misspelled argument must not silently run the operation without that filter.
             input
                 .as_object_mut()
                 .expect("input schema is an object")
@@ -334,9 +332,7 @@ impl RestOperation {
             access_log::denied();
             return Err(ErrorData::invalid_request("authentication failed", None));
         }
-        // The outer MCP layer owns authentication failures at the protocol level (see the
-        // redaction test), and the extractor marks the inner ones. Every other failure,
-        // including a handler's 500, keeps the old tools' error-result shape.
+        // The outer MCP layer owns authentication failures at the protocol level (see the redaction test), and the extractor marks the inner ones. Every other failure, including a handler's 500, stays a tool error result.
         if response
             .extensions()
             .get::<AuthenticationFailure>()
@@ -433,8 +429,7 @@ impl RestOperation {
                 header::HeaderValue::from_str(id).map_err(mcp_internal)?,
             );
         }
-        // The inner request carries its own framing and request id; every other header
-        // (including any a custom Authenticator reads) must look like the original.
+        // The inner request carries its own framing and request id; every other header (including any a custom Authenticator reads) must look like the original.
         for (name, value) in &parts.headers {
             if matches!(
                 *name,

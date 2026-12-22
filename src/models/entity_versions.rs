@@ -99,7 +99,6 @@ pub(crate) async fn record_new(
     entity: &EntityRecord,
     created_by: Option<Uuid>,
 ) -> Result<(), YorishiroError> {
-    // `Entity::insert(..).on_conflict(..)` skips `before_save`, so the id and timestamp are set here.
     Entity::insert(ActiveModel {
         id: ActiveValue::Set(crate::db::new_id()),
         workspace_id: ActiveValue::Set(entity.workspace_id),
@@ -244,8 +243,7 @@ async fn find_entity(
 
 /// Removes one archived version.
 ///
-/// The current state of a live entity is refused, because deleting it would strand the entity on a state
-/// no version row describes. A delete marker's last remaining version removes the entity entirely.
+/// The current state of a live entity is refused, because deleting it would strand the entity on a state no version row describes. A delete marker's last remaining version removes the entity entirely.
 pub(crate) async fn delete_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -319,9 +317,7 @@ pub(crate) async fn restore(
     if entity.deleted_at.is_some() {
         check_entity_quota(conn, workspace_id, quota).await?;
     }
-    // The version row carries the schema version it was written against, so a restore puts that exact
-    // version back. Reinterpreting the old data under the active definition could reject it or change
-    // what it means.
+    // The version row carries the schema version it was written against, so a restore puts that exact version back. Reinterpreting the old data under the active definition could reject it or change what it means.
     let schema = schema_schemas::get_exact_version(
         conn,
         workspace_id,

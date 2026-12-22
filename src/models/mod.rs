@@ -29,6 +29,8 @@ pub mod workspace_workspaces;
 
 // Access keys.
 pub mod access_keys;
+
+// The durable result of a bulk job.
 pub mod job_results;
 
 // The append-only trail of every call.

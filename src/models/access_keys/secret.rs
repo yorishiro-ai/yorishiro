@@ -20,8 +20,7 @@ pub(crate) fn install(encoded: &str) -> Result<(), YorishiroError> {
         .decode(encoded.trim())
         .map_err(|_| invalid_key())?;
     let key: [u8; 32] = key.try_into().map_err(|_| invalid_key())?;
-    // One process installs the key once; every app instance booted afterwards
-    // with the same deployment settings confirms it rather than failing.
+    // One process installs the key once; every app instance booted afterwards with the same deployment settings confirms it rather than failing.
     match KEY.set(key) {
         Ok(()) => Ok(()),
         Err(_) if KEY.get() == Some(&key) => Ok(()),

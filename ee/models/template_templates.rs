@@ -38,8 +38,6 @@ pub async fn publish_official_templates(ctx: &AppContext) -> Result<SeedOutcome,
 }
 
 /// Publishes each template as a stable marketplace version.
-///
-/// Idempotent: a new version is published only when the definition differs from the latest one already published.
 async fn publish(
     ctx: &AppContext,
     templates: Vec<crate::models::template_templates::OfficialTemplate>,

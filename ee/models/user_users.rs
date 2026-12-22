@@ -42,7 +42,7 @@ pub(crate) enum CreateOauthUserError {
     Other(YorishiroError),
 }
 
-/// Creates a new OAuth-provisioned user row (`password_hash` left `NULL`, per `users_auth_method_check`).
+/// Creates a new OAuth-provisioned user row (`password_hash` left `NULL`, per `user_users_auth_method_check`).
 /// Does not touch tenancy: the caller wires the new user into a tenant and membership.
 ///
 /// Takes `&impl ConnectionTrait` so user creation and membership creation can run in one transaction.
