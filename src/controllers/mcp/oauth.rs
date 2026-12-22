@@ -30,7 +30,6 @@ pub(super) struct OAuth {
     ctx: AppContext,
     origin: String,
     clients: BTreeMap<String, String>,
-    dynamic_registration: bool,
 }
 
 impl OAuth {
@@ -54,13 +53,12 @@ impl OAuth {
             ctx,
             origin: origin.origin().ascii_serialization(),
             clients: settings.clients,
-            dynamic_registration: settings.dynamic_registration,
         })
     }
 
     pub(super) fn mount(self, router: Router, transport: Router) -> Router {
         let state = Arc::new(self);
-        let mut oauth = Router::new()
+        let oauth = Router::new()
             .route(
                 "/.well-known/oauth-protected-resource",
                 get(protected_resource),
@@ -74,12 +72,9 @@ impl OAuth {
                 get(authorization_server),
             )
             .nest("/auth/mcp", grant_routes(OAuthAudience::Mcp))
-            .nest("/auth/rest", grant_routes(OAuthAudience::Rest));
-        if state.dynamic_registration {
-            oauth = oauth
-                .route("/auth/mcp/register", post(registration::register))
-                .route("/auth/rest/register", post(registration::register));
-        }
+            .nest("/auth/rest", grant_routes(OAuthAudience::Rest))
+            .route("/auth/mcp/register", post(registration::register))
+            .route("/auth/rest/register", post(registration::register));
         let oauth = oauth.with_state(Arc::clone(&state));
         let challenge = format!(
             "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
@@ -138,9 +133,6 @@ impl OAuth {
         if self.clients.contains_key(client_id) {
             return Ok(true);
         }
-        if !self.dynamic_registration {
-            return Ok(false);
-        }
         mcp_oauth_clients::Model::exists(&self.ctx.db, client_id).await
     }
 
@@ -148,10 +140,8 @@ impl OAuth {
         // A client's redirect is matched exactly against its registration.
         let matches = if let Some(registered) = self.clients.get(client_id) {
             registered == redirect_uri
-        } else if self.dynamic_registration {
-            mcp_oauth_clients::Model::matches(&self.ctx.db, client_id, redirect_uri).await?
         } else {
-            false
+            mcp_oauth_clients::Model::matches(&self.ctx.db, client_id, redirect_uri).await?
         };
         if !matches {
             return Err(YorishiroError::Unauthenticated);
@@ -188,7 +178,7 @@ async fn protected_resource(State(oauth): State<Arc<OAuth>>) -> Json<serde_json:
 }
 
 async fn authorization_server(State(oauth): State<Arc<OAuth>>) -> Json<serde_json::Value> {
-    let mut metadata = json!({
+    let metadata = json!({
         "issuer": oauth.origin,
         "authorization_endpoint": format!("{}/auth/mcp/authorize", oauth.origin),
         "token_endpoint": format!("{}/auth/mcp/token", oauth.origin),
@@ -196,10 +186,8 @@ async fn authorization_server(State(oauth): State<Arc<OAuth>>) -> Json<serde_jso
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
+        "registration_endpoint": format!("{}/auth/mcp/register", oauth.origin),
     });
-    if oauth.dynamic_registration {
-        metadata["registration_endpoint"] = json!(format!("{}/auth/mcp/register", oauth.origin));
-    }
     Json(metadata)
 }
 

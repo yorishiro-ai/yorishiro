@@ -642,6 +642,8 @@ async fn mcp_network_policy_defaults_to_any_host_and_validates_origins() {
     for (host, expected) in [
         ("mcp.example.com", StatusCode::NOT_ACCEPTABLE),
         ("evil.example.com", StatusCode::FORBIDDEN),
+        // The configured list replaces the defaults, so the binding's own name is no longer accepted.
+        ("localhost", StatusCode::FORBIDDEN),
     ] {
         let service = StreamableHttpService::new(
             || Ok(EmptyServer),

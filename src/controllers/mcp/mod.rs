@@ -187,7 +187,8 @@ pub fn transport_config(
         // No list means any Host is accepted; the network or a reverse proxy is the boundary then.
         transport = transport.disable_allowed_hosts();
     } else {
-        transport.allowed_hosts.extend(configured);
+        // A configured list is the whole policy, not an addition to the defaults.
+        transport.allowed_hosts = configured;
     }
     if let Some(cors) = config
         .server
