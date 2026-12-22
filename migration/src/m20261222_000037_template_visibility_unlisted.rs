@@ -32,7 +32,8 @@ impl MigrationTrait for Migration {
              END $$;
              ALTER TABLE template_templates
                ADD CONSTRAINT template_templates_visibility_check
-               CHECK (visibility IN ('tenant', 'unlisted', 'community'));",
+               CHECK (visibility IN ('tenant', 'unlisted', 'community')) NOT VALID;
+             ALTER TABLE template_templates VALIDATE CONSTRAINT template_templates_visibility_check;",
         )
         .await
     }
@@ -44,7 +45,8 @@ impl MigrationTrait for Migration {
              ALTER TABLE template_templates DROP CONSTRAINT template_templates_visibility_check;
              ALTER TABLE template_templates
                ADD CONSTRAINT template_templates_check
-               CHECK (visibility IN ('tenant', 'community'));",
+               CHECK (visibility IN ('tenant', 'community')) NOT VALID;
+             ALTER TABLE template_templates VALIDATE CONSTRAINT template_templates_check;",
         )
         .await
     }
