@@ -186,6 +186,12 @@ async fn an_accept_encoding_header_does_not_break_the_bridge() {
         );
         let body = rpc_body(&response.text());
         assert!(body.get("error").is_none(), "{body}");
+        let identity = tool_result_json(&body);
+        assert_eq!(
+            identity["tenant_id"],
+            serde_json::json!(tenant.tenant_id.to_string()),
+            "{identity}"
+        );
     })
     .await;
 }
