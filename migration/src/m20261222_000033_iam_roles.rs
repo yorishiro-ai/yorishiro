@@ -1,0 +1,244 @@
+//! IAM roles: the rename of workload roles (`iam_workload_roles` to `iam_roles`, `access_keys.workload_role_id` to `role_id`),
+//! the policies attached to a role, and the AWS-style trust policy that replaces the pinned issuer, audience and subject.
+//!
+//! The PostgreSQL foreign-key constraint keeps the name it was created with; it is an internal name that no code reads.
+//! The trust-policy column stays nullable on both backends: SQLite cannot add a NOT NULL column with a computed backfill, and the model refuses a role without one.
+
+use sea_orm_migration::prelude::*;
+
+use super::helpers::{
+    by_backend, created_at, enable_rls_with_policy, grant, json_col, use_transaction, uuid_col,
+    uuid_pk,
+};
+
+#[derive(DeriveMigrationName)]
+pub(crate) struct Migration;
+
+const MUTABLE: &str = "SELECT, INSERT, UPDATE, DELETE";
+
+const POSTGRES_BACKFILL: &str = r"
+UPDATE iam_roles SET assume_role_policy = jsonb_build_object(
+  'Version', '2012-10-17',
+  'Statement', jsonb_build_array(jsonb_build_object(
+    'Effect', 'Allow',
+    'Principal', jsonb_build_object('Federated', issuer),
+    'Action', 'sts:AssumeRoleWithWebIdentity',
+    'Condition', jsonb_build_object('StringEquals', jsonb_build_object(
+      regexp_replace(issuer, '^https?://', '') || ':aud', audience,
+      regexp_replace(issuer, '^https?://', '') || ':sub', subject
+    ))
+  ))
+)";
+
+const SQLITE_BACKFILL: &str = r"
+UPDATE iam_roles SET assume_role_policy = json_object(
+  'Version', '2012-10-17',
+  'Statement', json_array(json_object(
+    'Effect', 'Allow',
+    'Principal', json_object('Federated', issuer),
+    'Action', 'sts:AssumeRoleWithWebIdentity',
+    'Condition', json_object('StringEquals', json_object(
+      replace(replace(issuer, 'https://', ''), 'http://', '') || ':aud', audience,
+      replace(replace(issuer, 'https://', ''), 'http://', '') || ':sub', subject
+    ))
+  ))
+)";
+
+const POSTGRES_RESTORE: &str = r"
+UPDATE iam_roles SET
+  issuer = assume_role_policy #>> '{Statement,0,Principal,Federated}',
+  audience = (SELECT value FROM jsonb_each_text(assume_role_policy #> '{Statement,0,Condition,StringEquals}') WHERE key LIKE '%:aud' LIMIT 1),
+  subject = (SELECT value FROM jsonb_each_text(assume_role_policy #> '{Statement,0,Condition,StringEquals}') WHERE key LIKE '%:sub' LIMIT 1)
+WHERE assume_role_policy IS NOT NULL";
+
+const SQLITE_RESTORE: &str = r"
+UPDATE iam_roles SET
+  issuer = json_extract(assume_role_policy, '$.Statement[0].Principal.Federated'),
+  audience = (SELECT value FROM json_each(json_extract(assume_role_policy, '$.Statement[0].Condition.StringEquals')) WHERE key LIKE '%:aud' LIMIT 1),
+  subject = (SELECT value FROM json_each(json_extract(assume_role_policy, '$.Statement[0].Condition.StringEquals')) WHERE key LIKE '%:sub' LIMIT 1)
+WHERE assume_role_policy IS NOT NULL";
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one unshipped migration consolidates the IAM role rename, its policy attachments and its trust policy"
+)]
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    fn use_transaction(&self) -> Option<bool> {
+        use_transaction()
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let mut rename = Table::rename();
+        rename.table(Alias::new("iam_workload_roles"), Alias::new("iam_roles"));
+        manager.exec_stmt(rename).await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("access_keys"))
+                    .rename_column(Alias::new("workload_role_id"), Alias::new("role_id"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .drop_index(
+                Index::drop()
+                    .name("idx_access_keys_workload_role")
+                    .table(Alias::new("access_keys"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("idx_access_keys_role")
+                    .table(Alias::new("access_keys"))
+                    .col(Alias::new("role_id"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_table(
+                Table::create()
+                    .table(Alias::new("iam_role_policy_attachments"))
+                    .col(uuid_pk(manager))
+                    .col(uuid_col(manager, Alias::new("tenant_id")).not_null())
+                    .col(uuid_col(manager, Alias::new("role_id")).not_null())
+                    .col(uuid_col(manager, Alias::new("policy_id")).not_null())
+                    .col(created_at(manager))
+                    .foreign_key(
+                        ForeignKey::create()
+                            .from_tbl(Alias::new("iam_role_policy_attachments"))
+                            .from_col(Alias::new("tenant_id"))
+                            .to_tbl(Alias::new("tenant_tenants"))
+                            .to_col(Alias::new("id"))
+                            .on_delete(ForeignKeyAction::Cascade),
+                    )
+                    .foreign_key(
+                        ForeignKey::create()
+                            .from_tbl(Alias::new("iam_role_policy_attachments"))
+                            .from_col(Alias::new("role_id"))
+                            .to_tbl(Alias::new("iam_roles"))
+                            .to_col(Alias::new("id"))
+                            .on_delete(ForeignKeyAction::Cascade),
+                    )
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("uq_iam_role_policy_attachments_subjects")
+                    .table(Alias::new("iam_role_policy_attachments"))
+                    .col(Alias::new("tenant_id"))
+                    .col(Alias::new("role_id"))
+                    .col(Alias::new("policy_id"))
+                    .unique()
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("idx_iam_role_policy_attachments_reverse")
+                    .table(Alias::new("iam_role_policy_attachments"))
+                    .col(Alias::new("tenant_id"))
+                    .col(Alias::new("policy_id"))
+                    .to_owned(),
+            )
+            .await?;
+        enable_rls_with_policy(
+            manager,
+            "iam_role_policy_attachments",
+            "tenant_isolation",
+            "tenant_id",
+            "app.current_tenant",
+            false,
+        )
+        .await?;
+        grant(manager, MUTABLE, "iam_role_policy_attachments").await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("iam_roles"))
+                    .add_column(json_col(manager, Alias::new("assume_role_policy")))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .get_connection()
+            .execute_unprepared(by_backend(manager, POSTGRES_BACKFILL, SQLITE_BACKFILL))
+            .await?;
+        for column in ["issuer", "audience", "subject"] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new("iam_roles"))
+                        .drop_column(Alias::new(column))
+                        .to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["issuer", "audience", "subject"] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new("iam_roles"))
+                        .add_column(ColumnDef::new(Alias::new(column)).text())
+                        .to_owned(),
+                )
+                .await?;
+        }
+        manager
+            .get_connection()
+            .execute_unprepared(by_backend(manager, POSTGRES_RESTORE, SQLITE_RESTORE))
+            .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("iam_roles"))
+                    .drop_column(Alias::new("assume_role_policy"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .drop_table(
+                Table::drop()
+                    .table(Alias::new("iam_role_policy_attachments"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .drop_index(
+                Index::drop()
+                    .name("idx_access_keys_role")
+                    .table(Alias::new("access_keys"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("access_keys"))
+                    .rename_column(Alias::new("role_id"), Alias::new("workload_role_id"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("idx_access_keys_workload_role")
+                    .table(Alias::new("access_keys"))
+                    .col(Alias::new("workload_role_id"))
+                    .to_owned(),
+            )
+            .await?;
+        let mut rename = Table::rename();
+        rename.table(Alias::new("iam_roles"), Alias::new("iam_workload_roles"));
+        manager.exec_stmt(rename).await
+    }
+}
