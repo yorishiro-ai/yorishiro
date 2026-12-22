@@ -520,7 +520,15 @@ async fn marketplace_listings(
             SimpleExpr::SubQuery(None, Box::new(copy_count_query().into())),
             "copy_count",
         )
-        .filter(template::Column::Visibility.eq(TemplateVisibility::Community.as_db_str()))
+        // A direct link reaches an unlisted template; the listing shows only community ones.
+        .filter(if template_id.is_some() {
+            template::Column::Visibility.is_in([
+                TemplateVisibility::Community.as_db_str(),
+                TemplateVisibility::Unlisted.as_db_str(),
+            ])
+        } else {
+            template::Column::Visibility.eq(TemplateVisibility::Community.as_db_str())
+        })
         .filter(Expr::exists(published_version_query()))
         .apply_if(template_id, |query, id| {
             query.filter(template::Column::Id.eq(id))
@@ -599,7 +607,10 @@ async fn visible_versions(
         .filter(
             Condition::any()
                 .add(TemplateColumn::TenantId.eq(tenant_id))
-                .add(TemplateColumn::Visibility.eq(TemplateVisibility::Community.as_db_str())),
+                .add(TemplateColumn::Visibility.is_in([
+                    TemplateVisibility::Community.as_db_str(),
+                    TemplateVisibility::Unlisted.as_db_str(),
+                ])),
         )
         .filter(
             Condition::any()
@@ -720,7 +731,10 @@ pub async fn list_reviews(
         .filter(
             Condition::any()
                 .add(TemplateColumn::TenantId.eq(tenant_id))
-                .add(TemplateColumn::Visibility.eq(TemplateVisibility::Community.as_db_str())),
+                .add(TemplateColumn::Visibility.is_in([
+                    TemplateVisibility::Community.as_db_str(),
+                    TemplateVisibility::Unlisted.as_db_str(),
+                ])),
         )
         .order_by_desc(Column::CreatedAt)
         .order_by_asc(Column::Id)
@@ -749,7 +763,10 @@ pub(crate) async fn is_visible(
         .filter(
             Condition::any()
                 .add(Column::TenantId.eq(tenant_id))
-                .add(Column::Visibility.eq(TemplateVisibility::Community.as_db_str())),
+                .add(Column::Visibility.is_in([
+                    TemplateVisibility::Community.as_db_str(),
+                    TemplateVisibility::Unlisted.as_db_str(),
+                ])),
         )
         .exists(conn)
         .await
@@ -820,7 +837,10 @@ pub(crate) async fn find_fork_source(
         .filter(
             Condition::any()
                 .add(Column::TenantId.eq(tenant_id))
-                .add(Column::Visibility.eq(TemplateVisibility::Community.as_db_str())),
+                .add(Column::Visibility.is_in([
+                    TemplateVisibility::Community.as_db_str(),
+                    TemplateVisibility::Unlisted.as_db_str(),
+                ])),
         )
         .into_model::<ForkSourceDbRecord>()
         .one(conn)
