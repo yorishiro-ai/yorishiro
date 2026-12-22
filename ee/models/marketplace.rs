@@ -129,7 +129,9 @@ pub(super) fn require_postgres(
 pub struct MarketplaceListing {
     pub template_id: Uuid,
     pub title: String,
+    /// The listing's own description, or the library item's when it has none.
     pub description: Option<String>,
+    /// The marketplace tags, or the library categories when it has none.
     pub categories: Vec<String>,
     pub author: Option<String>,
     /// The tenant that publishes it.
@@ -198,13 +200,31 @@ struct MarketplaceListingDbRecord {
     template_id: Uuid,
     title: String,
     description: Option<String>,
+    listing_description: Option<String>,
     categories: Value,
+    listing_tags: Option<Value>,
     author: Option<String>,
     tenant_id: Uuid,
     latest_stable_version: Option<i32>,
     review_count: i64,
     average_rating: Option<f64>,
     copy_count: i64,
+}
+
+/// The marketplace tags of a listing, or its library categories when it has none.
+fn marketplace_tags(
+    listing_tags: Option<Value>,
+    categories: Value,
+) -> Result<Vec<String>, YorishiroError> {
+    let tags = listing_tags
+        .map(crate::models::template_templates::string_list_from_json)
+        .transpose()?
+        .unwrap_or_default();
+    if tags.is_empty() {
+        crate::models::template_templates::string_list_from_json(categories)
+    } else {
+        Ok(tags)
+    }
 }
 
 #[derive(FromQueryResult)]
@@ -404,7 +424,7 @@ impl TryFrom<ForkSourceDbRecord> for ForkSource {
         Ok(Self {
             title: row.title,
             description: row.description,
-            categories: crate::models::template_templates::categories_from_json(row.categories)?,
+            categories: crate::models::template_templates::string_list_from_json(row.categories)?,
             author: row.author,
             locale: row.locale,
         })
@@ -500,7 +520,9 @@ async fn marketplace_listings(
         .columns([
             template::Column::Title,
             template::Column::Description,
+            template::Column::ListingDescription,
             template::Column::Categories,
+            template::Column::ListingTags,
             template::Column::Author,
             template::Column::TenantId,
         ])
@@ -541,22 +563,22 @@ async fn marketplace_listings(
         .all(conn)
         .await
         .internal()?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(MarketplaceListing {
-                template_id: row.template_id,
-                title: row.title,
-                description: row.description,
-                categories: serde_json::from_value(row.categories).internal()?,
-                author: row.author,
-                tenant_id: row.tenant_id,
-                latest_stable_version: row.latest_stable_version,
-                review_count: row.review_count,
-                average_rating: row.average_rating,
-                copy_count: row.copy_count,
-            })
-        })
-        .collect()
+    rows.into_iter().map(listing).collect()
+}
+
+fn listing(row: MarketplaceListingDbRecord) -> Result<MarketplaceListing, YorishiroError> {
+    Ok(MarketplaceListing {
+        template_id: row.template_id,
+        title: row.title,
+        description: row.listing_description.or(row.description),
+        categories: marketplace_tags(row.listing_tags, row.categories)?,
+        author: row.author,
+        tenant_id: row.tenant_id,
+        latest_stable_version: row.latest_stable_version,
+        review_count: row.review_count,
+        average_rating: row.average_rating,
+        copy_count: row.copy_count,
+    })
 }
 
 /// Versions of a template that `tenant_id` is allowed to see.
@@ -929,7 +951,7 @@ pub(crate) async fn insert_fork(
         description: sea_orm::ActiveValue::Set(source.description.clone()),
         definition: sea_orm::ActiveValue::Set(definition.clone()),
         categories: sea_orm::ActiveValue::Set(
-            crate::models::template_templates::categories_to_json(&source.categories),
+            crate::models::template_templates::string_list_to_json(&source.categories),
         ),
         author: sea_orm::ActiveValue::Set(source.author.clone()),
         locale: sea_orm::ActiveValue::Set(source.locale.clone()),
