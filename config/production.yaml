@@ -189,7 +189,7 @@ settings:
     # OAuth for MCP clients; clients is a JSON object mapping each client_id to its exact redirect URI.
     oauth:
       origin: '<%= mcp_oauth_origin | replace(from="'", to="''") %>'
-      # Notes only; nothing reads them.
+      # Notes only, such as [{"name":"claude","url":"https://claude.ai/api/mcp/auth_callback"}]; nothing reads them.
       clients: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS", default="[]") %>
 <% endif %>
   embedding:

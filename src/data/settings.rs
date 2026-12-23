@@ -258,13 +258,22 @@ impl Default for Mcp {
 pub(crate) struct McpOAuth {
     /// Public origin that serves the OAuth metadata and endpoints.
     pub(crate) origin: String,
-    /// Free-form notes; nothing reads them.
+    /// Allowed clients: a name and its callback URL.
+    /// Empty allows every host; otherwise only the listed hosts may complete a flow.
     #[serde(default)]
+    pub(crate) clients: Vec<McpClientNote>,
+}
+
+/// One allowed client: a name and the callback URL it uses.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct McpClientNote {
     #[expect(
         dead_code,
-        reason = "an operator's notes are kept for people, not for the code"
+        reason = "the name labels the entry for people; matching uses the URL"
     )]
-    pub(crate) clients: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) url: String,
 }
 
 #[derive(Clone, Deserialize)]
