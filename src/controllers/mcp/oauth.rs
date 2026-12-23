@@ -42,9 +42,7 @@ impl OAuth {
             return Err("settings.mcp.oauth.origin must be an origin".into());
         }
         for note in &settings.clients {
-            let url = reqwest::Url::parse(&note.url).map_err(|e| e.to_string())?;
-            let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-            if url.fragment().is_some() || !(url.scheme() == "https" || loopback) {
+            if !registration::valid_redirect(&note.url) {
                 return Err("client callback URLs must be HTTPS or loopback".into());
             }
         }

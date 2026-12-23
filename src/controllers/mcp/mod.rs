@@ -181,12 +181,19 @@ pub fn transport_config(
     let settings = config.settings::<crate::data::settings::Settings>()?;
     let mut transport = StreamableHttpServerConfig::default().enforce_origin_validation();
     transport.sse_keep_alive = seconds(settings.mcp.sse_keep_alive_seconds);
-    if settings.mcp.allowed_hosts.is_empty() {
+    let hosts: Vec<String> = settings
+        .mcp
+        .allowed_hosts
+        .iter()
+        .filter(|host| !host.trim().is_empty())
+        .cloned()
+        .collect();
+    if hosts.is_empty() {
         // No list means any Host is accepted; the network or a reverse proxy is the boundary then.
         transport = transport.disable_allowed_hosts();
     } else {
         // A configured list is the whole policy, not an addition to the defaults.
-        transport.allowed_hosts = settings.mcp.allowed_hosts;
+        transport.allowed_hosts = hosts;
     }
     if let Some(cors) = config
         .server
