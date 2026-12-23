@@ -149,13 +149,16 @@ impl OAuth {
             .any(|note| host_of(&note.url).as_deref() == Some(host.as_str()))
     }
 
-    /// RFC 8707: a token is only requested for a resource on this server. An absent parameter is accepted.
+    /// RFC 8707: a token is only requested for a resource on this server, without a fragment.
+    ///
+    /// One value is read: axum's form and query extractors cannot collect repeated keys into a
+    /// struct field, and this server serves a single origin, so a repeat adds nothing.
     fn allows_resource(&self, resource: Option<&str>) -> bool {
-        let Some(resource) = resource else {
-            return true;
-        };
-        reqwest::Url::parse(resource)
-            .is_ok_and(|url| url.origin().ascii_serialization() == self.origin)
+        resource.is_none_or(|resource| {
+            reqwest::Url::parse(resource).is_ok_and(|url| {
+                url.fragment().is_none() && url.origin().ascii_serialization() == self.origin
+            })
+        })
     }
 
     async fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {

@@ -1147,6 +1147,18 @@ async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
             ])
             .await;
         own.assert_status_ok();
+        // A fragment is never a resource, even on this server.
+        let fragmented = request
+            .post("/auth/mcp/token")
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", id),
+                ("client_secret", secret),
+                ("resource", "https://yorishiro.example/mcp#other"),
+            ])
+            .await;
+        fragmented.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(fragmented.json::<Value>()["error"], "invalid_target");
     })
     .await;
 }
