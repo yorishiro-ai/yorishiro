@@ -147,6 +147,7 @@ pub(crate) struct EntityVersionPath {
 
 /// Selects the records one bulk patch writes.
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct BulkPatchRequest {
     /// Restricts the patch to these records; empty means every record the rest of the selection matches.
     #[serde(default)]
