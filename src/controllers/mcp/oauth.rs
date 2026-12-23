@@ -337,6 +337,7 @@ struct TokenRequest {
     client_id: Option<String>,
     client_secret: Option<String>,
     duration_seconds: Option<u32>,
+    scope: Option<String>,
     redirect_uri: Option<String>,
 }
 
@@ -438,6 +439,9 @@ async fn exchange_client_credentials(
     headers: &HeaderMap,
     body: &TokenRequest,
 ) -> Response {
+    if body.scope.as_deref().is_some_and(|scope| !scope.is_empty()) {
+        return token_error_response(StatusCode::BAD_REQUEST, "invalid_scope");
+    }
     let credential = match super::super::auth::token_credential(
         headers,
         body.client_id.clone(),
@@ -451,24 +455,25 @@ async fn exchange_client_credentials(
         .await
     {
         Ok(caller) => caller,
-        Err(error) => {
-            access_log::failed(&error);
-            return token_error_response(StatusCode::UNAUTHORIZED, "invalid_client");
-        }
+        Err(error) => return token_failure(&error),
     };
     match Entity::exchange_long_term_key(&oauth.ctx.db, &caller, body.duration_seconds).await {
         Ok((key, seconds)) => token_response(&key.plaintext, None, seconds),
-        Err(YorishiroError::ValidationFailed { .. }) => {
+        Err(error) => token_failure(&error),
+    }
+}
+
+/// Maps a failed exchange the way `/auth/token` does, keeping the token response envelope.
+fn token_failure(error: &YorishiroError) -> Response {
+    access_log::failed(error);
+    match error {
+        YorishiroError::ValidationFailed { .. } => {
             token_error_response(StatusCode::BAD_REQUEST, "invalid_request")
         }
-        Err(error @ YorishiroError::Internal(_)) => {
-            access_log::failed(&error);
-            ApiError(error).into_response()
+        YorishiroError::Internal(_) => {
+            token_error_response(StatusCode::INTERNAL_SERVER_ERROR, "server_error")
         }
-        Err(error) => {
-            access_log::failed(&error);
-            token_error_response(StatusCode::UNAUTHORIZED, "invalid_client")
-        }
+        _ => token_error_response(StatusCode::UNAUTHORIZED, "invalid_client"),
     }
 }
 

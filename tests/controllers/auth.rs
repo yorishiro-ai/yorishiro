@@ -1102,6 +1102,19 @@ async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
             .await;
         wrong.assert_status(StatusCode::UNAUTHORIZED);
         assert_eq!(wrong.json::<Value>()["error"], "invalid_client");
+
+        // An unsupported scope is refused, as on /auth/token.
+        let scoped = request
+            .post("/auth/mcp/token")
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", id),
+                ("client_secret", secret),
+                ("scope", "read"),
+            ])
+            .await;
+        scoped.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(scoped.json::<Value>()["error"], "invalid_scope");
     })
     .await;
 }
