@@ -74,20 +74,20 @@ impl Model {
         Ok(deleted)
     }
 
-    pub(crate) async fn matches(
+    pub(crate) async fn check_redirect(
         db: &DatabaseConnection,
         client_id: &str,
         redirect_uri: &str,
-    ) -> Result<bool, YorishiroError> {
+    ) -> Result<RedirectCheck, YorishiroError> {
         let Some(row) = Self::find_registered(db, client_id).await? else {
-            return Ok(false);
+            return Ok(RedirectCheck::UnknownClient);
         };
         let registered: Vec<String> = serde_json::from_value(row.redirect_uris).internal()?;
         if !registered.iter().any(|uri| uri == redirect_uri) {
-            return Ok(false);
+            return Ok(RedirectCheck::Mismatch);
         }
         Self::touch(db, row.id, row.last_used_at).await?;
-        Ok(true)
+        Ok(RedirectCheck::Matched)
     }
 
     /// Records a use at most once a day, so a busy client does not write on every request.
@@ -114,4 +114,11 @@ impl Model {
             .internal()?;
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RedirectCheck {
+    UnknownClient,
+    Mismatch,
+    Matched,
 }

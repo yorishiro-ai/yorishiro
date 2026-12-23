@@ -13,6 +13,7 @@ use loco_rs::app::AppContext;
 use serde_json::json;
 
 use crate::controllers::ApiError;
+use crate::controllers::middleware::access_log::oauth_check;
 use crate::controllers::middleware::auth::{approve_caller, header_pairs};
 use crate::data::settings::{McpClientNote, McpOAuth};
 use crate::error::YorishiroError;
@@ -150,9 +151,30 @@ impl OAuth {
 
     async fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
         // A client's redirect is matched exactly against its registration.
-        let matches =
-            mcp_oauth_clients::Model::matches(&self.ctx.db, client_id, redirect_uri).await?;
-        if !matches || !self.allows_host(redirect_uri) {
+        use mcp_oauth_clients::RedirectCheck;
+        oauth_check(
+            "client_id_kind",
+            if client_id.starts_with("YKIA") {
+                "iam"
+            } else if uuid::Uuid::parse_str(client_id).is_ok() {
+                "uuid"
+            } else {
+                "other"
+            },
+        );
+        let check =
+            mcp_oauth_clients::Model::check_redirect(&self.ctx.db, client_id, redirect_uri).await?;
+        let allowed = self.allows_host(redirect_uri);
+        oauth_check(
+            "redirect_check",
+            match check {
+                RedirectCheck::UnknownClient => "unknown_client",
+                RedirectCheck::Mismatch => "uri_mismatch",
+                RedirectCheck::Matched => "matched",
+            },
+        );
+        oauth_check("callback_host", if allowed { "allowed" } else { "denied" });
+        if check != RedirectCheck::Matched || !allowed {
             return Err(YorishiroError::Unauthenticated);
         }
         Ok(format!("{client_id}\n{redirect_uri}"))
@@ -237,6 +259,7 @@ async fn authorize(
 ) -> Result<Response, ApiError> {
     oauth.binding(&query.client_id, &query.redirect_uri).await?;
     if query.response_type != "code" {
+        oauth_check("authorization_error", "unsupported_response_type");
         return Ok(authorization_error(
             &query.redirect_uri,
             "unsupported_response_type",
@@ -244,6 +267,7 @@ async fn authorize(
         ));
     }
     if query.code_challenge_method != "S256" {
+        oauth_check("authorization_error", "invalid_challenge_method");
         return Ok(authorization_error(
             &query.redirect_uri,
             "invalid_request",
@@ -334,6 +358,7 @@ async fn token(
 ) -> Response {
     let result = match body.grant_type.as_str() {
         "authorization_code" => {
+            oauth_check("grant", "authorization_code");
             async {
                 let (Some(code), Some(verifier), Some(redirect)) = (
                     body.code.as_deref(),
@@ -355,6 +380,7 @@ async fn token(
             .await
         }
         "refresh_token" => {
+            oauth_check("grant", "refresh_token");
             async {
                 let token = body
                     .refresh_token
@@ -371,6 +397,7 @@ async fn token(
             .await
         }
         _ => {
+            oauth_check("grant", "unsupported");
             return (
                 StatusCode::BAD_REQUEST,
                 super::super::auth::credential_response_headers(),

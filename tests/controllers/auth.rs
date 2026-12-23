@@ -836,6 +836,23 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         request.get("/auth/mcp/authorize.js").await.assert_status_ok();
         request.get(&query("other-client", redirect)).await.assert_status(StatusCode::UNAUTHORIZED);
         request.get(&query(dynamic_client, "http://127.0.0.1:1/evil")).await.assert_status(StatusCode::UNAUTHORIZED);
+        {
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+            use yorishiro::models::_entities::api_events::{Column, Entity};
+            let events = Entity::find()
+                .filter(Column::EventName.eq("GET /auth/mcp/authorize"))
+                .all(&ctx.db).await.unwrap();
+            assert!(events.iter().any(|event| event.resources.as_array().unwrap().contains(
+                &json!({"detail":{"redirect_check":"uri_mismatch"}})
+            )));
+            for event in events {
+                assert_eq!(event.request_parameters, json!({}));
+                let details = event.resources.to_string();
+                for private in [dynamic_client, challenge.as_str(), "evil", "xyz"] {
+                    assert!(!details.contains(private));
+                }
+            }
+        }
         // A validated client and redirect receive authorization errors, with state, through the redirect.
         let unsupported = request.get(&format!(
             "/auth/mcp/authorize?response_type=token&client_id={dynamic_client}&redirect_uri={redirect}&code_challenge={challenge}&code_challenge_method=S256&state=xyz")).await;

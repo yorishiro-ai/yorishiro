@@ -166,6 +166,14 @@ pub(crate) fn noted_session(key: &crate::models::access_keys::Model) {
     });
 }
 
+pub(crate) fn oauth_check(field: &'static str, value: &'static str) {
+    let _ = OPERATION.try_with(|operation| {
+        operation.borrow_mut().resources.push(serde_json::json!({
+            "detail": { (field): value }
+        }));
+    });
+}
+
 pub(crate) fn denied() {
     let _ = OPERATION.try_with(|operation| operation.borrow_mut().denied = true);
 }
@@ -433,6 +441,9 @@ pub(crate) const fn is_denial(status: axum::http::StatusCode) -> bool {
 }
 
 fn rest_parameters(uri: &axum::http::Uri) -> serde_json::Value {
+    if uri.path().starts_with("/auth/mcp/") || uri.path().starts_with("/auth/rest/") {
+        return serde_json::json!({});
+    }
     let path: Vec<serde_json::Value> = uri
         .path()
         .split('/')
