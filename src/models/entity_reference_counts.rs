@@ -114,23 +114,7 @@ pub(crate) async fn record_for_actor(
                 .iter()
                 .map(|reference| reference.entity_id)
                 .collect();
-            let found = crate::models::_entities::entity_entities::Entity::find()
-                .filter(
-                    crate::models::_entities::entity_entities::Column::WorkspaceId.eq(workspace_id),
-                )
-                .filter(crate::models::_entities::entity_entities::Column::DeletedAt.is_null())
-                .filter(
-                    crate::models::_entities::entity_entities::Column::Id
-                        .is_in(ids.iter().copied()),
-                )
-                .count(txn)
-                .await
-                .internal()?;
-            if usize::try_from(found).unwrap_or(usize::MAX) != ids.len() {
-                return Err(YorishiroError::not_found(
-                    "every referenced record must be a live record of this workspace",
-                ));
-            }
+            require_records(txn, workspace_id, &ids).await?;
             for reference in references {
                 upsert(txn, workspace_id, actor_id, reference).await?;
             }
@@ -138,6 +122,43 @@ pub(crate) async fn record_for_actor(
         },
     )
     .await
+}
+
+/// The greater of the stored and the incoming value of `column`, where `EXCLUDED` is the incoming row.
+fn later_of(conn: &impl ConnectionTrait, column: &str) -> sea_orm::sea_query::SimpleExpr {
+    use sea_orm::sea_query::Expr;
+
+    let sql = if crate::db::is_postgres(conn) {
+        format!("GREATEST(entity_reference_counts.{column}, EXCLUDED.{column})")
+    } else {
+        format!("MAX({column}, excluded.{column})")
+    };
+    Expr::cust(sql)
+}
+
+/// Refuses the call unless every ID is a live record of the workspace.
+///
+/// A batch read resolves one workspace, so an ID outside it is not found rather than empty, which would depend on the order of the IDs.
+async fn require_records(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    ids: &HashSet<Uuid>,
+) -> Result<(), YorishiroError> {
+    use crate::models::_entities::entity_entities::{Column, Entity};
+
+    let found = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
+        .filter(Column::Id.is_in(ids.iter().copied()))
+        .count(conn)
+        .await
+        .internal()?;
+    if usize::try_from(found).unwrap_or(usize::MAX) != ids.len() {
+        return Err(YorishiroError::not_found(
+            "every referenced record must be a live record of this workspace",
+        ));
+    }
+    Ok(())
 }
 
 /// Adds one declaration to its counter.
@@ -151,12 +172,9 @@ async fn upsert(
     use sea_orm::sea_query::Expr;
 
     let now = crate::data::time::now();
-    // A concurrent declaration can commit out of order, so the stored time only moves forward.
-    let keep_later = if crate::db::is_postgres(conn) {
-        Expr::cust("GREATEST(entity_reference_counts.last_at, EXCLUDED.last_at)")
-    } else {
-        Expr::cust("MAX(last_at, excluded.last_at)")
-    };
+    // A concurrent declaration can commit out of order, so the stored times only move forward.
+    let keep_last_at = later_of(conn, "last_at");
+    let keep_updated_at = later_of(conn, "updated_at");
     let version_if_later = Expr::cust(
         "CASE WHEN entity_reference_counts.last_at < EXCLUDED.last_at THEN EXCLUDED.last_version ELSE entity_reference_counts.last_version END",
     );
@@ -184,9 +202,9 @@ async fn upsert(
             Column::Count,
             Expr::cust("entity_reference_counts.count + 1"),
         )
-        .value(Column::LastAt, keep_later)
+        .value(Column::LastAt, keep_last_at)
         .value(Column::LastVersion, version_if_later)
-        .value(Column::UpdatedAt, Expr::val(now))
+        .value(Column::UpdatedAt, keep_updated_at)
         .to_owned(),
     )
     .exec_without_returning(conn)
@@ -209,11 +227,11 @@ pub(crate) async fn summary_for_actor(
         WorkspaceTarget::Entity(entity_id),
         Action::GetEntityReferenceSummary,
         async |session| {
-            Ok(
-                summarize(session.txn(), session.workspace_id()?, &[entity_id])
-                    .await?
-                    .remove(0),
-            )
+            let workspace_id = session.workspace_id()?;
+            require_records(session.txn(), workspace_id, &HashSet::from([entity_id])).await?;
+            Ok(summarize(session.txn(), workspace_id, &[entity_id])
+                .await?
+                .remove(0))
         },
     )
     .await
@@ -245,7 +263,12 @@ pub(crate) async fn summaries_for_actor(
         actor.clone(),
         target,
         Action::GetEntityReferenceSummary,
-        async |session| summarize(session.txn(), session.workspace_id()?, &entity_ids).await,
+        async |session| {
+            let workspace_id = session.workspace_id()?;
+            let ids: HashSet<Uuid> = entity_ids.iter().copied().collect();
+            require_records(session.txn(), workspace_id, &ids).await?;
+            summarize(session.txn(), workspace_id, &entity_ids).await
+        },
     )
     .await
 }
