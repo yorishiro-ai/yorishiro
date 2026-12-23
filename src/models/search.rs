@@ -39,6 +39,8 @@ pub struct SearchQuery {
     /// JSON containment filter applied to the nearest candidates, e.g. `{"status": "active"}`.
     pub filter: Option<Value>,
     pub limit: i64,
+    /// Whether to blank each hit's data, keeping the hit itself.
+    pub omit_data: bool,
 }
 
 impl Default for SearchQuery {
@@ -57,6 +59,7 @@ impl SearchQuery {
             entity_type,
             filter,
             limit: limit.unwrap_or(DEFAULT_SEARCH_LIMIT),
+            omit_data: false,
         }
     }
 }
@@ -352,7 +355,13 @@ pub async fn search_by_vector(
     });
     let limit = std::cmp::max(query.limit, 1);
     rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-    Ok(rows.into_iter().map(SearchRow::into_hit).collect())
+    let mut hits: Vec<SearchHit> = rows.into_iter().map(SearchRow::into_hit).collect();
+    if query.omit_data {
+        for hit in &mut hits {
+            hit.entity.data = Value::Null;
+        }
+    }
+    Ok(hits)
 }
 
 /// Builds the production vector candidate query for execution or EXPLAIN diagnostics.
