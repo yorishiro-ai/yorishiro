@@ -56,6 +56,8 @@ async fn tool_names_match_the_policy_action_catalog() {
         expected.insert("follow_schema_fork".to_owned());
         // Reading many records' reference summaries authorizes as GetEntityReferenceSummary.
         expected.insert("list_entity_reference_summaries".to_owned());
+        // The stale report is a filtered relation listing.
+        expected.insert("list_stale_relations".to_owned());
         // The merge patch authorizes as UpdateEntity.
         expected.insert("patch_entity".to_owned());
         assert_eq!(names, expected);

@@ -3,7 +3,7 @@
 use crate::error::OptionExt;
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use sea_orm::entity::prelude::*;
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ActiveValue, FromQueryResult, QueryOrder, QuerySelect, Statement};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -610,6 +610,142 @@ pub(crate) async fn list_for_actor(
     Ok(records)
 }
 
+/// The stale relations of the caller's workspaces, with the totals a dashboard needs.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct StaleRelations {
+    pub total: i64,
+    /// The oldest reference snapshot among them, when there is one.
+    pub oldest: Option<DateTime<Utc>>,
+    pub by_type: Vec<StaleRelationType>,
+    pub items: Vec<StaleRelationItem>,
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct StaleRelationType {
+    pub relation_type: String,
+    pub count: i64,
+}
+
+/// One stale relation: the snapshot it still holds and the target's current state.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct StaleRelationItem {
+    pub relation_id: Uuid,
+    pub source_id: Uuid,
+    pub target_id: Uuid,
+    pub relation_type: String,
+    pub reference_version: Option<i32>,
+    pub target_version: Option<i32>,
+    /// When the snapshot was taken; the target moved after it.
+    pub referenced_at: Option<DateTime<Utc>>,
+    pub target_updated_at: Option<DateTime<Utc>>,
+}
+
+/// Reads the stale relations of every workspace the caller can list.
+pub(crate) async fn stale_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    page: crate::models::pagination::ListParams,
+) -> Result<StaleRelations, YorishiroError> {
+    use crate::models::iam::{access::read_workspaces, policy::Action};
+    let workspaces = read_workspaces(&ctx.db, actor, Action::ListRelations).await?;
+    let txn = crate::db::begin_workspace_list(ctx, actor.tenant_id, &workspaces).await?;
+    let stale = stale_workspaces(&txn, &workspaces, actor.tenant_id, page).await?;
+    txn.commit().await.internal()?;
+    Ok(stale)
+}
+
+#[derive(FromQueryResult)]
+struct StaleRelationTypeRow {
+    relation_type: String,
+    count: i64,
+}
+
+async fn stale_workspaces(
+    conn: &impl ConnectionTrait,
+    workspaces: &[Uuid],
+    tenant_id: Uuid,
+    page: crate::models::pagination::ListParams,
+) -> Result<StaleRelations, YorishiroError> {
+    use crate::models::_entities::entity_entities as target;
+    use crate::models::_entities::entity_relations::Column;
+
+    let scoped = || {
+        Entity::find()
+            .filter(Column::WorkspaceId.is_in(workspaces.iter().copied()))
+            .filter(Column::WorkspaceId.in_subquery(
+                crate::models::workspace_workspaces::ids_for_tenant(tenant_id),
+            ))
+            .filter(stale_condition())
+    };
+
+    let total = i64::try_from(scoped().count(conn).await.internal()?).internal()?;
+    let oldest = scoped()
+        .select_only()
+        .column(Column::ReferenceUpdatedAt)
+        .order_by_asc(Column::ReferenceUpdatedAt)
+        .into_tuple::<Option<DateTime<FixedOffset>>>()
+        .one(conn)
+        .await
+        .internal()?
+        .flatten()
+        .map(|at| at.with_timezone(&Utc));
+    let by_type = scoped()
+        .select_only()
+        .column(Column::RelationType)
+        .column_as(Expr::col(Column::Id).count(), "count")
+        .group_by(Column::RelationType)
+        .order_by_asc(Column::RelationType)
+        .into_model::<StaleRelationTypeRow>()
+        .all(conn)
+        .await
+        .internal()?;
+    let rows = scoped()
+        .column_as(
+            target_state_column(target::Column::Version),
+            "target_version",
+        )
+        .column_as(
+            target_state_column(target::Column::UpdatedAt),
+            "target_updated_at",
+        )
+        .order_by_asc(Column::ReferenceUpdatedAt)
+        .order_by_asc(Column::Id)
+        .limit(page.limit())
+        .offset(page.offset())
+        .into_model::<RelationListRow>()
+        .all(conn)
+        .await
+        .internal()?;
+
+    Ok(StaleRelations {
+        total,
+        oldest,
+        by_type: by_type
+            .into_iter()
+            .map(|row| StaleRelationType {
+                relation_type: row.relation_type,
+                count: row.count,
+            })
+            .collect(),
+        items: rows
+            .into_iter()
+            .map(|row| StaleRelationItem {
+                relation_id: row.relation.id,
+                source_id: row.relation.source_id,
+                target_id: row.relation.target_id,
+                relation_type: row.relation.relation_type,
+                reference_version: row.relation.reference_version,
+                target_version: row.target_version,
+                referenced_at: row
+                    .relation
+                    .reference_updated_at
+                    .map(|at| at.with_timezone(&Utc)),
+                target_updated_at: row.target_updated_at.map(|at| at.with_timezone(&Utc)),
+            })
+            .collect(),
+    })
+}
+
 /// A listed relation with its target's current state, read by the same statement as the stale filter.
 #[derive(FromQueryResult)]
 struct RelationListRow {
@@ -617,6 +753,61 @@ struct RelationListRow {
     relation: Model,
     target_version: Option<i32>,
     target_updated_at: Option<DateTime<FixedOffset>>,
+}
+
+/// The target's state for one column, correlated to the relation row being read.
+///
+/// It is selected rather than fetched afterwards, so the stale filter and the `stale` flag of each returned record read the same snapshot.
+fn target_state_column(
+    column: crate::models::_entities::entity_entities::Column,
+) -> sea_orm::sea_query::SimpleExpr {
+    use crate::models::_entities::entity_entities as target;
+    use crate::models::_entities::entity_relations::Column;
+
+    let mut subquery = Query::select();
+    subquery
+        .expr(Expr::col((target::Entity, column)))
+        .from(target::Entity)
+        .and_where(
+            Expr::col((target::Entity, target::Column::Id))
+                .eq(Expr::col((Entity, Column::TargetId))),
+        )
+        .and_where(
+            Expr::col((target::Entity, target::Column::WorkspaceId))
+                .eq(Expr::col((Entity, Column::WorkspaceId))),
+        );
+    Expr::from(subquery)
+}
+
+/// The relations whose referenced target moved on since the snapshot was taken.
+fn stale_condition() -> sea_orm::Condition {
+    use crate::models::_entities::entity_entities as target;
+    use crate::models::_entities::entity_relations::Column;
+
+    let fresh = Query::select()
+        .expr(Expr::val(1))
+        .from(target::Entity)
+        .and_where(
+            Expr::col((target::Entity, target::Column::Id))
+                .eq(Expr::col((Entity, Column::TargetId))),
+        )
+        .and_where(
+            Expr::col((target::Entity, target::Column::WorkspaceId))
+                .eq(Expr::col((Entity, Column::WorkspaceId))),
+        )
+        .and_where(
+            Expr::col((target::Entity, target::Column::Version))
+                .eq(Expr::col((Entity, Column::ReferenceVersion))),
+        )
+        .and_where(
+            Expr::col((target::Entity, target::Column::UpdatedAt))
+                .eq(Expr::col((Entity, Column::ReferenceUpdatedAt))),
+        )
+        .to_owned();
+    sea_orm::Condition::all()
+        .add(Column::ReferenceVersion.is_not_null())
+        .add(Column::ReferenceUpdatedAt.is_not_null())
+        .add(Expr::exists(fresh).not())
 }
 
 async fn list_workspaces(
@@ -628,31 +819,17 @@ async fn list_workspaces(
     use crate::models::_entities::entity_entities as target;
     use crate::models::_entities::entity_relations::Column;
 
-    // The target's state is selected rather than fetched afterwards, so the stale filter and the `stale` flag of each returned record read the same snapshot.
-    let target_column = |column: target::Column| {
-        let mut subquery = Query::select();
-        subquery
-            .expr(Expr::col((target::Entity, column)))
-            .from(target::Entity)
-            .and_where(
-                Expr::col((target::Entity, target::Column::Id))
-                    .eq(Expr::col((Entity, Column::TargetId))),
-            )
-            .and_where(
-                Expr::col((target::Entity, target::Column::WorkspaceId))
-                    .eq(Expr::col((Entity, Column::WorkspaceId))),
-            );
-        Expr::from(subquery)
-    };
-
     let mut select = Entity::find()
         .filter(Column::WorkspaceId.is_in(workspaces.iter().copied()))
         .filter(Column::WorkspaceId.in_subquery(
             crate::models::workspace_workspaces::ids_for_tenant(tenant_id),
         ))
-        .column_as(target_column(target::Column::Version), "target_version")
         .column_as(
-            target_column(target::Column::UpdatedAt),
+            target_state_column(target::Column::Version),
+            "target_version",
+        )
+        .column_as(
+            target_state_column(target::Column::UpdatedAt),
             "target_updated_at",
         );
     if let Some(source_id) = query.source_id {
@@ -668,40 +845,10 @@ async fn list_workspaces(
         select = select.filter(Column::Status.eq(status.as_db_str()));
     }
     if let Some(stale) = query.stale {
-        let fresh = Query::select()
-            .expr(Expr::val(1))
-            .from(target::Entity)
-            .and_where(
-                Expr::col((target::Entity, target::Column::Id))
-                    .eq(Expr::col((Entity, Column::TargetId))),
-            )
-            .and_where(
-                Expr::col((target::Entity, target::Column::WorkspaceId))
-                    .eq(Expr::col((Entity, Column::WorkspaceId))),
-            )
-            .and_where(
-                Expr::col((target::Entity, target::Column::Version))
-                    .eq(Expr::col((Entity, Column::ReferenceVersion))),
-            )
-            .and_where(
-                Expr::col((target::Entity, target::Column::UpdatedAt))
-                    .eq(Expr::col((Entity, Column::ReferenceUpdatedAt))),
-            )
-            .to_owned();
-        let has_reference = Condition::all()
-            .add(Column::ReferenceVersion.is_not_null())
-            .add(Column::ReferenceUpdatedAt.is_not_null());
         if stale {
-            select = select
-                .filter(has_reference)
-                .filter(Expr::exists(fresh).not());
+            select = select.filter(stale_condition());
         } else {
-            select = select.filter(
-                Condition::any()
-                    .add(Column::ReferenceVersion.is_null())
-                    .add(Column::ReferenceUpdatedAt.is_null())
-                    .add(Expr::exists(fresh)),
-            );
+            select = select.filter(stale_condition().not());
         }
     }
 

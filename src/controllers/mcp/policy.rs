@@ -60,6 +60,7 @@ const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "list_policies",
     "list_policy_versions",
     "list_relations",
+    "list_stale_relations",
     "list_schema_versions",
     "list_schemas",
     "patch_entity",
@@ -183,6 +184,7 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "delete_schema_version" => Some(Action::DeleteSchema),
         "follow_schema_fork" => Some(Action::UpdateSchemaFork),
         "list_entity_reference_summaries" => Some(Action::GetEntityReferenceSummary),
+        "list_stale_relations" => Some(Action::ListRelations),
         "patch_entity" => Some(Action::UpdateEntity),
         _ => ACTIONS.get(name).copied(),
     }
