@@ -44,18 +44,32 @@ impl Model {
         Entity::find_by_id(id).one(db).await.internal()
     }
 
-    /// Deletes registrations older than 30 days; a client still in use registers again.
+    /// Deletes registrations not used for 30 days; a client that is still used keeps its grant.
     pub(crate) async fn purge_stale(db: &DatabaseConnection) -> Result<u64, YorishiroError> {
         use crate::models::_entities::mcp_oauth_clients::Column;
         use sea_orm::{ColumnTrait, QueryFilter};
 
-        let cutoff = (crate::data::time::now() - chrono::Duration::days(30)).fixed_offset();
-        let deleted = Entity::delete_many()
+        let cutoff = crate::data::time::now()
+            .checked_sub_days(chrono::Days::new(30))
+            .map(|cutoff| cutoff.fixed_offset())
+            .ok_or_else(|| {
+                YorishiroError::Internal("oauth client retention is out of range".into())
+            })?;
+        // A registration that has never been used is judged by its creation time.
+        let mut deleted = Entity::delete_many()
+            .filter(Column::LastUsedAt.is_null())
             .filter(Column::CreatedAt.lt(cutoff))
             .exec(db)
             .await
-            .internal()?;
-        Ok(deleted.rows_affected)
+            .internal()?
+            .rows_affected;
+        deleted += Entity::delete_many()
+            .filter(Column::LastUsedAt.lt(cutoff))
+            .exec(db)
+            .await
+            .internal()?
+            .rows_affected;
+        Ok(deleted)
     }
 
     pub(crate) async fn matches(
@@ -67,6 +81,35 @@ impl Model {
             return Ok(false);
         };
         let registered: Vec<String> = serde_json::from_value(row.redirect_uris).internal()?;
-        Ok(registered.iter().any(|uri| uri == redirect_uri))
+        if !registered.iter().any(|uri| uri == redirect_uri) {
+            return Ok(false);
+        }
+        Self::touch(db, row.id, row.last_used_at).await?;
+        Ok(true)
+    }
+
+    /// Records a use at most once a day, so a busy client does not write on every request.
+    async fn touch(
+        db: &DatabaseConnection,
+        id: Uuid,
+        last_used_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    ) -> Result<(), YorishiroError> {
+        use crate::models::_entities::mcp_oauth_clients::Column;
+        use sea_orm::{ColumnTrait, QueryFilter};
+
+        let now = crate::data::time::now().fixed_offset();
+        if last_used_at.is_some_and(|last| now - last < chrono::Duration::hours(24)) {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(
+                Column::LastUsedAt,
+                sea_orm::sea_query::Expr::value(Some(now)),
+            )
+            .filter(Column::Id.eq(id))
+            .exec(db)
+            .await
+            .internal()?;
+        Ok(())
     }
 }
