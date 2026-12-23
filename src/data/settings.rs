@@ -137,6 +137,8 @@ pub(crate) struct Limits {
     pub(crate) maintenance_retry_after_seconds: u32,
     /// How long the API trail keeps a row before the scheduler deletes it.
     pub(crate) audit_retention_days: u32,
+    /// How long a finished queue job keeps its record before the scheduler deletes it.
+    pub(crate) queue_retention_days: u32,
 }
 
 impl Default for Limits {
@@ -144,6 +146,7 @@ impl Default for Limits {
         Self {
             maintenance_retry_after_seconds: 300,
             audit_retention_days: 365,
+            queue_retention_days: 30,
         }
     }
 }

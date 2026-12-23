@@ -44,6 +44,20 @@ impl Model {
         Entity::find_by_id(id).one(db).await.internal()
     }
 
+    /// Deletes registrations older than 30 days; a client still in use registers again.
+    pub(crate) async fn purge_stale(db: &DatabaseConnection) -> Result<u64, YorishiroError> {
+        use crate::models::_entities::mcp_oauth_clients::Column;
+        use sea_orm::{ColumnTrait, QueryFilter};
+
+        let cutoff = (crate::data::time::now() - chrono::Duration::days(30)).fixed_offset();
+        let deleted = Entity::delete_many()
+            .filter(Column::CreatedAt.lt(cutoff))
+            .exec(db)
+            .await
+            .internal()?;
+        Ok(deleted.rows_affected)
+    }
+
     pub(crate) async fn matches(
         db: &DatabaseConnection,
         client_id: &str,
