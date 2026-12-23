@@ -22,7 +22,14 @@ async fn insert(db: &sea_orm::DatabaseConnection, status: &str, age_days: i64) -
 }
 
 #[tokio::test]
+#[serial_test::serial(process_environment)]
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "the environment override remains active until this scope ends"
+)]
 async fn the_task_deletes_only_finished_records_older_than_the_retention() {
+    let guard = crate::EnvGuard::capture(&["YORISHIRO_QUEUE_RETENTION_DAYS"]);
+    guard.set("YORISHIRO_QUEUE_RETENTION_DAYS", "30");
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
         let finished = insert(&ctx.db, "completed", 31).await;
         let recent = insert(&ctx.db, "failed", 29).await;

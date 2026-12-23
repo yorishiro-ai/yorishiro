@@ -11,6 +11,7 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary")]
     pub redirect_uris: Json,
     pub created_at: DateTimeWithTimeZone,
+    pub last_used_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
