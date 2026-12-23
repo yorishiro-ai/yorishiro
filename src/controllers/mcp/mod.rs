@@ -154,7 +154,7 @@ where
         .settings::<crate::data::settings::Settings>()
         .expect("invalid MCP configuration");
     let oauth = settings.mcp.oauth.map(|settings| {
-        oauth::OAuth::new(ctx.clone(), settings).expect("invalid MCP OAuth configuration")
+        oauth::OAuth::new(ctx.clone(), &settings).expect("invalid MCP OAuth configuration")
     });
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = seconds(settings.mcp.session_idle_seconds);
@@ -181,14 +181,12 @@ pub fn transport_config(
     let settings = config.settings::<crate::data::settings::Settings>()?;
     let mut transport = StreamableHttpServerConfig::default().enforce_origin_validation();
     transport.sse_keep_alive = seconds(settings.mcp.sse_keep_alive_seconds);
-    let configured: Vec<String> =
-        comma_separated(settings.mcp.allowed_hosts.as_deref().unwrap_or_default()).collect();
-    if configured.is_empty() {
+    if settings.mcp.allowed_hosts.is_empty() {
         // No list means any Host is accepted; the network or a reverse proxy is the boundary then.
         transport = transport.disable_allowed_hosts();
     } else {
         // A configured list is the whole policy, not an addition to the defaults.
-        transport.allowed_hosts = configured;
+        transport.allowed_hosts = settings.mcp.allowed_hosts;
     }
     if let Some(cors) = config
         .server
@@ -219,12 +217,4 @@ pub fn transport_config(
 /// Zero turns the timer off.
 fn seconds(value: u64) -> Option<std::time::Duration> {
     (value > 0).then(|| std::time::Duration::from_secs(value))
-}
-
-fn comma_separated(value: &str) -> impl Iterator<Item = String> + '_ {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
 }

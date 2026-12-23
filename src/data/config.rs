@@ -126,8 +126,8 @@ fn validate_settings(config: &Config) -> Result<()> {
     if settings
         .mcp
         .allowed_hosts
-        .as_deref()
-        .is_some_and(|hosts| hosts.split(',').any(|host| host.trim() == "*"))
+        .iter()
+        .any(|host| host.trim() == "*")
     {
         return Err(Error::Message(
             "settings.mcp.allowed_hosts must not contain wildcard hosts".into(),
