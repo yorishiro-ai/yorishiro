@@ -69,7 +69,7 @@ fn valid_grant_types(types: &[String]) -> bool {
             .all(|kind| matches!(kind.as_str(), "authorization_code" | "refresh_token"))
 }
 
-fn valid_redirect(raw: &str) -> bool {
+pub(super) fn valid_redirect(raw: &str) -> bool {
     if raw.len() > 2048 {
         return false;
     }

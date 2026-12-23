@@ -44,13 +44,15 @@ impl Model {
         Entity::find_by_id(id).one(db).await.internal()
     }
 
-    /// Deletes registrations not used for 30 days; a client that is still used keeps its grant.
+    /// Deletes registrations not used for 31 days; a client that is still used keeps its grant.
+    ///
+    /// The extra day covers the once-a-day use record: a refresh token issued just before it can live 30 more days.
     pub(crate) async fn purge_stale(db: &DatabaseConnection) -> Result<u64, YorishiroError> {
         use crate::models::_entities::mcp_oauth_clients::Column;
         use sea_orm::{ColumnTrait, QueryFilter};
 
         let cutoff = crate::data::time::now()
-            .checked_sub_days(chrono::Days::new(30))
+            .checked_sub_days(chrono::Days::new(31))
             .map(|cutoff| cutoff.fixed_offset())
             .ok_or_else(|| {
                 YorishiroError::Internal("oauth client retention is out of range".into())

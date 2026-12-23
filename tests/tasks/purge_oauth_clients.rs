@@ -24,7 +24,7 @@ async fn insert(
 #[tokio::test]
 async fn the_task_deletes_only_registrations_not_used_for_a_month() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
-        let stale = insert(&ctx.db, 40, Some(31)).await;
+        let stale = insert(&ctx.db, 40, Some(32)).await;
         let active = insert(&ctx.db, 40, Some(1)).await;
         let unused = insert(&ctx.db, 40, None).await;
         let recent = insert(&ctx.db, 29, None).await;
