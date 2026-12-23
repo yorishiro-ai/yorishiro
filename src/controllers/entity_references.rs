@@ -1,0 +1,80 @@
+//! Declared reference evidence for records: what came back, what was opened, used, changed a decision or ignored.
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use loco_rs::app::AppContext;
+use uuid::Uuid;
+
+use crate::controllers::ApiError;
+use crate::controllers::extractors::AuthContext;
+use crate::controllers::mcp::document_tool;
+use crate::controllers::openapi::Routes;
+use crate::dtos::entity_references::{RecordReferencesRequest, SummaryQuery};
+use crate::models::entity_reference_counts::{self, ReferenceSummary};
+
+async fn record_references(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Json(body): Json<RecordReferencesRequest>,
+) -> Result<StatusCode, ApiError> {
+    entity_reference_counts::record_for_actor(&ctx, &actor, body.into()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_entity_reference_summary(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
+        crate::dtos::common::EntityIdPath<Uuid>,
+    >,
+) -> Result<Json<ReferenceSummary>, ApiError> {
+    Ok(Json(
+        entity_reference_counts::summary_for_actor(&ctx, &actor, entity_id).await?,
+    ))
+}
+
+async fn list_entity_reference_summaries(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Query(query): Query<SummaryQuery>,
+) -> Result<Json<Vec<ReferenceSummary>>, ApiError> {
+    Ok(Json(
+        entity_reference_counts::summaries_for_actor(&ctx, &actor, query.entity_ids).await?,
+    ))
+}
+
+pub fn routes() -> Routes {
+    Routes::new()
+        .tag("community")
+        .add(
+            "/api/entity-references",
+            aide::axum::routing::post_with(record_references, |op| {
+                document_tool(
+                    op.id("RecordEntityReference"),
+                    "record_entity_reference",
+                    "Declare how records were used: returned, opened, used, changed a decision or ignored, one scene word each, up to 100 at a time.",
+                )
+            }),
+        )
+        .add(
+            "/api/entity-references",
+            aide::axum::routing::get_with(list_entity_reference_summaries, |op| {
+                document_tool(
+                    op.id("ListEntityReferenceSummaries"),
+                    "list_entity_reference_summaries",
+                    "Read the declared reference counts for many records, given as comma-separated entity_ids.",
+                )
+            }),
+        )
+        .add(
+            "/api/entities/{entity_id}/references",
+            aide::axum::routing::get_with(get_entity_reference_summary, |op| {
+                document_tool(
+                    op.id("GetEntityReferenceSummary"),
+                    "get_entity_reference_summary",
+                    "Read the declared reference counts for one record.",
+                )
+            }),
+        )
+}
