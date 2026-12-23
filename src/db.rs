@@ -321,6 +321,16 @@ pub(crate) async fn begin_workspace_list(
     tenant_id: Uuid,
     workspaces: &[Uuid],
 ) -> Result<DatabaseTransaction, crate::YorishiroError> {
+    begin_workspace_list_with_isolation(ctx, tenant_id, workspaces, None).await
+}
+
+/// Like [`begin_workspace_list`], with an explicit isolation level for a read that aggregates several statements.
+pub(crate) async fn begin_workspace_list_with_isolation(
+    ctx: &loco_rs::app::AppContext,
+    tenant_id: Uuid,
+    workspaces: &[Uuid],
+    isolation: Option<sea_orm::IsolationLevel>,
+) -> Result<DatabaseTransaction, crate::YorishiroError> {
     use crate::error::ResultExt;
 
     if is_sqlite(&ctx.db) {
@@ -330,7 +340,7 @@ pub(crate) async fn begin_workspace_list(
     let txn = handle
         .tenant
         .orm
-        .begin_with_config(None, Some(sea_orm::AccessMode::ReadOnly))
+        .begin_with_config(isolation, Some(sea_orm::AccessMode::ReadOnly))
         .await
         .internal()?;
     // UUID text never needs escaping in a PostgreSQL array literal.

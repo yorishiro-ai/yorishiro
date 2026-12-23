@@ -648,7 +648,14 @@ pub(crate) async fn stale_for_actor(
 ) -> Result<StaleRelations, YorishiroError> {
     use crate::models::iam::{access::read_workspaces, policy::Action};
     let workspaces = read_workspaces(&ctx.db, actor, Action::ListRelations).await?;
-    let txn = crate::db::begin_workspace_list(ctx, actor.tenant_id, &workspaces).await?;
+    // The report runs several aggregate statements, so they share one snapshot.
+    let txn = crate::db::begin_workspace_list_with_isolation(
+        ctx,
+        actor.tenant_id,
+        &workspaces,
+        Some(sea_orm::IsolationLevel::RepeatableRead),
+    )
+    .await?;
     let stale = stale_workspaces(&txn, &workspaces, actor.tenant_id, page).await?;
     txn.commit().await.internal()?;
     Ok(stale)
@@ -681,8 +688,9 @@ async fn stale_workspaces(
     let total = i64::try_from(scoped().count(conn).await.internal()?).internal()?;
     let oldest = scoped()
         .select_only()
-        .column(Column::ReferenceUpdatedAt)
-        .order_by_asc(Column::ReferenceUpdatedAt)
+        .column(Column::ReferencedAt)
+        .filter(Column::ReferencedAt.is_not_null())
+        .order_by_asc(Column::ReferencedAt)
         .into_tuple::<Option<DateTime<FixedOffset>>>()
         .one(conn)
         .await
@@ -736,10 +744,7 @@ async fn stale_workspaces(
                 relation_type: row.relation.relation_type,
                 reference_version: row.relation.reference_version,
                 target_version: row.target_version,
-                referenced_at: row
-                    .relation
-                    .reference_updated_at
-                    .map(|at| at.with_timezone(&Utc)),
+                referenced_at: row.relation.referenced_at.map(|at| at.with_timezone(&Utc)),
                 target_updated_at: row.target_updated_at.map(|at| at.with_timezone(&Utc)),
             })
             .collect(),
