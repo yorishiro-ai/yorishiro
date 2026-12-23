@@ -359,6 +359,12 @@ pub(crate) fn register_base_tasks(tasks: &mut Tasks) {
     tasks.register(Audited::service(
         tasks::purge_expired_sessions::PurgeExpiredSessions,
     ));
+    tasks.register(Audited::service(
+        tasks::purge_oauth_clients::PurgeOauthClients,
+    ));
+    tasks.register(Audited::service(
+        tasks::purge_queue_lifecycles::PurgeQueueLifecycles,
+    ));
     tasks.register(Audited::operator(tasks::read_audit_events::ReadAuditEvents).reading());
     tasks.register(Audited::operator(
         tasks::reset_root_password::ResetRootPassword,

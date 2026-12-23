@@ -1,6 +1,6 @@
 //! The job lifecycle table: enqueue, dispatch, lease heartbeat, deferral and completion state for every background job.
 
-use crate::error::OptionExt;
+use crate::error::{OptionExt, ResultExt, YorishiroError};
 pub use crate::models::_entities::queue_job_lifecycles::{ActiveModel, Column, Entity, Model};
 use sea_orm::ActiveValue::Set;
 use sea_orm::entity::prelude::*;
@@ -27,7 +27,7 @@ pub(crate) async fn migration_job_status(
     db: &impl ConnectionTrait,
     workspace_id: Uuid,
     id: Uuid,
-) -> Result<BulkJobStatus, crate::YorishiroError> {
+) -> Result<BulkJobStatus, YorishiroError> {
     bulk_job_status(
         db,
         workspace_id,
@@ -47,7 +47,7 @@ pub(crate) async fn migration_job_status_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
     id: Uuid,
-) -> Result<BulkJobStatus, crate::YorishiroError> {
+) -> Result<BulkJobStatus, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
         actor,
@@ -63,7 +63,7 @@ pub(crate) async fn bulk_job_status(
     workspace_id: Uuid,
     id: Uuid,
     allowed_jobs: &[&str],
-) -> Result<BulkJobStatus, crate::YorishiroError> {
+) -> Result<BulkJobStatus, YorishiroError> {
     use crate::error::ResultExt;
     use crate::models::job_results::{self, JobKind};
     let row = Entity::find_by_id(id)
@@ -151,6 +151,28 @@ db_enum! {
         Failed = "failed",
         Cancelled = "cancelled",
         Unavailable = "unavailable",
+    }
+}
+
+impl Entity {
+    /// Deletes finished records older than the retention; in-flight and unavailable jobs stay.
+    pub(crate) async fn purge_finished(
+        db: &DatabaseConnection,
+        retention_days: u32,
+    ) -> Result<u64, YorishiroError> {
+        let cutoff = (crate::data::time::now() - chrono::Duration::days(i64::from(retention_days)))
+            .fixed_offset();
+        let deleted = Self::delete_many()
+            .filter(Column::Status.is_in([
+                LifecycleStatus::Completed.as_db_str(),
+                LifecycleStatus::Failed.as_db_str(),
+                LifecycleStatus::Cancelled.as_db_str(),
+            ]))
+            .filter(Column::UpdatedAt.lt(cutoff))
+            .exec(db)
+            .await
+            .internal()?;
+        Ok(deleted.rows_affected)
     }
 }
 
@@ -945,7 +967,7 @@ pub(crate) async fn import_job_status_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
     id: Uuid,
-) -> Result<BulkJobStatus, crate::YorishiroError> {
+) -> Result<BulkJobStatus, YorishiroError> {
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
         actor,
