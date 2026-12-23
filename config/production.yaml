@@ -181,7 +181,7 @@ settings:
   max_tenants: <%= get_env(name="YORISHIRO_MAX_TENANTS", default="1") %>
   mcp:
     # Comma-separated Host names MCP accepts; an empty list accepts any Host.
-    allowed_hosts: '<%= get_env(name="YORISHIRO_MCP_ALLOWED_HOSTS", default="") | replace(from="'", to="''") %>'
+    allowed_hosts: <%= get_env(name="YORISHIRO_MCP_ALLOWED_HOSTS", default="[]") %>
     sse_keep_alive_seconds: <%= get_env(name="YORISHIRO_MCP_SSE_KEEP_ALIVE", default="15") %>
     session_idle_seconds: <%= get_env(name="YORISHIRO_MCP_SESSION_IDLE", default="300") %>
 <% set mcp_oauth_origin = get_env(name="YORISHIRO_MCP_OAUTH_ORIGIN", default="") %>
@@ -189,7 +189,8 @@ settings:
     # OAuth for MCP clients; clients is a JSON object mapping each client_id to its exact redirect URI.
     oauth:
       origin: '<%= mcp_oauth_origin | replace(from="'", to="''") %>'
-      clients: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS", default="{}") %>
+      # Notes only; nothing reads them.
+      clients: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS", default="[]") %>
 <% endif %>
   embedding:
     # Set query_timeout_ms to change the search wait (default 15000 ms, range 1–120000).

@@ -522,16 +522,16 @@ async fn mcp_allowed_hosts_load_and_reject_wildcards() {
     );
     guard.set(
         "YORISHIRO_MCP_ALLOWED_HOSTS",
-        "mcp.example.com,10.0.0.4:5150",
+        r#"["mcp.example.com","10.0.0.4:5150"]"#,
     );
     let config = load(&Environment::Test).unwrap();
     let settings = config.settings::<serde_json::Value>().unwrap();
     assert_eq!(
         settings["mcp"]["allowed_hosts"],
-        "mcp.example.com,10.0.0.4:5150"
+        serde_json::json!(["mcp.example.com", "10.0.0.4:5150"])
     );
 
-    guard.set("YORISHIRO_MCP_ALLOWED_HOSTS", "*");
+    guard.set("YORISHIRO_MCP_ALLOWED_HOSTS", r#"["*"]"#);
     let error = load(&Environment::Test).expect_err("wildcard MCP hosts must be rejected");
     assert!(
         error.to_string().contains("wildcard hosts")
@@ -636,7 +636,7 @@ async fn mcp_network_policy_defaults_to_any_host_and_validates_origins() {
     }
 
     // A public listener with configured hosts checks them instead of accepting any Host.
-    guard.set("YORISHIRO_MCP_ALLOWED_HOSTS", "mcp.example.com");
+    guard.set("YORISHIRO_MCP_ALLOWED_HOSTS", r#"["mcp.example.com"]"#);
     let mut hosted = load(&Environment::Test).unwrap();
     hosted.server.binding = "0.0.0.0".into();
     for (host, expected) in [

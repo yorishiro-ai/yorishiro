@@ -232,8 +232,9 @@ const fn default_max_tenants() -> i32 {
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Mcp {
     pub(crate) oauth: Option<McpOAuth>,
-    /// Comma-separated Host authorities to accept; empty accepts any Host.
-    pub(crate) allowed_hosts: Option<String>,
+    /// Host authorities to accept; empty accepts any Host.
+    #[serde(default)]
+    pub(crate) allowed_hosts: Vec<String>,
     /// Seconds between keep-alive pings on an event stream, so a proxy does not close an idle one. Zero sends none.
     pub(crate) sse_keep_alive_seconds: u64,
     /// Seconds a session may sit idle before the server closes it. Zero keeps sessions until the client ends them.
@@ -244,7 +245,7 @@ impl Default for Mcp {
     fn default() -> Self {
         Self {
             oauth: None,
-            allowed_hosts: None,
+            allowed_hosts: Vec::new(),
             sse_keep_alive_seconds: 15,
             session_idle_seconds: 300,
         }
@@ -255,8 +256,15 @@ impl Default for Mcp {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct McpOAuth {
+    /// Public origin that serves the OAuth metadata and endpoints.
     pub(crate) origin: String,
-    pub(crate) clients: std::collections::BTreeMap<String, String>,
+    /// Free-form notes; nothing reads them.
+    #[serde(default)]
+    #[expect(
+        dead_code,
+        reason = "an operator's notes are kept for people, not for the code"
+    )]
+    pub(crate) clients: Vec<String>,
 }
 
 #[derive(Clone, Deserialize)]

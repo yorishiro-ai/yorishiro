@@ -2,7 +2,6 @@
 //!
 //! Both use browser approval and issue a short-lived access token bound to the intended interface.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::{Form, Query, State};
@@ -29,11 +28,10 @@ pub(crate) struct McpRestRequest;
 pub(super) struct OAuth {
     ctx: AppContext,
     origin: String,
-    clients: BTreeMap<String, String>,
 }
 
 impl OAuth {
-    pub(super) fn new(ctx: AppContext, settings: McpOAuth) -> Result<Self, String> {
+    pub(super) fn new(ctx: AppContext, settings: &McpOAuth) -> Result<Self, String> {
         let origin = reqwest::Url::parse(&settings.origin).map_err(|e| e.to_string())?;
         if !matches!(origin.scheme(), "https" | "http")
             || origin.path() != "/"
@@ -42,17 +40,9 @@ impl OAuth {
         {
             return Err("settings.mcp.oauth.origin must be an origin".into());
         }
-        for redirect in settings.clients.values() {
-            let url = reqwest::Url::parse(redirect).map_err(|e| e.to_string())?;
-            let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-            if url.fragment().is_some() || !(url.scheme() == "https" || loopback) {
-                return Err("redirect URIs must be HTTPS or loopback".into());
-            }
-        }
         Ok(Self {
             ctx,
             origin: origin.origin().ascii_serialization(),
-            clients: settings.clients,
         })
     }
 
@@ -130,19 +120,13 @@ impl OAuth {
     }
 
     async fn client_exists(&self, client_id: &str) -> Result<bool, YorishiroError> {
-        if self.clients.contains_key(client_id) {
-            return Ok(true);
-        }
         mcp_oauth_clients::Model::exists(&self.ctx.db, client_id).await
     }
 
     async fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
         // A client's redirect is matched exactly against its registration.
-        let matches = if let Some(registered) = self.clients.get(client_id) {
-            registered == redirect_uri
-        } else {
-            mcp_oauth_clients::Model::matches(&self.ctx.db, client_id, redirect_uri).await?
-        };
+        let matches =
+            mcp_oauth_clients::Model::matches(&self.ctx.db, client_id, redirect_uri).await?;
         if !matches {
             return Err(YorishiroError::Unauthenticated);
         }
