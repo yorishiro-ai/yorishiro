@@ -149,6 +149,15 @@ impl OAuth {
             .any(|note| host_of(&note.url).as_deref() == Some(host.as_str()))
     }
 
+    /// RFC 8707: a token is only requested for a resource on this server. An absent parameter is accepted.
+    fn allows_resource(&self, resource: Option<&str>) -> bool {
+        let Some(resource) = resource else {
+            return true;
+        };
+        reqwest::Url::parse(resource)
+            .is_ok_and(|url| url.origin().ascii_serialization() == self.origin)
+    }
+
     async fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
         // A client's redirect is matched exactly against its registration.
         use mcp_oauth_clients::RedirectCheck;
@@ -229,6 +238,7 @@ struct AuthorizeQuery {
     redirect_uri: String,
     code_challenge_method: String,
     state: Option<String>,
+    resource: Option<String>,
 }
 
 /// RFC 6749 §4.1.2.1: once the client and redirect are validated, authorization errors go back through the redirect.
@@ -258,6 +268,13 @@ async fn authorize(
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, ApiError> {
     oauth.binding(&query.client_id, &query.redirect_uri).await?;
+    if !oauth.allows_resource(query.resource.as_deref()) {
+        return Ok(authorization_error(
+            &query.redirect_uri,
+            "invalid_target",
+            query.state.as_deref(),
+        ));
+    }
     if query.response_type != "code" {
         oauth_check("authorization_error", "unsupported_response_type");
         return Ok(authorization_error(
@@ -338,6 +355,7 @@ struct TokenRequest {
     client_secret: Option<String>,
     duration_seconds: Option<u32>,
     scope: Option<String>,
+    resource: Option<String>,
     redirect_uri: Option<String>,
 }
 
@@ -360,6 +378,9 @@ async fn token(
     headers: HeaderMap,
     Form(body): Form<TokenRequest>,
 ) -> Response {
+    if !oauth.allows_resource(body.resource.as_deref()) {
+        return token_error_response(StatusCode::BAD_REQUEST, "invalid_target");
+    }
     if body.grant_type == "client_credentials" {
         oauth_check("grant", "client_credentials");
         return exchange_client_credentials(&oauth, &headers, &body).await;

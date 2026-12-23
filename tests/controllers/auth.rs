@@ -860,6 +860,11 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let location = unsupported.headers()["location"].to_str().unwrap();
         assert!(location.starts_with(redirect), "{location}");
         assert!(location.contains("error=unsupported_response_type") && location.contains("state=xyz"), "{location}");
+        // RFC 8707: a resource on another server is refused through the validated redirect.
+        let foreign = request.get(&format!("{}&resource=https%3A%2F%2Fevil.example%2Fmcp", query(dynamic_client, redirect))).await;
+        foreign.assert_status(StatusCode::FOUND);
+        let location = foreign.headers()["location"].to_str().unwrap();
+        assert!(location.starts_with(redirect) && location.contains("error=invalid_target"), "{location}");
 
         let login = request.post("/auth/web/tenant/login").add_header("Sec-Fetch-Site", "same-origin")
             .json(&json!({"tenant_id":tenant_id,"user_name":member["user_name"],"password":member["password"]})).await;
@@ -1011,6 +1016,10 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks the grant, both client authentication methods, and rejections"
+)]
 async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
     use crate::controllers::mcp::{call_tool, initialize_with_bearer, tool_result_json};
     use crate::requests::fixtures::{
@@ -1115,6 +1124,29 @@ async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
             .await;
         scoped.assert_status(StatusCode::BAD_REQUEST);
         assert_eq!(scoped.json::<Value>()["error"], "invalid_scope");
+
+        // RFC 8707: a resource on another server is refused; this server's own is accepted.
+        let foreign = request
+            .post("/auth/mcp/token")
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", id),
+                ("client_secret", secret),
+                ("resource", "https://evil.example/mcp"),
+            ])
+            .await;
+        foreign.assert_status(StatusCode::BAD_REQUEST);
+        assert_eq!(foreign.json::<Value>()["error"], "invalid_target");
+        let own = request
+            .post("/auth/mcp/token")
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", id),
+                ("client_secret", secret),
+                ("resource", "https://yorishiro.example/mcp"),
+            ])
+            .await;
+        own.assert_status_ok();
     })
     .await;
 }
