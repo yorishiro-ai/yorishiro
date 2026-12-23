@@ -49,6 +49,8 @@ pub enum Relation {
     EntityColumnPreferences,
     #[sea_orm(has_many = "super::entity_entities::Entity")]
     EntityEntities,
+    #[sea_orm(has_many = "super::entity_reference_counts::Entity")]
+    EntityReferenceCounts,
     #[sea_orm(has_many = "super::entity_relations::Entity")]
     EntityRelations,
     #[sea_orm(has_many = "super::entity_snapshots::Entity")]
@@ -100,6 +102,12 @@ impl Related<super::entity_column_preferences::Entity> for Entity {
 impl Related<super::entity_entities::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EntityEntities.def()
+    }
+}
+
+impl Related<super::entity_reference_counts::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EntityReferenceCounts.def()
     }
 }
 

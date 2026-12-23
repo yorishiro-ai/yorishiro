@@ -237,6 +237,8 @@ actions! {
     GetEntityVersion: Entity, Read, Workspace;
     DeleteEntityVersion: Entity, Write, Workspace;
     RestoreEntityVersion: Entity, Write, Workspace;
+    RecordEntityReference: Entity, Write, Workspace;
+    GetEntityReferenceSummary: Entity, Read, Workspace;
     ListRelations: Entity, List, Workspace;
     GetRelation: Entity, Read, Workspace;
     CreateRelation: Entity, Write, Workspace;

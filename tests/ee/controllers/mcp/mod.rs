@@ -54,6 +54,8 @@ async fn tool_names_match_the_policy_action_catalog() {
         expected.insert("delete_schema_version".to_owned());
         // Following a fork authorizes as UpdateSchemaFork.
         expected.insert("follow_schema_fork".to_owned());
+        // Reading many records' reference summaries authorizes as GetEntityReferenceSummary.
+        expected.insert("list_entity_reference_summaries".to_owned());
         // The merge patch authorizes as UpdateEntity.
         expected.insert("patch_entity".to_owned());
         assert_eq!(names, expected);

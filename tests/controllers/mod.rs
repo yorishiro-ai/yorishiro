@@ -1,6 +1,7 @@
 mod access_keys;
 mod auth;
 mod entities;
+mod entity_references;
 mod entity_versions;
 mod export;
 mod groups;

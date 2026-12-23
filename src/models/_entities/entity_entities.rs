@@ -39,6 +39,8 @@ pub enum Relation {
     ComputeChunkResults,
     #[sea_orm(has_many = "super::entity_embeddings::Entity")]
     EntityEmbeddings,
+    #[sea_orm(has_many = "super::entity_reference_counts::Entity")]
+    EntityReferenceCounts,
     #[sea_orm(has_many = "super::entity_versions::Entity")]
     EntityVersions,
     #[sea_orm(
@@ -84,6 +86,12 @@ impl Related<super::compute_chunk_results::Entity> for Entity {
 impl Related<super::entity_embeddings::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EntityEmbeddings.def()
+    }
+}
+
+impl Related<super::entity_reference_counts::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EntityReferenceCounts.def()
     }
 }
 

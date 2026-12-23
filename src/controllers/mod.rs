@@ -5,6 +5,7 @@ pub(crate) mod access_keys;
 pub mod auth;
 pub(crate) mod caller_identity;
 pub mod entities;
+pub mod entity_references;
 pub mod export;
 pub(crate) mod groups;
 pub(crate) mod iam;

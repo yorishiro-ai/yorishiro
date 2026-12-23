@@ -10,6 +10,7 @@ pub use super::compute_nodes::Entity as ComputeNodes;
 pub use super::entity_column_preferences::Entity as EntityColumnPreferences;
 pub use super::entity_embeddings::Entity as EntityEmbeddings;
 pub use super::entity_entities::Entity as EntityEntities;
+pub use super::entity_reference_counts::Entity as EntityReferenceCounts;
 pub use super::entity_relations::Entity as EntityRelations;
 pub use super::entity_snapshots::Entity as EntitySnapshots;
 pub use super::entity_versions::Entity as EntityVersions;

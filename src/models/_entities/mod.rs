@@ -12,6 +12,7 @@ pub mod compute_nodes;
 pub mod entity_column_preferences;
 pub mod entity_embeddings;
 pub mod entity_entities;
+pub mod entity_reference_counts;
 pub mod entity_relations;
 pub mod entity_snapshots;
 pub mod entity_versions;
