@@ -14,10 +14,10 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::entities::{
-    CreateEntityRequest, ENTITY_PRECONDITION_DESCRIPTION, ENTITY_PROVENANCE_DESCRIPTION,
-    EntityVersionPath, FillDefaultsResponse, ListEntitiesParams, MERGE_ENTITY_DATA_DESCRIPTION,
-    PatchEntityParams, REPLACE_ENTITY_DATA_DESCRIPTION, RecallParams, ReindexResponse,
-    UndoResponse, UpdateEntityRequest,
+    BulkPatchRequest, BulkPatchResponse, CreateEntityRequest, ENTITY_PRECONDITION_DESCRIPTION,
+    ENTITY_PROVENANCE_DESCRIPTION, EntityVersionPath, FillDefaultsResponse, ListEntitiesParams,
+    MERGE_ENTITY_DATA_DESCRIPTION, PatchEntityParams, REPLACE_ENTITY_DATA_DESCRIPTION,
+    RecallParams, ReindexResponse, UndoResponse, UpdateEntityRequest,
 };
 use crate::models::entity_entities::{
     self, EntityDataUpdate, EntityDrift, EntityRecord, MigrationDryRun,
@@ -262,6 +262,26 @@ pub(crate) async fn fill_defaults(
     }))
 }
 
+async fn bulk_patch_entities(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Json(body): Json<BulkPatchRequest>,
+) -> Result<Json<BulkPatchResponse>, ApiError> {
+    let filter = crate::dtos::common::parse_filter_param(body.filter)?;
+    let updated = entity_entities::bulk_patch_for_actor(
+        &ctx,
+        &actor,
+        entity_entities::BulkPatchInput {
+            entity_ids: body.entity_ids,
+            entity_type: body.entity_type,
+            filter,
+            patch: body.patch,
+        },
+    )
+    .await?;
+    Ok(Json(BulkPatchResponse { updated }))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .tag("community")
@@ -276,6 +296,16 @@ pub fn routes() -> Routes {
             "/",
             aide::axum::routing::get_with(list_entities, |op| {
                 super::mcp::document_tool(op.id("ListEntities"), "list_entities", "List entities.")
+            }),
+        )
+        .add(
+            "/",
+            aide::axum::routing::patch_with(bulk_patch_entities, |op| {
+                super::mcp::document_tool(
+                    op.id("BulkPatchEntities"),
+                    "bulk_patch_entities",
+                    "Apply one JSON Merge Patch to every selected record (entity_ids, entity_type and/or a JSON filter), at most 100, in one transaction.",
+                )
             }),
         )
         .add(
