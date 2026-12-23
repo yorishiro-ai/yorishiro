@@ -149,17 +149,17 @@ async fn upsert(
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::entity_reference_counts::Column;
     use sea_orm::ExprTrait;
-    use sea_orm::sea_query::{Expr, Value};
+    use sea_orm::sea_query::Expr;
 
     let now = crate::data::time::now();
     // A concurrent declaration can commit out of order, so the stored time only moves forward.
-    let keep_later = Expr::cust_with_values(
-        "CASE WHEN last_at < ? THEN ? ELSE last_at END",
-        [Value::from(now), Value::from(now)],
-    );
-    let version_if_later = Expr::cust_with_values(
-        "CASE WHEN last_at < ? THEN ? ELSE last_version END",
-        [Value::from(now), Value::Int(reference.version)],
+    let keep_later = if crate::db::is_postgres(conn) {
+        Expr::cust("GREATEST(entity_reference_counts.last_at, EXCLUDED.last_at)")
+    } else {
+        Expr::cust("MAX(last_at, excluded.last_at)")
+    };
+    let version_if_later = Expr::cust(
+        "CASE WHEN entity_reference_counts.last_at < EXCLUDED.last_at THEN EXCLUDED.last_version ELSE entity_reference_counts.last_version END",
     );
     Entity::insert(ActiveModel {
         id: ActiveValue::Set(crate::db::new_id()),
@@ -181,7 +181,10 @@ async fn upsert(
             Column::Outcome,
             Column::ActorId,
         ])
-        .value(Column::Count, Expr::col(Column::Count).add(1))
+        .value(
+            Column::Count,
+            Expr::cust("entity_reference_counts.count + 1"),
+        )
         .value(Column::LastAt, keep_later)
         .value(Column::LastVersion, version_if_later)
         .value(Column::UpdatedAt, Expr::val(now))
