@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::controllers::ApiError;
 use crate::controllers::middleware::auth::{approve_caller, header_pairs};
-use crate::data::settings::McpOAuth;
+use crate::data::settings::{McpClientNote, McpOAuth};
 use crate::error::YorishiroError;
 use crate::models::access_keys::{Entity, OAuthAudience};
 use crate::models::mcp_oauth_clients;
@@ -28,6 +28,7 @@ pub(crate) struct McpRestRequest;
 pub(super) struct OAuth {
     ctx: AppContext,
     origin: String,
+    clients: Vec<McpClientNote>,
 }
 
 impl OAuth {
@@ -40,9 +41,17 @@ impl OAuth {
         {
             return Err("settings.mcp.oauth.origin must be an origin".into());
         }
+        for note in &settings.clients {
+            let url = reqwest::Url::parse(&note.url).map_err(|e| e.to_string())?;
+            let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+            if url.fragment().is_some() || !(url.scheme() == "https" || loopback) {
+                return Err("client callback URLs must be HTTPS or loopback".into());
+            }
+        }
         Ok(Self {
             ctx,
             origin: origin.origin().ascii_serialization(),
+            clients: settings.clients.clone(),
         })
     }
 
@@ -123,11 +132,29 @@ impl OAuth {
         mcp_oauth_clients::Model::exists(&self.ctx.db, client_id).await
     }
 
+    /// An empty list allows every host; otherwise the redirect's host must be one of the listed ones.
+    fn allows_host(&self, redirect_uri: &str) -> bool {
+        if self.clients.is_empty() {
+            return true;
+        }
+        let host_of = |raw: &str| {
+            reqwest::Url::parse(raw)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_owned))
+        };
+        let Some(host) = host_of(redirect_uri) else {
+            return false;
+        };
+        self.clients
+            .iter()
+            .any(|note| host_of(&note.url).as_deref() == Some(host.as_str()))
+    }
+
     async fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
         // A client's redirect is matched exactly against its registration.
         let matches =
             mcp_oauth_clients::Model::matches(&self.ctx.db, client_id, redirect_uri).await?;
-        if !matches {
+        if !matches || !self.allows_host(redirect_uri) {
             return Err(YorishiroError::Unauthenticated);
         }
         Ok(format!("{client_id}\n{redirect_uri}"))

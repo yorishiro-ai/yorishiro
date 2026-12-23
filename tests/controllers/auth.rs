@@ -603,6 +603,40 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
     }).await;
 }
 
+/// A configured client list restricts the redirect host on top of dynamic registration.
+#[tokio::test]
+async fn a_client_list_restricts_the_redirect_host() {
+    use serde_json::{Value, json};
+
+    let redirect = "http://127.0.0.1:8765/callback";
+    let overrides = [(
+        "settings.mcp.oauth",
+        json!({
+            "origin": "https://yorishiro.example",
+            "clients": [{"name": "claude", "url": redirect}]
+        }),
+    )];
+    boot_request_with::<App, _, _>(&overrides, |request, _ctx| async move {
+        let register = |uri: &str| request.post("/auth/mcp/register").json(&json!({
+            "redirect_uris": [uri], "token_endpoint_auth_method": "none"
+        }));
+        let listed = register(redirect).await;
+        listed.assert_status(StatusCode::CREATED);
+        let listed = listed.json::<Value>()["client_id"].as_str().unwrap().to_owned();
+        let other = "https://evil.example/callback";
+        let unlisted = register(other).await;
+        unlisted.assert_status(StatusCode::CREATED);
+        let unlisted = unlisted.json::<Value>()["client_id"].as_str().unwrap().to_owned();
+
+        let authorize = |client: &str, uri: &str| format!(
+            "/auth/mcp/authorize?response_type=code&client_id={client}&redirect_uri={uri}&code_challenge=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG&code_challenge_method=S256"
+        );
+        request.get(&authorize(&listed, redirect)).await.assert_status_ok();
+        request.get(&authorize(&unlisted, other)).await.assert_status(StatusCode::UNAUTHORIZED);
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn mcp_dynamic_registration_registers_public_clients() {
     use serde_json::{Value, json};
