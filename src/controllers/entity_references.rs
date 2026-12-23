@@ -44,7 +44,7 @@ async fn list_entity_reference_summaries(
     ))
 }
 
-pub fn routes() -> Routes {
+pub(crate) fn routes() -> Routes {
     Routes::new()
         .tag("community")
         .add(
