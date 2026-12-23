@@ -13,8 +13,8 @@ use loco_rs::app::AppContext;
 use serde_json::json;
 
 use crate::controllers::ApiError;
-use crate::controllers::middleware::access_log::oauth_check;
-use crate::controllers::middleware::auth::{approve_caller, header_pairs};
+use crate::controllers::middleware::access_log::{self, oauth_check};
+use crate::controllers::middleware::auth::{RequestAuth, approve_caller, header_pairs};
 use crate::data::settings::{McpClientNote, McpOAuth};
 use crate::error::YorishiroError;
 use crate::models::access_keys::{Entity, OAuthAudience};
@@ -214,9 +214,9 @@ async fn authorization_server(State(oauth): State<Arc<OAuth>>) -> Json<serde_jso
         "authorization_endpoint": format!("{}/auth/mcp/authorize", oauth.origin),
         "token_endpoint": format!("{}/auth/mcp/token", oauth.origin),
         "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
         "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["none"],
+        "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
         "registration_endpoint": format!("{}/auth/mcp/register", oauth.origin),
     });
     Json(metadata)
@@ -334,7 +334,9 @@ struct TokenRequest {
     code: Option<String>,
     code_verifier: Option<String>,
     refresh_token: Option<String>,
-    client_id: String,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    duration_seconds: Option<u32>,
     redirect_uri: Option<String>,
 }
 
@@ -354,20 +356,26 @@ fn token_response(access: &str, refresh: Option<&str>, expires_in: u32) -> Respo
 async fn token(
     State(oauth): State<Arc<OAuth>>,
     Extension(audience): Extension<OAuthAudience>,
+    headers: HeaderMap,
     Form(body): Form<TokenRequest>,
 ) -> Response {
+    if body.grant_type == "client_credentials" {
+        oauth_check("grant", "client_credentials");
+        return exchange_client_credentials(&oauth, &headers, &body).await;
+    }
     let result = match body.grant_type.as_str() {
         "authorization_code" => {
             oauth_check("grant", "authorization_code");
             async {
-                let (Some(code), Some(verifier), Some(redirect)) = (
+                let (Some(code), Some(verifier), Some(redirect), Some(client_id)) = (
                     body.code.as_deref(),
                     body.code_verifier.as_deref(),
                     body.redirect_uri.as_deref(),
+                    body.client_id.as_deref(),
                 ) else {
                     return Err(YorishiroError::Unauthenticated);
                 };
-                let binding = oauth.binding(&body.client_id, redirect).await?;
+                let binding = oauth.binding(client_id, redirect).await?;
                 let (session, refresh, seconds) = Entity::redeem_browser_code(
                     &oauth.ctx.db,
                     code,
@@ -382,15 +390,16 @@ async fn token(
         "refresh_token" => {
             oauth_check("grant", "refresh_token");
             async {
-                let token = body
-                    .refresh_token
-                    .as_deref()
-                    .ok_or(YorishiroError::Unauthenticated)?;
-                if !oauth.client_exists(&body.client_id).await? {
+                let (Some(token), Some(client_id)) =
+                    (body.refresh_token.as_deref(), body.client_id.as_deref())
+                else {
+                    return Err(YorishiroError::Unauthenticated);
+                };
+                if !oauth.client_exists(client_id).await? {
                     return Err(YorishiroError::Unauthenticated);
                 }
                 let (session, next, seconds) =
-                    Entity::refresh_oauth_session(&oauth.ctx.db, token, &body.client_id, audience)
+                    Entity::refresh_oauth_session(&oauth.ctx.db, token, client_id, audience)
                         .await?;
                 Ok((session.plaintext, Some(next), seconds))
             }
@@ -418,4 +427,58 @@ async fn token(
         )
             .into_response(),
     }
+}
+
+/// Exchanges an IAM access key for a temporary session, the machine-to-machine grant.
+///
+/// The key names its tenant and principal, so the request carries no tenant. The session keeps
+/// exactly the key's IAM permissions.
+async fn exchange_client_credentials(
+    oauth: &OAuth,
+    headers: &HeaderMap,
+    body: &TokenRequest,
+) -> Response {
+    let credential = match super::super::auth::token_credential(
+        headers,
+        body.client_id.clone(),
+        body.client_secret.clone(),
+    ) {
+        Ok(credential) => credential,
+        Err((status, error)) => return token_error_response(status, error),
+    };
+    let caller = match RequestAuth::new(&oauth.ctx)
+        .authenticate(&credential, &[])
+        .await
+    {
+        Ok(caller) => caller,
+        Err(error) => {
+            access_log::failed(&error);
+            return token_error_response(StatusCode::UNAUTHORIZED, "invalid_client");
+        }
+    };
+    match Entity::exchange_long_term_key(&oauth.ctx.db, &caller, body.duration_seconds).await {
+        Ok((key, seconds)) => token_response(&key.plaintext, None, seconds),
+        Err(YorishiroError::ValidationFailed { .. }) => {
+            token_error_response(StatusCode::BAD_REQUEST, "invalid_request")
+        }
+        Err(error @ YorishiroError::Internal(_)) => {
+            access_log::failed(&error);
+            ApiError(error).into_response()
+        }
+        Err(error) => {
+            access_log::failed(&error);
+            token_error_response(StatusCode::UNAUTHORIZED, "invalid_client")
+        }
+    }
+}
+
+fn token_error_response(status: StatusCode, error: &'static str) -> Response {
+    let mut headers = super::super::auth::credential_response_headers();
+    if status == StatusCode::UNAUTHORIZED {
+        headers.insert(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"Yorishiro\""),
+        );
+    }
+    (status, headers, Json(json!({ "error": error }))).into_response()
 }

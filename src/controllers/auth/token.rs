@@ -4,10 +4,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use loco_rs::app::AppContext;
 
-use crate::controllers::middleware::auth::{RequestAuth, extract_credential};
+use crate::controllers::middleware::auth::RequestAuth;
 use crate::dtos::auth::SessionCredentialParts;
 use crate::error::YorishiroError;
-use crate::models::access_keys::{Entity, PresentedCredential};
+use crate::models::access_keys::Entity;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub(super) struct TokenRequest {
@@ -53,7 +53,6 @@ async fn exchange_token(
     form: Result<Form<TokenRequest>, FormRejection>,
 ) -> Result<TokenResponse, (StatusCode, &'static str)> {
     let invalid_request = (StatusCode::BAD_REQUEST, "invalid_request");
-    let invalid_client = (StatusCode::UNAUTHORIZED, "invalid_client");
     let Form(form) = form.map_err(|_| invalid_request)?;
     if form.grant_type != "client_credentials" {
         return Err((StatusCode::BAD_REQUEST, "unsupported_grant_type"));
@@ -61,23 +60,7 @@ async fn exchange_token(
     if form.scope.is_some_and(|scope| !scope.is_empty()) {
         return Err((StatusCode::BAD_REQUEST, "invalid_scope"));
     }
-    let credential = match (
-        headers.contains_key(header::AUTHORIZATION),
-        form.client_id,
-        form.client_secret,
-    ) {
-        (true, None, None) => match extract_credential(headers) {
-            Some(credential @ PresentedCredential::Basic(_)) => credential,
-            _ => return Err(invalid_client),
-        },
-        (false, Some(id), Some(secret))
-            if !id.is_empty() && !secret.is_empty() && !id.contains(':') =>
-        {
-            PresentedCredential::Basic(format!("{id}:{secret}"))
-        }
-        (false, None, None) => return Err(invalid_client),
-        _ => return Err(invalid_request),
-    };
+    let credential = super::token_credential(headers, form.client_id, form.client_secret)?;
     let caller = RequestAuth::new(ctx)
         .authenticate(&credential, &[])
         .await

@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{
     HeaderMap, HeaderValue, StatusCode,
-    header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, PRAGMA, REFERRER_POLICY},
+    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_SECURITY_POLICY, PRAGMA, REFERRER_POLICY},
 };
 use loco_rs::app::AppContext;
 
@@ -20,7 +20,7 @@ use crate::dtos::auth::{
     WebLoginResponse,
 };
 use crate::error::YorishiroError;
-use crate::models::access_keys::{CreatedTenantAccessKey, SessionSource};
+use crate::models::access_keys::{CreatedTenantAccessKey, PresentedCredential, SessionSource};
 use crate::models::{tenancy, user_users};
 
 type LoginResult = (HeaderMap, Json<LoginResponse>);
@@ -30,6 +30,33 @@ pub(crate) fn credential_response_headers() -> HeaderMap {
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
     headers
+}
+
+/// The credential a token request presents: HTTP Basic, or the `client_id`/`client_secret` form fields.
+///
+/// Both forms become one Basic pair, so every token endpoint verifies the key the same way.
+pub(crate) fn token_credential(
+    headers: &HeaderMap,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<PresentedCredential<'static>, (StatusCode, &'static str)> {
+    match (
+        headers.contains_key(AUTHORIZATION),
+        client_id,
+        client_secret,
+    ) {
+        (true, None, None) => match extract_credential(headers) {
+            Some(PresentedCredential::Basic(pair)) => Ok(PresentedCredential::Basic(pair)),
+            _ => Err((StatusCode::UNAUTHORIZED, "invalid_client")),
+        },
+        (false, Some(id), Some(secret))
+            if !id.is_empty() && !secret.is_empty() && !id.contains(':') =>
+        {
+            Ok(PresentedCredential::Basic(format!("{id}:{secret}")))
+        }
+        (false, None, None) => Err((StatusCode::UNAUTHORIZED, "invalid_client")),
+        _ => Err((StatusCode::BAD_REQUEST, "invalid_request")),
+    }
 }
 
 /// Headers for the pages that collect a password and hand a one-time code to a client.
