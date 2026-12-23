@@ -1011,6 +1011,102 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
 }
 
 #[tokio::test]
+async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
+    use crate::controllers::mcp::{call_tool, initialize_with_bearer, tool_result_json};
+    use crate::requests::fixtures::{
+        TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
+    };
+    use serde_json::{Value, json};
+
+    let overrides = [(
+        "settings.mcp.oauth",
+        json!({"origin": "https://yorishiro.example"}),
+    )];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
+        let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
+        let key = request
+            .post("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {issuer}"))
+            .json(&json!({"resource_tags":{"Name":"mcp-client"}}))
+            .await
+            .json::<Value>();
+        let pair = &key["credentials"];
+        let id = pair["YORISHIRO_ACCESS_KEY_ID"].as_str().unwrap();
+        let secret = pair["YORISHIRO_SECRET_ACCESS_KEY"].as_str().unwrap();
+
+        // Discovery advertises the machine grant and both client authentication methods.
+        let server = request
+            .get("/.well-known/oauth-authorization-server")
+            .await
+            .json::<Value>();
+        for (field, value) in [
+            ("grant_types_supported", "client_credentials"),
+            (
+                "token_endpoint_auth_methods_supported",
+                "client_secret_post",
+            ),
+            (
+                "token_endpoint_auth_methods_supported",
+                "client_secret_basic",
+            ),
+        ] {
+            assert!(
+                server[field]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry == value),
+                "{field} should offer {value}: {server}"
+            );
+        }
+
+        // client_secret_post: the key pair alone names the tenant and the principal.
+        let post = request
+            .post("/auth/mcp/token")
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", id),
+                ("client_secret", secret),
+            ])
+            .await;
+        post.assert_status_ok();
+        let post = post.json::<Value>();
+        let access = post["access_token"].as_str().unwrap();
+        assert!(access.starts_with("YSIA"));
+        assert!(post["refresh_token"].is_null());
+        let session = initialize_with_bearer(&request, access).await;
+        let caller = call_tool(&request, &session, access, "get_caller_identity", json!({})).await;
+        assert_eq!(
+            tool_result_json(&caller)["user_id"],
+            json!(user.to_string())
+        );
+
+        // The same exchange over HTTP Basic.
+        let basic = request
+            .post("/auth/mcp/token")
+            .add_header("Authorization", &basic_authorization(&key))
+            .form(&[("grant_type", "client_credentials")])
+            .await;
+        basic.assert_status_ok();
+
+        // A wrong secret is refused, not exchanged.
+        let wrong = request
+            .post("/auth/mcp/token")
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", id),
+                ("client_secret", "wrong-secret"),
+            ])
+            .await;
+        wrong.assert_status(StatusCode::UNAUTHORIZED);
+        assert_eq!(wrong.json::<Value>()["error"], "invalid_client");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn signup_without_invite_creates_its_own_tenant() {
     boot_request::<App, _, _>(|request, _ctx| async move {
         request
