@@ -743,3 +743,80 @@ async fn update_keeps_stored_undeclared_keys_but_rejects_new_ones() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_bulk_patch_writes_every_selected_record() {
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let schema = json!({"name":"bulk","entity_types":{"note":{"fields":{"title":{"type":"string"},"tag":{"type":"string"}}}}});
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&schema)
+            .await
+            .assert_status(StatusCode::CREATED);
+        let mut ids = Vec::new();
+        for title in ["a", "b", "c"] {
+            let created = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"entity_type":"note","data":{"title":title}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            ids.push(
+                created.json::<Value>()["entity_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+
+        let patched = request
+            .patch("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_ids":[ids[0], ids[1]], "patch":{"tag":"by-id"}}))
+            .await;
+        patched.assert_status_ok();
+        assert_eq!(patched.json::<Value>()["updated"], 2);
+
+        // The filter is applied by the backend: in SQL on PostgreSQL, in Rust on SQLite.
+        let filtered = request
+            .patch("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note", "filter": json!({"title":"c"}).to_string(), "patch":{"tag":"by-filter"}}))
+            .await;
+        filtered.assert_status_ok();
+        assert_eq!(filtered.json::<Value>()["updated"], 1);
+
+        for (id, tag) in [(&ids[0], "by-id"), (&ids[1], "by-id"), (&ids[2], "by-filter")] {
+            let got = request
+                .get(&format!("/api/entities/{id}"))
+                .add_header("Authorization", &auth)
+                .await;
+            assert_eq!(got.json::<Value>()["data"]["tag"], tag);
+        }
+
+        // A patch the schema rejects writes nothing.
+        let rejected = request
+            .patch("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note", "patch":{"title":42}}))
+            .await;
+        assert_eq!(
+            rejected.status_code(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{}",
+            rejected.text()
+        );
+        let got = request
+            .get(&format!("/api/entities/{}", ids[0]))
+            .add_header("Authorization", &auth)
+            .await;
+        assert_eq!(got.json::<Value>()["data"]["tag"], "by-id");
+    })
+    .await;
+}

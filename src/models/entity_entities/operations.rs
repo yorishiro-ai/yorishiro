@@ -653,6 +653,148 @@ pub(crate) async fn update_for_actor(
     Ok(record)
 }
 
+/// The most records one bulk patch writes.
+pub(crate) const MAX_BULK_PATCH: usize = 100;
+
+/// One bulk patch request: the selection and the merge patch applied to each record.
+pub(crate) struct BulkPatchInput {
+    pub entity_ids: Vec<Uuid>,
+    pub entity_type: Option<String>,
+    pub filter: Option<Value>,
+    pub patch: Map<String, Value>,
+}
+
+/// Applies one merge patch to every selected record, all in one transaction.
+pub(crate) async fn bulk_patch_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    input: BulkPatchInput,
+) -> Result<usize, YorishiroError> {
+    let target = match actor.workspace_id {
+        Some(workspace_id) => WorkspaceTarget::Workspace(workspace_id),
+        None => WorkspaceTarget::Entity(input.entity_ids.first().copied().ok_or_else(|| {
+            YorishiroError::ValidationFailed {
+                message: "no workspace is selected".into(),
+                details: vec![],
+                hint:
+                    "send the workspace id in the workspace header when the selection is a filter"
+                        .into(),
+            }
+        })?),
+    };
+    let updated = WorkspaceSession::run(
+        ctx,
+        actor.clone(),
+        target,
+        Some(Action::UpdateEntity),
+        async |session| {
+            let txn = session.txn();
+            let workspace_id = session.workspace_id()?;
+            let ids = bulk_targets(txn, workspace_id, &input).await?;
+            for id in &ids {
+                let record = write_update(
+                    txn,
+                    workspace_id,
+                    *id,
+                    EntityDataUpdate::Merge(input.patch.clone()),
+                    session.ctx.user_id,
+                    None,
+                    None,
+                )
+                .await?;
+                crate::workers::embedding_sync::enqueue_after_write(
+                    ctx,
+                    workspace_id,
+                    record.id,
+                    txn,
+                )
+                .await?;
+            }
+            Ok(ids.len())
+        },
+    )
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::UpdateEntity,
+        &serde_json::json!({"updated": updated}),
+    );
+    Ok(updated)
+}
+
+/// The IDs the selection names, refused when it names more than [`MAX_BULK_PATCH`].
+async fn bulk_targets(
+    conn: &(impl ConnectionTrait + StreamTrait),
+    workspace_id: Uuid,
+    input: &BulkPatchInput,
+) -> Result<Vec<Uuid>, YorishiroError> {
+    use crate::models::_entities::entity_entities::{Column, Entity};
+
+    let scoped = || {
+        let mut select = Entity::find()
+            .filter(Column::WorkspaceId.eq(workspace_id))
+            .filter(Column::DeletedAt.is_null());
+        if !input.entity_ids.is_empty() {
+            select = select.filter(Column::Id.is_in(input.entity_ids.iter().copied()));
+        }
+        if let Some(entity_type) = &input.entity_type {
+            select = select.filter(Column::EntityType.eq(entity_type.clone()));
+        }
+        select
+    };
+    let cap = u64::try_from(MAX_BULK_PATCH).unwrap_or(u64::MAX) + 1;
+    let ids: Vec<Uuid> = match (&input.filter, crate::db::is_sqlite(conn)) {
+        // SQLite has no JSON containment operator, so the candidates are filtered in Rust.
+        (Some(filter), true) => {
+            let mut rows = scoped()
+                .select_only()
+                .column(Column::Id)
+                .column(Column::Data)
+                .into_tuple::<(Uuid, Value)>()
+                .stream(conn)
+                .await
+                .internal()?;
+            let mut ids = Vec::new();
+            while let Some((id, data)) = rows.try_next().await.internal()? {
+                if crate::models::json_containment::contains(&data, filter) {
+                    ids.push(id);
+                    if ids.len() >= usize::try_from(cap).unwrap_or(usize::MAX) {
+                        break;
+                    }
+                }
+            }
+            ids
+        }
+        (Some(filter), false) => {
+            use sea_orm::sea_query::extension::postgres::PgExpr;
+            scoped()
+                .select_only()
+                .column(Column::Id)
+                .filter(Expr::col(Column::Data).contains(Expr::val(filter.clone())))
+                .limit(cap)
+                .into_tuple::<Uuid>()
+                .all(conn)
+                .await
+                .internal()?
+        }
+        (None, _) => scoped()
+            .select_only()
+            .column(Column::Id)
+            .limit(cap)
+            .into_tuple::<Uuid>()
+            .all(conn)
+            .await
+            .internal()?,
+    };
+    if ids.len() > MAX_BULK_PATCH {
+        return Err(YorishiroError::ValidationFailed {
+            message: format!("a bulk patch writes at most {MAX_BULK_PATCH} records"),
+            details: vec![],
+            hint: "narrow the filter or split the patch into several calls".into(),
+        });
+    }
+    Ok(ids)
+}
+
 pub(crate) async fn delete_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,

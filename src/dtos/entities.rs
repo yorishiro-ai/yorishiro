@@ -144,3 +144,24 @@ pub(crate) struct EntityVersionPath {
     pub(crate) entity_id: Uuid,
     pub(crate) version: i32,
 }
+
+/// Selects the records one bulk patch writes.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct BulkPatchRequest {
+    /// Restricts the patch to these records; empty means every record the rest of the selection matches.
+    #[serde(default)]
+    pub(crate) entity_ids: Vec<Uuid>,
+    /// Restricts the patch to one entity type.
+    pub(crate) entity_type: Option<String>,
+    /// JSON-encoded containment filter, e.g. `{"status":"active"}`.
+    #[schemars(extend("x-yorishiro-json-query" = true))]
+    pub(crate) filter: Option<String>,
+    /// JSON Merge Patch applied to each record's data.
+    pub(crate) patch: serde_json::Map<String, Value>,
+}
+
+/// What one bulk patch wrote.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct BulkPatchResponse {
+    pub(crate) updated: usize,
+}

@@ -52,6 +52,7 @@ pub(crate) use operations::create_for_actor;
 pub(crate) use operations::get_for_actor;
 pub(crate) use operations::list_for_actor;
 pub(crate) use operations::update_if_token_matches;
+pub(crate) use operations::{BulkPatchInput, bulk_patch_for_actor};
 pub(crate) use operations::{delete_for_actor, update_for_actor};
 
 pub(crate) async fn workspace_for_actor(

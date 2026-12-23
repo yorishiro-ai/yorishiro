@@ -23,6 +23,7 @@ pub trait McpToolPolicy: Send + Sync {
 /// Tools that take the workspace selector when their schema does not already declare one.
 const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "archive_schema",
+    "bulk_patch_entities",
     "create_access_key",
     "create_entity",
     "create_import_job",
@@ -184,8 +185,8 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "delete_schema_version" => Some(Action::DeleteSchema),
         "follow_schema_fork" => Some(Action::UpdateSchemaFork),
         "list_entity_reference_summaries" => Some(Action::GetEntityReferenceSummary),
+        "bulk_patch_entities" | "patch_entity" => Some(Action::UpdateEntity),
         "list_stale_relations" => Some(Action::ListRelations),
-        "patch_entity" => Some(Action::UpdateEntity),
         _ => ACTIONS.get(name).copied(),
     }
 }
