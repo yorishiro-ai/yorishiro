@@ -148,7 +148,6 @@ async fn upsert(
     reference: ReferenceInput,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::entity_reference_counts::Column;
-    use sea_orm::ExprTrait;
     use sea_orm::sea_query::Expr;
 
     let now = crate::data::time::now();
