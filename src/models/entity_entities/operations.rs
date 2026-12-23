@@ -690,8 +690,19 @@ pub(crate) async fn bulk_patch_for_actor(
         async |session| {
             let txn = session.txn();
             let workspace_id = session.workspace_id()?;
-            let ids = bulk_targets(txn, workspace_id, &input).await?;
+            let mut ids = bulk_targets(txn, workspace_id, &input).await?;
+            // Lock every target in a stable order first: a single PATCH locks one entity before the
+            // workspace row, so writing as we select could close a lock cycle. The second lock is the same one.
+            ids.sort();
             for id in &ids {
+                crate::models::entity_versions::lock_entity(txn, workspace_id, *id).await?;
+            }
+            let mut updated = 0;
+            for id in &ids {
+                // The selection was read before the locks; a record that no longer matches is left alone.
+                if !selection_matches(txn, workspace_id, &input, *id).await? {
+                    continue;
+                }
                 let record = write_update(
                     txn,
                     workspace_id,
@@ -709,8 +720,9 @@ pub(crate) async fn bulk_patch_for_actor(
                     txn,
                 )
                 .await?;
+                updated += 1;
             }
-            Ok(ids.len())
+            Ok(updated)
         },
     )
     .await?;
@@ -719,6 +731,34 @@ pub(crate) async fn bulk_patch_for_actor(
         &serde_json::json!({"updated": updated}),
     );
     Ok(updated)
+}
+
+/// Whether a locked record still satisfies the selection's type and filter.
+async fn selection_matches(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    input: &BulkPatchInput,
+    id: Uuid,
+) -> Result<bool, YorishiroError> {
+    use crate::models::_entities::entity_entities::{Column, Entity};
+
+    let Some(row) = Entity::find_by_id(id)
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null())
+        .one(conn)
+        .await
+        .internal()?
+    else {
+        return Ok(false);
+    };
+    Ok(input
+        .entity_type
+        .as_ref()
+        .is_none_or(|entity_type| row.entity_type == *entity_type)
+        && input
+            .filter
+            .as_ref()
+            .is_none_or(|filter| crate::models::json_containment::contains(&row.data, filter)))
 }
 
 /// The IDs the selection names, refused when it names more than [`MAX_BULK_PATCH`].

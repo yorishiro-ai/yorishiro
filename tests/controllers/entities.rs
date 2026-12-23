@@ -800,6 +800,19 @@ async fn a_bulk_patch_writes_every_selected_record() {
             assert_eq!(got.json::<Value>()["data"]["tag"], tag);
         }
 
+        // A misspelled selector is refused rather than becoming an unscoped write.
+        let misspelled = request
+            .patch("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_id": ids[0], "patch":{"tag":"typo"}}))
+            .await;
+        assert_eq!(
+            misspelled.status_code(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{}",
+            misspelled.text()
+        );
+
         // A patch the schema rejects writes nothing.
         let rejected = request
             .patch("/api/entities")
