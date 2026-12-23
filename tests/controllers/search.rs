@@ -195,6 +195,17 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
             assert_eq!(body["index"]["has_failed_embeddings"], false, "{body}");
         }
 
+        // `omit_data` blanks each hit's body and keeps the hit.
+        let omitted = request
+            .get("/api/search?query_text=alpha&omit_data=true")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", tenant.workspace_id.to_string())
+            .await;
+        omitted.assert_status_ok();
+        let omitted = omitted.json::<Value>();
+        assert_eq!(omitted["hits"].as_array().unwrap().len(), 1, "{omitted}");
+        assert_eq!(omitted["hits"][0]["entity"]["data"], Value::Null);
+
         // A duplicate delivery can fail even though the same document and revision already have a vector.
         reject_long.store(true, Ordering::Relaxed);
         enqueue_for_class(
