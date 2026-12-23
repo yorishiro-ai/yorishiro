@@ -183,11 +183,15 @@ async fn summaries_stay_inside_the_selected_workspace() {
             .add_header("Authorization", &auth)
             .add_header("x-workspace-id", tenant.workspace_id.to_string())
             .await;
-        read.assert_status_ok();
-        let read: Vec<Value> = read.json();
-        assert_eq!(read.len(), 1);
-        assert_eq!(read[0]["outcomes"], json!([]));
-        assert_eq!(read[0]["last_used_at"], Value::Null);
+        read.assert_status(StatusCode::NOT_FOUND);
+
+        // An ID that names no live record is refused on the read path too.
+        request
+            .get(&format!("/api/entity-references?entity_ids={}", Uuid::new_v4()))
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", tenant.workspace_id.to_string())
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
     })
     .await;
 }
