@@ -29,7 +29,7 @@ server:
       body_limit: '<%= get_env(name="YORISHIRO_BODY_LIMIT", default="2000000") %>'
     # gzip for REST responses of 32 bytes or more, when the client sends Accept-Encoding.
     compression:
-      enable: <%= get_env(name="YORISHIRO_COMPRESSION", default="true") %>
+      enable: <%= get_env(name="YORISHIRO_COMPRESSION", default="false") %>
     request_id:
       enable: true
     logger:

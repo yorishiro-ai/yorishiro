@@ -166,7 +166,12 @@ async fn an_object_result_is_structured_content_and_a_list_stays_text() {
 /// The bridge does not pass the client's `Accept-Encoding` to the inner REST call, so gzip negotiation cannot break its JSON reader.
 #[tokio::test]
 async fn an_accept_encoding_header_does_not_break_the_bridge() {
-    boot_request::<App, _, _>(|request, ctx| async move {
+    // Compression is off by default; this test needs it on to exercise the header path.
+    let overrides = [(
+        "server.middlewares.compression.enable",
+        serde_json::json!(true),
+    )];
+    crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let response = request
