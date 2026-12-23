@@ -124,6 +124,26 @@ async fn relation_reference_snapshot_detects_target_changes_and_refreshes() {
         fresh.assert_status_ok();
         assert_eq!(fresh.json::<Vec<Value>>(), Vec::<Value>::new());
 
+        // The stale report aggregates what the filter lists.
+        let report = request
+            .get("/api/relations/stale")
+            .add_header("Authorization", &auth)
+            .await;
+        report.assert_status_ok();
+        let report = report.json::<Value>();
+        assert_eq!(report["total"], 1);
+        assert_eq!(
+            report["by_type"][0]["relation_type"],
+            listed[0]["relation_type"]
+        );
+        assert_eq!(report["by_type"][0]["count"], 1);
+        assert!(report["oldest"].is_string());
+        assert_eq!(report["items"][0]["relation_id"], relation_id);
+        assert_ne!(
+            report["items"][0]["target_updated_at"],
+            report["items"][0]["referenced_at"]
+        );
+
         let session = super::mcp::initialize(&request).await;
         let mcp_stale = super::mcp::call_tool(
             &request,
@@ -137,6 +157,15 @@ async fn relation_reference_snapshot_detects_target_changes_and_refreshes() {
             super::mcp::tool_result_json(&mcp_stale),
             Value::Array(listed)
         );
+        let mcp_report = super::mcp::call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "list_stale_relations",
+            json!({}),
+        )
+        .await;
+        assert_eq!(super::mcp::tool_result_json(&mcp_report)["total"], 1);
 
         let refreshed = request
             .patch(&format!("/api/relations/{relation_id}"))
@@ -166,6 +195,12 @@ async fn relation_reference_snapshot_detects_target_changes_and_refreshes() {
             .await
             .json::<Vec<Value>>();
         assert_eq!(listed, Vec::<Value>::new());
+        let report = request
+            .get("/api/relations/stale")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Value>();
+        assert_eq!(report["total"], 0);
         let fresh = request
             .get("/api/relations")
             .add_query_param("stale", false)

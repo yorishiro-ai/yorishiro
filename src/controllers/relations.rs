@@ -51,6 +51,16 @@ pub(crate) async fn list_relations(
     Ok(Json(records))
 }
 
+pub(crate) async fn list_stale_relations(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Query(page): Query<crate::dtos::common::PageParams>,
+) -> Result<Json<entity_relations::StaleRelations>, ApiError> {
+    Ok(Json(
+        entity_relations::stale_for_actor(&ctx, &actor, page.into()).await?,
+    ))
+}
+
 pub(crate) async fn update_relation(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -88,6 +98,12 @@ pub fn routes() -> Routes {
             "/",
             aide::axum::routing::get_with(list_relations, |op| {
                 super::mcp::document_tool(op.id("ListRelations"), "list_relations", "List relations.")
+            }),
+        )
+        .add(
+            "/stale",
+            aide::axum::routing::get_with(list_stale_relations, |op| {
+                super::mcp::document_tool(op.id("ListStaleRelations"), "list_stale_relations", "List relations whose referenced target moved on since the snapshot: the total, the oldest snapshot, a count per relation type, and the relations with their snapshot and current target state.")
             }),
         )
         .add(
