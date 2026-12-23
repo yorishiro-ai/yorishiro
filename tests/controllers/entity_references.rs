@@ -1,11 +1,16 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+use uuid::Uuid;
 use yorishiro::App;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flow declares, repeats, refuses and reads back the evidence"
+)]
 async fn declarations_count_per_outcome_and_summarize_by_record() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -68,7 +73,7 @@ async fn declarations_count_per_outcome_and_summarize_by_record() {
         request
             .post("/api/entity-references")
             .add_header("Authorization", &auth)
-            .json(&json!({"references":[{"entity_id":uuid::Uuid::new_v4(),"scene":"chat","outcome":"used"}]}))
+            .json(&json!({"references":[{"entity_id":Uuid::new_v4(),"scene":"chat","outcome":"used"}]}))
             .await
             .assert_status(StatusCode::NOT_FOUND);
 
@@ -107,6 +112,82 @@ async fn declarations_count_per_outcome_and_summarize_by_record() {
         );
         assert_eq!(by_id(unrecorded)["outcomes"], json!([]));
         assert_eq!(by_id(unrecorded)["last_used_at"], Value::Null);
+
+        // A repeated ID describes the same evidence in every occurrence.
+        let repeated = request
+            .get(&format!("/api/entity-references?entity_ids={first},{first}"))
+            .add_header("Authorization", &auth)
+            .await;
+        repeated.assert_status_ok();
+        let repeated: Vec<Value> = repeated.json();
+        assert_eq!(repeated.len(), 2);
+        assert_eq!(repeated[0], repeated[1]);
+        assert_ne!(repeated[0]["outcomes"], json!([]));
+    })
+    .await;
+}
+
+/// A summary read selects the workspace, so it cannot disclose another workspace's evidence.
+#[tokio::test]
+async fn summaries_stay_inside_the_selected_workspace() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let schema =
+            json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
+
+        // A second workspace of the same tenant holds a record with evidence.
+        let admin =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let second = request
+            .post("/api/workspaces")
+            .add_header("Authorization", format!("Bearer {admin}"))
+            .json(&json!({"resource_tags":{"Name":"other"}}))
+            .await;
+        second.assert_status(StatusCode::CREATED);
+        let second_workspace: Uuid = serde_json::from_value(second.json::<Value>()["workspace_id"].clone())
+            .expect("second workspace");
+        let second_key =
+            crate::requests::fixtures::issue_access_key(&ctx, second_workspace, tenant.owner_id)
+                .await;
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", format!("Bearer {second_key}"))
+            .add_header("x-workspace-id", second_workspace.to_string())
+            .json(&schema)
+            .await
+            .assert_status(StatusCode::CREATED);
+        let other = request
+            .post("/api/entities")
+            .add_header("Authorization", format!("Bearer {second_key}"))
+            .add_header("x-workspace-id", second_workspace.to_string())
+            .json(&json!({"entity_type":"note","data":{"title":"other"}}))
+            .await;
+        other.assert_status(StatusCode::CREATED);
+        let other = other.json::<Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .post("/api/entity-references")
+            .add_header("Authorization", format!("Bearer {second_key}"))
+            .add_header("x-workspace-id", second_workspace.to_string())
+            .json(&json!({"references":[{"entity_id":other,"scene":"chat","outcome":"used"}]}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+
+        // Reading from the first workspace must not return the second one's evidence.
+        let read = request
+            .get(&format!("/api/entity-references?entity_ids={other}"))
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", tenant.workspace_id.to_string())
+            .await;
+        read.assert_status_ok();
+        let read: Vec<Value> = read.json();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0]["outcomes"], json!([]));
+        assert_eq!(read[0]["last_used_at"], Value::Null);
     })
     .await;
 }

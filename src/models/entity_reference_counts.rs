@@ -149,9 +149,18 @@ async fn upsert(
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::entity_reference_counts::Column;
     use sea_orm::ExprTrait;
-    use sea_orm::sea_query::Expr;
+    use sea_orm::sea_query::{Expr, Value};
 
     let now = crate::data::time::now();
+    // A concurrent declaration can commit out of order, so the stored time only moves forward.
+    let keep_later = Expr::cust_with_values(
+        "CASE WHEN last_at < ? THEN ? ELSE last_at END",
+        [Value::from(now), Value::from(now)],
+    );
+    let version_if_later = Expr::cust_with_values(
+        "CASE WHEN last_at < ? THEN ? ELSE last_version END",
+        [Value::from(now), Value::Int(reference.version)],
+    );
     Entity::insert(ActiveModel {
         id: ActiveValue::Set(crate::db::new_id()),
         workspace_id: ActiveValue::Set(workspace_id),
@@ -173,8 +182,8 @@ async fn upsert(
             Column::ActorId,
         ])
         .value(Column::Count, Expr::col(Column::Count).add(1))
-        .value(Column::LastAt, Expr::val(now))
-        .value(Column::LastVersion, Expr::val(reference.version))
+        .value(Column::LastAt, keep_later)
+        .value(Column::LastVersion, version_if_later)
         .value(Column::UpdatedAt, Expr::val(now))
         .to_owned(),
     )
@@ -197,7 +206,13 @@ pub(crate) async fn summary_for_actor(
         actor.clone(),
         WorkspaceTarget::Entity(entity_id),
         Action::GetEntityReferenceSummary,
-        async |session| Ok(summarize(session.txn(), &[entity_id]).await?.remove(0)),
+        async |session| {
+            Ok(
+                summarize(session.txn(), session.workspace_id()?, &[entity_id])
+                    .await?
+                    .remove(0),
+            )
+        },
     )
     .await
 }
@@ -228,7 +243,7 @@ pub(crate) async fn summaries_for_actor(
         actor.clone(),
         target,
         Action::GetEntityReferenceSummary,
-        async |session| summarize(session.txn(), &entity_ids).await,
+        async |session| summarize(session.txn(), session.workspace_id()?, &entity_ids).await,
     )
     .await
 }
@@ -236,11 +251,13 @@ pub(crate) async fn summaries_for_actor(
 /// Counts per outcome, summed over actors, for each requested record.
 async fn summarize(
     conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
     entity_ids: &[Uuid],
 ) -> Result<Vec<ReferenceSummary>, YorishiroError> {
     use crate::models::_entities::entity_reference_counts::Column;
 
     let rows = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::EntityId.is_in(entity_ids.iter().copied()))
         .order_by_asc(Column::EntityId)
         .order_by_asc(Column::Outcome)
@@ -266,7 +283,7 @@ async fn summarize(
     Ok(entity_ids
         .iter()
         .map(|entity_id| {
-            let outcomes = by_entity.remove(entity_id).unwrap_or_default();
+            let outcomes = by_entity.get(entity_id).cloned().unwrap_or_default();
             let last_used_at = outcomes
                 .iter()
                 .filter(|(outcome, _)| {
