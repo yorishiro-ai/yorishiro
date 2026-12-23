@@ -369,6 +369,8 @@ note "installing the current package stops all running roles before starting any
 units=(yorishiro.service yorishiro-worker.service yorishiro-jobs.service yorishiro-scheduler.service)
 docker exec "$APP" sh -ec '
   cp /etc/yorishiro/production.yaml.example /etc/yorishiro/production.yaml
+  # The MCP list settings changed shape; an administrator updates them before upgrading.
+  sed -i -E "s@^([[:space:]]*)allowed_hosts:.*@\1allowed_hosts: []@; s@^([[:space:]]*)clients:.*@\1clients: []@" /etc/yorishiro/production.yaml
   printf "\n# administrator-owned\n" >>/etc/yorishiro/production.yaml
   test -s /var/lib/yorishiro/yorishiro.sqlite3
   sha256sum /etc/yorishiro/production.yaml /var/lib/yorishiro/yorishiro.sqlite3 >/tmp/package-files.before
