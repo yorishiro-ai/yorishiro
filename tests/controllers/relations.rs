@@ -570,3 +570,121 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
     })
     .await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one target is edited in an exempt field, then in a counted field, across the filter and a refresh"
+)]
+async fn a_change_only_in_an_exempt_field_leaves_relations_fresh() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let mut schema = fixtures::general_notes();
+        let note = &mut schema["entity_types"]["note"]["fields"];
+        note["last_seen"] = json!({"type": "string", "x-stale": false});
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&schema)
+            .await
+            .assert_status(StatusCode::CREATED);
+        let source = create_note(
+            &request,
+            &auth,
+            json!({"entity_type": "note", "data": {"title": "source"}}),
+        )
+        .await;
+        let target = create_note(
+            &request,
+            &auth,
+            json!({"entity_type": "note", "data": {"title": "target"}}),
+        )
+        .await;
+        let target_path = format!("/api/entities/{}", target["entity_id"].as_str().unwrap());
+        let relation =
+            create_relation(&request, &auth, &source["entity_id"], &target["entity_id"]).await;
+        let relation_path = format!(
+            "/api/relations/{}",
+            relation["relation_id"].as_str().unwrap()
+        );
+        let stale_of = || async {
+            let response = request
+                .get(&relation_path)
+                .add_header("Authorization", &auth)
+                .await;
+            response.assert_status_ok();
+            response.json::<Value>()["stale"].clone()
+        };
+        let listed = |stale: bool| {
+            let request = &request;
+            let auth = &auth;
+            async move {
+                request
+                    .get("/api/relations")
+                    .add_query_param("stale", stale)
+                    .add_header("Authorization", auth)
+                    .await
+                    .json::<Vec<Value>>()
+                    .len()
+            }
+        };
+
+        // A visit time is the case the exemption exists for.
+        for visit in ["monday", "tuesday"] {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            request
+                .put(&target_path)
+                .add_header("Authorization", &auth)
+                .json(&json!({"data": {"title": "target", "last_seen": visit}}))
+                .await
+                .assert_status_ok();
+            assert_eq!(stale_of().await, false, "after visiting on {visit}");
+        }
+        assert_eq!(listed(false).await, 1);
+        assert_eq!(listed(true).await, 0);
+        let report = request
+            .get("/api/relations/stale")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Value>();
+        assert_eq!(report["total"], 0, "{report}");
+
+        // A change to a counted field still makes it stale, and the visit after it does not undo that.
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        request
+            .put(&target_path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "target edited", "last_seen": "tuesday"}}))
+            .await
+            .assert_status_ok();
+        assert_eq!(stale_of().await, true);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        request
+            .put(&target_path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "target edited", "last_seen": "friday"}}))
+            .await
+            .assert_status_ok();
+        assert_eq!(stale_of().await, true, "a later visit does not clear it");
+        assert_eq!(listed(true).await, 1);
+
+        // Refreshing takes a new snapshot, which later visits keep fresh.
+        request
+            .patch(&relation_path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"refresh_reference": true}))
+            .await
+            .assert_status_ok();
+        assert_eq!(stale_of().await, false);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        request
+            .put(&target_path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "target edited", "last_seen": "sunday"}}))
+            .await
+            .assert_status_ok();
+        assert_eq!(stale_of().await, false);
+    })
+    .await;
+}

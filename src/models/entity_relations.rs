@@ -129,22 +129,36 @@ fn parse_demotion_reason(model: &Model) -> Result<Option<DemotionReason>, Yorish
         .transpose()
 }
 
-fn target_is_stale(model: &Model, target: Option<(i32, DateTime<FixedOffset>)>) -> bool {
+/// What a relation compares its snapshot with: the target's current version and `updated_at`, and the time of its last change that counts for staleness.
+#[derive(Clone, Copy)]
+struct TargetState {
+    version: i32,
+    updated_at: DateTime<FixedOffset>,
+    /// `stale_basis`, or `updated_at` when every change counts.
+    basis: DateTime<FixedOffset>,
+}
+
+fn target_is_stale(model: &Model, target: Option<TargetState>) -> bool {
     let (Some(reference_version), Some(reference_updated_at)) =
         (model.reference_version, model.reference_updated_at)
     else {
         return false;
     };
-    let Some((version, updated_at)) = target else {
+    let Some(target) = target else {
         return true;
     };
-    version != reference_version
-        || updated_at.with_timezone(&Utc) != reference_updated_at.with_timezone(&Utc)
+    // A target that changed only in fields marked `x-stale: false` keeps its basis, so a snapshot of that basis is still fresh.
+    let same_basis = model
+        .reference_basis
+        .is_some_and(|basis| basis.with_timezone(&Utc) == target.basis.with_timezone(&Utc));
+    !same_basis
+        && (target.version != reference_version
+            || target.updated_at.with_timezone(&Utc) != reference_updated_at.with_timezone(&Utc))
 }
 
 fn into_record(
     model: Model,
-    target: Option<(i32, DateTime<FixedOffset>)>,
+    target: Option<TargetState>,
 ) -> Result<RelationRecord, YorishiroError> {
     let status = parse_status(&model)?;
     let demotion_reason = parse_demotion_reason(&model)?;
@@ -176,31 +190,47 @@ struct TargetStateRow {
     id: Uuid,
     version: i32,
     updated_at: DateTime<FixedOffset>,
+    stale_basis: Option<DateTime<FixedOffset>>,
+}
+
+impl From<TargetStateRow> for TargetState {
+    fn from(row: TargetStateRow) -> Self {
+        Self {
+            version: row.version,
+            updated_at: row.updated_at,
+            basis: row.stale_basis.unwrap_or(row.updated_at),
+        }
+    }
 }
 
 async fn target_state(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     target_id: Uuid,
-) -> Result<Option<(i32, DateTime<FixedOffset>)>, YorishiroError> {
+) -> Result<Option<TargetState>, YorishiroError> {
     use crate::models::_entities::entity_entities::{Column, Entity as Entities};
     let row = Entities::find()
         .select_only()
-        .columns([Column::Id, Column::Version, Column::UpdatedAt])
+        .columns([
+            Column::Id,
+            Column::Version,
+            Column::UpdatedAt,
+            Column::StaleBasis,
+        ])
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::Id.eq(target_id))
         .into_model::<TargetStateRow>()
         .one(conn)
         .await
         .internal()?;
-    Ok(row.map(|row| (row.version, row.updated_at)))
+    Ok(row.map(TargetState::from))
 }
 
 async fn target_states_for_workspaces(
     conn: &impl ConnectionTrait,
     workspaces: &[Uuid],
     target_ids: &[Uuid],
-) -> Result<std::collections::HashMap<Uuid, (i32, DateTime<FixedOffset>)>, YorishiroError> {
+) -> Result<std::collections::HashMap<Uuid, TargetState>, YorishiroError> {
     use crate::models::_entities::entity_entities::{Column, Entity as Entities};
 
     if target_ids.is_empty() {
@@ -208,7 +238,12 @@ async fn target_states_for_workspaces(
     }
     let rows = Entities::find()
         .select_only()
-        .columns([Column::Id, Column::Version, Column::UpdatedAt])
+        .columns([
+            Column::Id,
+            Column::Version,
+            Column::UpdatedAt,
+            Column::StaleBasis,
+        ])
         .filter(Column::WorkspaceId.is_in(workspaces.iter().copied()))
         .filter(Column::Id.is_in(target_ids.iter().copied()))
         .into_model::<TargetStateRow>()
@@ -217,7 +252,7 @@ async fn target_states_for_workspaces(
         .internal()?;
     Ok(rows
         .into_iter()
-        .map(|row| (row.id, (row.version, row.updated_at)))
+        .map(|row| (row.id, TargetState::from(row)))
         .collect())
 }
 
@@ -385,6 +420,12 @@ pub(crate) async fn create_with_stamps(
     let has_snapshot = stamps.reference_version.is_some() || stamps.reference_updated_at.is_some();
     let snapshot_created = !has_snapshot;
     let recapture = snapshot_created || !stamps.stale;
+    let target_now = target_state(conn, workspace_id, input.target_id).await?;
+    let reference_basis = if recapture {
+        target_now.map(|state| state.basis)
+    } else {
+        None
+    };
     let reference_version = if recapture {
         Some(target.version)
     } else {
@@ -410,6 +451,7 @@ pub(crate) async fn create_with_stamps(
         status: ActiveValue::Set(status.as_db_str().to_string()),
         reference_version: ActiveValue::Set(reference_version),
         reference_updated_at: ActiveValue::Set(reference_updated_at),
+        reference_basis: ActiveValue::Set(reference_basis),
         referenced_at: ActiveValue::Set(referenced_at),
         verified_by: ActiveValue::Set(stamps.verified_by),
         verification_method: ActiveValue::Set(stamps.verification_method),
@@ -440,7 +482,7 @@ pub(crate) async fn create_with_stamps(
             )
         }
     })?;
-    into_record(saved, Some((target.version, target.updated_at.into())))
+    into_record(saved, target_now)
 }
 
 pub(crate) async fn get(
@@ -559,7 +601,9 @@ pub(crate) async fn set_status(
         active.reference_version = ActiveValue::Set(Some(target.version));
         active.reference_updated_at = ActiveValue::Set(Some(target.updated_at.into()));
         active.referenced_at = ActiveValue::Set(Some(now));
-        Some((target.version, target.updated_at.into()))
+        let state = target_state(conn, workspace_id, existing_model.target_id).await?;
+        active.reference_basis = ActiveValue::Set(state.map(|state| state.basis));
+        state
     } else {
         None
     };
@@ -567,9 +611,10 @@ pub(crate) async fn set_status(
     let saved = active.update(conn).await.map_err(|err| {
         YorishiroError::not_found_on_missing(err, format!("relation '{}' was not found", input.id))
     })?;
-    let target = match refreshed_target {
-        Some(target) => Some(target),
-        None => target_state(conn, workspace_id, saved.target_id).await?,
+    let target = if input.refresh_reference == Some(true) {
+        refreshed_target
+    } else {
+        target_state(conn, workspace_id, saved.target_id).await?
     };
     into_record(saved, target)
 }
@@ -716,6 +761,7 @@ async fn stale_workspaces(
             target_state_column(target::Column::UpdatedAt),
             "target_updated_at",
         )
+        .column_as(target_basis_column(), "target_basis")
         .order_by_asc(Column::ReferenceUpdatedAt)
         .order_by_asc(Column::Id)
         .limit(page.limit())
@@ -758,6 +804,17 @@ struct RelationListRow {
     relation: Model,
     target_version: Option<i32>,
     target_updated_at: Option<DateTime<FixedOffset>>,
+    target_basis: Option<DateTime<FixedOffset>>,
+}
+
+impl RelationListRow {
+    fn target(&self) -> Option<TargetState> {
+        Some(TargetState {
+            version: self.target_version?,
+            updated_at: self.target_updated_at?,
+            basis: self.target_basis.or(self.target_updated_at)?,
+        })
+    }
 }
 
 /// The target's state for one column, correlated to the relation row being read.
@@ -767,11 +824,31 @@ fn target_state_column(
     column: crate::models::_entities::entity_entities::Column,
 ) -> sea_orm::sea_query::SimpleExpr {
     use crate::models::_entities::entity_entities as target;
+
+    target_state_expr(Expr::col((target::Entity, column)).into())
+}
+
+/// The time of the target's last change that counts for staleness: `stale_basis`, or `updated_at` when every change counts.
+fn target_basis_column() -> sea_orm::sea_query::SimpleExpr {
+    use crate::models::_entities::entity_entities as target;
+    use sea_orm::sea_query::Func;
+
+    target_state_expr(
+        Func::coalesce([
+            Expr::col((target::Entity, target::Column::StaleBasis)),
+            Expr::col((target::Entity, target::Column::UpdatedAt)),
+        ])
+        .into(),
+    )
+}
+
+fn target_state_expr(value: sea_orm::sea_query::SimpleExpr) -> sea_orm::sea_query::SimpleExpr {
+    use crate::models::_entities::entity_entities as target;
     use crate::models::_entities::entity_relations::Column;
 
     let mut subquery = Query::select();
     subquery
-        .expr(Expr::col((target::Entity, column)))
+        .expr(value)
         .from(target::Entity)
         .and_where(
             Expr::col((target::Entity, target::Column::Id))
@@ -800,13 +877,32 @@ fn stale_condition() -> sea_orm::Condition {
             Expr::col((target::Entity, target::Column::WorkspaceId))
                 .eq(Expr::col((Entity, Column::WorkspaceId))),
         )
-        .and_where(
-            Expr::col((target::Entity, target::Column::Version))
-                .eq(Expr::col((Entity, Column::ReferenceVersion))),
-        )
-        .and_where(
-            Expr::col((target::Entity, target::Column::UpdatedAt))
-                .eq(Expr::col((Entity, Column::ReferenceUpdatedAt))),
+        .cond_where(
+            sea_orm::Condition::any()
+                .add(
+                    sea_orm::Condition::all()
+                        .add(
+                            Expr::col((target::Entity, target::Column::Version))
+                                .eq(Expr::col((Entity, Column::ReferenceVersion))),
+                        )
+                        .add(
+                            Expr::col((target::Entity, target::Column::UpdatedAt))
+                                .eq(Expr::col((Entity, Column::ReferenceUpdatedAt))),
+                        ),
+                )
+                // A target that changed only in fields marked `x-stale: false` keeps its basis.
+                .add(
+                    sea_orm::Condition::all()
+                        .add(Expr::col((Entity, Column::ReferenceBasis)).is_not_null())
+                        .add(
+                            Expr::col((Entity, Column::ReferenceBasis)).eq(
+                                sea_orm::sea_query::Func::coalesce([
+                                    Expr::col((target::Entity, target::Column::StaleBasis)),
+                                    Expr::col((target::Entity, target::Column::UpdatedAt)),
+                                ]),
+                            ),
+                        ),
+                ),
         )
         .to_owned();
     sea_orm::Condition::all()
@@ -836,7 +932,8 @@ async fn list_workspaces(
         .column_as(
             target_state_column(target::Column::UpdatedAt),
             "target_updated_at",
-        );
+        )
+        .column_as(target_basis_column(), "target_basis");
     if let Some(source_id) = query.source_id {
         select = select.filter(Column::SourceId.eq(source_id));
     }
@@ -868,7 +965,7 @@ async fn list_workspaces(
         .internal()?;
     rows.into_iter()
         .map(|row| {
-            let target = row.target_version.zip(row.target_updated_at);
+            let target = row.target();
             into_record(row.relation, target)
         })
         .collect()

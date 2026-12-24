@@ -355,6 +355,8 @@ pub(crate) async fn restore(
     active.schema_id = ActiveValue::Set(selected.schema_id);
     active.schema_version = ActiveValue::Set(selected.schema_version);
     active.deleted_at = ActiveValue::Set(None);
+    // A restore changes the content, so the reference basis starts over.
+    active.stale_basis = ActiveValue::Set(None);
     active.updated_by = ActiveValue::Set(updated_by);
     // The quota decision depends on whether the row was a marker when we read it.
     let saved = update_if_token_matches(

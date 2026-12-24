@@ -34,6 +34,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub embedding_result_error: Option<String>,
     pub embedding_result_failed_at: Option<DateTimeWithTimeZone>,
+    pub stale_basis: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
