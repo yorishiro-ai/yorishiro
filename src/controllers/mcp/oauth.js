@@ -7,6 +7,37 @@ const button = form.querySelector("button");
 const destination = params.get("redirect_uri");
 document.querySelector("#callback").textContent = `Authorization sends a one-time code to ${destination}. Continue only if you trust this destination.`;
 form.hidden = false;
+const reuse = document.querySelector("#reuse");
+if (params.get("client_id")?.startsWith("YKIA")) {
+  fetch("/api/caller-identity", { mode: "same-origin", redirect: "error", cache: "no-store" })
+    .then(response => response.ok ? response.json() : null)
+    .then(actor => {
+      if (!actor?.user_id || actor.tenant_root) return;
+      reuse.textContent = `Connect as ${actor.yrn}`;
+      reuse.hidden = false;
+      reuse.onclick = async () => {
+        reuse.disabled = true;
+        try {
+          await approve(actor.user_id);
+        } catch {
+          status.textContent = "Sign in as the owner of this access key.";
+          reuse.hidden = true;
+        }
+      };
+    }).catch(() => {});
+}
+
+async function approve(user_id) {
+  const { redirect } = await post("./approve", {
+    client_id: params.get("client_id"),
+    redirect_uri: destination,
+    code_challenge: params.get("code_challenge"),
+    state: params.get("state"),
+    resource: params.get("resource"),
+    user_id,
+  });
+  location.assign(redirect);
+}
 
 async function post(path, data) {
   const response = await fetch(path, {
@@ -25,14 +56,7 @@ form.addEventListener("submit", async (event) => {
   button.disabled = true;
   try {
     const login = await post("/auth/web/tenant/login", Object.fromEntries(new FormData(form)));
-    const { redirect } = await post("./approve", {
-      client_id: params.get("client_id"),
-      redirect_uri: params.get("redirect_uri"),
-      code_challenge: params.get("code_challenge"),
-      state: params.get("state"),
-      user_id: login.user_id,
-    });
-    location.assign(redirect);
+    await approve(login.user_id);
   } catch {
     status.textContent = "Connection failed. Check the tenant, user name and password.";
   } finally {

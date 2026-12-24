@@ -14,6 +14,53 @@ use super::{
 const CODE_SECONDS: i64 = 120;
 
 impl Entity {
+    pub(crate) async fn oauth_client(
+        db: &DatabaseConnection,
+        prefix: &str,
+    ) -> Result<AuthContext, YorishiroError> {
+        let key = Self::find()
+            .filter(Column::KeyPrefix.eq(prefix))
+            .filter(Column::Kind.eq(CredentialKind::LongTerm.as_db_str()))
+            .one(db)
+            .await
+            .internal()?
+            .filter(Model::is_active)
+            .ok_or(YorishiroError::Unauthenticated)?;
+        if key.user_id.is_none() || key.has_root_principal(db).await? {
+            return Err(YorishiroError::Unauthenticated);
+        }
+        Ok(AuthContext {
+            tenant_id: key.tenant_id,
+            user_id: key.user_id,
+            access_key_id: key.id,
+            workspace_id: None,
+        })
+    }
+
+    // Recheck the issuing key under the membership lock before consuming a code or refresh token.
+    pub(super) async fn client_expiry(
+        txn: &DatabaseTransaction,
+        client: &str,
+        owner: &Model,
+    ) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>, YorishiroError> {
+        let Some(id) = client.strip_prefix("iam:") else {
+            return Ok(None);
+        };
+        let id = Uuid::parse_str(id).map_err(|_| YorishiroError::Unauthenticated)?;
+        let key = Self::find_by_id(id)
+            .one(txn)
+            .await
+            .internal()?
+            .filter(|key| {
+                key.is_active()
+                    && key.kind == CredentialKind::LongTerm.as_db_str()
+                    && key.tenant_id == owner.tenant_id
+                    && key.user_id == owner.user_id
+            })
+            .ok_or(YorishiroError::Unauthenticated)?;
+        Ok(key.expires_at)
+    }
+
     pub(crate) async fn approve_browser_code(
         db: &DatabaseConnection,
         actor: &AuthContext,
@@ -25,6 +72,9 @@ impl Entity {
         }
         let txn = lock(db, actor.tenant_id).await?;
         let browser = active_browser(&txn, actor.access_key_id).await?;
+        if let Some((binding, _)) = oauth_binding {
+            Self::client_expiry(&txn, super::refresh::client_of(binding), &browser).await?;
+        }
         let user_id = actor.user_id.ok_or(YorishiroError::Unauthenticated)?;
         Model::current_context(&txn, actor).await?;
         if browser.has_root_principal(&txn).await? {
@@ -99,8 +149,12 @@ impl Entity {
         let now = crate::data::time::now().fixed_offset();
         let parent_expiry = browser.expires_at.ok_or(YorishiroError::Unauthenticated)?;
         let oauth = if let Some((binding, audience)) = oauth_binding {
-            let expires_at = Self::new_refresh_expiry(now).min(parent_expiry);
-            Some((super::refresh::client_of(binding), audience, expires_at))
+            let client = super::refresh::client_of(binding);
+            let limit = Self::client_expiry(&txn, client, &pending)
+                .await?
+                .unwrap_or(parent_expiry);
+            let expires_at = Self::new_refresh_expiry(now).min(parent_expiry).min(limit);
+            Some((client, audience, expires_at))
         } else {
             None
         };

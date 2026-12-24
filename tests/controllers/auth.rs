@@ -1164,6 +1164,108 @@ async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
 }
 
 #[tokio::test]
+async fn iam_callbacks_respect_configured_hosts_and_exact_custom_urls() {
+    use crate::requests::fixtures::{
+        TenantArgs, TestTenant, create_iam_administrator, issue_tenant_key,
+    };
+    use serde_json::{Value, json};
+
+    let callback = "https://connector.example/callback";
+    let overrides = [(
+        "settings.mcp.oauth",
+        json!({
+            "origin":"https://yorishiro.example",
+            "clients":[{"name":"arbitrary label","url":callback}]
+        }),
+    )];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
+        let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
+        let key = request.post("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {issuer}"))
+            .json(&json!({"resource_tags":{"Name":"custom"}})).await.json::<Value>();
+        let id = key["credentials"]["YORISHIRO_ACCESS_KEY_ID"].as_str().unwrap();
+        let page = |uri: &str| request.get(&format!(
+            "/auth/mcp/authorize?response_type=code&client_id={id}&redirect_uri={uri}&code_challenge=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG&code_challenge_method=S256"));
+        page(callback).await.assert_status_ok();
+        page("https://connector.example/other").await.assert_status(StatusCode::UNAUTHORIZED);
+        page("https://claude.ai/api/mcp/auth_callback")
+            .await.assert_status(StatusCode::UNAUTHORIZED);
+    }).await;
+}
+
+#[tokio::test]
+async fn iam_browser_client_requires_the_owner_and_secret() {
+    use crate::requests::fixtures::{
+        TenantArgs, TestTenant, attach_managed_policy, basic_authorization, create_member,
+        issue_tenant_key, revoke_key,
+    };
+    use aws_lc_rs::digest::{SHA256, digest};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use serde_json::{Value, json};
+
+    let overrides = [
+        ("settings.rate_limit.auth_max_requests", json!(60)),
+        (
+            "settings.mcp.oauth",
+            json!({"origin":"https://yorishiro.example","clients":[]}),
+        ),
+    ];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let user = create_member(&request, &ctx, tenant.tenant_id, "owner").await;
+        attach_managed_policy(&request,&ctx,tenant.tenant_id,user.id,"AdministratorAccess").await;
+        let reader = create_member(&request, &ctx, tenant.tenant_id, "reader").await;
+        let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user.id).await;
+        let key = request.post("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {issuer}"))
+            .json(&json!({"resource_tags":{"Name":"browser"}})).await.json::<Value>();
+        let id = key["credentials"]["YORISHIRO_ACCESS_KEY_ID"].as_str().unwrap();
+        let secret = key["credentials"]["YORISHIRO_SECRET_ACCESS_KEY"].as_str().unwrap();
+        let redirect = "https://claude.ai/api/mcp/auth_callback";
+        let other = "https://chatgpt.com/connector/oauth/abc-123";
+        let verifier = URL_SAFE_NO_PAD.encode([72; 32]);
+        let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()));
+        let page = |uri: &str| request.get(&format!(
+            "/auth/mcp/authorize?response_type=code&client_id={id}&redirect_uri={uri}&code_challenge={challenge}&code_challenge_method=S256"));
+        page(redirect).await.assert_status_ok();
+        page(other).await.assert_status_ok();
+        page("https://chatgpt.com/connector_platform_oauth_redirect").await.assert_status_ok();
+        page(&format!("{other}/extra")).await.assert_status(StatusCode::UNAUTHORIZED);
+        page(&format!("{redirect}/other")).await.assert_status(StatusCode::UNAUTHORIZED);
+        let login = |name: &str| request.post("/auth/web/tenant/login")
+            .add_header("Sec-Fetch-Site","same-origin")
+            .json(&json!({"tenant_id":tenant.tenant_id,"user_name":name,"password":"hunter2-hunter2"}));
+        let approve = |cookie: &str, actor: uuid::Uuid| request.post("/auth/mcp/approve")
+            .add_header("Cookie",cookie).add_header("Sec-Fetch-Site","same-origin")
+            .json(&json!({"user_id":actor,"client_id":id,"redirect_uri":redirect,"code_challenge":challenge}));
+        let cookie = |headers: &axum::http::HeaderMap| headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+        approve(&cookie(login(&reader.user_name).await.headers()),reader.id).await.assert_status(StatusCode::UNAUTHORIZED);
+        let approved = approve(&cookie(login(&user.user_name).await.headers()),user.id).await;
+        approved.assert_status_ok();
+        let code = reqwest::Url::parse(approved.json::<Value>()["redirect"].as_str().unwrap()).unwrap()
+            .query_pairs().find(|(k,_)| k == "code").unwrap().1.into_owned();
+        let exchange = |password: &str, uri: &str| request.post("/auth/mcp/token").form(&[
+            ("grant_type","authorization_code"),("client_id",id),("client_secret",password),
+            ("code",&code),("code_verifier",&verifier),("redirect_uri",uri)]);
+        exchange("wrong",redirect).await.assert_status(StatusCode::UNAUTHORIZED);
+        exchange(secret,other).await.assert_status(StatusCode::BAD_REQUEST);
+        let token = exchange(secret,redirect).await;
+        token.assert_status_ok();
+        exchange(secret,redirect).await.assert_status(StatusCode::BAD_REQUEST);
+        let refresh = |value: &str| request.post("/auth/mcp/token")
+            .add_header("Authorization",basic_authorization(&key))
+            .form(&[("grant_type","refresh_token"),("refresh_token",value)]);
+        let next = refresh(token.json::<Value>()["refresh_token"].as_str().unwrap()).await;
+        next.assert_status_ok();
+        revoke_key(&ctx,key["access_key_id"].as_str().unwrap().parse().unwrap()).await;
+        refresh(next.json::<Value>()["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::UNAUTHORIZED);
+        page(redirect).await.assert_status(StatusCode::UNAUTHORIZED);
+    }).await;
+}
+
+#[tokio::test]
 async fn signup_without_invite_creates_its_own_tenant() {
     boot_request::<App, _, _>(|request, _ctx| async move {
         request
