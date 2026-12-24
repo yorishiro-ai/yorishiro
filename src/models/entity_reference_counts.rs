@@ -335,7 +335,8 @@ pub(crate) async fn summaries_for_actor(
                 Action::GetEntityReferenceSummary,
             )
             .await?;
-            return WorkspaceSession::read(
+            // One snapshot, so the records selected and the summaries read for them describe the same state.
+            return WorkspaceSession::snapshot_read(
                 ctx,
                 actor.clone(),
                 WorkspaceTarget::Workspace(workspace_id),
