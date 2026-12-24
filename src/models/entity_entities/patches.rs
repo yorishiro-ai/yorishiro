@@ -42,17 +42,17 @@ fn refuse(message: impl Into<String>, hint: impl Into<String>) -> YorishiroError
 }
 
 fn failure(error: &YorishiroError) -> EntityPatchFailure {
-    match error.code() {
-        Some(code) => EntityPatchFailure {
-            code: code.as_str().to_owned(),
-            message: error.to_string(),
-        },
-        // An internal error is logged where it is made, and its detail stays out of the reply.
-        None => EntityPatchFailure {
+    // An internal error is logged where it is made, and its detail stays out of the reply.
+    error.code().map_or_else(
+        || EntityPatchFailure {
             code: "internal".into(),
             message: "internal server error".into(),
         },
-    }
+        |code| EntityPatchFailure {
+            code: code.as_str().to_owned(),
+            message: error.to_string(),
+        },
+    )
 }
 
 /// Applies each record's own patch, in one request.

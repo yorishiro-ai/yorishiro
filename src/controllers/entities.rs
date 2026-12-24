@@ -376,16 +376,6 @@ pub fn routes() -> Routes {
             }),
         )
         .add(
-            "/patches",
-            aide::axum::routing::post_with(patch_each_entity, |op| {
-                super::mcp::document_tool(
-                    op.id("PatchEachEntity"),
-                    "patch_each_entity",
-                    "Apply a different JSON Merge Patch to each of up to 100 records, given as patches: [{entity_id, patch}]. Each record is written on its own: one that fails validation, conflicts or does not exist is reported in results with its error, and the others are still written.",
-                )
-            }),
-        )
-        .add(
             "/{entity_id}",
             aide::axum::routing::get_with(get_entity, |op| {
                 super::mcp::document_tool(op.id("GetEntity"), "get_entity", "Get an entity by ID.")
@@ -472,6 +462,16 @@ pub fn embedding_failure_routes() -> Routes {
                     op.id("ListEntityPage"),
                     "list_entity_page",
                     "List entities one page at a time with the filters of list_entities. Returns items, next_cursor (pass it as cursor for the next page, keeping the filters and order) and, with include_total, total_count. Sort with order_by (created_at or updated_at) and order (asc or desc).",
+                )
+            }),
+        )
+        .add(
+            "/api/entities/patches",
+            aide::axum::routing::post_with(patch_each_entity, |op| {
+                super::mcp::document_tool(
+                    op.id("PatchEachEntity"),
+                    "patch_each_entity",
+                    "Apply a different JSON Merge Patch to each of up to 100 records, given as patches: [{entity_id, patch}]. Each record is written on its own: one that fails validation, conflicts or does not exist is reported in results with its error, and the others are still written.",
                 )
             }),
         )
