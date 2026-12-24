@@ -414,8 +414,12 @@ async fn approval_session(
     State(oauth): State<Arc<OAuth>>,
     headers: HeaderMap,
 ) -> Result<(HeaderMap, Json<ApprovalSession>), ApiError> {
-    let Some(actor) = web_session_actor(&oauth.ctx, &headers).await? else {
-        return Ok(unauthenticated_session());
+    let actor = match web_session_actor(&oauth.ctx, &headers).await {
+        Ok(Some(actor)) => actor,
+        Ok(None) | Err(YorishiroError::ValidationFailed { .. }) => {
+            return Ok(unauthenticated_session());
+        }
+        Err(error) => return Err(error.into()),
     };
     let identity = match crate::models::iam::access::identity(&oauth.ctx.db, &actor).await {
         Ok(identity) => identity,
