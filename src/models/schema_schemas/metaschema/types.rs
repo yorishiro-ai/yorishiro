@@ -123,10 +123,36 @@ pub struct FieldDef {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub x_embed: bool,
+    /// Set to false on a top-level field whose changes should not make a relation to the entity stale, such as a last-seen time.
+    /// Omitted or true keeps the default: any change counts.
+    #[serde(default, rename = "x-stale", skip_serializing_if = "Option::is_none")]
+    pub x_stale: Option<bool>,
     #[serde(default, rename = "x-ui", skip_serializing_if = "Option::is_none")]
     pub x_ui: Option<Value>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
+}
+
+impl EntityTypeDef {
+    /// Whether any top-level field opts out of making relations stale.
+    pub(crate) fn has_stale_exempt_fields(&self) -> bool {
+        self.fields
+            .values()
+            .any(|field| field.x_stale == Some(false))
+    }
+
+    /// Whether `new` differs from `old` in a field that counts for staleness: any top-level key not marked `x-stale: false`.
+    pub(crate) fn changes_staleness(&self, old: &Value, new: &Value) -> bool {
+        let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
+            return old != new;
+        };
+        old.keys().chain(new.keys()).any(|key| {
+            self.fields
+                .get(key)
+                .is_none_or(|field| field.x_stale != Some(false))
+                && old.get(key) != new.get(key)
+        })
+    }
 }
 
 impl FieldDef {

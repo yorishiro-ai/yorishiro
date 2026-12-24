@@ -32,6 +32,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub demotion_reason: Option<String>,
     pub demoted_at: Option<DateTimeWithTimeZone>,
+    pub reference_basis: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

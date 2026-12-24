@@ -275,6 +275,25 @@ fn merge_patch(target: &mut Value, patch: Map<String, Value>) {
     }
 }
 
+/// The reference basis an update leaves: the time of the last change that counts for staleness.
+/// An entity type with no `x-stale: false` field has none, so every change counts and `updated_at` is the basis.
+/// `before` is the previous basis, or the previous `updated_at` when there was none.
+fn stale_basis_after(
+    entity_type_def: &schema_schemas::metaschema::EntityTypeDef,
+    old: &Value,
+    new: &Value,
+    before: DateTimeWithTimeZone,
+    now: DateTimeWithTimeZone,
+) -> ActiveValue<Option<DateTimeWithTimeZone>> {
+    if !entity_type_def.has_stale_exempt_fields() {
+        ActiveValue::Set(None)
+    } else if entity_type_def.changes_staleness(old, new) {
+        ActiveValue::Set(Some(now))
+    } else {
+        ActiveValue::Set(Some(before))
+    }
+}
+
 async fn write_update(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -295,6 +314,7 @@ async fn write_update(
         .internal()?
         .ok_or_else(|| YorishiroError::not_found(format!("entity '{id}' was not found")))?;
     let current_token = row.embedding_sync_token.clone();
+    let previous_basis = row.stale_basis;
     let existing = EntityRecord::from(row);
     if let Some(expected) = expected_updated_at
         && existing.updated_at != expected
@@ -336,10 +356,20 @@ async fn write_update(
         )
         .await?;
     }
+    let now: DateTimeWithTimeZone = crate::data::time::now().into();
+    let stale_basis = stale_basis_after(
+        entity_type_def,
+        &existing.data,
+        &data,
+        previous_basis.unwrap_or_else(|| existing.updated_at.into()),
+        now,
+    );
     let mut active = ActiveModel {
         id: ActiveValue::Unchanged(id),
         data: ActiveValue::Set(data),
         updated_by: ActiveValue::Set(updated_by),
+        updated_at: ActiveValue::Set(now),
+        stale_basis,
         ..Default::default()
     };
     if let Some(provenance) = provenance {
@@ -419,6 +449,8 @@ pub(crate) async fn write_at_schema_version(
         schema_id: ActiveValue::Set(input.schema_id),
         schema_version: ActiveValue::Set(input.schema_version),
         updated_by: input.updated_by,
+        // A fill or an undo changes the content, so the reference basis starts over.
+        stale_basis: ActiveValue::Set(None),
         ..Default::default()
     };
     if workspace_versioning == WorkspaceVersioning::Enabled {
