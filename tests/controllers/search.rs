@@ -680,6 +680,10 @@ async fn an_unavailable_workspace_does_not_spend_the_search_budget() {
 }
 
 /// A note schema without embedded fields, so entities are searchable by keyword only.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures"
+)]
 async fn keyword_note_schema(request: &loco_rs::TestServer, auth: &str) {
     request
         .post("/api/schemas")
@@ -778,17 +782,17 @@ async fn auto_search_falls_back_to_keywords_while_embeddings_change() {
             .await
             .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 
-        let auto = request
+        let fallback = request
             .get("/api/search?mode=auto&query_text=gamma")
             .add_header("Authorization", &auth)
             .await;
-        auto.assert_status_ok();
-        let auto: serde_json::Value = auto.json();
-        assert_eq!(titles(&auto), ["gamma note"]);
-        assert_eq!(auto["search"]["requested_mode"], "auto");
-        assert_eq!(auto["search"]["effective_mode"], "keyword");
-        assert_eq!(auto["search"]["degraded"], true);
-        assert_eq!(auto["search"]["reason"], "embeddings_changing");
+        fallback.assert_status_ok();
+        let fallback: serde_json::Value = fallback.json();
+        assert_eq!(titles(&fallback), ["gamma note"]);
+        assert_eq!(fallback["search"]["requested_mode"], "auto");
+        assert_eq!(fallback["search"]["effective_mode"], "keyword");
+        assert_eq!(fallback["search"]["degraded"], true);
+        assert_eq!(fallback["search"]["reason"], "embeddings_changing");
 
         let keyword = request
             .get("/api/search?mode=keyword&query_text=gamma")
