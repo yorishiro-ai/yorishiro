@@ -211,28 +211,6 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
         assert_eq!(created_at.offset().local_minus_utc(), expected_offset);
 
         let response = request
-            .get(&format!("/api/workspaces/{staging_id}/deletion-preview"))
-            .add_header("Authorization", &owner_auth)
-            .await;
-        assert_eq!(response.status_code(), StatusCode::OK);
-        let preview: serde_json::Value = response.json();
-        assert_eq!(preview["workspace_id"], staging_id.as_str());
-        assert_eq!(preview["entity_count"], 0);
-        assert_eq!(preview["reversible"], false);
-        assert_eq!(preview["can_delete"], true);
-        assert!(preview["blocked_reason"].is_null(), "{preview}");
-
-        let response = request
-            .get(&format!("/api/workspaces/{staging_id}"))
-            .add_header("Authorization", &owner_auth)
-            .await;
-        assert_eq!(
-            response.status_code(),
-            StatusCode::OK,
-            "a preview deletes nothing"
-        );
-
-        let response = request
             .delete(&format!("/api/workspaces/{staging_id}"))
             .add_header("Authorization", &owner_auth)
             .await;
@@ -243,24 +221,6 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
             .add_header("Authorization", &owner_auth)
             .await;
         assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
-
-        let response = request
-            .get(&format!("/api/workspaces/{staging_id}/deletion-preview"))
-            .add_header("Authorization", &owner_auth)
-            .await;
-        assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
-
-        let response = request
-            .get(&format!(
-                "/api/workspaces/{}/deletion-preview",
-                tenant.workspace_id
-            ))
-            .add_header("Authorization", &owner_auth)
-            .await;
-        assert_eq!(response.status_code(), StatusCode::OK);
-        let preview: serde_json::Value = response.json();
-        assert_eq!(preview["can_delete"], false, "{preview}");
-        assert!(preview["blocked_reason"].is_string(), "{preview}");
     })
     .await;
 }
@@ -711,6 +671,72 @@ async fn a_legacy_display_name_creates_a_generated_fixed_name() {
             .json(&json!({"name":"   "}))
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deletion_preview_reports_counts_and_changes_nothing() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let auth = format!("Bearer {key}");
+
+        let only = request
+            .get(&format!(
+                "/api/workspaces/{}/deletion-preview",
+                tenant.workspace_id
+            ))
+            .add_header("Authorization", &auth)
+            .await;
+        assert_eq!(only.status_code(), StatusCode::OK);
+        let only: serde_json::Value = only.json();
+        assert_eq!(only["can_delete"], false, "{only}");
+        assert!(only["blocked_reason"].is_string(), "{only}");
+
+        let created = request
+            .post("/api/workspaces")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"resource_tags":{"Name":"staging"}}))
+            .await;
+        assert_eq!(created.status_code(), StatusCode::CREATED);
+        let created: serde_json::Value = created.json();
+        let staging_id = created["workspace_id"].as_str().unwrap();
+
+        let preview = request
+            .get(&format!("/api/workspaces/{staging_id}/deletion-preview"))
+            .add_header("Authorization", &auth)
+            .await;
+        assert_eq!(preview.status_code(), StatusCode::OK);
+        let preview: serde_json::Value = preview.json();
+        assert_eq!(preview["workspace_id"], staging_id);
+        assert_eq!(preview["entity_count"], 0);
+        assert_eq!(preview["reversible"], false);
+        assert_eq!(preview["can_delete"], true);
+        assert!(preview["blocked_reason"].is_null(), "{preview}");
+
+        let still_there = request
+            .get(&format!("/api/workspaces/{staging_id}"))
+            .add_header("Authorization", &auth)
+            .await;
+        assert_eq!(
+            still_there.status_code(),
+            StatusCode::OK,
+            "a preview deletes nothing"
+        );
+
+        request
+            .delete(&format!("/api/workspaces/{staging_id}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .get(&format!("/api/workspaces/{staging_id}/deletion-preview"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
     })
     .await;
 }
