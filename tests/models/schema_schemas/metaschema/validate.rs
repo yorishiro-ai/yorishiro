@@ -210,6 +210,7 @@ fn any_field() -> impl Strategy<Value = FieldDef> {
                 items: None,
                 properties: None,
                 x_embed: false,
+                x_stale: None,
                 x_ui: None,
                 extra: serde_json::Map::new(),
             },
@@ -255,6 +256,7 @@ fn any_field() -> impl Strategy<Value = FieldDef> {
                     items,
                     properties,
                     x_embed: false,
+                    x_stale: None,
                     x_ui: None,
                     extra: serde_json::Map::new(),
                 })
