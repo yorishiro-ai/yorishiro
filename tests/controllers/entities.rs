@@ -835,6 +835,10 @@ async fn a_bulk_patch_writes_every_selected_record() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request mixes written, rejected and missing records, then reads each back"
+)]
 async fn patch_each_entity_writes_every_record_it_can_and_reports_the_rest() {
     use axum::http::StatusCode;
     use serde_json::{Value, json};
