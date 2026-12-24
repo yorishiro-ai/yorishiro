@@ -84,8 +84,13 @@ jobs:
         run: |
           mkdir -p dist-binary/ce
           tar -xzf dist/yorishiro-ce-*-amd64.tar.gz -C dist-binary/ce yorishiro
+          cache_args=(--set "app.cache-from=type=gha,scope=release-image-amd64")
+          if [ "$GITHUB_REF" = "refs/heads/develop" ]; then
+            cache_args+=(--set "app.cache-to=type=gha,mode=max,scope=release-image-amd64")
+          fi
           IMAGE=yorishiro-package-test TAG=${{ github.sha }} EDITION=ce docker buildx bake -f .github/docker/docker-bake.hcl \
-            --set "app.target=release-image" --set "app.contexts.prebuilt=dist-binary/ce" --load app
+            --set "app.target=release-image" --set "app.contexts.prebuilt=dist-binary/ce" \
+            "${cache_args[@]}" --load app
           make package-docker-check IMAGE=yorishiro-package-test:${{ github.sha }}
 
   package-build:

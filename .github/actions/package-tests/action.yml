@@ -63,25 +63,70 @@ runs:
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        ./.github/packaging/test-install.sh "dist/yorishiro-ce-${FILE_VERSION}-amd64.deb"
-        upgrade_dir=$(mktemp -d)
-        trap 'rm -r -- "$upgrade_dir"' EXIT
+        work=$(mktemp -d)
+        trap 'rm -rf -- "$work"' EXIT
+        mkdir -p "$work/logs"
+        pg_image=$(docker compose -f tests/docker-compose.yaml config --format json \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["testdb"]["image"])')
+        # Pull the shared base images once while the package checks start, so parallel checks reuse the local layers.
+        pull_pids=()
+        docker pull -q ubuntu:26.04 >/dev/null &
+        pull_pids+=("$!")
+        docker pull -q almalinux:10 >/dev/null &
+        pull_pids+=("$!")
+        docker pull -q "$pg_image" >/dev/null &
+        pull_pids+=("$!")
+        for pid in "${pull_pids[@]}"; do
+          wait "$pid" || true
+        done
+
+        test_names=()
+        test_pids=()
+        start_test() {
+          local name="$1"
+          shift
+          (
+            status=0
+            "$@" >"$work/logs/$name.log" 2>&1 || status=$?
+            printf '%s\n' "$status" >"$work/logs/$name.status"
+          ) &
+          test_names+=("$name")
+          test_pids+=("$!")
+        }
+
+        start_test install ./.github/packaging/test-install.sh "dist/yorishiro-ce-${FILE_VERSION}-amd64.deb"
         if [ -n "$PREVIOUS_RELEASE" ]; then
+          upgrade_dir="$work/upgrade"
+          mkdir -p "$upgrade_dir"
           gh release download "$PREVIOUS_RELEASE" --dir "$upgrade_dir" \
             --pattern "yorishiro-ee-${PREVIOUS_RELEASE}-amd64.deb" \
             --pattern "yorishiro-ee-${PREVIOUS_RELEASE}-amd64.rpm" --pattern checksums.txt
           (cd "$upgrade_dir" && sha256sum --check --ignore-missing checksums.txt)
+          for ext in deb rpm; do
+            cp "dist/yorishiro-ee-${FILE_VERSION}-amd64.$ext" "$upgrade_dir/"
+          done
+          start_test systemd-deb ./.github/packaging/test-systemd.sh \
+            "$upgrade_dir/yorishiro-ee-${FILE_VERSION}-amd64.deb" \
+            "$upgrade_dir/yorishiro-ee-${PREVIOUS_RELEASE}-amd64.deb"
+          start_test systemd-rpm ./.github/packaging/test-systemd.sh \
+            "$upgrade_dir/yorishiro-ee-${FILE_VERSION}-amd64.rpm" \
+            "$upgrade_dir/yorishiro-ee-${PREVIOUS_RELEASE}-amd64.rpm"
+        else
+          start_test systemd-deb ./.github/packaging/test-systemd.sh "dist/yorishiro-ee-${FILE_VERSION}-amd64.deb"
+          start_test systemd-rpm ./.github/packaging/test-systemd.sh "dist/yorishiro-ee-${FILE_VERSION}-amd64.rpm"
         fi
-        for ext in deb rpm; do
-          current="dist/yorishiro-ee-${FILE_VERSION}-amd64.$ext"
-          if [ -z "$PREVIOUS_RELEASE" ]; then
-            ./.github/packaging/test-systemd.sh "$current"
-          else
-            cp "$current" "$upgrade_dir/"
-            ./.github/packaging/test-systemd.sh "$upgrade_dir/${current##*/}" \
-              "$upgrade_dir/yorishiro-ee-${PREVIOUS_RELEASE}-amd64.$ext"
+
+        failed=0
+        for i in "${!test_pids[@]}"; do
+          wait "${test_pids[$i]}" || true
+          name="${test_names[$i]}"
+          cat "$work/logs/$name.log"
+          if [ "$(cat "$work/logs/$name.status")" != "0" ]; then
+            echo "::error::$name package test failed" >&2
+            failed=1
           fi
         done
+        exit "$failed"
 
     - name: Write release checksums
       shell: bash
@@ -109,6 +154,13 @@ runs:
         # The image packages the CE binary under test instead of compiling it again.
         mkdir -p dist-binary/ce
         tar -xzf "dist/yorishiro-ce-${FILE_VERSION}-amd64.tar.gz" -C dist-binary/ce yorishiro
+        # The release build uses the same scope per architecture, so the shared runtime layers carry over.
+        # Only develop writes the cache; validation on other refs reads the content-addressed layers.
+        cache_args=(--set "app.cache-from=type=gha,scope=release-image-amd64")
+        if [ "$GITHUB_REF" = "refs/heads/develop" ]; then
+          cache_args+=(--set "app.cache-to=type=gha,mode=max,scope=release-image-amd64")
+        fi
         IMAGE=yorishiro-package-test EDITION=ce docker buildx bake -f .github/docker/docker-bake.hcl \
-          --set "app.target=release-image" --set "app.contexts.prebuilt=dist-binary/ce" --load app
+          --set "app.target=release-image" --set "app.contexts.prebuilt=dist-binary/ce" \
+          "${cache_args[@]}" --load app
         make package-docker-check IMAGE="yorishiro-package-test:$TAG"
