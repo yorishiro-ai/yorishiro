@@ -6,13 +6,18 @@ const status = document.querySelector("#status");
 const button = form.querySelector("button");
 const destination = params.get("redirect_uri");
 document.querySelector("#callback").textContent = `Authorization sends a one-time code to ${destination}. Continue only if you trust this destination.`;
-form.hidden = false;
 const reuse = document.querySelector("#reuse");
+function showLogin() {
+  form.hidden = false;
+}
 if (params.get("client_id")?.startsWith("YKIA")) {
   fetch("./session", { mode: "same-origin", redirect: "error", cache: "no-store" })
     .then(response => response.ok ? response.json() : null)
     .then(actor => {
-      if (!actor?.authenticated || !actor.user_id || actor.tenant_root) return;
+      if (!actor?.authenticated || !actor.user_id || actor.tenant_root) {
+        showLogin();
+        return;
+      }
       reuse.textContent = `Connect as ${actor.yrn}`;
       reuse.hidden = false;
       reuse.onclick = async () => {
@@ -22,9 +27,12 @@ if (params.get("client_id")?.startsWith("YKIA")) {
         } catch {
           status.textContent = "Sign in as the owner of this access key.";
           reuse.hidden = true;
+          showLogin();
         }
       };
-    }).catch(() => {});
+    }).catch(showLogin);
+} else {
+  showLogin();
 }
 
 async function approve(user_id) {
