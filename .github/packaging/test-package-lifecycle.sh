@@ -16,8 +16,13 @@ for edition in ce ee; do
 done
 test "$(find "$PKG_DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' \) | wc -l)" -eq 8
 
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+docker pull -q almalinux:10 >/dev/null &
+rpm_pull=$!
 source "$REPO/.github/packaging/ubuntu-test-image.sh"
 UBUNTU_TEST_IMAGE=$(ubuntu_test_image)
+wait "$rpm_pull"
 
 check_prerelease_version_order() {
   local current earlier later stable
@@ -114,10 +119,29 @@ run_rpm_fresh_install_without_admin_config() {
   "
 }
 
-check_prerelease_version_order
-run_deb_colocation_refusal
-run_deb_fresh_install_without_admin_config
-run_deb_current_remove_preserves_admin_config
-run_rpm_colocation_refusal
-run_rpm_fresh_install_without_admin_config
-run_rpm_current_remove_preserves_admin_config
+case_names=(version_order deb_colocation deb_fresh_install deb_remove rpm_colocation rpm_fresh_install rpm_remove)
+case_functions=(
+  check_prerelease_version_order
+  run_deb_colocation_refusal
+  run_deb_fresh_install_without_admin_config
+  run_deb_current_remove_preserves_admin_config
+  run_rpm_colocation_refusal
+  run_rpm_fresh_install_without_admin_config
+  run_rpm_current_remove_preserves_admin_config
+)
+pids=()
+for i in "${!case_functions[@]}"; do
+  "${case_functions[$i]}" >"$WORK/${case_names[$i]}.log" 2>&1 &
+  pids+=("$!")
+done
+failed=0
+for i in "${!pids[@]}"; do
+  if wait "${pids[$i]}"; then
+    printf 'PASS %s\n' "${case_names[$i]}"
+  else
+    printf 'FAIL %s\n' "${case_names[$i]}" >&2
+    cat "$WORK/${case_names[$i]}.log" >&2
+    failed=1
+  fi
+done
+[ "$failed" -eq 0 ]

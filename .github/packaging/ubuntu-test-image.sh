@@ -2,6 +2,8 @@
 ubuntu_test_image() (
   set -euo pipefail
   local context image=yorishiro-ubuntu-package-test:26.04
+  exec 9>"${TMPDIR:-/tmp}/yorishiro-ubuntu-package-test.lock"
+  flock 9
   context=$(mktemp -d) || exit 1
   trap 'rm -f -- "$context/ca-bundle.crt"; rmdir -- "$context"' EXIT
   cp -L -- /etc/ssl/certs/ca-certificates.crt "$context/ca-bundle.crt" || exit 1

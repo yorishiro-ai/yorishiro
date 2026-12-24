@@ -11,13 +11,17 @@ trap 'rm -rf "$WORK"' EXIT
 
 for case_name in renamed missing wrong-version; do
   mkdir -p "$WORK/$case_name"
-  cp "$DIST"/*.tar.gz "$DIST"/*.deb "$DIST"/*.rpm "$WORK/$case_name/"
+  # Hard links keep the large archives from being copied three times.
+  # The one package whose metadata is rewritten is unlinked first, so its directory entry is new.
+  cp -l "$DIST"/*.tar.gz "$DIST"/*.deb "$DIST"/*.rpm "$WORK/$case_name/" 2>/dev/null \
+    || cp "$DIST"/*.tar.gz "$DIST"/*.deb "$DIST"/*.rpm "$WORK/$case_name/"
 done
 
 mv "$WORK/renamed/yorishiro-ce-${FILE_VERSION}-amd64.deb" "$WORK/renamed/renamed.deb"
 rm "$WORK/missing/yorishiro-ee-${FILE_VERSION}-arm64.tar.gz"
 dpkg-deb -R "$WORK/wrong-version/yorishiro-ce-${FILE_VERSION}-amd64.deb" "$WORK/control"
 sed -i "s/^Version: .*/Version: ${VERSION}.wrong-version/" "$WORK/control/DEBIAN/control"
+rm "$WORK/wrong-version/yorishiro-ce-${FILE_VERSION}-amd64.deb"
 dpkg-deb -b "$WORK/control" "$WORK/wrong-version/yorishiro-ce-${FILE_VERSION}-amd64.deb" >/dev/null
 
 for case_name in renamed missing wrong-version; do

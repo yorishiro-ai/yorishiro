@@ -52,6 +52,12 @@ runs:
         source: .
         files: .github/docker/docker-bake.hcl
         targets: release
+        # Both editions share the runtime layers; the CE target writes the shared scope once so parallel targets do not race.
+        # Only develop writes the cache, which is keyed by layer content so a Dockerfile or base image change rebuilds it.
+        set: |
+          release-ce.cache-from=type=gha,scope=release-image-${{ inputs.arch }}
+          release-ee.cache-from=type=gha,scope=release-image-${{ inputs.arch }}
+          ${{ github.ref == 'refs/heads/develop' && format('release-ce.cache-to=type=gha,mode=max,scope=release-image-{0}', inputs.arch) || '' }}
 
     - name: Record immutable build digests
       if: ${{ inputs.push == 'true' }}
