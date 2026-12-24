@@ -707,7 +707,7 @@ pub(crate) async fn deletion_preview_for_actor(
 
     let authorization = crate::db::begin_write(&ctx.db).await.internal()?;
     let workspace = get_for_actor(&authorization, actor, id).await?;
-    let may_delete = match crate::models::iam::access::require_iam_action(
+    let may_delete = crate::models::iam::access::permits_iam_action(
         &authorization,
         actor,
         Action::DeleteWorkspace,
@@ -716,12 +716,7 @@ pub(crate) async fn deletion_preview_for_actor(
             workspace_id: id,
         },
     )
-    .await
-    {
-        Ok(()) => true,
-        Err(YorishiroError::AccessDenied { .. } | YorishiroError::WorkspaceAccessDenied) => false,
-        Err(error) => return Err(error),
-    };
+    .await?;
     let remaining = Entity::find()
         .filter(
             crate::models::_entities::workspace_workspaces::Column::TenantId

@@ -744,7 +744,7 @@ async fn deletion_preview_reports_counts_and_changes_nothing() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "one workspace is prepared with retained and archived data, then previewed by an administrator and a reader"
+    reason = "one workspace is prepared with a deleted entity and an archived schema, then previewed by an administrator and a reader"
 )]
 async fn deletion_preview_counts_retained_data_and_reports_permission_refusals() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -769,16 +769,19 @@ async fn deletion_preview_counts_retained_data_and_reports_permission_refusals()
             .json(&serde_json::json!({"versioning": "enabled"}))
             .await
             .assert_status_ok();
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", &staging)
-            .json(&serde_json::json!({
-                "name": "note",
-                "entity_types": { "note": { "fields": { "title": { "type": "string", "required": true } } } }
-            }))
-            .await
-            .assert_status(StatusCode::CREATED);
+        // The second version archives the first, so the workspace holds one archived and one active schema.
+        for _ in 0..2 {
+            request
+                .post("/api/schemas")
+                .add_header("Authorization", &auth)
+                .add_header("x-workspace-id", &staging)
+                .json(&serde_json::json!({
+                    "name": "note",
+                    "entity_types": { "note": { "fields": { "title": { "type": "string", "required": true } } } }
+                }))
+                .await
+                .assert_status(StatusCode::CREATED);
+        }
         let entity = request
             .post("/api/entities")
             .add_header("Authorization", &auth)
@@ -807,7 +810,10 @@ async fn deletion_preview_counts_retained_data_and_reports_permission_refusals()
             preview["entity_count"], 1,
             "a deleted entity that versioning keeps is removed with the workspace: {preview}"
         );
-        assert_eq!(preview["schema_count"], 1, "{preview}");
+        assert_eq!(
+            preview["schema_count"], 2,
+            "the archived version counts too: {preview}"
+        );
         assert_eq!(preview["can_delete"], true, "{preview}");
 
         // A caller who may read the workspace but not delete it is told so.
