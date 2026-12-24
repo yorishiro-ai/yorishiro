@@ -10,7 +10,24 @@ const reuse = document.querySelector("#reuse");
 function showLogin() {
   form.hidden = false;
 }
-if (params.get("client_id")?.startsWith("YKIA")) {
+const ticket = new URLSearchParams(location.hash.slice(1)).get("approval");
+if (ticket && params.get("client_id")?.startsWith("YKIA")) {
+  history.replaceState(null, "", location.pathname + location.search);
+  reuse.textContent = "Approve connection";
+  reuse.hidden = false;
+  reuse.onclick = async () => {
+    reuse.disabled = true;
+    try {
+      const { redirect } = await post("./approve-link", {
+        request_query: location.search.slice(1),
+        ticket,
+      });
+      location.assign(redirect);
+    } catch {
+      status.textContent = "Approval failed. Request a new approval link.";
+    }
+  };
+} else if (params.get("client_id")?.startsWith("YKIA")) {
   fetch("./session", { mode: "same-origin", redirect: "error", cache: "no-store" })
     .then(response => response.ok ? response.json() : null)
     .then(actor => {

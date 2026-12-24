@@ -205,6 +205,8 @@ impl RouteMounts {
             .guard_credentials("/auth/cli/approve")
             .guard_credentials("/auth/cli/token")
             .guard_credentials("/auth/mcp/approve")
+            .guard_credentials("/auth/mcp/approval-link")
+            .guard_credentials("/auth/mcp/approve-link")
             .guard_credentials("/auth/mcp/token")
             .guard_credentials("/auth/mcp/register")
             .guard_credentials("/auth/rest/approve")
