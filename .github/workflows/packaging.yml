@@ -80,18 +80,32 @@ jobs:
           path: dist
           pattern: yorishiro-ce-*-amd64.tar.gz
           merge-multiple: true
-      - name: Test Docker configuration ownership and fallback
+      - name: Unpack the CE binary for Docker validation
         run: |
           mkdir -p dist-binary/ce
           tar -xzf dist/yorishiro-ce-*-amd64.tar.gz -C dist-binary/ce yorishiro
-          cache_args=(--set "app.cache-from=type=gha,scope=release-image-amd64")
-          if [ "$GITHUB_REF" = "refs/heads/develop" ]; then
-            cache_args+=(--set "app.cache-to=type=gha,mode=max,scope=release-image-amd64")
-          fi
-          IMAGE=yorishiro-package-test TAG=${{ github.sha }} EDITION=ce docker buildx bake -f .github/docker/docker-bake.hcl \
-            --set "app.target=release-image" --set "app.contexts.prebuilt=dist-binary/ce" \
-            "${cache_args[@]}" --load app
-          make package-docker-check IMAGE=yorishiro-package-test:${{ github.sha }}
+
+      - name: Build the Docker validation image
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+          IMAGE: yorishiro-package-test
+          TAG: ${{ github.sha }}
+          EDITION: ce
+        with:
+          source: .
+          files: .github/docker/docker-bake.hcl
+          targets: app
+          load: true
+          set: |
+            app.target=release-image
+            app.contexts.prebuilt=dist-binary/ce
+            app.cache-from=type=gha,scope=release-image-amd64
+
+      - name: Test Docker configuration ownership and fallback
+        env:
+          TAG: ${{ github.sha }}
+        run: make package-docker-check IMAGE="yorishiro-package-test:$TAG"
 
   package-build:
     name: Package build (${{ matrix.edition }}, ${{ matrix.arch }})
