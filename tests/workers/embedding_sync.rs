@@ -139,6 +139,8 @@ mod conflict {
         InvalidVector,
         TooLong,
         Rejected,
+        ServerError,
+        WrongWidth,
     }
 
     impl FailureKind {
@@ -146,8 +148,8 @@ mod conflict {
         fn expected_reason(self) -> &'static str {
             match self {
                 Self::Busy => "rate_limited",
-                Self::Unreachable => "provider_unavailable",
-                Self::InvalidVector => "dimension_mismatch",
+                Self::Unreachable | Self::ServerError => "provider_unavailable",
+                Self::InvalidVector | Self::WrongWidth => "dimension_mismatch",
                 Self::TooLong => "context_length_exceeded",
                 Self::Rejected => "provider_rejected",
             }
@@ -185,6 +187,30 @@ mod conflict {
                             axum::Json(serde_json::json!({"error": {"message": reason}})),
                         )
                     }),
+                ))
+                .await
+            }
+            FailureKind::ServerError => {
+                crate::http_stub::HttpStub::start(axum::Router::new().route(
+                    "/embeddings",
+                    axum::routing::post(|| async {
+                        (axum::http::StatusCode::BAD_GATEWAY, "upstream failed")
+                    }),
+                ))
+                .await
+            }
+            FailureKind::WrongWidth => {
+                crate::http_stub::HttpStub::start(axum::Router::new().route(
+                    "/embeddings",
+                    axum::routing::post(
+                        |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                            let count = body["input"].as_array().map_or(1, Vec::len);
+                            let data = (0..count)
+                                .map(|index| serde_json::json!({"index": index, "embedding": vec![0.5_f32; 767]}))
+                                .collect::<Vec<_>>();
+                            axum::Json(serde_json::json!({"data": data}))
+                        },
+                    ),
                 ))
                 .await
             }
@@ -840,6 +866,8 @@ mod conflict {
             FailureKind::InvalidVector,
             FailureKind::TooLong,
             FailureKind::Rejected,
+            FailureKind::ServerError,
+            FailureKind::WrongWidth,
         ] {
             boot_request::<App, _, _>(|request, ctx| async move {
                 let (workspace_id, entity_id) = seed(&request, &ctx).await;

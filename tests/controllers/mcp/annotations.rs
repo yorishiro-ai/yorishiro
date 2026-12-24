@@ -60,6 +60,8 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
         for (name, read_only, destructive, idempotent) in [
             ("preview_migration", true, false, true),
             ("simulate_principal_policy", true, false, true),
+            ("list_failed_embeddings", true, false, true),
+            ("retry_failed_embeddings", false, true, false),
             ("create_access_key", false, false, false),
             ("create_entity", false, false, false),
             ("create_policy_version", false, true, false),
