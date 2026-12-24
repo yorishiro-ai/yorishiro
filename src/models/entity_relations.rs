@@ -597,6 +597,9 @@ pub(crate) async fn set_status(
         }
     }
     let refreshed_target = if input.refresh_reference == Some(true) {
+        // Entity writes hold this lock, so the snapshot and the basis below describe the same state of the target.
+        crate::models::entity_versions::lock_entity(conn, workspace_id, existing_model.target_id)
+            .await?;
         let target = entity_entities::get(conn, workspace_id, existing_model.target_id).await?;
         active.reference_version = ActiveValue::Set(Some(target.version));
         active.reference_updated_at = ActiveValue::Set(Some(target.updated_at.into()));
