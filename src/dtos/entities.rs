@@ -176,6 +176,31 @@ pub(crate) struct BulkPatchRequest {
     pub(crate) patch: serde_json::Map<String, Value>,
 }
 
+/// One record and the merge patch for its own data.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EntityPatchItem {
+    pub(crate) entity_id: Uuid,
+    /// JSON Merge Patch applied to this record's data.
+    pub(crate) patch: serde_json::Map<String, Value>,
+}
+
+/// A different patch for each of up to 100 records.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PatchEachRequest {
+    pub(crate) patches: Vec<EntityPatchItem>,
+}
+
+/// What a per-record patch wrote and what it did not.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct PatchEachResponse {
+    pub(crate) updated: usize,
+    pub(crate) failed: usize,
+    /// One entry per record, in the order sent, saying whether it was written and why not.
+    pub(crate) results: Vec<entity_entities::EntityPatchOutcome>,
+}
+
 /// What one bulk patch wrote.
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct BulkPatchResponse {

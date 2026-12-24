@@ -274,7 +274,7 @@ fn merge_patch(target: &mut Value, patch: Map<String, Value>) {
     }
 }
 
-async fn write_update(
+pub(super) async fn write_update(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     id: Uuid,
