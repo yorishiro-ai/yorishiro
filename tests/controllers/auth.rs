@@ -1312,10 +1312,11 @@ async fn oauth_approval_session_check_avoids_basic_challenges() {
             }))
             .await;
         login.assert_status_ok();
+        let member_cookie = cookie(login.headers());
         let member_session = request
             .get("/auth/mcp/session")
             .add_header("Sec-Fetch-Site", "same-origin")
-            .add_header("Cookie", cookie(login.headers()))
+            .add_header("Cookie", &member_cookie)
             .await;
         member_session.assert_status_ok();
         let member_session = member_session.json::<Value>();
@@ -1326,6 +1327,23 @@ async fn oauth_approval_session_check_avoids_basic_challenges() {
             member_session["yrn"]
                 .as_str()
                 .is_some_and(|yrn| !yrn.is_empty())
+        );
+        let malformed_workspace = request
+            .get("/auth/mcp/session")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .add_header("Cookie", &member_cookie)
+            .add_header("x-workspace-id", "not-a-uuid")
+            .await;
+        malformed_workspace.assert_status_ok();
+        assert!(
+            malformed_workspace
+                .headers()
+                .get("www-authenticate")
+                .is_none()
+        );
+        assert_eq!(
+            malformed_workspace.json::<Value>(),
+            json!({"authenticated":false,"tenant_root":false})
         );
 
         let root_login = request
