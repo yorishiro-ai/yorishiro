@@ -19,6 +19,7 @@ pub(crate) async fn search_entities(
         params.limit,
     );
     query.omit_data = params.omit_data;
+    query.mode = params.mode.unwrap_or_default();
 
     let limiter = search_token_limiter(&ctx)?;
     let hits = search::search_for_actor(&ctx, &actor, &params.query_text, query, &limiter).await?;
@@ -29,7 +30,7 @@ pub fn routes() -> Routes {
     Routes::new().tag("community").prefix("api/search").add(
         "/",
         aide::axum::routing::get_with(search_entities, |op| {
-            super::mcp::document_tool(op.id("SearchEntities"), "search_entities", "Search entities by embedding similarity within one workspace. index.indexing indicates pending document embedding jobs; index.has_failed_embeddings indicates known unresolved document embedding failures.")
+            super::mcp::document_tool(op.id("SearchEntities"), "search_entities", "Search entities within one workspace. mode=semantic (default) ranks by embedding similarity; mode=keyword matches words in the data without embeddings; mode=auto falls back to keyword search while embeddings are unavailable and sets search.degraded. index.indexing indicates pending document embedding jobs; index.has_failed_embeddings indicates known unresolved document embedding failures.")
         }),
     )
 }

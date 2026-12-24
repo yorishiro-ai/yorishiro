@@ -505,6 +505,9 @@ async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pend
             let response: serde_json::Value = response.json();
             assert_eq!(titles(&response), ["indexed note"]);
             assert_eq!(response["index"]["indexing"], true);
+            assert_eq!(response["search"]["requested_mode"], "semantic");
+            assert_eq!(response["search"]["effective_mode"], "semantic");
+            assert_eq!(response["search"]["degraded"], false);
         },
         |_| async {},
     )
@@ -672,6 +675,130 @@ async fn an_unavailable_workspace_does_not_spend_the_search_budget() {
             .add_header("x-workspace-id", first.workspace_id.to_string())
             .await;
         assert_ne!(response.status_code(), StatusCode::TOO_MANY_REQUESTS);
+    })
+    .await;
+}
+
+/// A note schema without embedded fields, so entities are searchable by keyword only.
+async fn keyword_note_schema(request: &loco_rs::TestServer, auth: &str) {
+    request
+        .post("/api/schemas")
+        .add_header("Authorization", auth)
+        .json(&serde_json::json!({
+            "name": "note",
+            "entity_types": { "note": { "fields": { "title": { "type": "string", "required": true } } } }
+        }))
+        .await
+        .assert_status(StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn keyword_search_matches_words_without_embeddings() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        keyword_note_schema(&request, &auth).await;
+        for title in ["Alpha report", "beta report", "100% done", "100 done"] {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&serde_json::json!({"entity_type": "note", "data": {"title": title}}))
+                .await
+                .assert_status(StatusCode::CREATED);
+        }
+        let search = |query: &'static str| {
+            let request = &request;
+            let auth = &auth;
+            async move {
+                let response = request
+                    .get(&format!("/api/search?mode=keyword&query_text={query}"))
+                    .add_header("Authorization", auth)
+                    .await;
+                response.assert_status_ok();
+                response.json::<serde_json::Value>()
+            }
+        };
+
+        let found = search("ALPHA").await;
+        assert_eq!(titles(&found), ["Alpha report"], "matching ignores case");
+        assert_eq!(found["search"]["requested_mode"], "keyword");
+        assert_eq!(found["search"]["effective_mode"], "keyword");
+        assert_eq!(found["search"]["degraded"], false);
+        assert!(found["hits"][0]["distance"].is_null(), "{found}");
+
+        let mut both = titles(&search("report").await);
+        both.sort();
+        assert_eq!(both, ["Alpha report", "beta report"]);
+        assert_eq!(titles(&search("alpha%20report").await), ["Alpha report"]);
+        assert!(
+            titles(&search("alpha%20beta").await).is_empty(),
+            "every word must match"
+        );
+        assert_eq!(
+            titles(&search("100%25").await),
+            ["100% done"],
+            "a percent sign is literal, not a wildcard"
+        );
+        request
+            .get("/api/search?mode=keyword&query_text=%20%20")
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn auto_search_falls_back_to_keywords_while_embeddings_change() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        keyword_note_schema(&request, &auth).await;
+        request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"entity_type": "note", "data": {"title": "gamma note"}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        // Direct write: holds the workspace in the reindexing state, which a real reindex leaves as soon as it finishes.
+        yorishiro::models::workspace_workspaces::ActiveModel {
+            id: Set(tenant.workspace_id),
+            embedding_reindexing: Set(true),
+            ..Default::default()
+        }
+        .update(&ctx.db)
+        .await
+        .unwrap();
+
+        request
+            .get("/api/search?query_text=gamma")
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+
+        let auto = request
+            .get("/api/search?mode=auto&query_text=gamma")
+            .add_header("Authorization", &auth)
+            .await;
+        auto.assert_status_ok();
+        let auto: serde_json::Value = auto.json();
+        assert_eq!(titles(&auto), ["gamma note"]);
+        assert_eq!(auto["search"]["requested_mode"], "auto");
+        assert_eq!(auto["search"]["effective_mode"], "keyword");
+        assert_eq!(auto["search"]["degraded"], true);
+        assert_eq!(auto["search"]["reason"], "embeddings_changing");
+
+        let keyword = request
+            .get("/api/search?mode=keyword&query_text=gamma")
+            .add_header("Authorization", &auth)
+            .await;
+        keyword.assert_status_ok();
+        assert_eq!(
+            keyword.json::<serde_json::Value>()["search"]["degraded"],
+            false
+        );
     })
     .await;
 }
