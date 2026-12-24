@@ -825,7 +825,7 @@ fn target_state_column(
 ) -> sea_orm::sea_query::SimpleExpr {
     use crate::models::_entities::entity_entities as target;
 
-    target_state_expr(Expr::col((target::Entity, column)).into())
+    target_state_expr(Expr::col((target::Entity, column)))
 }
 
 /// The time of the target's last change that counts for staleness: `stale_basis`, or `updated_at` when every change counts.
