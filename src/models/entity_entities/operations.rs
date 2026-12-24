@@ -1042,7 +1042,15 @@ pub(crate) async fn page_for_actor(
 ) -> Result<EntityPage, YorishiroError> {
     use crate::models::iam::{access::read_workspaces, policy::Action};
     let workspaces = read_workspaces(&ctx.db, actor, Action::ListEntities).await?;
-    let txn = crate::db::begin_workspace_list(ctx, actor.tenant_id, &workspaces).await?;
+    // A total is read after the page, so both share one snapshot when a total is asked for.
+    let isolation = include_total.then_some(sea_orm::IsolationLevel::RepeatableRead);
+    let txn = crate::db::begin_workspace_list_with_isolation(
+        ctx,
+        actor.tenant_id,
+        &workspaces,
+        isolation,
+    )
+    .await?;
     let tenant_id = Some(actor.tenant_id);
     let size = page_size.max(1);
     // One row past the page says whether another page follows.
