@@ -127,6 +127,19 @@ async fn list_entities(
     Ok(Json(records))
 }
 
+async fn list_entity_page(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Query(params): Query<crate::dtos::entities::ListEntityPageParams>,
+) -> Result<Json<entity_entities::EntityPage>, ApiError> {
+    let page_size = params.page_size();
+    let include_total = params.include_total;
+    let query = params.try_into()?;
+    Ok(Json(
+        entity_entities::page_for_actor(&ctx, &actor, query, page_size, include_total).await?,
+    ))
+}
+
 async fn get_entity_drift(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -327,7 +340,17 @@ pub fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(list_entities, |op| {
-                super::mcp::document_tool(op.id("ListEntities"), "list_entities", "List entities.")
+                super::mcp::document_tool(op.id("ListEntities"), "list_entities", "List entities. Sort with order_by (created_at or updated_at) and order (asc or desc); for a total count or a cursor use list_entity_page.")
+            }),
+        )
+        .add(
+            "/page",
+            aide::axum::routing::get_with(list_entity_page, |op| {
+                super::mcp::document_tool(
+                    op.id("ListEntityPage"),
+                    "list_entity_page",
+                    "List entities one page at a time with the filters of list_entities. Returns items, next_cursor (pass it as cursor for the next page, keeping the filters and order) and, with include_total, total_count. Sort with order_by (created_at or updated_at) and order (asc or desc).",
+                )
             }),
         )
         .add(

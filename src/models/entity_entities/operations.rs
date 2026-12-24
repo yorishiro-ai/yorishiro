@@ -9,8 +9,9 @@ use uuid::Uuid;
 
 use super::validation::{resolve_entity_type, validate_data, validate_stored_data};
 use super::{
-    ActiveModel, CreateEntityInput, Entity, EntityDataUpdate, EntityProvenance, EntityRecord,
-    ListEntitiesQuery, UpdateEntityInput, WriteAtSchemaVersionInput,
+    ActiveModel, CreateEntityInput, Entity, EntityCursor, EntityDataUpdate, EntityOrderBy,
+    EntityPage, EntityProvenance, EntityRecord, ListEntitiesQuery, SortDirection,
+    UpdateEntityInput, WriteAtSchemaVersionInput,
 };
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
@@ -866,12 +867,14 @@ pub(crate) async fn delete_for_actor(
     .await
 }
 
-async fn list_workspaces(
-    conn: &(impl ConnectionTrait + StreamTrait),
+/// The rows a listing selects: scope, type, schema version, ordering and cursor, with the content filter applied in SQL where the backend can.
+/// A filter SQLite cannot push into SQL is left in the returned `Option` for the caller to apply row by row.
+fn scoped_select(
+    conn: &impl ConnectionTrait,
     workspaces: &[Uuid],
     tenant_id: Option<Uuid>,
-    mut query: ListEntitiesQuery,
-) -> Result<Vec<EntityRecord>, YorishiroError> {
+    query: &mut ListEntitiesQuery,
+) -> (Select<Entity>, Option<Json>) {
     use sea_orm::sea_query::extension::postgres::PgExpr;
 
     use crate::models::_entities::entity_entities::Column;
@@ -891,15 +894,49 @@ async fn list_workspaces(
         select = select.filter(Column::SchemaVersion.eq(schema_version));
     }
 
-    select = select
-        .order_by_desc(Column::CreatedAt)
-        .order_by_desc(Column::Id);
+    let order_column = match query.order_by {
+        EntityOrderBy::CreatedAt => Column::CreatedAt,
+        EntityOrderBy::UpdatedAt => Column::UpdatedAt,
+    };
+    let descending = query.direction == SortDirection::Desc;
+    if let Some(after) = query.after {
+        let at: DateTimeWithTimeZone = after.at.into();
+        let past = if descending {
+            Condition::any().add(order_column.lt(at)).add(
+                Condition::all()
+                    .add(order_column.eq(at))
+                    .add(Column::Id.lt(after.id)),
+            )
+        } else {
+            Condition::any().add(order_column.gt(at)).add(
+                Condition::all()
+                    .add(order_column.eq(at))
+                    .add(Column::Id.gt(after.id)),
+            )
+        };
+        select = select.filter(past);
+    }
+    select = if descending {
+        select.order_by_desc(order_column).order_by_desc(Column::Id)
+    } else {
+        select.order_by_asc(order_column).order_by_asc(Column::Id)
+    };
     let mut filter = query.filter.take();
     if !crate::db::is_sqlite(conn)
         && let Some(filter) = filter.take()
     {
         select = select.filter(Expr::col(Column::Data).contains(Expr::val(filter)));
     }
+    (select, filter)
+}
+
+async fn list_workspaces(
+    conn: &(impl ConnectionTrait + StreamTrait),
+    workspaces: &[Uuid],
+    tenant_id: Option<Uuid>,
+    mut query: ListEntitiesQuery,
+) -> Result<Vec<EntityRecord>, YorishiroError> {
+    let (select, filter) = scoped_select(conn, workspaces, tenant_id, &mut query);
     if filter.is_some() || query.due.is_some() {
         return stream_matching_entities(conn, select, filter.as_ref(), &query).await;
     }
@@ -916,6 +953,21 @@ async fn list_workspaces(
         }
     }
     Ok(records)
+}
+
+/// Whether a row satisfies the due-date check and any content filter that SQL did not apply.
+fn row_matches(row: &EntityRecord, filter: Option<&Json>, query: &ListEntitiesQuery) -> bool {
+    let matches_due = query.due.as_ref().is_none_or(|(field, cutoff)| {
+        row.data
+            .get(field)
+            .and_then(Json::as_str)
+            .is_some_and(|text| {
+                text.parse::<chrono::NaiveDate>()
+                    .is_ok_and(|date| date <= *cutoff && date.to_string() == text)
+            })
+    });
+    matches_due
+        && filter.is_none_or(|filter| crate::models::json_containment::contains(&row.data, filter))
 }
 
 async fn stream_matching_entities(
@@ -935,19 +987,7 @@ async fn stream_matching_entities(
     while (page.len() as u64) < query.page.limit()
         && let Some(mut row) = rows.try_next().await.internal()?
     {
-        let matches_due = query.due.as_ref().is_none_or(|(field, cutoff)| {
-            row.data
-                .get(field)
-                .and_then(Json::as_str)
-                .is_some_and(|text| {
-                    text.parse::<chrono::NaiveDate>()
-                        .is_ok_and(|date| date <= *cutoff && date.to_string() == text)
-                })
-        });
-        if !matches_due
-            || filter
-                .is_some_and(|filter| !crate::models::json_containment::contains(&row.data, filter))
-        {
+        if !row_matches(&row, filter, query) {
             continue;
         }
         if offset > 0 {
@@ -960,4 +1000,74 @@ async fn stream_matching_entities(
         page.push(row);
     }
     Ok(page)
+}
+
+/// Counts the entities a listing's filters match, ignoring its cursor and page size.
+async fn count_workspaces(
+    conn: &(impl ConnectionTrait + StreamTrait),
+    workspaces: &[Uuid],
+    tenant_id: Option<Uuid>,
+    mut query: ListEntitiesQuery,
+) -> Result<i64, YorishiroError> {
+    query.after = None;
+    let (select, filter) = scoped_select(conn, workspaces, tenant_id, &mut query);
+    if filter.is_none() && query.due.is_none() {
+        return select
+            .count(conn)
+            .await
+            .internal()
+            .and_then(|count| i64::try_from(count).internal());
+    }
+    let mut rows = select
+        .into_model::<EntityRecord>()
+        .stream(conn)
+        .await
+        .internal()?;
+    let mut total = 0_i64;
+    while let Some(row) = rows.try_next().await.internal()? {
+        if row_matches(&row, filter.as_ref(), &query) {
+            total += 1;
+        }
+    }
+    Ok(total)
+}
+
+/// One page of a listing in cursor order, with the total when asked for.
+pub(crate) async fn page_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    query: ListEntitiesQuery,
+    page_size: i64,
+    include_total: bool,
+) -> Result<EntityPage, YorishiroError> {
+    use crate::models::iam::{access::read_workspaces, policy::Action};
+    let workspaces = read_workspaces(&ctx.db, actor, Action::ListEntities).await?;
+    let txn = crate::db::begin_workspace_list(ctx, actor.tenant_id, &workspaces).await?;
+    let tenant_id = Some(actor.tenant_id);
+    let size = page_size.max(1);
+    // One row past the page says whether another page follows.
+    let mut lookahead = query.clone();
+    lookahead.page = crate::models::pagination::ListParams::new(Some(size.saturating_add(1)), None);
+    let (order_by, direction) = (query.order_by, query.direction);
+    let mut items = list_workspaces(&txn, &workspaces, tenant_id, lookahead).await?;
+    let has_more = items.len() > usize::try_from(size).unwrap_or(usize::MAX);
+    items.truncate(usize::try_from(size).unwrap_or(usize::MAX));
+    let next_cursor = items.last().filter(|_| has_more).map(|last| {
+        let at = match order_by {
+            EntityOrderBy::CreatedAt => last.created_at,
+            EntityOrderBy::UpdatedAt => last.updated_at,
+        };
+        EntityCursor { at, id: last.id }.encode(order_by, direction)
+    });
+    let total_count = if include_total {
+        Some(count_workspaces(&txn, &workspaces, tenant_id, query).await?)
+    } else {
+        None
+    };
+    txn.commit().await.internal()?;
+    Ok(EntityPage {
+        items,
+        total_count,
+        next_cursor,
+    })
 }

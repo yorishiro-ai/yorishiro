@@ -61,6 +61,7 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
             ("preview_migration", true, false, true),
             ("simulate_principal_policy", true, false, true),
             ("list_failed_embeddings", true, false, true),
+            ("list_entity_page", true, false, true),
             ("retry_failed_embeddings", false, true, false),
             ("preview_delete_workspace", true, false, true),
             ("delete_workspace", false, true, false),
