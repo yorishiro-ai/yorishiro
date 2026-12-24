@@ -14,7 +14,9 @@ use serde_json::json;
 
 use crate::controllers::ApiError;
 use crate::controllers::middleware::access_log::{self, oauth_check};
-use crate::controllers::middleware::auth::{RequestAuth, approve_caller, header_pairs};
+use crate::controllers::middleware::auth::{
+    RequestAuth, approve_caller, header_pairs, web_session_actor,
+};
 use crate::data::settings::{McpClientNote, McpOAuth};
 use crate::error::YorishiroError;
 use crate::models::access_keys::{Entity, OAuthAudience, PresentedCredential};
@@ -263,6 +265,7 @@ fn grant_routes(audience: OAuthAudience) -> Router<Arc<OAuth>> {
     Router::new()
         .route("/authorize", get(authorize))
         .route("/authorize.js", get(script))
+        .route("/session", get(approval_session))
         .route("/approve", post(approve))
         .route("/token", post(token))
         .layer(Extension(audience))
@@ -383,6 +386,51 @@ async fn script() -> ([(header::HeaderName, &'static str); 1], &'static str) {
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("oauth.js"),
     )
+}
+
+#[derive(serde::Serialize)]
+struct ApprovalSession {
+    authenticated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user_id: Option<uuid::Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    yrn: Option<String>,
+    tenant_root: bool,
+}
+
+fn unauthenticated_session() -> (HeaderMap, Json<ApprovalSession>) {
+    (
+        super::super::auth::credential_response_headers(),
+        Json(ApprovalSession {
+            authenticated: false,
+            user_id: None,
+            yrn: None,
+            tenant_root: false,
+        }),
+    )
+}
+
+async fn approval_session(
+    State(oauth): State<Arc<OAuth>>,
+    headers: HeaderMap,
+) -> Result<(HeaderMap, Json<ApprovalSession>), ApiError> {
+    let Some(actor) = web_session_actor(&oauth.ctx, &headers).await? else {
+        return Ok(unauthenticated_session());
+    };
+    let identity = match crate::models::iam::access::identity(&oauth.ctx.db, &actor).await {
+        Ok(identity) => identity,
+        Err(YorishiroError::Unauthenticated) => return Ok(unauthenticated_session()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok((
+        super::super::auth::credential_response_headers(),
+        Json(ApprovalSession {
+            authenticated: true,
+            user_id: identity.current.user_id,
+            yrn: Some(identity.yrn),
+            tenant_root: identity.tenant_root,
+        }),
+    ))
 }
 
 #[derive(serde::Deserialize)]
