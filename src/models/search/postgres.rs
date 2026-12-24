@@ -105,6 +105,12 @@ pub(super) fn vector_candidates(
         dimensions,
     );
     let mut knn = scoped_search(workspace_id, query);
+    // Unlike the explicit filter below, the default filter narrows the candidates themselves, so it cannot be crowded out by the candidate limit.
+    if let Some(prefilter) = &query.prefilter {
+        knn.and_where(
+            Expr::col((Alias::new("e"), Alias::new("data"))).contains(Expr::val(prefilter.clone())),
+        );
+    }
     join_embedding(
         &mut knn,
         crate::models::entity_embeddings::TABLE,

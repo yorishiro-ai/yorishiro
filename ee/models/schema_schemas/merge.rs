@@ -287,10 +287,12 @@ pub fn apply_plan(
                                     || EntityTypeDef {
                                         description: None,
                                         fields: std::collections::BTreeMap::default(),
+                                        search_default_filter: None,
                                     },
                                     |t| EntityTypeDef {
                                         description: t.description.clone(),
                                         fields: std::collections::BTreeMap::default(),
+                                        search_default_filter: t.search_default_filter.clone(),
                                     },
                                 )
                             })

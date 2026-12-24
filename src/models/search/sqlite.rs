@@ -21,6 +21,7 @@ pub(super) async fn candidates(
     if let Some(filter) = &query.filter {
         rows.retain(|row| crate::models::json_containment::contains(&row.entity.data, filter));
     }
+    rows.retain(|row| super::passes_prefilter(query, &row.entity.data));
     Ok(rows)
 }
 
@@ -48,6 +49,10 @@ pub(super) fn vector_candidates(
         .expr_as(Expr::val(true), "matches_filter")
         .and_where(embedding.is_not_null())
         .order_by_expr(distance, Order::Asc)
-        .limit(ANN_CANDIDATE_LIMIT.cast_unsigned());
+        .limit(if query.prefilter.is_some() {
+            super::PREFILTERED_SCAN_LIMIT
+        } else {
+            ANN_CANDIDATE_LIMIT.cast_unsigned()
+        });
     knn
 }

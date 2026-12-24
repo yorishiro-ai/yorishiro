@@ -22,6 +22,15 @@ pub struct EntityTypeDef {
     #[serde(default)]
     pub description: Option<String>,
     pub fields: BTreeMap<String, FieldDef>,
+    /// A JSON containment filter that `search_entities` applies to this type when the caller names the type and passes no `filter`.
+    /// For example `{"status": "active"}` keeps archived records out of ordinary searches.
+    /// Listing is unaffected, and a search can turn it off with `default_filter=false`.
+    #[serde(
+        default,
+        rename = "x-search-default-filter",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub search_default_filter: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

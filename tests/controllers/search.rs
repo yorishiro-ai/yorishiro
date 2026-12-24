@@ -908,6 +908,97 @@ async fn configured_live_provider_embeds_stores_and_searches() {
 
 /// The whole semantic path with the model only in the worker: the server enqueues the query, a worker embeds it as `Query`, and the vector ranks the entities.
 #[tokio::test]
+async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
+    let (provider, _server, _inputs) = keyword_provider(768).await;
+    boot_with_query_worker(provider.clone(), |request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({
+                "name": "note",
+                "entity_types": { "note": {
+                    "fields": {
+                        "title": { "type": "string", "required": true, "x-embed": true },
+                        "status": { "type": "string" }
+                    },
+                    "x-search-default-filter": { "status": "active" }
+                } }
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        for (title, status) in [
+            ("alpha plan", "active"),
+            ("beta plan", "archived"),
+            ("gamma plan", "active"),
+        ] {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&serde_json::json!({
+                    "entity_type": "note", "data": { "title": title, "status": status }
+                }))
+                .await
+                .assert_status(StatusCode::CREATED);
+        }
+        wait_embedded(&ctx, setup.workspace_id, 3).await;
+
+        let search = |extra: &'static str| {
+            let request = &request;
+            let auth = &auth;
+            async move {
+                let response = request
+                    .get(&format!("/api/search?query_text=beta&limit=5{extra}"))
+                    .add_header("Authorization", auth)
+                    .await;
+                response.assert_status_ok();
+                response.json::<serde_json::Value>()
+            }
+        };
+
+        let narrowed = search("&entity_type=note").await;
+        assert!(
+            !titles(&narrowed).contains(&"beta plan".to_owned()),
+            "{narrowed}"
+        );
+        assert_eq!(
+            narrowed["search"]["default_filter"],
+            serde_json::json!({"status": "active"})
+        );
+
+        let unnarrowed = search("&entity_type=note&default_filter=false").await;
+        assert_eq!(titles(&unnarrowed)[0], "beta plan", "{unnarrowed}");
+        assert!(
+            unnarrowed["search"]["default_filter"].is_null(),
+            "{unnarrowed}"
+        );
+
+        let overridden =
+            search("&entity_type=note&filter=%7B%22status%22%3A%22archived%22%7D").await;
+        assert_eq!(titles(&overridden), ["beta plan"], "{overridden}");
+        assert!(
+            overridden["search"]["default_filter"].is_null(),
+            "{overridden}"
+        );
+
+        let untyped = search("").await;
+        assert_eq!(
+            titles(&untyped)[0],
+            "beta plan",
+            "no entity_type means no default filter"
+        );
+
+        let keyword = search("&mode=keyword&entity_type=note").await;
+        assert!(
+            titles(&keyword).is_empty(),
+            "the only match is archived: {keyword}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn search_asks_a_worker_to_embed_the_query_and_ranks_by_the_result() {
     let (provider, _server, inputs) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
