@@ -1237,6 +1237,127 @@ async fn iam_callbacks_respect_configured_hosts_and_exact_custom_urls() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario checks anonymous, invalid, cross-site, member and root sessions and the REST challenge"
+)]
+async fn oauth_approval_session_check_avoids_basic_challenges() {
+    use crate::requests::fixtures::{TenantArgs, TestTenant, create_member, unique_email};
+    use serde_json::{Value, json};
+
+    let owner_email = unique_email("approval-owner");
+    let owner_password = "approval-owner-password";
+    let overrides = [
+        ("settings.rate_limit.auth_max_requests", json!(60)),
+        (
+            "settings.mcp.oauth",
+            json!({"origin":"https://yorishiro.example"}),
+        ),
+    ];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let tenant = TestTenant::create(
+            &request,
+            &ctx,
+            TenantArgs {
+                owner_email: owner_email.clone(),
+                owner_password: owner_password.into(),
+                ..TenantArgs::default()
+            },
+        )
+        .await;
+        let cookie = |headers: &axum::http::HeaderMap| {
+            headers["set-cookie"]
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+
+        let anonymous = request
+            .get("/auth/mcp/session")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .await;
+        anonymous.assert_status_ok();
+        assert!(anonymous.headers().get("www-authenticate").is_none());
+        assert_eq!(anonymous.headers()["cache-control"], "no-store");
+        assert_eq!(
+            anonymous.json::<Value>(),
+            json!({"authenticated":false,"tenant_root":false})
+        );
+        let forged = request
+            .get("/auth/mcp/session")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .add_header("Cookie", "__Host-yorishiro-session=invalid")
+            .await;
+        forged.assert_status_ok();
+        assert!(forged.headers().get("www-authenticate").is_none());
+        assert_eq!(forged.json::<Value>()["authenticated"], false);
+        let cross_site = request
+            .get("/auth/mcp/session")
+            .add_header("Sec-Fetch-Site", "cross-site")
+            .await;
+        cross_site.assert_status(StatusCode::FORBIDDEN);
+        assert!(cross_site.headers().get("www-authenticate").is_none());
+
+        let member = create_member(&request, &ctx, tenant.tenant_id, "approver").await;
+        let login = request
+            .post("/auth/web/tenant/login")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({
+                "tenant_id": tenant.tenant_id,
+                "user_name": member.user_name,
+                "password": "hunter2-hunter2",
+            }))
+            .await;
+        login.assert_status_ok();
+        let member_session = request
+            .get("/auth/mcp/session")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .add_header("Cookie", cookie(login.headers()))
+            .await;
+        member_session.assert_status_ok();
+        let member_session = member_session.json::<Value>();
+        assert_eq!(member_session["authenticated"], true);
+        assert_eq!(member_session["user_id"], member.id.to_string());
+        assert_eq!(member_session["tenant_root"], false);
+        assert!(
+            member_session["yrn"]
+                .as_str()
+                .is_some_and(|yrn| !yrn.is_empty())
+        );
+
+        let root_login = request
+            .post("/auth/web/root/login")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({"email": owner_email, "password": owner_password}))
+            .await;
+        root_login.assert_status_ok();
+        let root_session = request
+            .get("/auth/mcp/session")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .add_header("Cookie", cookie(root_login.headers()))
+            .await
+            .json::<Value>();
+        assert_eq!(root_session["authenticated"], true);
+        assert_eq!(root_session["user_id"], tenant.owner_id.to_string());
+        assert_eq!(root_session["tenant_root"], true);
+
+        // REST keeps its Basic challenge for unauthenticated requests.
+        let rest = request.get("/api/caller-identity").await;
+        rest.assert_status(StatusCode::UNAUTHORIZED);
+        assert!(
+            rest.headers()
+                .get_all("www-authenticate")
+                .iter()
+                .any(|value| value.to_str().unwrap().starts_with("Basic "))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn iam_browser_client_requires_the_owner_and_secret() {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, attach_managed_policy, basic_authorization, create_member,

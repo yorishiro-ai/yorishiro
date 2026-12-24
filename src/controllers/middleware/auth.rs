@@ -85,17 +85,34 @@ pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>,
     Ok(pairs)
 }
 
+/// Resolves an optional browser session without issuing an authentication challenge.
+pub(crate) async fn web_session_actor(
+    app: &AppContext,
+    headers: &HeaderMap,
+) -> Result<Option<AuthContext>, YorishiroError> {
+    require_same_origin(headers)?;
+    let Some(cookie) = web_session_cookie(headers) else {
+        return Ok(None);
+    };
+    match RequestAuth::new(app)
+        .resolve(&cookie, &header_pairs(headers)?)
+        .await
+    {
+        Ok(actor) => Ok(Some(actor)),
+        Err(YorishiroError::Unauthenticated) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Resolves the caller of a browser approval: same origin, a web session cookie, and the user the page claims.
 pub(crate) async fn approve_caller(
     app: &AppContext,
     headers: &HeaderMap,
     user_id: Uuid,
 ) -> Result<AuthContext, YorishiroError> {
-    require_same_origin(headers)?;
-    let cookie = web_session_cookie(headers).ok_or(YorishiroError::Unauthenticated)?;
-    let actor = RequestAuth::new(app)
-        .resolve(&cookie, &header_pairs(headers)?)
-        .await?;
+    let actor = web_session_actor(app, headers)
+        .await?
+        .ok_or(YorishiroError::Unauthenticated)?;
     if actor.user_id != Some(user_id) {
         return Err(YorishiroError::Unauthenticated);
     }

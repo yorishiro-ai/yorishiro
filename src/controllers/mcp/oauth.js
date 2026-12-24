@@ -9,10 +9,10 @@ document.querySelector("#callback").textContent = `Authorization sends a one-tim
 form.hidden = false;
 const reuse = document.querySelector("#reuse");
 if (params.get("client_id")?.startsWith("YKIA")) {
-  fetch("/api/caller-identity", { mode: "same-origin", redirect: "error", cache: "no-store" })
+  fetch("./session", { mode: "same-origin", redirect: "error", cache: "no-store" })
     .then(response => response.ok ? response.json() : null)
     .then(actor => {
-      if (!actor?.user_id || actor.tenant_root) return;
+      if (!actor?.authenticated || !actor.user_id || actor.tenant_root) return;
       reuse.textContent = `Connect as ${actor.yrn}`;
       reuse.hidden = false;
       reuse.onclick = async () => {
