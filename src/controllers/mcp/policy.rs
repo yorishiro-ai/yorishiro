@@ -189,6 +189,8 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "list_entity_reference_summaries" => Some(Action::GetEntityReferenceSummary),
         "bulk_patch_entities" | "patch_entity" => Some(Action::UpdateEntity),
         "list_stale_relations" => Some(Action::ListRelations),
+        "list_failed_embeddings" => Some(Action::ListEntities),
+        "retry_failed_embeddings" => Some(Action::ReindexWorkspace),
         _ => ACTIONS.get(name).copied(),
     }
 }

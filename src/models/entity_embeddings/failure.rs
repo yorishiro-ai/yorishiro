@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use crate::error::YorishiroError;
-use crate::services::embedding::openai::ProviderRejection;
+use crate::services::embedding::openai::{ProviderRejection, ProviderVectorWidth, RejectionKind};
 
 /// The stored value of `entity_entities.embedding_result_error`; a failure recorded before reasons were kept has none and reads as `unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -13,7 +13,7 @@ pub enum EmbeddingFailure {
     ContextLengthExceeded,
     /// The provider asked to be retried later and the job ran out of attempts.
     RateLimited,
-    /// The provider could not be reached.
+    /// The provider could not be reached or failed on its side.
     ProviderUnavailable,
     /// The provider refused the request for a reason other than length.
     ProviderRejected,
@@ -86,11 +86,20 @@ impl EmbeddingFailure {
             YorishiroError::ProviderUnreachable { .. }
             | YorishiroError::BackendUnavailable { .. } => Self::ProviderUnavailable,
             YorishiroError::ValidationFailed { .. } => Self::DimensionMismatch,
-            YorishiroError::Internal(source) => match source.downcast_ref::<ProviderRejection>() {
-                Some(rejection) if rejection.input_too_long => Self::ContextLengthExceeded,
-                Some(_) => Self::ProviderRejected,
-                None => Self::Unknown,
-            },
+            YorishiroError::Internal(source) => {
+                source.downcast_ref::<ProviderRejection>().map_or_else(
+                    || {
+                        source
+                            .downcast_ref::<ProviderVectorWidth>()
+                            .map_or(Self::Unknown, |_| Self::DimensionMismatch)
+                    },
+                    |rejection| match rejection.kind {
+                        RejectionKind::InputTooLong => Self::ContextLengthExceeded,
+                        RejectionKind::ServerError => Self::ProviderUnavailable,
+                        RejectionKind::Refused => Self::ProviderRejected,
+                    },
+                )
+            }
             _ => Self::Unknown,
         }
     }

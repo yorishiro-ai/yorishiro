@@ -197,7 +197,7 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
             return Err(YorishiroError::Internal(
                 ProviderRejection {
                     message: format!("embedding provider returned HTTP {status}"),
-                    input_too_long: input_too_long(status.as_u16(), &detail),
+                    kind: RejectionKind::of(status.as_u16(), &detail),
                 }
                 .into(),
             ));
@@ -234,11 +234,10 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
         for vector in &vectors {
             if vector.len() != self.dimensions {
                 return Err(YorishiroError::Internal(
-                    format!(
-                        "embedding provider returned a vector of length {} but expected {}",
-                        vector.len(),
-                        self.dimensions
-                    )
+                    ProviderVectorWidth {
+                        got: vector.len(),
+                        expected: self.dimensions,
+                    }
                     .into(),
                 ));
             }
@@ -248,12 +247,34 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
     }
 }
 
-/// A request the provider refused for good, kept as a typed source so a worker can classify the failure without parsing its text.
+/// What a refused request says about trying again, decided once where the status and reason are in hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RejectionKind {
+    /// The input is longer than the model accepts, so the same text fails every time.
+    InputTooLong,
+    /// The provider failed on its side (5xx other than the "come back later" 503, or a request timeout), so the same text can succeed once it recovers.
+    ServerError,
+    /// The provider refused the request itself, so it fails the same way until a setting or the input changes.
+    Refused,
+}
+
+impl RejectionKind {
+    fn of(status: u16, detail: &str) -> Self {
+        if input_too_long(status, detail) {
+            Self::InputTooLong
+        } else if status == 408 || status >= 500 {
+            Self::ServerError
+        } else {
+            Self::Refused
+        }
+    }
+}
+
+/// A request the provider refused, kept as a typed source so a worker can classify the failure without parsing its text.
 #[derive(Debug)]
 pub(crate) struct ProviderRejection {
     message: String,
-    /// The provider said the input is longer than the model accepts.
-    pub(crate) input_too_long: bool,
+    pub(crate) kind: RejectionKind,
 }
 
 impl std::fmt::Display for ProviderRejection {
@@ -263,6 +284,25 @@ impl std::fmt::Display for ProviderRejection {
 }
 
 impl std::error::Error for ProviderRejection {}
+
+/// A vector whose length differs from the dimensions the provider was configured with.
+#[derive(Debug)]
+pub(crate) struct ProviderVectorWidth {
+    got: usize,
+    expected: usize,
+}
+
+impl std::fmt::Display for ProviderVectorWidth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "embedding provider returned a vector of length {} but expected {}",
+            self.got, self.expected
+        )
+    }
+}
+
+impl std::error::Error for ProviderVectorWidth {}
 
 /// Providers word this differently, so a refusal counts as "input too long" on status 413 or when the reason names a context or length limit.
 fn input_too_long(status: u16, detail: &str) -> bool {

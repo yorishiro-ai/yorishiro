@@ -1554,6 +1554,8 @@ async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
             response.json::<Value>()
         };
 
+        // Checked before the entity exists: the queue worker is already running and may record the failure at once.
+        assert_eq!(get("/api/entities/embedding-failures").await["total"], 0);
         request
             .post("/api/schemas")
             .add_header("Authorization", &auth)
@@ -1571,7 +1573,6 @@ async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
         created.assert_status(StatusCode::CREATED);
         let entity_id = created.json::<entity_entities::EntityRecord>().id;
 
-        assert_eq!(get("/api/entities/embedding-failures").await["total"], 0);
         crate::requests::jobs::wait_until(
             "the failure to be recorded",
             Duration::from_secs(15),

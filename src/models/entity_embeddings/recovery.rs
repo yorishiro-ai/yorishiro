@@ -39,7 +39,8 @@ pub(crate) async fn list_failures_for_actor(
     selected.workspace_id = Some(workspace_id);
     let limit = limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let offset = offset.unwrap_or(0);
-    WorkspaceSession::read(
+    // One snapshot, so the count and the page describe the same state on PostgreSQL.
+    WorkspaceSession::snapshot_read(
         ctx,
         selected,
         WorkspaceTarget::Workspace(workspace_id),
@@ -73,7 +74,6 @@ pub(crate) async fn retry_failures_for_actor(
         async |session| {
             let txn = session.txn();
             let revision = embedding_revision(txn, workspace_id).await?;
-            let mut queued = 0;
             let mut skipped_permanent = 0;
             let mut retryable_ids: Vec<Uuid> = Vec::new();
             let all = list_failed_embeddings(txn, workspace_id, revision, u64::MAX >> 1, 0).await?;
@@ -84,16 +84,14 @@ pub(crate) async fn retry_failures_for_actor(
                     skipped_permanent += 1;
                 }
             }
-            for entity_id in retryable_ids {
-                crate::workers::embedding_sync::enqueue_after_write(
-                    ctx,
-                    workspace_id,
-                    entity_id,
-                    txn,
-                )
-                .await?;
-                queued += 1;
-            }
+            let queued = retryable_ids.len() as u64;
+            crate::workers::embedding_sync::enqueue_many_after_write(
+                ctx,
+                workspace_id,
+                retryable_ids,
+                txn,
+            )
+            .await?;
             Ok(RetryFailedEmbeddings {
                 queued,
                 skipped_permanent,
