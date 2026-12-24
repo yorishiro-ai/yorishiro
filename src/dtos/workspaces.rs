@@ -67,6 +67,7 @@ pub(crate) struct WorkspaceDetail {
 }
 
 /// What `delete_workspace` would remove and whether it would be refused right now; nothing is changed.
+/// The numbers are advisory: they are read at one moment, and writes that land before a later delete change what it removes.
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct WorkspaceDeletionPreview {
     #[serde(rename = "workspace_id")]

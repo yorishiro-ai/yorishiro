@@ -224,6 +224,19 @@ pub(crate) async fn require_iam_action(
         .await
 }
 
+/// Like [`require_iam_action`], but a refusal is the answer `false` and is not logged as a denied request.
+pub(crate) async fn permits_iam_action(
+    txn: &DatabaseTransaction,
+    actor: &AuthContext,
+    action: crate::models::iam::policy::Action,
+    target: crate::models::iam::policy::Resource,
+) -> Result<bool, YorishiroError> {
+    IamEvaluation::load(txn, actor)
+        .await?
+        .permits(action, target)
+        .await
+}
+
 pub(crate) async fn select_workspace(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
@@ -563,6 +576,19 @@ impl<'a> IamEvaluation<'a> {
             _ => {}
         }
         result
+    }
+
+    /// Whether the caller may perform the action, without reporting a denial: for a probe whose refusal is an expected answer, not a rejected request.
+    pub(crate) async fn permits(
+        &self,
+        action: crate::models::iam::policy::Action,
+        target: crate::models::iam::policy::Resource,
+    ) -> Result<bool, YorishiroError> {
+        match self.require_with_owner(action, target, false).await {
+            Ok(()) => Ok(true),
+            Err(YorishiroError::AccessDenied { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     async fn require_with_owner(
