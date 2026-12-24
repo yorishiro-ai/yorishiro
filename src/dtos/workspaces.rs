@@ -61,6 +61,9 @@ pub(crate) struct WorkspaceDetail {
     pub(crate) relation_count: i64,
     /// Currently *active* schemas only, which is one or none, not a raw row count, which would also include archived versions.
     pub(crate) schema_count: i64,
+    /// Entities missing from semantic search because their embedding failed; zero when every embedding succeeded.
+    /// `list_failed_embeddings` names them with reasons and `retry_failed_embeddings` queues them again.
+    pub(crate) failed_embeddings: u64,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

@@ -178,6 +178,10 @@ async fn perform_embedding_with_lifecycle(
             args.entity_id,
             &token,
             revision,
+            error.as_ref().map_or(
+                entity_embeddings::EmbeddingFailure::Unknown,
+                entity_embeddings::EmbeddingFailure::classify,
+            ),
         )
         .await?;
         attempt

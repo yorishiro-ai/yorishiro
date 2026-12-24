@@ -31,6 +31,9 @@ pub struct Model {
     pub deleted_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub provenance: Option<Json>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub embedding_result_error: Option<String>,
+    pub embedding_result_failed_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

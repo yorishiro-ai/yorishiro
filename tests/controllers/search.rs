@@ -1484,3 +1484,163 @@ async fn search_results_include_entity_provenance_over_rest_and_mcp() {
     })
     .await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rejected document is found, explained and retried over REST and MCP"
+)]
+async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+    use serde_json::{Value, json};
+    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+
+    let reject_long = Arc::new(AtomicBool::new(true));
+    let reject = reject_long.clone();
+    let server = crate::http_stub::HttpStub::start(Router::new().route(
+        "/embeddings",
+        post(move |Json(body): Json<Value>| {
+            let reject = reject.load(Ordering::Relaxed);
+            async move {
+                let inputs = body["input"].as_array().expect("embedding inputs");
+                if reject && inputs.iter().any(|text| text.as_str().unwrap().len() > 64) {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        "request (82627 tokens) exceeds the available context size (32768 tokens)",
+                    )
+                        .into_response();
+                }
+                let data: Vec<_> = (0..inputs.len())
+                    .map(|index| json!({"index": index, "embedding": vec![1.0; 768]}))
+                    .collect();
+                Json(json!({"data": data})).into_response()
+            }
+        }),
+    ))
+    .await;
+    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
+        base_url: server.url.clone(),
+        api_key: "test-key".into(),
+        model: "limited-input".into(),
+        dimensions: 768,
+        send_dimensions_param: false,
+        query_instruction: String::new(),
+        document_prefix: String::new(),
+    }));
+    boot_with_query_worker(provider.clone(), |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let workspace = tenant.workspace_id.to_string();
+        let session = super::mcp::initialize(&request).await;
+        let get = async |path: &str| {
+            let response = request
+                .get(path)
+                .add_header("Authorization", &auth)
+                .add_header("x-workspace-id", &workspace)
+                .await;
+            response.assert_status_ok();
+            response.json::<Value>()
+        };
+        let retry = async |body: Value| {
+            let response = request
+                .post("/api/entities/embedding-failures/retry")
+                .add_header("Authorization", &auth)
+                .add_header("x-workspace-id", &workspace)
+                .json(&body)
+                .await;
+            response.assert_status(StatusCode::ACCEPTED);
+            response.json::<Value>()
+        };
+
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&crate::requests::fixtures::note_schema(
+                "bounded-input",
+                true,
+            ))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"title":"alpha ".repeat(64)}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let entity_id = created.json::<entity_entities::EntityRecord>().id;
+
+        assert_eq!(get("/api/entities/embedding-failures").await["total"], 0);
+        crate::requests::jobs::wait_until(
+            "the failure to be recorded",
+            Duration::from_secs(15),
+            || async {
+                (get("/api/entities/embedding-failures").await["total"] == 1).then_some(())
+            },
+        )
+        .await;
+
+        // The failure is found without the server log, with its reason, guidance and no content.
+        let listed = get("/api/entities/embedding-failures").await;
+        let failure = &listed["failures"][0];
+        assert_eq!(failure["entity_id"], entity_id.to_string(), "{listed}");
+        assert_eq!(failure["entity_type"], "note");
+        assert_eq!(failure["error"], "context_length_exceeded", "{listed}");
+        assert_eq!(failure["retryable"], false);
+        assert!(failure["failed_at"].is_string(), "{listed}");
+        assert!(
+            failure["description"].as_str().unwrap().contains("longer"),
+            "{listed}"
+        );
+        assert!(
+            !listed.to_string().contains("alpha"),
+            "the entity content stays out of the listing: {listed}"
+        );
+
+        // The count is visible where a user already looks.
+        assert_eq!(
+            get(&format!("/api/workspaces/{}", tenant.workspace_id)).await["failed_embeddings"],
+            1
+        );
+        let searched = get("/api/search?query_text=alpha").await;
+        assert_eq!(searched["index"]["failed_embeddings"], 1, "{searched}");
+        assert_eq!(searched["index"]["has_failed_embeddings"], true);
+
+        // The same listing is a tool for MCP clients.
+        let response = super::mcp::call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "list_failed_embeddings",
+            json!({}),
+        )
+        .await;
+        assert_eq!(super::mcp::tool_result_json(&response), listed);
+
+        // A failure that fails the same way again is not queued unless the caller asks.
+        let skipped = retry(json!({})).await;
+        assert_eq!(skipped, json!({"queued": 0, "skipped_permanent": 1}));
+        assert_eq!(get("/api/entities/embedding-failures").await["total"], 1);
+
+        reject_long.store(false, Ordering::Relaxed);
+        let queued = retry(json!({"include_permanent": true})).await;
+        assert_eq!(queued, json!({"queued": 1, "skipped_permanent": 0}));
+        crate::requests::jobs::wait_until(
+            "the retried embedding to succeed",
+            Duration::from_secs(15),
+            || async {
+                (get("/api/entities/embedding-failures").await["total"] == 0).then_some(())
+            },
+        )
+        .await;
+        assert_eq!(
+            get(&format!("/api/workspaces/{}", tenant.workspace_id)).await["failed_embeddings"],
+            0
+        );
+        let recovered = get("/api/search?query_text=alpha").await;
+        assert_eq!(recovered["index"]["failed_embeddings"], 0, "{recovered}");
+        assert_eq!(titles(&recovered), ["alpha ".repeat(64)]);
+    })
+    .await;
+}

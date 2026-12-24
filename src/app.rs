@@ -219,6 +219,7 @@ impl RouteMounts {
         mounts.mount(controllers::auth::routes());
         mounts.mount(controllers::entities::routes());
         mounts.mount(controllers::entities::migration_routes());
+        mounts.mount(controllers::entities::embedding_failure_routes());
         mounts.mount(controllers::entity_references::routes());
         mounts.mount(controllers::export::routes());
         mounts.mount(controllers::import::routes());
