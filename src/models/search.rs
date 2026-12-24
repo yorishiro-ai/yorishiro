@@ -16,6 +16,7 @@
 //! Query embedding is not done here: the server holds no model, so `workers::query_embedding` asks a worker for the vector before any DB connection is held for the search.
 //! Both use the same provider, so documents and queries share one vector space.
 
+mod keyword;
 mod postgres;
 mod sqlite;
 
@@ -33,8 +34,24 @@ const DEFAULT_SEARCH_LIMIT: i64 = 10;
 /// Nearest candidates fetched before the content filter and the limit apply.
 const ANN_CANDIDATE_LIMIT: i64 = 1000;
 
+/// How a search finds its results.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    /// Rank by embedding similarity. This is the default and fails while embeddings are unavailable.
+    #[default]
+    Semantic,
+    /// Match words in the entity data without embeddings; works while embeddings are being rebuilt.
+    Keyword,
+    /// Search semantically, and fall back to keyword search when semantic search is temporarily unavailable.
+    Auto,
+}
+
 #[derive(Clone)]
 pub struct SearchQuery {
+    pub mode: SearchMode,
     pub entity_type: Option<String>,
     /// JSON containment filter applied to the nearest candidates, e.g. `{"status": "active"}`.
     pub filter: Option<Value>,
@@ -56,6 +73,7 @@ impl SearchQuery {
         limit: Option<i64>,
     ) -> Self {
         Self {
+            mode: SearchMode::Semantic,
             entity_type,
             filter,
             limit: limit.unwrap_or(DEFAULT_SEARCH_LIMIT),
@@ -76,7 +94,7 @@ pub(crate) async fn ensure_available(
 
 fn search_generation_changed() -> YorishiroError {
     YorishiroError::BackendUnavailable {
-        message: "workspace embeddings are changing; retry semantic search".into(),
+        message: "workspace embeddings are changing; retry semantic search, or search with mode=auto or mode=keyword".into(),
     }
 }
 
@@ -130,13 +148,7 @@ async fn search_text(
             {
                 return Err(search_generation_changed());
             }
-            let indexing =
-                super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
-                    .await
-                    .internal()?;
-            let failed_embeddings =
-                super::entity_embeddings::count_failed_embeddings(txn, workspace_id, revision)
-                    .await?;
+            let index = index_state(txn, workspace_id, revision).await?;
             let started = std::time::Instant::now();
             let hits = search_by_vector(txn, workspace_id, embedded.vector, query).await?;
             let elapsed = started.elapsed();
@@ -149,19 +161,62 @@ async fn search_text(
                 elapsed_ms = elapsed.as_millis(),
                 "database vector search finished"
             );
-            Ok((
-                hits,
-                SearchIndex {
-                    workspace_id,
-                    embedding_revision: revision,
-                    indexing,
-                    has_failed_embeddings: failed_embeddings > 0,
-                    failed_embeddings,
-                },
-            ))
+            Ok((hits, index))
         },
     )
     .await
+}
+
+async fn index_state(
+    txn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    revision: i64,
+) -> Result<SearchIndex, YorishiroError> {
+    let indexing = super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
+        .await
+        .internal()?;
+    let failed_embeddings =
+        super::entity_embeddings::count_failed_embeddings(txn, workspace_id, revision).await?;
+    Ok(SearchIndex {
+        workspace_id,
+        embedding_revision: revision,
+        indexing,
+        has_failed_embeddings: failed_embeddings > 0,
+        failed_embeddings,
+    })
+}
+
+async fn keyword_text(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    text: &str,
+    query: SearchQuery,
+) -> Result<(Vec<SearchHit>, SearchIndex), YorishiroError> {
+    let workspace_id = actor.require_workspace()?;
+    super::iam::session::WorkspaceSession::read(
+        ctx,
+        actor.clone(),
+        super::iam::access::WorkspaceTarget::Workspace(workspace_id),
+        super::iam::policy::Action::SearchEntities,
+        async |session| {
+            let txn = session.txn();
+            let revision =
+                super::workspace_workspaces::embedding_revision(txn, workspace_id).await?;
+            let hits = keyword::search(txn, workspace_id, text, &query).await?;
+            Ok((hits, index_state(txn, workspace_id, revision).await?))
+        },
+    )
+    .await
+}
+
+/// Whether a semantic failure is one a keyword search can cover for: the embeddings are changing or the provider is busy or away.
+const fn semantic_is_temporarily_unavailable(error: &YorishiroError) -> bool {
+    matches!(
+        error,
+        YorishiroError::BackendUnavailable { .. }
+            | YorishiroError::ProviderBusy { .. }
+            | YorishiroError::ProviderUnreachable { .. }
+    )
 }
 
 pub(crate) async fn search_for_actor(
@@ -171,28 +226,103 @@ pub(crate) async fn search_for_actor(
     query: SearchQuery,
     limiter: &crate::controllers::middleware::rate_limit::RateLimiter,
 ) -> Result<SearchResponse, YorishiroError> {
+    let requested = query.mode;
     let workspace_id = super::iam::access::read_workspace(
         &ctx.db,
         actor,
         super::iam::policy::Action::SearchEntities,
     )
     .await?;
-    ensure_available(&ctx.db, workspace_id).await?;
-    crate::controllers::middleware::rate_limit::charge_search_tokens(limiter, workspace_id, text)?;
     let mut selected = actor.clone();
     selected.workspace_id = Some(workspace_id);
-    let (hits, index) = search_text(ctx, &selected, text, query).await?;
+    if requested == SearchMode::Keyword {
+        return keyword_response(ctx, &selected, text, query, requested, None).await;
+    }
+    match semantic_response(ctx, &selected, workspace_id, text, query.clone(), limiter).await {
+        Ok(response) => Ok(response),
+        Err(error)
+            if requested == SearchMode::Auto && semantic_is_temporarily_unavailable(&error) =>
+        {
+            let reason = match error {
+                YorishiroError::BackendUnavailable { .. } => "embeddings_changing",
+                _ => "embedding_provider_unavailable",
+            };
+            keyword_response(ctx, &selected, text, query, requested, Some(reason)).await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn semantic_response(
+    ctx: &loco_rs::app::AppContext,
+    selected: &crate::models::access_keys::AuthContext,
+    workspace_id: Uuid,
+    text: &str,
+    query: SearchQuery,
+    limiter: &crate::controllers::middleware::rate_limit::RateLimiter,
+) -> Result<SearchResponse, YorishiroError> {
+    let requested = query.mode;
+    ensure_available(&ctx.db, workspace_id).await?;
+    crate::controllers::middleware::rate_limit::charge_search_tokens(limiter, workspace_id, text)?;
+    let (hits, index) = search_text(ctx, selected, text, query).await?;
     crate::controllers::middleware::access_log::noted(
         crate::models::iam::policy::Action::SearchEntities,
         &serde_json::json!({"workspace_id": index.workspace_id, "embedding_revision": index.embedding_revision, "indexing": index.indexing}),
     );
-    Ok(SearchResponse { hits, index })
+    Ok(SearchResponse {
+        hits,
+        index,
+        search: SearchInfo {
+            requested_mode: requested,
+            effective_mode: SearchMode::Semantic,
+            degraded: false,
+            reason: None,
+        },
+    })
+}
+
+async fn keyword_response(
+    ctx: &loco_rs::app::AppContext,
+    selected: &crate::models::access_keys::AuthContext,
+    text: &str,
+    query: SearchQuery,
+    requested: SearchMode,
+    fallback_reason: Option<&'static str>,
+) -> Result<SearchResponse, YorishiroError> {
+    let (hits, index) = keyword_text(ctx, selected, text, query).await?;
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::SearchEntities,
+        &serde_json::json!({"workspace_id": index.workspace_id, "mode": "keyword", "degraded": fallback_reason.is_some()}),
+    );
+    Ok(SearchResponse {
+        hits,
+        index,
+        search: SearchInfo {
+            requested_mode: requested,
+            effective_mode: SearchMode::Keyword,
+            degraded: fallback_reason.is_some(),
+            reason: fallback_reason,
+        },
+    })
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct SearchResponse {
     hits: Vec<SearchHit>,
     index: SearchIndex,
+    /// How the results were found, and whether the search fell back from the mode that was asked for.
+    search: SearchInfo,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct SearchInfo {
+    requested_mode: SearchMode,
+    /// The mode that produced the hits. `keyword` hits have no distance and are ordered by most recent update.
+    effective_mode: SearchMode,
+    /// True when `auto` fell back to keyword search, so ranking is not by meaning.
+    degraded: bool,
+    /// Why the search fell back: `embeddings_changing` or `embedding_provider_unavailable`.
+    reason: Option<&'static str>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -235,8 +365,8 @@ impl SearchRow {
     }
 }
 
-/// Shared projection and workspace scope for vector search.
-fn scoped_search(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
+/// Projection and workspace scope shared by every search mode.
+fn entity_scope(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
     use crate::models::_entities::entity_entities::{Column, Entity};
     let mut select = Query::select();
     select
@@ -263,6 +393,12 @@ fn scoped_search(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
     if let Some(entity_type) = &query.entity_type {
         select.and_where(Expr::col((Alias::new("e"), Column::EntityType)).eq(entity_type));
     }
+    select
+}
+
+/// Shared projection and workspace scope for vector search, which also refuses to run while the workspace is reindexing.
+fn scoped_search(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
+    let mut select = entity_scope(workspace_id, query);
     let reindexing = Query::select()
         .expr(Expr::val(1))
         .from_as(Alias::new("workspace_workspaces"), Alias::new("w"))
