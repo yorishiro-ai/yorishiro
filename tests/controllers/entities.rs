@@ -833,3 +833,146 @@ async fn a_bulk_patch_writes_every_selected_record() {
     })
     .await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workspace is read in pages, in both orders, with a filter and with bad cursors"
+)]
+async fn list_entity_page_reads_in_cursor_order_with_an_optional_total() {
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "note",
+                "entity_types": { "note": { "fields": {
+                    "title": { "type": "string", "required": true },
+                    "status": { "type": "string" }
+                } } }
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let mut ids = Vec::new();
+        for (index, status) in ["active", "archived", "active", "archived", "active"]
+            .into_iter()
+            .enumerate()
+        {
+            let created = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({
+                    "entity_type": "note",
+                    "data": {"title": format!("note {index}"), "status": status}
+                }))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            ids.push(
+                created.json::<Value>()["entity_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        let titles_of = |page: &Value| -> Vec<String> {
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["data"]["title"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let get = |query: String| {
+            let request = &request;
+            let auth = &auth;
+            async move {
+                request
+                    .get(&format!("/api/entities/page?{query}"))
+                    .add_header("Authorization", auth)
+                    .await
+            }
+        };
+
+        // Newest first by default, two at a time, with the total on request.
+        let first = get("limit=2&include_total=true".into()).await;
+        first.assert_status_ok();
+        let first: Value = first.json();
+        assert_eq!(titles_of(&first), ["note 4", "note 3"]);
+        assert_eq!(first["total_count"], 5, "{first}");
+        let mut cursor = first["next_cursor"]
+            .as_str()
+            .expect("more pages")
+            .to_owned();
+        let mut seen = titles_of(&first);
+        loop {
+            let page = get(format!("limit=2&cursor={cursor}")).await;
+            page.assert_status_ok();
+            let page: Value = page.json();
+            assert!(
+                page["total_count"].is_null(),
+                "no total unless asked: {page}"
+            );
+            seen.extend(titles_of(&page));
+            match page["next_cursor"].as_str() {
+                Some(next) => next.clone_into(&mut cursor),
+                None => break,
+            }
+        }
+        assert_eq!(
+            seen,
+            ["note 4", "note 3", "note 2", "note 1", "note 0"],
+            "every entity once, in order"
+        );
+
+        // Oldest first.
+        let ascending = get("order=asc&limit=3".into()).await;
+        let ascending: Value = ascending.json();
+        assert_eq!(titles_of(&ascending), ["note 0", "note 1", "note 2"]);
+
+        // The filter narrows both the pages and the total.
+        let active =
+            get("filter=%7B%22status%22%3A%22active%22%7D&limit=2&include_total=true".into()).await;
+        let active: Value = active.json();
+        assert_eq!(titles_of(&active), ["note 4", "note 2"]);
+        assert_eq!(active["total_count"], 3, "{active}");
+        let rest = get(format!(
+            "filter=%7B%22status%22%3A%22active%22%7D&limit=2&cursor={}",
+            active["next_cursor"].as_str().unwrap()
+        ))
+        .await;
+        let rest: Value = rest.json();
+        assert_eq!(titles_of(&rest), ["note 0"]);
+        assert!(rest["next_cursor"].is_null(), "{rest}");
+
+        // Sorting by update time follows an edit, in the plain listing as well.
+        request
+            .put(&format!("/api/entities/{}", ids[0]))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "note 0", "status": "archived"}}))
+            .await
+            .assert_status_ok();
+        let updated = request
+            .get("/api/entities?order_by=updated_at&order=desc&limit=1")
+            .add_header("Authorization", &auth)
+            .await;
+        updated.assert_status_ok();
+        assert_eq!(updated.json::<Value>()[0]["data"]["title"], "note 0");
+
+        // A cursor belongs to the order that issued it, and a made-up one is refused.
+        let wrong_order = get(format!(
+            "limit=2&order=asc&cursor={}",
+            first["next_cursor"].as_str().unwrap()
+        ))
+        .await;
+        wrong_order.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        get("cursor=not-a-cursor".into())
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    })
+    .await;
+}

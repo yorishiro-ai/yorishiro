@@ -93,8 +93,85 @@ pub struct ListEntitiesParams {
     pub due_date_field: Option<String>,
     /// Include dates on or before this day (YYYY-MM-DD). Requires `due_date_field`.
     pub due_on_or_before: Option<chrono::NaiveDate>,
+    /// The timestamp to sort by: `created_at` (default) or `updated_at`.
+    pub order_by: Option<entity_entities::EntityOrderBy>,
+    /// `desc` (default, newest first) or `asc`.
+    pub order: Option<entity_entities::SortDirection>,
     #[serde(flatten)]
     pub page: crate::dtos::common::PageParams,
+}
+
+/// The filters of `list_entities` with a cursor instead of an offset, so a caller can read a large listing in pages and learn its size.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ListEntityPageParams {
+    pub entity_type: Option<String>,
+    /// JSON-encoded containment filter, e.g. `{"status":"active"}`.
+    #[schemars(extend("x-yorishiro-json-query" = true))]
+    pub filter: Option<String>,
+    /// Restricts results to entities created against this schema version.
+    #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
+    #[schemars(with = "Option<i32>")]
+    pub schema_version: Option<i32>,
+    /// Omit the entity data from each result.
+    #[serde(default)]
+    pub omit_data: bool,
+    /// Top-level data field containing a date. Requires `due_on_or_before`.
+    pub due_date_field: Option<String>,
+    /// Include dates on or before this day (YYYY-MM-DD). Requires `due_date_field`.
+    pub due_on_or_before: Option<chrono::NaiveDate>,
+    /// The timestamp to sort by: `created_at` (default) or `updated_at`.
+    pub order_by: Option<entity_entities::EntityOrderBy>,
+    /// `desc` (default, newest first) or `asc`.
+    pub order: Option<entity_entities::SortDirection>,
+    /// Page size, from 1 to 500 (default 50).
+    #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
+    #[schemars(with = "Option<i64>")]
+    pub limit: Option<i64>,
+    /// The `next_cursor` of the previous page. Keep the filters, `order_by` and `order` the same.
+    pub cursor: Option<String>,
+    /// Also count every matching entity, which can be slow in a large workspace.
+    #[serde(default)]
+    pub include_total: bool,
+}
+
+impl ListEntityPageParams {
+    pub(crate) const DEFAULT_PAGE_SIZE: i64 = 50;
+    pub(crate) const MAX_PAGE_SIZE: i64 = 500;
+
+    /// The page size, bounded.
+    pub(crate) fn page_size(&self) -> i64 {
+        self.limit
+            .unwrap_or(Self::DEFAULT_PAGE_SIZE)
+            .clamp(1, Self::MAX_PAGE_SIZE)
+    }
+}
+
+impl TryFrom<ListEntityPageParams> for entity_entities::ListEntitiesQuery {
+    type Error = crate::YorishiroError;
+
+    fn try_from(params: ListEntityPageParams) -> Result<Self, Self::Error> {
+        let order_by = params.order_by.unwrap_or_default();
+        let direction = params.order.unwrap_or_default();
+        let after = params
+            .cursor
+            .as_deref()
+            .map(|cursor| entity_entities::EntityCursor::decode(cursor, order_by, direction))
+            .transpose()?;
+        let mut query: entity_entities::ListEntitiesQuery = ListEntitiesParams {
+            entity_type: params.entity_type,
+            filter: params.filter,
+            schema_version: params.schema_version,
+            omit_data: params.omit_data,
+            due_date_field: params.due_date_field,
+            due_on_or_before: params.due_on_or_before,
+            order_by: Some(order_by),
+            order: Some(direction),
+            page: crate::dtos::common::PageParams::default(),
+        }
+        .try_into()?;
+        query.after = after;
+        Ok(query)
+    }
 }
 
 impl From<CreateEntityRequest> for entity_entities::CreateEntityInput {
@@ -129,6 +206,9 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
             omit_data: params.omit_data,
             due,
             page: params.page.into(),
+            order_by: params.order_by.unwrap_or_default(),
+            direction: params.order.unwrap_or_default(),
+            after: None,
         })
     }
 }

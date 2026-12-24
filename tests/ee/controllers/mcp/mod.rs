@@ -60,6 +60,8 @@ async fn tool_names_match_the_policy_action_catalog() {
         expected.insert("list_stale_relations".to_owned());
         // Listing failed embeddings authorizes as ListEntities.
         expected.insert("list_failed_embeddings".to_owned());
+        // A page of the entity listing authorizes as ListEntities.
+        expected.insert("list_entity_page".to_owned());
         // Retrying them authorizes as ReindexWorkspace.
         expected.insert("retry_failed_embeddings".to_owned());
         // The deletion preview authorizes as GetWorkspace.

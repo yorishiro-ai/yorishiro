@@ -51,6 +51,7 @@ pub(crate) use operations::create_at_schema_version;
 pub(crate) use operations::create_for_actor;
 pub(crate) use operations::get_for_actor;
 pub(crate) use operations::list_for_actor;
+pub(crate) use operations::page_for_actor;
 pub(crate) use operations::update_if_token_matches;
 pub(crate) use operations::{BulkPatchInput, bulk_patch_for_actor};
 pub(crate) use operations::{delete_for_actor, update_for_actor};
@@ -71,6 +72,8 @@ pub(crate) async fn workspace_for_actor(
     crate::models::iam::access::check_workspace_target(conn, actor, entity.workspace_id).await
 }
 pub(crate) use operations::count_including_deleted;
+mod cursor;
+pub use cursor::{EntityCursor, EntityOrderBy, SortDirection};
 pub use operations::{count, create, delete, get, list, update};
 pub use snapshots::undo_job;
 pub use snapshots::{delete_snapshot, snapshot};
@@ -339,7 +342,7 @@ pub(crate) struct WriteAtSchemaVersionInput {
     pub(crate) expected_token: String,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ListEntitiesQuery {
     pub entity_type: Option<String>,
     /// JSONB containment filter (`data @> filter`), e.g. `{"status": "active"}`.
@@ -350,6 +353,21 @@ pub struct ListEntitiesQuery {
     pub omit_data: bool,
     pub due: Option<(String, chrono::NaiveDate)>,
     pub page: crate::models::pagination::ListParams,
+    /// The timestamp the listing sorts by; the default is newest created first.
+    pub order_by: EntityOrderBy,
+    pub direction: SortDirection,
+    /// Resumes the listing just past this entity, in the listing's order.
+    pub after: Option<EntityCursor>,
+}
+
+/// One page of a listing, with where the next one starts.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+pub struct EntityPage {
+    pub items: Vec<EntityRecord>,
+    /// How many entities match the filters in all, ignoring the cursor and the page size; present only when `include_total` was set.
+    pub total_count: Option<i64>,
+    /// Pass this as `cursor` for the next page; absent on the last page.
+    pub next_cursor: Option<String>,
 }
 
 /// How one entity stands relative to the active version of its schema.
