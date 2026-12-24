@@ -129,7 +129,7 @@ pub fn routes() -> Routes {
             "/{workspace_id}/deletion-preview",
             aide::axum::routing::get_with(preview_workspace_deletion, |op| {
                 super::mcp::document_tool(
-                    op.id("PreviewWorkspaceDeletion"),
+                    op.id("PreviewDeleteWorkspace"),
                     "preview_delete_workspace",
                     "Show how many entities, relations and schemas delete_workspace would remove and whether it would be refused now, without deleting anything. Deletion cannot be undone.",
                 )

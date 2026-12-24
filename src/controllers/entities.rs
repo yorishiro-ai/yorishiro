@@ -406,7 +406,7 @@ pub fn routes() -> Routes {
         .add(
             "/{entity_id}/versions/{version}",
             aide::axum::routing::delete_with(delete_entity_version, |op| {
-                super::mcp::document_tool(op.id("DeleteEntityVersion"), "delete_entity_version", "Permanently delete one stored version of an entity. A live entity's current version cannot be deleted.")
+                super::mcp::document_tool(op.id("DeleteEntityVersion"), "delete_entity_version", "Permanently delete one stored version of an entity. This cannot be undone, and restore_entity_version can no longer return to it. A live entity's current version cannot be deleted.")
             }),
         )
         .add(
