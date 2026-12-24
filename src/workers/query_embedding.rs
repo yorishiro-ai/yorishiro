@@ -25,6 +25,10 @@ use crate::workers::embedding_sync::WorkerClass;
 use crate::workers::target::WorkerTarget;
 
 const RETRY_AFTER: Duration = Duration::from_secs(1);
+/// Starts the recorded message of a failure that a later attempt can get past.
+const TEMPORARY_FAILURE_MARK: &str = "temporary: ";
+/// Appears in the message of a failure a later attempt can get past, so a caller that may fall back can tell it from one that repeats.
+pub(crate) const TEMPORARY_LABEL: &str = " (temporary)";
 const QUERY_EMBEDDING_PRIORITY: i32 = 1000;
 const RESULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 // Keep abandoned rows eligible for cleanup after five minutes, beyond the maximum search wait.
@@ -127,8 +131,15 @@ async fn store_answer(
             Ok(stored)
         }
         Err(error) => {
-            if let Err(record) =
-                Requests::fail(&ctx.db, workspace_id, request.id, &error.to_string()).await
+            // A provider that was busy or away is marked, so the search that reads the failure can tell it from one that will repeat.
+            let recorded = match error {
+                YorishiroError::ProviderBusy { .. }
+                | YorishiroError::ProviderUnreachable { .. } => {
+                    format!("{TEMPORARY_FAILURE_MARK}{error}")
+                }
+                _ => error.to_string(),
+            };
+            if let Err(record) = Requests::fail(&ctx.db, workspace_id, request.id, &recorded).await
             {
                 tracing::warn!(request_id = %request.id, error = %record, "query embedding: could not record the failure");
             }
@@ -321,7 +332,10 @@ fn finished_result(outcome: Option<QueryOutcome>) -> Result<QueryEmbeddingResult
     match outcome {
         Some(QueryOutcome::Ready { vector, model }) => Ok(QueryEmbeddingResult { vector, model }),
         Some(QueryOutcome::Failed(message)) => Err(YorishiroError::BackendUnavailable {
-            message: format!("the query could not be embedded: {message}"),
+            message: message.strip_prefix(TEMPORARY_FAILURE_MARK).map_or_else(
+                || format!("the query could not be embedded: {message}"),
+                |message| format!("the query could not be embedded{TEMPORARY_LABEL}: {message}"),
+            ),
         }),
         Some(QueryOutcome::Expired | QueryOutcome::Pending) => Err(YorishiroError::ProviderBusy {
             message: "the query embedding request expired before a worker answered".into(),

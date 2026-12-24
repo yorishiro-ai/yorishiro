@@ -9,7 +9,7 @@ use sea_orm::{ConnectionTrait, FromQueryResult};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// Words beyond this many are ignored so one query cannot build an unbounded predicate.
+/// A query may have this many words, so one query cannot build an unbounded predicate.
 const MAX_TERMS: usize = 8;
 
 /// Escapes the characters `LIKE` treats as wildcards.
@@ -26,16 +26,49 @@ fn like_pattern(term: &str) -> String {
     escaped
 }
 
+/// Whether the database can test this word against the stored JSON text without changing the answer.
+/// A backslash or quote is written as an escape sequence there, and SQLite's `LIKE` folds only ASCII case, so those words are tested after decoding instead.
+fn is_plain_ascii(term: &str) -> bool {
+    term.is_ascii() && !term.contains(['\\', '"'])
+}
+
+/// Every string, number and boolean in the data, lowercased and joined, which is what a person reads.
+fn readable_text(data: &Value) -> String {
+    fn collect(value: &Value, out: &mut String) {
+        match value {
+            Value::String(text) => {
+                out.push_str(&text.to_lowercase());
+                out.push('\n');
+            }
+            Value::Number(number) => {
+                out.push_str(&number.to_string());
+                out.push('\n');
+            }
+            Value::Bool(flag) => {
+                out.push_str(&flag.to_string());
+                out.push('\n');
+            }
+            Value::Array(items) => items.iter().for_each(|item| collect(item, out)),
+            Value::Object(fields) => fields.values().for_each(|item| collect(item, out)),
+            Value::Null => {}
+        }
+    }
+    let mut out = String::new();
+    collect(data, &mut out);
+    out
+}
+
 /// Finds the workspace's entities whose data contains every word of `text`, most recently updated first.
 ///
-/// The content filter and limit apply after at most [`ANN_CANDIDATE_LIMIT`] matches, as in semantic search.
+/// The database narrows by the words it can test exactly, and the rest is decided on the decoded values, so a word with a backslash, a quote or a non-ASCII letter matches as a person would expect.
+/// The prefilter applies first, then at most [`ANN_CANDIDATE_LIMIT`] matches remain, and only then the content filter and the limit, as in semantic search.
 pub(super) async fn search(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     text: &str,
     query: &SearchQuery,
 ) -> Result<Vec<SearchHit>, YorishiroError> {
-    let terms: Vec<&str> = text.split_whitespace().take(MAX_TERMS).collect();
+    let terms: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
     if terms.is_empty() {
         return Err(YorishiroError::ValidationFailed {
             message: "query_text must contain a word to search for".into(),
@@ -43,9 +76,16 @@ pub(super) async fn search(
             hint: "pass at least one non-blank word".into(),
         });
     }
+    if terms.len() > MAX_TERMS {
+        return Err(YorishiroError::ValidationFailed {
+            message: format!("query_text may have at most {MAX_TERMS} words"),
+            details: vec![],
+            hint: "search for fewer words".into(),
+        });
+    }
     let backend = conn.get_database_backend();
     let mut select = entity_scope(workspace_id, query);
-    for term in terms {
+    for term in terms.iter().filter(|term| is_plain_ascii(term)) {
         let data = Expr::col((Alias::new("e"), Alias::new("data")));
         let predicate = match backend {
             // PostgreSQL's LIKE already escapes with a backslash.
@@ -69,21 +109,22 @@ pub(super) async fn search(
         .expr_as(Expr::val(true), "matches_filter")
         .order_by((Alias::new("e"), Alias::new("updated_at")), Order::Desc)
         .order_by((Alias::new("e"), Alias::new("id")), Order::Asc)
-        .limit(
-            if query.prefilter.is_some() && backend != sea_orm::DatabaseBackend::Postgres {
-                super::PREFILTERED_SCAN_LIMIT
-            } else {
-                ANN_CANDIDATE_LIMIT.cast_unsigned()
-            },
-        );
+        .limit(super::PREFILTERED_SCAN_LIMIT);
     let mut rows = SearchRow::find_by_statement(backend.build(&select))
         .all(conn)
         .await
         .internal()?;
+    rows.retain(|row| {
+        let readable = readable_text(&row.entity.data);
+        terms
+            .iter()
+            .all(|term| str::contains(&readable, term.as_str()))
+    });
+    rows.retain(|row| super::passes_prefilter(query, &row.entity.data));
+    rows.truncate(usize::try_from(ANN_CANDIDATE_LIMIT).unwrap_or(usize::MAX));
     if let Some(filter) = &query.filter {
         rows.retain(|row| crate::models::json_containment::contains(&row.entity.data, filter));
     }
-    rows.retain(|row| super::passes_prefilter(query, &row.entity.data));
     let limit = std::cmp::max(query.limit, 1);
     rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     let mut hits: Vec<SearchHit> = rows.into_iter().map(SearchRow::into_hit).collect();

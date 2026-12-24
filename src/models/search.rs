@@ -98,9 +98,13 @@ pub(crate) async fn ensure_available(
     Ok(())
 }
 
+/// The message of the refusal a search gets while a workspace's embeddings are being replaced.
+/// It is what tells that refusal apart from other `BackendUnavailable` errors.
+const GENERATION_CHANGED_MESSAGE: &str = "workspace embeddings are changing; retry semantic search, or search with mode=auto or mode=keyword";
+
 fn search_generation_changed() -> YorishiroError {
     YorishiroError::BackendUnavailable {
-        message: "workspace embeddings are changing; retry semantic search, or search with mode=auto or mode=keyword".into(),
+        message: GENERATION_CHANGED_MESSAGE.into(),
     }
 }
 
@@ -247,14 +251,24 @@ async fn keyword_text(
     .await
 }
 
-/// Whether a semantic failure is one a keyword search can cover for: the embeddings are changing or the provider is busy or away.
-const fn semantic_is_temporarily_unavailable(error: &YorishiroError) -> bool {
-    matches!(
-        error,
-        YorishiroError::BackendUnavailable { .. }
-            | YorishiroError::ProviderBusy { .. }
-            | YorishiroError::ProviderUnreachable { .. }
-    )
+/// Why a semantic failure is one a keyword search can cover for, or `None` when it must reach the caller.
+/// Only a refusal while embeddings are replaced and a provider that is busy or away are temporary.
+/// A missing queue or a worker that rejected the query, such as a width mismatch, will fail again, so `auto` does not hide it.
+fn temporary_unavailability(error: &YorishiroError) -> Option<&'static str> {
+    match error {
+        YorishiroError::BackendUnavailable { message } if message == GENERATION_CHANGED_MESSAGE => {
+            Some("embeddings_changing")
+        }
+        YorishiroError::BackendUnavailable { message }
+            if message.contains(crate::workers::query_embedding::TEMPORARY_LABEL) =>
+        {
+            Some("embedding_provider_unavailable")
+        }
+        YorishiroError::ProviderBusy { .. } | YorishiroError::ProviderUnreachable { .. } => {
+            Some("embedding_provider_unavailable")
+        }
+        _ => None,
+    }
 }
 
 pub(crate) async fn search_for_actor(
@@ -278,16 +292,12 @@ pub(crate) async fn search_for_actor(
     }
     match semantic_response(ctx, &selected, workspace_id, text, query.clone(), limiter).await {
         Ok(response) => Ok(response),
-        Err(error)
-            if requested == SearchMode::Auto && semantic_is_temporarily_unavailable(&error) =>
-        {
-            let reason = match error {
-                YorishiroError::BackendUnavailable { .. } => "embeddings_changing",
-                _ => "embedding_provider_unavailable",
-            };
-            keyword_response(ctx, &selected, text, query, requested, Some(reason)).await
-        }
-        Err(error) => Err(error),
+        Err(error) => match temporary_unavailability(&error) {
+            Some(reason) if requested == SearchMode::Auto => {
+                keyword_response(ctx, &selected, text, query, requested, Some(reason)).await
+            }
+            _ => Err(error),
+        },
     }
 }
 

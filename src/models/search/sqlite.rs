@@ -18,10 +18,12 @@ pub(super) async fn candidates(
         .all(conn)
         .await
         .internal()?;
+    // The default filter narrows the candidates first and the cap applies after it, so the explicit filter sees the same window PostgreSQL gives it.
+    rows.retain(|row| super::passes_prefilter(query, &row.entity.data));
+    rows.truncate(usize::try_from(ANN_CANDIDATE_LIMIT).unwrap_or(usize::MAX));
     if let Some(filter) = &query.filter {
         rows.retain(|row| crate::models::json_containment::contains(&row.entity.data, filter));
     }
-    rows.retain(|row| super::passes_prefilter(query, &row.entity.data));
     Ok(rows)
 }
 
