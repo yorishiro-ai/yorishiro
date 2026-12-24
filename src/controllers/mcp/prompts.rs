@@ -48,14 +48,31 @@ const PERMISSION_PROFILES: &[(&str, &[Action])] = &[
     ("template_reader", TEMPLATE_READER),
 ];
 
+/// One statement per scope: a tenant action needs a tenant resource, so it cannot share a statement with a narrowed workspace resource.
 fn profile_document(actions: &[Action]) -> String {
+    let statement = |tenant_scoped: bool| {
+        serde_json::json!({
+            "Effect": "Allow",
+            "Action": actions
+                .iter()
+                .filter(|action| action.is_tenant_scoped() == tenant_scoped)
+                .map(|action| action.qualified())
+                .collect::<Vec<_>>(),
+            "Resource": "*",
+        })
+    };
+    let statements: Vec<_> = [true, false]
+        .into_iter()
+        .map(statement)
+        .filter(|statement| {
+            statement["Action"]
+                .as_array()
+                .is_some_and(|actions| !actions.is_empty())
+        })
+        .collect();
     serde_json::to_string_pretty(&serde_json::json!({
         "Version": "2012-10-17",
-        "Statement": [{
-            "Effect": "Allow",
-            "Action": actions.iter().map(|action| action.qualified()).collect::<Vec<_>>(),
-            "Resource": "*",
-        }],
+        "Statement": statements,
     }))
     .unwrap_or_default()
 }
@@ -73,7 +90,7 @@ fn recommended_permissions(profile: Option<&str>) -> Result<GetPromptResult, Err
     }
     let header = String::from(
         "Least-privilege policy documents for an access key. Create one with create_policy and attach it with attach_user_policy.\n\
-         Neither profile can delete, administer IAM, or change schemas. Narrow Resource to a workspace YRN to limit the key to that workspace; workspace listing and template actions apply to the whole tenant.\n",
+         Neither profile can delete, administer IAM, or change schemas. Each document has a tenant statement and, where it applies, a workspace statement. To limit the key to one workspace, replace Resource with that workspace's YRN in the workspace statement only; the tenant statement must keep a tenant resource such as \"*\".\n",
     );
     let sections = chosen
         .into_iter()
@@ -136,7 +153,12 @@ pub(super) fn get(request: &GetPromptRequestParams) -> Result<GetPromptResult, E
             .arguments
             .as_ref()
             .and_then(|arguments| arguments.get("profile"))
-            .and_then(|profile| profile.as_str());
+            .map(|profile| {
+                profile
+                    .as_str()
+                    .ok_or_else(|| ErrorData::invalid_params("profile must be a string", None))
+            })
+            .transpose()?;
         return recommended_permissions(profile);
     }
     if request.name != DESIGN_SCHEMA {
