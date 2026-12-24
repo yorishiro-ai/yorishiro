@@ -327,6 +327,28 @@ async fn bulk_patch_entities(
     Ok(Json(BulkPatchResponse { updated }))
 }
 
+async fn patch_each_entity(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Json(body): Json<crate::dtos::entities::PatchEachRequest>,
+) -> Result<Json<crate::dtos::entities::PatchEachResponse>, ApiError> {
+    let patches = body
+        .patches
+        .into_iter()
+        .map(|item| entity_entities::EntityPatch {
+            entity_id: item.entity_id,
+            patch: item.patch,
+        })
+        .collect();
+    let results = entity_entities::patch_each_for_actor(&ctx, &actor, patches).await?;
+    let updated = results.iter().filter(|outcome| outcome.updated).count();
+    Ok(Json(crate::dtos::entities::PatchEachResponse {
+        updated,
+        failed: results.len() - updated,
+        results,
+    }))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .tag("community")
@@ -350,6 +372,16 @@ pub fn routes() -> Routes {
                     op.id("BulkPatchEntities"),
                     "bulk_patch_entities",
                     "Apply one JSON Merge Patch to every selected record (entity_ids, entity_type and/or a JSON filter), at most 100, in one transaction.",
+                )
+            }),
+        )
+        .add(
+            "/patches",
+            aide::axum::routing::post_with(patch_each_entity, |op| {
+                super::mcp::document_tool(
+                    op.id("PatchEachEntity"),
+                    "patch_each_entity",
+                    "Apply a different JSON Merge Patch to each of up to 100 records, given as patches: [{entity_id, patch}]. Each record is written on its own: one that fails validation, conflicts or does not exist is reported in results with its error, and the others are still written.",
                 )
             }),
         )

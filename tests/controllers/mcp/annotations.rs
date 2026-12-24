@@ -67,6 +67,7 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
             ("delete_workspace", false, true, false),
             ("record_entity_reference", false, false, false),
             ("patch_entity", false, true, false),
+            ("patch_each_entity", false, true, false),
             ("create_access_key", false, false, false),
             ("create_entity", false, false, false),
             ("create_policy_version", false, true, false),
