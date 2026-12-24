@@ -17,9 +17,10 @@ use crate::controllers::middleware::access_log::{self, oauth_check};
 use crate::controllers::middleware::auth::{RequestAuth, approve_caller, header_pairs};
 use crate::data::settings::{McpClientNote, McpOAuth};
 use crate::error::YorishiroError;
-use crate::models::access_keys::{Entity, OAuthAudience};
+use crate::models::access_keys::{Entity, OAuthAudience, PresentedCredential};
 use crate::models::mcp_oauth_clients;
 
+mod iam_callbacks;
 mod registration;
 
 /// Marks a REST request issued by an MCP tool, which may carry an MCP-only session.
@@ -106,7 +107,7 @@ impl OAuth {
                         let outcome = authenticator
                             .authenticate(
                                 &app,
-                                &crate::models::access_keys::PresentedCredential::Bearer(&token)
+                                &PresentedCredential::Bearer(&token)
                                     .for_mcp(),
                                 crate::controllers::middleware::auth::PresentedRequest::from_headers(
                                     &pairs,
@@ -161,7 +162,12 @@ impl OAuth {
         })
     }
 
-    async fn binding(&self, client_id: &str, redirect_uri: &str) -> Result<String, YorishiroError> {
+    async fn binding(
+        &self,
+        client_id: &str,
+        redirect_uri: &str,
+        audience: OAuthAudience,
+    ) -> Result<String, YorishiroError> {
         // A client's redirect is matched exactly against its registration.
         use mcp_oauth_clients::RedirectCheck;
         oauth_check(
@@ -174,6 +180,18 @@ impl OAuth {
                 "other"
             },
         );
+        if client_id.starts_with("YKIA") {
+            if !matches!(audience, OAuthAudience::Mcp)
+                || !self.allows_host(redirect_uri)
+                || !registration::valid_redirect(redirect_uri)
+                || !iam_callbacks::allows(redirect_uri, &self.clients)
+            {
+                oauth_check("redirect_check", "uri_mismatch");
+                return Err(YorishiroError::Unauthenticated);
+            }
+            let key = Entity::oauth_client(&self.ctx.db, client_id).await?;
+            return Ok(format!("iam:{}\n{redirect_uri}", key.access_key_id));
+        }
         let check =
             mcp_oauth_clients::Model::check_redirect(&self.ctx.db, client_id, redirect_uri).await?;
         let allowed = self.allows_host(redirect_uri);
@@ -268,9 +286,12 @@ fn authorization_error(redirect_uri: &str, error: &str, state: Option<&str>) -> 
 
 async fn authorize(
     State(oauth): State<Arc<OAuth>>,
+    Extension(audience): Extension<OAuthAudience>,
     Query(query): Query<AuthorizeQuery>,
 ) -> Result<Response, ApiError> {
-    oauth.binding(&query.client_id, &query.redirect_uri).await?;
+    oauth
+        .binding(&query.client_id, &query.redirect_uri, audience)
+        .await?;
     if !oauth.allows_resource(query.resource.as_deref()) {
         return Ok(authorization_error(
             &query.redirect_uri,
@@ -310,6 +331,7 @@ async fn script() -> ([(header::HeaderName, &'static str); 1], &'static str) {
 
 #[derive(serde::Deserialize)]
 struct Approval {
+    resource: Option<String>,
     client_id: String,
     redirect_uri: String,
     code_challenge: String,
@@ -324,7 +346,12 @@ async fn approve(
     headers: HeaderMap,
     Json(body): Json<Approval>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), ApiError> {
-    let binding = oauth.binding(&body.client_id, &body.redirect_uri).await?;
+    if !oauth.allows_resource(body.resource.as_deref()) {
+        return Err(YorishiroError::Unauthenticated.into());
+    }
+    let binding = oauth
+        .binding(&body.client_id, &body.redirect_uri, audience)
+        .await?;
     let actor = approve_caller(&oauth.ctx, &headers, body.user_id).await?;
     let code = Entity::approve_browser_code(
         &oauth.ctx.db,
@@ -375,11 +402,74 @@ fn token_response(access: &str, refresh: Option<&str>, expires_in: u32) -> Respo
         .into_response()
 }
 
+async fn browser_client(
+    oauth: &OAuth,
+    audience: OAuthAudience,
+    headers: &HeaderMap,
+    body: &mut TokenRequest,
+) -> Result<Option<String>, Response> {
+    let iam = body
+        .client_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("YKIA"))
+        || headers.contains_key(header::AUTHORIZATION)
+        || body.client_secret.is_some();
+    if !iam {
+        return Ok(None);
+    }
+    if !matches!(audience, OAuthAudience::Mcp) {
+        return Err(token_error_response(
+            StatusCode::UNAUTHORIZED,
+            "invalid_client",
+        ));
+    }
+    let credential = match super::super::auth::token_credential(
+        headers,
+        body.client_id.take(),
+        body.client_secret.take(),
+    ) {
+        Ok(value) => value,
+        Err((status, error)) => return Err(token_error_response(status, error)),
+    };
+    let PresentedCredential::Basic(pair) = &credential else {
+        return Err(token_error_response(
+            StatusCode::UNAUTHORIZED,
+            "invalid_client",
+        ));
+    };
+    let Some((id, _)) = pair
+        .split_once(':')
+        .filter(|(id, _)| id.starts_with("YKIA"))
+    else {
+        return Err(token_error_response(
+            StatusCode::UNAUTHORIZED,
+            "invalid_client",
+        ));
+    };
+    oauth_check(
+        "authentication",
+        if headers.contains_key(header::AUTHORIZATION) {
+            "client_secret_basic"
+        } else {
+            "client_secret_post"
+        },
+    );
+    let actor = match RequestAuth::new(&oauth.ctx)
+        .authenticate(&credential, &[])
+        .await
+    {
+        Ok(actor) => actor,
+        Err(error) => return Err(token_failure(&error)),
+    };
+    body.client_id = Some(id.to_owned());
+    Ok(Some(format!("iam:{}", actor.access_key_id)))
+}
+
 async fn token(
     State(oauth): State<Arc<OAuth>>,
     Extension(audience): Extension<OAuthAudience>,
     headers: HeaderMap,
-    Form(body): Form<TokenRequest>,
+    Form(mut body): Form<TokenRequest>,
 ) -> Response {
     if !oauth.allows_resource(body.resource.as_deref()) {
         return token_error_response(StatusCode::BAD_REQUEST, "invalid_target");
@@ -388,6 +478,10 @@ async fn token(
         oauth_check("grant", "client_credentials");
         return exchange_client_credentials(&oauth, &headers, &body).await;
     }
+    let client = match browser_client(&oauth, audience, &headers, &mut body).await {
+        Ok(client) => client,
+        Err(response) => return response,
+    };
     let result = match body.grant_type.as_str() {
         "authorization_code" => {
             oauth_check("grant", "authorization_code");
@@ -400,7 +494,13 @@ async fn token(
                 ) else {
                     return Err(YorishiroError::Unauthenticated);
                 };
-                let binding = oauth.binding(client_id, redirect).await?;
+                let binding = oauth.binding(client_id, redirect, audience).await?;
+                if client
+                    .as_ref()
+                    .is_some_and(|id| !binding.starts_with(&format!("{id}\n")))
+                {
+                    return Err(YorishiroError::Unauthenticated);
+                }
                 let (session, refresh, seconds) = Entity::redeem_browser_code(
                     &oauth.ctx.db,
                     code,
@@ -420,9 +520,10 @@ async fn token(
                 else {
                     return Err(YorishiroError::Unauthenticated);
                 };
-                if !oauth.client_exists(client_id).await? {
+                if client.is_none() && !oauth.client_exists(client_id).await? {
                     return Err(YorishiroError::Unauthenticated);
                 }
+                let client_id = client.as_deref().unwrap_or(client_id);
                 let (session, next, seconds) =
                     Entity::refresh_oauth_session(&oauth.ctx.db, token, client_id, audience)
                         .await?;

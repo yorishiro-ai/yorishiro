@@ -119,6 +119,9 @@ impl Entity {
             .filter(|expiry| *expiry > now)
             .ok_or(YorishiroError::Unauthenticated)?;
         let user_id = row.user_id.ok_or(YorishiroError::Unauthenticated)?;
+        let expires_at = Self::client_expiry(&txn, client_id, &row)
+            .await?
+            .map_or(expires_at, |limit| expires_at.min(limit));
         if row.has_root_principal(&txn).await? {
             return Err(YorishiroError::Unauthenticated);
         }

@@ -260,6 +260,7 @@ pub(crate) struct McpOAuth {
     pub(crate) origin: String,
     /// Allowed clients: a name and its callback URL.
     /// Empty allows every host; otherwise only the listed hosts may complete a flow.
+    /// Each exact URL also registers an additional IAM callback for this server.
     #[serde(default)]
     pub(crate) clients: Vec<McpClientNote>,
 }
