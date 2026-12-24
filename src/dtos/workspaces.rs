@@ -66,6 +66,26 @@ pub(crate) struct WorkspaceDetail {
     pub(crate) failed_embeddings: u64,
 }
 
+/// What `delete_workspace` would remove and whether it would be refused right now; nothing is changed.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct WorkspaceDeletionPreview {
+    #[serde(rename = "workspace_id")]
+    pub(crate) id: Uuid,
+    /// Entities that deletion removes.
+    pub(crate) entity_count: i64,
+    /// Relations that deletion removes.
+    pub(crate) relation_count: i64,
+    /// Active schemas that deletion removes.
+    pub(crate) schema_count: i64,
+    /// Always false: a deleted workspace and its data cannot be restored through the API.
+    pub(crate) reversible: bool,
+    /// False when `delete_workspace` would be refused for the reason in `blocked_reason`.
+    /// Schema forks that still reference the workspace are checked only when the delete runs.
+    pub(crate) can_delete: bool,
+    /// Why deletion would be refused; absent when it would not.
+    pub(crate) blocked_reason: Option<String>,
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateWorkspaceRequest {
