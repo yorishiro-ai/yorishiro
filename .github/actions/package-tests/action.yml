@@ -65,66 +65,46 @@ runs:
         set -euo pipefail
         work=$(mktemp -d)
         trap 'rm -rf -- "$work"' EXIT
-        mkdir -p "$work/logs"
-        pg_image=$(docker compose -f tests/docker-compose.yaml config --format json \
-          | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["testdb"]["image"])')
-        # Pull the shared base images once while the package checks start, so parallel checks reuse the local layers.
-        pull_pids=()
-        docker pull -q ubuntu:26.04 >/dev/null &
-        pull_pids+=("$!")
-        docker pull -q almalinux:10 >/dev/null &
-        pull_pids+=("$!")
-        docker pull -q "$pg_image" >/dev/null &
-        pull_pids+=("$!")
-        for pid in "${pull_pids[@]}"; do
-          wait "$pid" || true
-        done
-
         test_names=()
         test_pids=()
         start_test() {
           local name="$1"
           shift
-          (
-            status=0
-            "$@" >"$work/logs/$name.log" 2>&1 || status=$?
-            printf '%s\n' "$status" >"$work/logs/$name.status"
-          ) &
+          "$@" >"$work/$name.log" 2>&1 &
           test_names+=("$name")
           test_pids+=("$!")
         }
 
-        start_test install ./.github/packaging/test-install.sh "dist/yorishiro-ce-${FILE_VERSION}-amd64.deb"
+        package_dir=dist
+        previous_deb=()
+        previous_rpm=()
         if [ -n "$PREVIOUS_RELEASE" ]; then
-          upgrade_dir="$work/upgrade"
-          mkdir -p "$upgrade_dir"
-          gh release download "$PREVIOUS_RELEASE" --dir "$upgrade_dir" \
+          package_dir="$work/upgrade"
+          mkdir -p "$package_dir"
+          gh release download "$PREVIOUS_RELEASE" --dir "$package_dir" \
             --pattern "yorishiro-ee-${PREVIOUS_RELEASE}-amd64.deb" \
             --pattern "yorishiro-ee-${PREVIOUS_RELEASE}-amd64.rpm" --pattern checksums.txt
-          (cd "$upgrade_dir" && sha256sum --check --ignore-missing checksums.txt)
+          (cd "$package_dir" && sha256sum --check --ignore-missing checksums.txt)
           for ext in deb rpm; do
-            cp "dist/yorishiro-ee-${FILE_VERSION}-amd64.$ext" "$upgrade_dir/"
+            cp "dist/yorishiro-ee-${FILE_VERSION}-amd64.$ext" "$package_dir/"
           done
-          start_test systemd-deb ./.github/packaging/test-systemd.sh \
-            "$upgrade_dir/yorishiro-ee-${FILE_VERSION}-amd64.deb" \
-            "$upgrade_dir/yorishiro-ee-${PREVIOUS_RELEASE}-amd64.deb"
-          start_test systemd-rpm ./.github/packaging/test-systemd.sh \
-            "$upgrade_dir/yorishiro-ee-${FILE_VERSION}-amd64.rpm" \
-            "$upgrade_dir/yorishiro-ee-${PREVIOUS_RELEASE}-amd64.rpm"
-        else
-          start_test systemd-deb ./.github/packaging/test-systemd.sh "dist/yorishiro-ee-${FILE_VERSION}-amd64.deb"
-          start_test systemd-rpm ./.github/packaging/test-systemd.sh "dist/yorishiro-ee-${FILE_VERSION}-amd64.rpm"
+          previous_deb=("$package_dir/yorishiro-ee-${PREVIOUS_RELEASE}-amd64.deb")
+          previous_rpm=("$package_dir/yorishiro-ee-${PREVIOUS_RELEASE}-amd64.rpm")
         fi
+        start_test install ./.github/packaging/test-install.sh "dist/yorishiro-ce-${FILE_VERSION}-amd64.deb"
+        start_test systemd-deb ./.github/packaging/test-systemd.sh \
+          "$package_dir/yorishiro-ee-${FILE_VERSION}-amd64.deb" "${previous_deb[@]}"
+        start_test systemd-rpm ./.github/packaging/test-systemd.sh \
+          "$package_dir/yorishiro-ee-${FILE_VERSION}-amd64.rpm" "${previous_rpm[@]}"
 
         failed=0
         for i in "${!test_pids[@]}"; do
-          wait "${test_pids[$i]}" || true
           name="${test_names[$i]}"
-          cat "$work/logs/$name.log"
-          if [ "$(cat "$work/logs/$name.status")" != "0" ]; then
+          if ! wait "${test_pids[$i]}"; then
             echo "::error::$name package test failed" >&2
             failed=1
           fi
+          cat "$work/$name.log"
         done
         exit "$failed"
 
@@ -144,23 +124,37 @@ runs:
     - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       if: inputs.docker-validation == 'true'
 
-    - name: Test Docker configuration ownership and fallback
+    - name: Unpack the CE binary for Docker validation
       if: inputs.docker-validation == 'true'
       shell: bash
       env:
-        TAG: ${{ inputs.image-tag || inputs.file-version || inputs.version }}
         FILE_VERSION: ${{ inputs.file-version || inputs.version }}
       run: |
         # The image packages the CE binary under test instead of compiling it again.
         mkdir -p dist-binary/ce
         tar -xzf "dist/yorishiro-ce-${FILE_VERSION}-amd64.tar.gz" -C dist-binary/ce yorishiro
-        # The release build uses the same scope per architecture, so the shared runtime layers carry over.
-        # Only develop writes the cache; validation on other refs reads the content-addressed layers.
-        cache_args=(--set "app.cache-from=type=gha,scope=release-image-amd64")
-        if [ "$GITHUB_REF" = "refs/heads/develop" ]; then
-          cache_args+=(--set "app.cache-to=type=gha,mode=max,scope=release-image-amd64")
-        fi
-        IMAGE=yorishiro-package-test EDITION=ce docker buildx bake -f .github/docker/docker-bake.hcl \
-          --set "app.target=release-image" --set "app.contexts.prebuilt=dist-binary/ce" \
-          "${cache_args[@]}" --load app
-        make package-docker-check IMAGE="yorishiro-package-test:$TAG"
+
+    - name: Build the Docker validation image
+      if: inputs.docker-validation == 'true'
+      uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+      env:
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        IMAGE: yorishiro-package-test
+        TAG: ${{ inputs.image-tag || inputs.file-version || inputs.version }}
+        EDITION: ce
+      with:
+        source: .
+        files: .github/docker/docker-bake.hcl
+        targets: app
+        load: true
+        set: |
+          app.target=release-image
+          app.contexts.prebuilt=dist-binary/ce
+          app.cache-from=type=gha,scope=release-image-amd64
+
+    - name: Test Docker configuration ownership and fallback
+      if: inputs.docker-validation == 'true'
+      shell: bash
+      env:
+        TAG: ${{ inputs.image-tag || inputs.file-version || inputs.version }}
+      run: make package-docker-check IMAGE="yorishiro-package-test:$TAG"

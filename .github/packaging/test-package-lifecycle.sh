@@ -18,11 +18,9 @@ test "$(find "$PKG_DIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' \)
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-docker pull -q almalinux:10 >/dev/null &
-rpm_pull=$!
 source "$REPO/.github/packaging/ubuntu-test-image.sh"
 UBUNTU_TEST_IMAGE=$(ubuntu_test_image)
-wait "$rpm_pull"
+docker image inspect almalinux:10 >/dev/null 2>&1 || docker pull -q almalinux:10 >/dev/null
 
 check_prerelease_version_order() {
   local current earlier later stable

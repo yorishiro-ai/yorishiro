@@ -13,8 +13,10 @@ for case_name in renamed missing wrong-version; do
   mkdir -p "$WORK/$case_name"
   # Hard links keep the large archives from being copied three times.
   # The one package whose metadata is rewritten is unlinked first, so its directory entry is new.
-  cp -l "$DIST"/*.tar.gz "$DIST"/*.deb "$DIST"/*.rpm "$WORK/$case_name/" 2>/dev/null \
-    || cp "$DIST"/*.tar.gz "$DIST"/*.deb "$DIST"/*.rpm "$WORK/$case_name/"
+  for artifact in "$DIST"/*.tar.gz "$DIST"/*.deb "$DIST"/*.rpm; do
+    ln -L -- "$artifact" "$WORK/$case_name/${artifact##*/}" 2>/dev/null \
+      || cp -- "$artifact" "$WORK/$case_name/"
+  done
 done
 
 mv "$WORK/renamed/yorishiro-ce-${FILE_VERSION}-amd64.deb" "$WORK/renamed/renamed.deb"

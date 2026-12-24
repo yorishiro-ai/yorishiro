@@ -178,7 +178,7 @@ probe_unit_verify() {
   docker run --rm -v "$PKG_DIR":/pkg:ro "$UBUNTU_TEST_IMAGE" bash -ec '
   apt-get -o Acquire::Retries=5 update -qq >/dev/null
   apt-get -o Acquire::Retries=5 install -y -qq systemd /pkg/'"$(basename "$(deb)")"' >/dev/null
-  systemd-analyze verify /lib/systemd/system/yorishiro.service /lib/systemd/system/yorishiro-worker.service /lib/systemd/system/yorishiro-jobs.service /lib/systemd/system/yorishiro-scheduler.service 2>&1'
+  systemd-analyze verify /lib/systemd/system/yorishiro.service /lib/systemd/system/yorishiro-worker.service /lib/systemd/system/yorishiro-jobs.service /lib/systemd/system/yorishiro-scheduler.service 2>&1' 2>"$WORK/unit_verify.err"
 }
 
 probe_worker_exec() {
@@ -289,6 +289,7 @@ note "the systemd unit is valid"
 # `systemd-analyze` resolves ExecStart, so a unit checked without its binary reports a missing
 # command: a failure about the test environment rather than about the unit.
 out=$(cat "$WORK/unit_verify.out")
+cat "$WORK/unit_verify.err" >&2
 if [ "$(cat "$WORK/unit_verify.status")" = 0 ] && [ -z "$out" ]; then
   ok "systemd-analyze verify is silent on all packaged units"
 else
