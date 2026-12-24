@@ -696,28 +696,58 @@ pub(crate) async fn detail_for_actor(
     })
 }
 
-/// Reports what deleting a workspace removes without changing anything.
+/// Reports what deleting a workspace removes and whether this caller's delete would be refused, without changing anything.
 /// Reading the counts needs the same permission as reading the workspace.
 pub(crate) async fn deletion_preview_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<crate::dtos::workspaces::WorkspaceDeletionPreview, YorishiroError> {
-    let detail = detail_for_actor(ctx, actor, id).await?;
+    use crate::models::iam::policy::{Action, Resource};
+
+    let authorization = crate::db::begin_write(&ctx.db).await.internal()?;
+    let workspace = get_for_actor(&authorization, actor, id).await?;
+    let may_delete = match crate::models::iam::access::require_iam_action(
+        &authorization,
+        actor,
+        Action::DeleteWorkspace,
+        Resource::Workspace {
+            tenant_id: workspace.tenant_id,
+            workspace_id: id,
+        },
+    )
+    .await
+    {
+        Ok(()) => true,
+        Err(YorishiroError::AccessDenied { .. } | YorishiroError::WorkspaceAccessDenied) => false,
+        Err(error) => return Err(error),
+    };
     let remaining = Entity::find()
         .filter(
-            crate::models::_entities::workspace_workspaces::Column::TenantId.eq(detail.tenant_id),
+            crate::models::_entities::workspace_workspaces::Column::TenantId
+                .eq(workspace.tenant_id),
         )
-        .count(&ctx.db)
+        .count(&authorization)
         .await
         .internal()?;
-    let blocked_reason = (remaining <= 1)
-        .then(|| "the tenant's only remaining workspace cannot be deleted".to_owned());
+    let txn = crate::db::begin_workspace(ctx, workspace.tenant_id, workspace.id).await?;
+    let entity_count = crate::models::entity_entities::count_including_deleted(&txn, id).await?;
+    let relation_count = crate::models::entity_relations::count(&txn, id).await?;
+    let schema_count = crate::models::schema_schemas::count_all(&txn, id).await?;
+    txn.commit().await.internal()?;
+    authorization.commit().await.internal()?;
+    let blocked_reason = if !may_delete {
+        Some("these credentials are not allowed to delete this workspace".to_owned())
+    } else if remaining <= 1 {
+        Some("the tenant's only remaining workspace cannot be deleted".to_owned())
+    } else {
+        None
+    };
     Ok(crate::dtos::workspaces::WorkspaceDeletionPreview {
         id,
-        entity_count: detail.entity_count,
-        relation_count: detail.relation_count,
-        schema_count: detail.schema_count,
+        entity_count,
+        relation_count,
+        schema_count,
         reversible: false,
         can_delete: blocked_reason.is_none(),
         blocked_reason,

@@ -740,3 +740,125 @@ async fn deletion_preview_reports_counts_and_changes_nothing() {
     })
     .await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workspace is prepared with retained and archived data, then previewed by an administrator and a reader"
+)]
+async fn deletion_preview_counts_retained_data_and_reports_permission_refusals() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        let auth = format!("Bearer {key}");
+        let created = request
+            .post("/api/workspaces")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"resource_tags":{"Name":"staging"}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let staging = created.json::<serde_json::Value>()["workspace_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .put(&format!("/api/workspaces/{staging}/versioning"))
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"versioning": "enabled"}))
+            .await
+            .assert_status_ok();
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &staging)
+            .json(&serde_json::json!({
+                "name": "note",
+                "entity_types": { "note": { "fields": { "title": { "type": "string", "required": true } } } }
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let entity = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &staging)
+            .json(&serde_json::json!({"entity_type": "note", "data": {"title": "kept"}}))
+            .await;
+        entity.assert_status(StatusCode::CREATED);
+        let entity_id = entity.json::<serde_json::Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .delete(&format!("/api/entities/{entity_id}"))
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", &staging)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+
+        let preview = request
+            .get(&format!("/api/workspaces/{staging}/deletion-preview"))
+            .add_header("Authorization", &auth)
+            .await;
+        preview.assert_status_ok();
+        let preview: serde_json::Value = preview.json();
+        assert_eq!(
+            preview["entity_count"], 1,
+            "a deleted entity that versioning keeps is removed with the workspace: {preview}"
+        );
+        assert_eq!(preview["schema_count"], 1, "{preview}");
+        assert_eq!(preview["can_delete"], true, "{preview}");
+
+        // A caller who may read the workspace but not delete it is told so.
+        let policy = request
+            .post("/api/policies")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({
+                "name": "staging-reader",
+                "document": {"Version": "2012-10-17", "Statement": {
+                    "Effect": "Allow",
+                    "Action": "workspace:GetWorkspace",
+                    "Resource": format!("yrn:workspace:{}:{staging}", tenant.tenant_id)
+                }}
+            }))
+            .await;
+        policy.assert_status(StatusCode::CREATED);
+        let policy_id = policy.json::<serde_json::Value>()["policy_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let user = request
+            .post("/api/users")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"user_name":"reader","password":"tenant-user-password"}))
+            .await
+            .json::<serde_json::Value>();
+        let user_id = user["user_id"].as_str().unwrap();
+        request
+            .put(&format!("/api/users/{user_id}/policies/{policy_id}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let reader_key = crate::requests::fixtures::issue_tenant_key(
+            &ctx,
+            tenant.tenant_id,
+            user_id.parse().unwrap(),
+        )
+        .await;
+        let refused = request
+            .get(&format!("/api/workspaces/{staging}/deletion-preview"))
+            .add_header("Authorization", format!("Bearer {reader_key}"))
+            .await;
+        refused.assert_status_ok();
+        let refused: serde_json::Value = refused.json();
+        assert_eq!(refused["can_delete"], false, "{refused}");
+        assert!(
+            refused["blocked_reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("not allowed")),
+            "{refused}"
+        );
+    })
+    .await;
+}

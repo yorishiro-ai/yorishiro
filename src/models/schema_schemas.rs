@@ -312,6 +312,21 @@ pub async fn get_workspace_schema_locked(
 }
 
 /// Counts a workspace's active schemas, which is one per name.
+/// Counts every schema version a workspace holds, archived ones included.
+pub(crate) async fn count_all(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<i64, YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+
+    Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .count(conn)
+        .await
+        .internal()
+        .and_then(|count| i64::try_from(count).internal())
+}
+
 pub(crate) async fn count_active(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

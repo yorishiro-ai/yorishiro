@@ -68,6 +68,22 @@ pub async fn count(conn: &impl ConnectionTrait, workspace_id: Uuid) -> Result<i6
         .and_then(|count| i64::try_from(count).internal())
 }
 
+/// Counts every entity row a workspace holds, including the deleted ones a versioned workspace keeps so they can be restored.
+/// Deleting the workspace removes them too, which is what a deletion preview reports.
+pub(crate) async fn count_including_deleted(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<i64, YorishiroError> {
+    use crate::models::_entities::entity_entities::Column;
+
+    Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .count(conn)
+        .await
+        .internal()
+        .and_then(|count| i64::try_from(count).internal())
+}
+
 /// Creates a new entity: uses the workspace schema at its currently active version, checks that the `entity_type` exists in that version, validates `data`, and persists the result.
 ///
 /// `created_by` is the acting user's ID, or `None` for an unattributed service/automation access key.

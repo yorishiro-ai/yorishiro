@@ -274,6 +274,12 @@ actions! {
 }
 
 impl Action {
+    /// Whether the action targets the tenant as a whole rather than one workspace, so a policy statement for it needs a tenant resource.
+    #[must_use]
+    pub const fn is_tenant_scoped(self) -> bool {
+        matches!(self.scope(), Scope::Tenant)
+    }
+
     #[must_use]
     pub const fn is_read_only(self) -> bool {
         matches!(self.access_level(), AccessLevel::List | AccessLevel::Read)

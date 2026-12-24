@@ -70,6 +70,7 @@ pub(crate) async fn workspace_for_actor(
         .ok_or_else(|| YorishiroError::not_found("resource was not found"))?;
     crate::models::iam::access::check_workspace_target(conn, actor, entity.workspace_id).await
 }
+pub(crate) use operations::count_including_deleted;
 pub use operations::{count, create, delete, get, list, update};
 pub use snapshots::undo_job;
 pub use snapshots::{delete_snapshot, snapshot};

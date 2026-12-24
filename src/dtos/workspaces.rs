@@ -71,15 +71,15 @@ pub(crate) struct WorkspaceDetail {
 pub(crate) struct WorkspaceDeletionPreview {
     #[serde(rename = "workspace_id")]
     pub(crate) id: Uuid,
-    /// Entities that deletion removes.
+    /// Entity rows that deletion removes, including deleted entities a versioned workspace still keeps so they can be restored.
     pub(crate) entity_count: i64,
     /// Relations that deletion removes.
     pub(crate) relation_count: i64,
-    /// Active schemas that deletion removes.
+    /// Schema versions that deletion removes, archived ones included.
     pub(crate) schema_count: i64,
     /// Always false: a deleted workspace and its data cannot be restored through the API.
     pub(crate) reversible: bool,
-    /// False when `delete_workspace` would be refused for the reason in `blocked_reason`.
+    /// False when `delete_workspace` would be refused for the caller, for the reason in `blocked_reason`: missing permission or the tenant's last workspace.
     /// Schema forks that still reference the workspace are checked only when the delete runs.
     pub(crate) can_delete: bool,
     /// Why deletion would be refused; absent when it would not.
