@@ -287,7 +287,7 @@ async fn recommended_permission_documents_are_accepted_as_policies() {
                     .unwrap()
                     .iter()
                     .filter_map(Value::as_str)
-                    .filter_map(yorishiro::models::iam::policy::Action::parse)
+                    .filter_map(Action::parse)
                     .all(|action| !action.is_tenant_scoped());
                 if workspace_scoped {
                     statement["Resource"] = json!(workspace_yrn);
