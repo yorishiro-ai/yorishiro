@@ -432,7 +432,7 @@ async fn summarize(
             };
             let returned_count = count_of(&[ReferenceOutcome::Returned]);
             let used_count = count_of(&[ReferenceOutcome::Used, ReferenceOutcome::ChangedDecision]);
-            #[allow(clippy::cast_precision_loss, reason = "counts stay far below 2^52")]
+            #[expect(clippy::cast_precision_loss, reason = "counts stay far below 2^52")]
             let use_rate = (returned_count > 0).then(|| used_count as f64 / returned_count as f64);
             ReferenceSummary {
                 entity_id: *entity_id,

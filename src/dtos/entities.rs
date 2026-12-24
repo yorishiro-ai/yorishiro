@@ -157,7 +157,7 @@ impl TryFrom<ListEntityPageParams> for entity_entities::ListEntitiesQuery {
             .as_deref()
             .map(|cursor| entity_entities::EntityCursor::decode(cursor, order_by, direction))
             .transpose()?;
-        let mut query: entity_entities::ListEntitiesQuery = ListEntitiesParams {
+        let mut query: Self = ListEntitiesParams {
             entity_type: params.entity_type,
             filter: params.filter,
             schema_version: params.schema_version,
