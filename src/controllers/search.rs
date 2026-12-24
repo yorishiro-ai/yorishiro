@@ -20,6 +20,7 @@ pub(crate) async fn search_entities(
     );
     query.omit_data = params.omit_data;
     query.mode = params.mode.unwrap_or_default();
+    query.use_default_filter = params.default_filter.unwrap_or(true);
 
     let limiter = search_token_limiter(&ctx)?;
     let hits = search::search_for_actor(&ctx, &actor, &params.query_text, query, &limiter).await?;

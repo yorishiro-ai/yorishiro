@@ -14,6 +14,42 @@ const MAX_FIELDS_PER_TYPE: usize = 256;
 const MAX_PATTERN_LENGTH: usize = 1024;
 const MAX_ENUM_VALUES: usize = 256;
 
+/// A default search filter must be a non-empty object whose top-level keys name fields of the entity type.
+fn validate_search_default_filter(
+    type_name: &str,
+    entity_type: &super::types::EntityTypeDef,
+    details: &mut Vec<ValidationDetail>,
+) {
+    let Some(filter) = &entity_type.search_default_filter else {
+        return;
+    };
+    let path = format!(
+        "/entity_types{}/x-search-default-filter",
+        jsonschema::paths::Location::new().join(type_name)
+    );
+    let Some(object) = filter.as_object().filter(|object| !object.is_empty()) else {
+        details.push(ValidationDetail {
+            field: path,
+            problem: "x-search-default-filter must be a non-empty JSON object".into(),
+            code: ValidationErrorCode::TypeMismatch,
+            expected: Some("object".into()),
+            actual: Some(filter.to_string()),
+        });
+        return;
+    };
+    for key in object.keys() {
+        if !entity_type.fields.contains_key(key) {
+            details.push(ValidationDetail {
+                field: format!("{path}/{key}"),
+                problem: format!("'{key}' is not a field of entity type '{type_name}'"),
+                code: ValidationErrorCode::Other,
+                expected: Some("a declared field".into()),
+                actual: Some(key.clone()),
+            });
+        }
+    }
+}
+
 /// Validates the metaschema definition itself:
 /// - `entity_types` / `relation_types` must have minimal internal consistency
 /// - `relation_types`' source/target must reference keys existing in this definition's `entity_types`
@@ -66,6 +102,7 @@ pub fn validate_definition(def: &MetaSchemaDefinition) -> Result<(), YorishiroEr
             jsonschema::paths::Location::new().join(type_name.as_str()),
         );
         validate_fields(&entity_type.fields, &fields_path, 1, &mut details);
+        validate_search_default_filter(type_name, entity_type, &mut details);
     }
 
     for (relation_name, relation) in &def.relation_types {

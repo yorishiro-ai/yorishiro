@@ -48,6 +48,28 @@ fn rejects_unknown_relation_target() {
 }
 
 #[test]
+fn checks_the_default_search_filter_of_an_entity_type() {
+    let def = |filter: serde_json::Value| {
+        parse(json!({
+            "name": "notes",
+            "entity_types": { "note": {
+                "fields": { "status": { "type": "string" } },
+                "x-search-default-filter": filter
+            } }
+        }))
+    };
+    assert!(validate_definition(&def(json!({"status": "active"}))).is_ok());
+    for bad in [
+        json!({}),
+        json!("active"),
+        json!(["status"]),
+        json!({"missing": "x"}),
+    ] {
+        assert!(validate_definition(&def(bad.clone())).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn rejects_empty_entity_types() {
     let def = parse(json!({ "name": "empty", "entity_types": {} }));
     let error = validate_definition(&def).unwrap_err();
@@ -244,6 +266,7 @@ fn any_entity_type() -> impl Strategy<Value = EntityTypeDef> {
         EntityTypeDef {
             description: None,
             fields,
+            search_default_filter: None,
         }
     })
 }

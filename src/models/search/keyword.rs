@@ -57,12 +57,25 @@ pub(super) async fn search(
         };
         select.and_where(predicate);
     }
+    if backend == sea_orm::DatabaseBackend::Postgres
+        && let Some(prefilter) = &query.prefilter
+    {
+        select.and_where(
+            Expr::col((Alias::new("e"), Alias::new("data"))).contains(Expr::val(prefilter.clone())),
+        );
+    }
     select
         .expr_as(Expr::cust("CAST(NULL AS DOUBLE PRECISION)"), "distance")
         .expr_as(Expr::val(true), "matches_filter")
         .order_by((Alias::new("e"), Alias::new("updated_at")), Order::Desc)
         .order_by((Alias::new("e"), Alias::new("id")), Order::Asc)
-        .limit(ANN_CANDIDATE_LIMIT.cast_unsigned());
+        .limit(
+            if query.prefilter.is_some() && backend != sea_orm::DatabaseBackend::Postgres {
+                super::PREFILTERED_SCAN_LIMIT
+            } else {
+                ANN_CANDIDATE_LIMIT.cast_unsigned()
+            },
+        );
     let mut rows = SearchRow::find_by_statement(backend.build(&select))
         .all(conn)
         .await
@@ -70,6 +83,7 @@ pub(super) async fn search(
     if let Some(filter) = &query.filter {
         rows.retain(|row| crate::models::json_containment::contains(&row.entity.data, filter));
     }
+    rows.retain(|row| super::passes_prefilter(query, &row.entity.data));
     let limit = std::cmp::max(query.limit, 1);
     rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     let mut hits: Vec<SearchHit> = rows.into_iter().map(SearchRow::into_hit).collect();

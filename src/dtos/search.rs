@@ -13,6 +13,9 @@ pub(crate) struct SearchEntitiesParams {
     /// `keyword` matches every word in the entity data without embeddings.
     /// `auto` searches semantically and falls back to keyword search when semantic search is temporarily unavailable; `search.degraded` says so.
     pub(crate) mode: Option<crate::models::search::SearchMode>,
+    /// Set to false to search without the entity type's `x-search-default-filter`.
+    /// The default filter applies only when `entity_type` is given and `filter` is not.
+    pub(crate) default_filter: Option<bool>,
     /// Omit the entity data from each result.
     #[serde(default)]
     pub(crate) omit_data: bool,
