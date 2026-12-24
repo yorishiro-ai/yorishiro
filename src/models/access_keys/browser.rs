@@ -12,6 +12,8 @@ use super::{
 };
 
 const CODE_SECONDS: i64 = 120;
+const APPROVAL_TICKET: &str = "mcp-approval-ticket";
+const LINK_CODE: &str = "mcp-link-code";
 
 impl Entity {
     pub(crate) async fn oauth_client(
@@ -75,28 +77,65 @@ impl Entity {
         if let Some((binding, _)) = oauth_binding {
             Self::client_expiry(&txn, super::refresh::client_of(binding), &browser).await?;
         }
-        let user_id = actor.user_id.ok_or(YorishiroError::Unauthenticated)?;
+        if actor.user_id.is_none() || browser.user_id != actor.user_id {
+            return Err(YorishiroError::Unauthenticated);
+        }
         Model::current_context(&txn, actor).await?;
         if browser.has_root_principal(&txn).await? {
             return Err(YorishiroError::Unauthenticated);
         }
 
-        let code = loco_rs::hash::random_string(48);
-        ActiveModel {
-            tenant_id: Set(actor.tenant_id),
-            user_id: Set(Some(user_id)),
-            key_hash: Set(code_hash(challenge, &code, oauth_binding)),
-            key_prefix: Set("browser-code".into()),
-            kind: Set(CredentialKind::BrowserCode.as_db_str().into()),
-            expires_at: Set(Some(
-                (crate::data::time::now() + chrono::Duration::seconds(CODE_SECONDS)).fixed_offset(),
-            )),
-            session_issuer_key_id: Set(Some(browser.id)),
-            ..Default::default()
+        let code = store_code(&txn, &browser, "browser-code", |code| {
+            code_hash(challenge, code, oauth_binding)
+        })
+        .await?;
+        txn.commit().await.internal()?;
+        Ok(code)
+    }
+
+    pub(crate) async fn issue_approval_ticket(
+        db: &DatabaseConnection,
+        actor: &AuthContext,
+        request: &str,
+    ) -> Result<String, YorishiroError> {
+        let txn = lock(db, actor.tenant_id).await?;
+        let key = active_iam_issuer(&txn, actor.access_key_id).await?;
+        let ticket = store_code(&txn, &key, APPROVAL_TICKET, |ticket| {
+            approval_hash(ticket, request)
+        })
+        .await?;
+        txn.commit().await.internal()?;
+        Ok(ticket)
+    }
+
+    pub(crate) async fn approve_with_ticket(
+        db: &DatabaseConnection,
+        actor: &AuthContext,
+        request: &str,
+        ticket: &str,
+        challenge: &str,
+        binding: &str,
+    ) -> Result<String, YorishiroError> {
+        if !valid_secret(challenge) || !valid_code(ticket) {
+            return Err(YorishiroError::Unauthenticated);
         }
-        .insert(&txn)
-        .await
-        .internal()?;
+        let txn = lock(db, actor.tenant_id).await?;
+        let key = active_iam_issuer(&txn, actor.access_key_id).await?;
+        let pending = Self::find()
+            .filter(Column::Kind.eq(CredentialKind::BrowserCode.as_db_str()))
+            .filter(Column::KeyPrefix.eq(APPROVAL_TICKET))
+            .filter(Column::KeyHash.eq(approval_hash(ticket, request)))
+            .filter(Column::SessionIssuerKeyId.eq(key.id))
+            .one(&txn)
+            .await
+            .internal()?
+            .filter(Model::is_active)
+            .ok_or(YorishiroError::Unauthenticated)?;
+        consume_code(&txn, pending.id).await?;
+        let code = store_code(&txn, &key, LINK_CODE, |code| {
+            code_hash(challenge, code, Some((binding, OAuthAudience::Mcp)))
+        })
+        .await?;
         txn.commit().await.internal()?;
         Ok(code)
     }
@@ -110,6 +149,7 @@ impl Entity {
         let hash = redemption_hash(code, verifier, oauth_binding)?;
         let pending = Self::find()
             .filter(Column::Kind.eq(CredentialKind::BrowserCode.as_db_str()))
+            .filter(Column::KeyPrefix.ne(APPROVAL_TICKET))
             .filter(Column::KeyHash.eq(hash))
             .one(db)
             .await
@@ -122,32 +162,32 @@ impl Entity {
             .internal()?
             .filter(Model::is_active)
             .ok_or(YorishiroError::Unauthenticated)?;
-        let browser = active_browser(
-            &txn,
-            pending
-                .session_issuer_key_id
-                .ok_or(YorishiroError::Unauthenticated)?,
-        )
-        .await?;
+        let issuer = code_issuer(&txn, &pending, oauth_binding).await?;
         let user_id = pending.user_id.ok_or(YorishiroError::Unauthenticated)?;
-        if browser.tenant_id != pending.tenant_id
-            || browser.user_id != Some(user_id)
-            || browser.has_root_principal(&txn).await?
+        if issuer.tenant_id != pending.tenant_id
+            || issuer.user_id != Some(user_id)
+            || issuer.has_root_principal(&txn).await?
         {
             return Err(YorishiroError::Unauthenticated);
         }
         Model::current_context(
             &txn,
             &AuthContext {
-                access_key_id: browser.id,
-                tenant_id: browser.tenant_id,
+                access_key_id: issuer.id,
+                tenant_id: issuer.tenant_id,
                 user_id: Some(user_id),
                 workspace_id: None,
             },
         )
         .await?;
         let now = crate::data::time::now().fixed_offset();
-        let parent_expiry = browser.expires_at.ok_or(YorishiroError::Unauthenticated)?;
+        let parent_expiry = if pending.key_prefix == LINK_CODE {
+            issuer
+                .expires_at
+                .unwrap_or_else(|| Self::new_refresh_expiry(now))
+        } else {
+            issuer.expires_at.ok_or(YorishiroError::Unauthenticated)?
+        };
         let oauth = if let Some((binding, audience)) = oauth_binding {
             let client = super::refresh::client_of(binding);
             let limit = Self::client_expiry(&txn, client, &pending)
@@ -174,8 +214,8 @@ impl Entity {
             user_id,
             expiry,
             Some(
-                oauth_binding.map_or(SessionSource::Browser(browser.id), |(_, audience)| {
-                    audience.source(browser.id)
+                oauth_binding.map_or(SessionSource::Browser(issuer.id), |(_, audience)| {
+                    audience.source(issuer.id)
                 }),
             ),
             tags["oauth_resource"].as_str(),
@@ -199,6 +239,77 @@ impl Entity {
         txn.commit().await.internal()?;
         Ok((session, refresh, seconds))
     }
+}
+
+async fn code_issuer(
+    txn: &DatabaseTransaction,
+    pending: &Model,
+    oauth_binding: Option<(&str, OAuthAudience)>,
+) -> Result<Model, YorishiroError> {
+    let issuer_id = pending
+        .session_issuer_key_id
+        .ok_or(YorishiroError::Unauthenticated)?;
+    if pending.key_prefix != LINK_CODE {
+        return active_browser(txn, issuer_id).await;
+    }
+    let client = format!("iam:{issuer_id}");
+    if !matches!(oauth_binding, Some((binding, OAuthAudience::Mcp)) if super::refresh::client_of(binding) == client)
+    {
+        return Err(YorishiroError::Unauthenticated);
+    }
+    active_iam_issuer(txn, issuer_id).await
+}
+
+async fn store_code(
+    txn: &DatabaseTransaction,
+    issuer: &Model,
+    prefix: &str,
+    hash: impl FnOnce(&str) -> Vec<u8>,
+) -> Result<String, YorishiroError> {
+    let code = loco_rs::hash::random_string(48);
+    ActiveModel {
+        tenant_id: Set(issuer.tenant_id),
+        user_id: Set(issuer.user_id),
+        key_hash: Set(hash(&code)),
+        key_prefix: Set(prefix.into()),
+        kind: Set(CredentialKind::BrowserCode.as_db_str().into()),
+        expires_at: Set(Some(
+            (crate::data::time::now() + chrono::Duration::seconds(CODE_SECONDS)).fixed_offset(),
+        )),
+        session_issuer_key_id: Set(Some(issuer.id)),
+        ..Default::default()
+    }
+    .insert(txn)
+    .await
+    .internal()?;
+    Ok(code)
+}
+
+async fn active_iam_issuer(txn: &DatabaseTransaction, id: Uuid) -> Result<Model, YorishiroError> {
+    let key = Entity::find_by_id(id)
+        .one(txn)
+        .await
+        .internal()?
+        .filter(|key| key.is_active() && key.kind == CredentialKind::LongTerm.as_db_str())
+        .ok_or(YorishiroError::Unauthenticated)?;
+    if key.user_id.is_none() || key.has_root_principal(txn).await? {
+        return Err(YorishiroError::Unauthenticated);
+    }
+    Model::current_context(
+        txn,
+        &AuthContext {
+            access_key_id: key.id,
+            tenant_id: key.tenant_id,
+            user_id: key.user_id,
+            workspace_id: None,
+        },
+    )
+    .await?;
+    Ok(key)
+}
+
+fn approval_hash(ticket: &str, request: &str) -> Vec<u8> {
+    hash_key(&format!("mcp-approval:{ticket}:{request}"))
 }
 
 async fn consume_code(txn: &DatabaseTransaction, id: Uuid) -> Result<(), YorishiroError> {
@@ -245,12 +356,15 @@ fn redemption_hash(
     } else {
         valid_secret(verifier)
     };
-    if !valid_verifier || code.len() != 48 || !code.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    {
+    if !valid_verifier || !valid_code(code) {
         return Err(YorishiroError::Unauthenticated);
     }
     let challenge = URL_SAFE_NO_PAD.encode(hash_key(verifier));
     Ok(code_hash(&challenge, code, oauth_binding))
+}
+
+fn valid_code(code: &str) -> bool {
+    code.len() == 48 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 fn code_hash(challenge: &str, code: &str, oauth_binding: Option<(&str, OAuthAudience)>) -> Vec<u8> {

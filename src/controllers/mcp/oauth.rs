@@ -22,6 +22,7 @@ use crate::error::YorishiroError;
 use crate::models::access_keys::{Entity, OAuthAudience, PresentedCredential};
 use crate::models::mcp_oauth_clients;
 
+mod approval_link;
 mod iam_callbacks;
 mod registration;
 
@@ -94,6 +95,8 @@ impl OAuth {
                 get(authorization_server),
             )
             .nest("/auth/mcp", grant_routes(OAuthAudience::Mcp))
+            .route("/auth/mcp/approval-link", post(approval_link::issue))
+            .route("/auth/mcp/approve-link", post(approval_link::approve))
             .nest("/auth/rest", grant_routes(OAuthAudience::Rest))
             .route("/auth/mcp/register", post(registration::register))
             .route("/auth/rest/register", post(registration::register));
@@ -469,12 +472,20 @@ async fn approve(
         Some((&binding, audience)),
     )
     .await?;
+    approval_response(&body.redirect_uri, body.state.as_deref(), &code)
+}
+
+fn approval_response(
+    redirect_uri: &str,
+    state: Option<&str>,
+    code: &str,
+) -> Result<(HeaderMap, Json<serde_json::Value>), ApiError> {
     let mut redirect =
-        reqwest::Url::parse(&body.redirect_uri).map_err(|_| YorishiroError::Unauthenticated)?;
+        reqwest::Url::parse(redirect_uri).map_err(|_| YorishiroError::Unauthenticated)?;
     {
         let mut query = redirect.query_pairs_mut();
-        query.append_pair("code", &code);
-        if let Some(state) = body.state.as_deref() {
+        query.append_pair("code", code);
+        if let Some(state) = state {
             query.append_pair("state", state);
         }
     }
