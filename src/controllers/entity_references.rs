@@ -40,7 +40,7 @@ async fn list_entity_reference_summaries(
     Query(query): Query<SummaryQuery>,
 ) -> Result<Json<Vec<ReferenceSummary>>, ApiError> {
     Ok(Json(
-        entity_reference_counts::summaries_for_actor(&ctx, &actor, query.entity_ids).await?,
+        entity_reference_counts::summaries_for_actor(&ctx, &actor, query.try_into()?).await?,
     ))
 }
 
@@ -63,7 +63,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("ListEntityReferenceSummaries"),
                     "list_entity_reference_summaries",
-                    "Read the declared reference counts for many records, given as comma-separated entity_ids.",
+                    "Read the declared reference counts for many records: those named in comma-separated entity_ids, or, without entity_ids, a page of the workspace's records narrowed by never_referenced, last_used_before (records not used since then, including never used ones) and entity_type. Each summary has returned_count, used_count and use_rate. A record with no declaration is unrecorded, not unused.",
                 )
             }),
         )

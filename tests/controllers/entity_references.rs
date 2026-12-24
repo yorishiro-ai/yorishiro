@@ -195,3 +195,120 @@ async fn summaries_stay_inside_the_selected_workspace() {
     })
     .await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workspace is declared against once, then inventoried under each filter"
+)]
+async fn an_inventory_finds_records_by_what_was_declared_about_them() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let mut ids = std::collections::BTreeMap::new();
+        for title in ["used", "decided", "untouched", "ignored"] {
+            let response = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"entity_type":"note","data":{"title":title}}))
+                .await;
+            response.assert_status(StatusCode::CREATED);
+            ids.insert(
+                title,
+                response.json::<Value>()["entity_id"].as_str().unwrap().to_owned(),
+            );
+        }
+        request
+            .post("/api/entity-references")
+            .add_header("Authorization", &auth)
+            .json(&json!({"references":[
+                {"entity_id":ids["used"],"scene":"chat","outcome":"returned"},
+                {"entity_id":ids["used"],"scene":"search","outcome":"returned"},
+                {"entity_id":ids["used"],"scene":"chat","outcome":"used"},
+                {"entity_id":ids["decided"],"scene":"chat","outcome":"changed_decision"},
+                {"entity_id":ids["ignored"],"scene":"chat","outcome":"ignored"}
+            ]}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+
+        let inventory = |query: String| {
+            let request = &request;
+            let auth = &auth;
+            async move {
+                let response = request
+                    .get(&format!("/api/entity-references?{query}"))
+                    .add_header("Authorization", auth)
+                    .await;
+                response.assert_status_ok();
+                response.json::<Vec<Value>>()
+            }
+        };
+        let named = |summaries: &[Value]| -> Vec<String> {
+            let mut found: Vec<String> = summaries
+                .iter()
+                .map(|summary| {
+                    ids.iter()
+                        .find(|(_, id)| summary["entity_id"] == id.as_str())
+                        .map(|(title, _)| (*title).to_owned())
+                        .expect("a known record")
+                })
+                .collect();
+            found.sort();
+            found
+        };
+
+        let everything = inventory(String::new()).await;
+        assert_eq!(named(&everything), ["decided", "ignored", "untouched", "used"]);
+        let used = everything
+            .iter()
+            .find(|summary| summary["entity_id"] == ids["used"].as_str())
+            .unwrap();
+        assert_eq!(used["returned_count"], 2, "{used}");
+        assert_eq!(used["used_count"], 1, "{used}");
+        assert_eq!(used["use_rate"], 0.5, "{used}");
+        let untouched = everything
+            .iter()
+            .find(|summary| summary["entity_id"] == ids["untouched"].as_str())
+            .unwrap();
+        assert!(untouched["use_rate"].is_null(), "{untouched}");
+
+        assert_eq!(
+            named(&inventory("never_referenced=true".into()).await),
+            ["untouched"]
+        );
+        // Nothing was used since the year 2000, except what was just declared.
+        assert_eq!(
+            named(&inventory("last_used_before=2000-01-01T00:00:00Z".into()).await),
+            ["ignored", "untouched"],
+            "records never used qualify, used ones do not"
+        );
+        let later = (chrono::Utc::now() + chrono::Duration::hours(1))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        assert_eq!(
+            named(&inventory(format!("last_used_before={later}")).await).len(),
+            4,
+            "no record has been used since an hour from now"
+        );
+        assert_eq!(
+            named(&inventory("never_referenced=true&last_used_before=2000-01-01T00:00:00Z".into()).await),
+            ["untouched"]
+        );
+        assert_eq!(inventory("limit=1".into()).await.len(), 1);
+
+        request
+            .get(&format!(
+                "/api/entity-references?entity_ids={}&never_referenced=true",
+                ids["used"]
+            ))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    })
+    .await;
+}

@@ -44,6 +44,13 @@ pub struct ReferenceSummary {
     pub outcomes: Vec<OutcomeCount>,
     /// The last time the record was used or changed a decision.
     pub last_used_at: Option<DateTime<Utc>>,
+    /// How many times the record was declared returned: the denominator of `use_rate`.
+    pub returned_count: i64,
+    /// How many times it was declared used or changed a decision.
+    pub used_count: i64,
+    /// `used_count` over `returned_count`; absent when the record was never declared returned.
+    /// It can exceed 1 when a record is used without having been declared returned.
+    pub use_rate: Option<f64>,
 }
 
 /// One outcome's count and last time.
@@ -237,13 +244,110 @@ pub(crate) async fn summary_for_actor(
     .await
 }
 
-/// Reads many records' summaries, one per requested ID.
+/// Which records' summaries to read.
+pub enum SummarySelection {
+    /// These records, one summary each, in the order given.
+    Ids(Vec<Uuid>),
+    /// A page of the workspace's live records, narrowed by what was declared about them.
+    Inventory(InventoryQuery),
+}
+
+/// Narrows the workspace's live records by their declared references.
+pub struct InventoryQuery {
+    pub entity_type: Option<String>,
+    /// Only records with no declaration of any kind.
+    pub never_referenced: bool,
+    /// Only records not used, and not the reason for a changed decision, since this time; records never used qualify.
+    pub last_used_before: Option<DateTime<Utc>>,
+    pub page: crate::models::pagination::ListParams,
+}
+
+/// The live records an inventory selects, newest first, at most [`MAX_REFERENCES`].
+async fn inventory_ids(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    query: &InventoryQuery,
+) -> Result<Vec<Uuid>, YorishiroError> {
+    use crate::models::_entities::entity_entities::{Column, Entity as Entities};
+    use crate::models::_entities::entity_reference_counts::{
+        Column as CountColumn, Entity as Counts,
+    };
+    use sea_orm::sea_query::{Expr, Query};
+    use sea_orm::{QuerySelect, sea_query::ExprTrait};
+
+    let mut select = Entities::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::DeletedAt.is_null());
+    if let Some(entity_type) = &query.entity_type {
+        select = select.filter(Column::EntityType.eq(entity_type.clone()));
+    }
+    let declared_for_entity = || {
+        Query::select()
+            .expr(Expr::val(1))
+            .from(Counts)
+            .and_where(Expr::col((Counts, CountColumn::EntityId)).equals((Entities, Column::Id)))
+            .to_owned()
+    };
+    if query.never_referenced {
+        select = select.filter(Expr::exists(declared_for_entity()).not());
+    }
+    if let Some(since) = query.last_used_before {
+        let used_since = declared_for_entity()
+            .and_where(Expr::col((Counts, CountColumn::Outcome)).is_in([
+                ReferenceOutcome::Used.as_db_str(),
+                ReferenceOutcome::ChangedDecision.as_db_str(),
+            ]))
+            .and_where(Expr::col((Counts, CountColumn::LastAt)).gte(since))
+            .to_owned();
+        select = select.filter(Expr::exists(used_since).not());
+    }
+    let limit = std::cmp::min(
+        query.page.limit(),
+        u64::try_from(MAX_REFERENCES).unwrap_or(u64::MAX),
+    );
+    select
+        .order_by_desc(Column::CreatedAt)
+        .order_by_desc(Column::Id)
+        .select_only()
+        .column(Column::Id)
+        .limit(limit)
+        .offset(query.page.offset())
+        .into_tuple::<Uuid>()
+        .all(conn)
+        .await
+        .internal()
+}
+
+/// Reads many records' summaries: the ones named, or a page of the workspace's records narrowed by what was declared about them.
 pub(crate) async fn summaries_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
-    entity_ids: Vec<Uuid>,
+    selection: SummarySelection,
 ) -> Result<Vec<ReferenceSummary>, YorishiroError> {
     use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
+
+    let entity_ids = match selection {
+        SummarySelection::Ids(ids) => ids,
+        SummarySelection::Inventory(query) => {
+            let workspace_id = crate::models::iam::access::read_workspace(
+                &ctx.db,
+                actor,
+                Action::GetEntityReferenceSummary,
+            )
+            .await?;
+            return WorkspaceSession::read(
+                ctx,
+                actor.clone(),
+                WorkspaceTarget::Workspace(workspace_id),
+                Action::GetEntityReferenceSummary,
+                async |session| {
+                    let ids = inventory_ids(session.txn(), workspace_id, &query).await?;
+                    summarize(session.txn(), workspace_id, &ids).await
+                },
+            )
+            .await;
+        }
+    };
 
     if entity_ids.is_empty() || entity_ids.len() > MAX_REFERENCES {
         return Err(YorishiroError::ValidationFailed {
@@ -319,8 +423,22 @@ async fn summarize(
                 })
                 .map(|(_, (_, at))| *at)
                 .max();
+            let count_of = |wanted: &[ReferenceOutcome]| -> i64 {
+                outcomes
+                    .iter()
+                    .filter(|(outcome, _)| wanted.contains(outcome))
+                    .map(|(_, (count, _))| *count)
+                    .sum()
+            };
+            let returned_count = count_of(&[ReferenceOutcome::Returned]);
+            let used_count = count_of(&[ReferenceOutcome::Used, ReferenceOutcome::ChangedDecision]);
+            #[allow(clippy::cast_precision_loss, reason = "counts stay far below 2^52")]
+            let use_rate = (returned_count > 0).then(|| used_count as f64 / returned_count as f64);
             ReferenceSummary {
                 entity_id: *entity_id,
+                returned_count,
+                used_count,
+                use_rate,
                 outcomes: outcomes
                     .into_iter()
                     .map(|(outcome, (count, last_at))| OutcomeCount {
