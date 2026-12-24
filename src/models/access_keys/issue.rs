@@ -9,25 +9,47 @@ use super::{
 };
 
 impl Entity {
+    pub(crate) async fn check_resource(
+        db: &DatabaseConnection,
+        id: Uuid,
+        target: Option<&str>,
+    ) -> Result<(), YorishiroError> {
+        let key = Self::find_by_id(id)
+            .one(db)
+            .await
+            .internal()?
+            .ok_or(YorishiroError::Unauthenticated)?;
+        if key.kind == CredentialKind::Temporary.as_db_str()
+            && let Some(resource) = key.resource_tags["oauth_resource"].as_str()
+            && Some(resource) != target
+        {
+            return Err(YorishiroError::Unauthenticated);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn create_login_key(
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         user_id: Uuid,
         expires_at: chrono::DateTime<chrono::FixedOffset>,
         source: Option<SessionSource>,
+        resource: Option<&str>,
     ) -> Result<CreatedTenantAccessKey, YorishiroError> {
         crate::models::iam::access::require_key_attribution(txn, tenant_id, Some(user_id)).await?;
         // Every session presents the same STS-shaped credential; its source says which entry point issued it.
         let (kind, marker) = (CredentialKind::Temporary, "YSIA");
         let (source, issuer) = source.map(SessionSource::into_columns).unzip();
+        let mut tags = serde_json::json!({crate::models::resource_tags::NAME: "login"});
+        if let Some(resource) = resource {
+            tags["oauth_resource"] = resource.into();
+        }
         insert_session(
             txn,
             ActiveModel {
                 tenant_id: ActiveValue::Set(tenant_id),
                 user_id: ActiveValue::Set(Some(user_id)),
-                resource_tags: ActiveValue::Set(
-                    serde_json::json!({ crate::models::resource_tags::NAME: "login" }),
-                ),
+                resource_tags: ActiveValue::Set(tags),
                 session_source: ActiveValue::Set(
                     source.map(|source| source.as_db_str().to_owned()),
                 ),
@@ -45,6 +67,7 @@ impl Entity {
         db: &DatabaseConnection,
         caller: &AuthContext,
         requested_seconds: Option<u32>,
+        resource: Option<&str>,
     ) -> Result<(CreatedTenantAccessKey, u32), YorishiroError> {
         let txn = crate::db::begin_write(db).await.internal()?;
         // Revoking or disabling a key takes this lock first, so reading the key after it sees that outcome rather than a state about to be replaced.
@@ -88,6 +111,7 @@ impl Entity {
             user_id,
             expires_at,
             Some(SessionSource::AccessKey(key.id)),
+            resource,
         )
         .await?;
         txn.commit().await.internal()?;
@@ -214,7 +238,11 @@ async fn insert_session(
         let secret = loco_rs::hash::random_string(48);
         let token = loco_rs::hash::random_string(48);
         key.session_token_hash = ActiveValue::Set(Some(hash_key(&token)));
-        key.secret_ciphertext = ActiveValue::Set(super::secret::encrypt(&secret)?);
+        // A resource-bound bearer must not double as a signing credential.
+        if !matches!(&key.resource_tags, ActiveValue::Set(tags) if tags.get("oauth_resource").is_some())
+        {
+            key.secret_ciphertext = ActiveValue::Set(super::secret::encrypt(&secret)?);
+        }
         format!("{prefix}_{secret}_{token}")
     };
     key.key_hash = ActiveValue::Set(hash_key(&plaintext));

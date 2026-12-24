@@ -154,7 +154,7 @@ impl Entity {
                 .await?
                 .unwrap_or(parent_expiry);
             let expires_at = Self::new_refresh_expiry(now).min(parent_expiry).min(limit);
-            Some((client, audience, expires_at))
+            Some((binding, audience, expires_at))
         } else {
             None
         };
@@ -166,17 +166,8 @@ impl Entity {
         if seconds == 0 {
             return Err(YorishiroError::Unauthenticated);
         }
-        if Self::delete_by_id(pending.id)
-            // The code may expire between the active check and this delete.
-            .filter(Column::ExpiresAt.gt(crate::data::time::now().fixed_offset()))
-            .exec(&txn)
-            .await
-            .internal()?
-            .rows_affected
-            == 0
-        {
-            return Err(YorishiroError::Unauthenticated);
-        }
+        consume_code(&txn, pending.id).await?;
+        let tags = refresh_tags(oauth_binding);
         let session = Self::create_login_key(
             &txn,
             pending.tenant_id,
@@ -187,16 +178,17 @@ impl Entity {
                     audience.source(browser.id)
                 }),
             ),
+            tags["oauth_resource"].as_str(),
         )
         .await?;
         let refresh = match oauth {
-            Some((client, audience, expires_at)) => Some(
+            Some((binding, audience, expires_at)) => Some(
                 Self::issue_refresh(
                     &txn,
                     pending.tenant_id,
                     user_id,
                     session.id,
-                    client,
+                    (super::refresh::client_of(binding), tags),
                     audience,
                     expires_at,
                 )
@@ -207,6 +199,37 @@ impl Entity {
         txn.commit().await.internal()?;
         Ok((session, refresh, seconds))
     }
+}
+
+async fn consume_code(txn: &DatabaseTransaction, id: Uuid) -> Result<(), YorishiroError> {
+    if Entity::delete_by_id(id)
+            // The code may expire between the active check and this delete.
+            .filter(Column::ExpiresAt.gt(crate::data::time::now().fixed_offset()))
+            .exec(txn)
+            .await
+            .internal()?
+            .rows_affected
+        == 0
+    {
+        return Err(YorishiroError::Unauthenticated);
+    }
+    Ok(())
+}
+
+fn refresh_tags(oauth: Option<(&str, OAuthAudience)>) -> serde_json::Value {
+    let mut tags = serde_json::json!({});
+    if let Some((binding, _)) = oauth {
+        let mut parts = binding.split('\n');
+        let client = parts.next().unwrap_or_default();
+        let redirect = parts.next();
+        if client.starts_with("iam:") {
+            tags["oauth_redirect"] = serde_json::json!(redirect.map(hash_key));
+        }
+        if let Some(resource) = parts.next() {
+            tags["oauth_resource"] = resource.into();
+        }
+    }
+    tags
 }
 
 fn redemption_hash(

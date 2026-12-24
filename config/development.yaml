@@ -141,6 +141,7 @@ settings:
     oauth:
       origin: '<%= mcp_oauth_origin | replace(from="'", to="''") %>'
       # Allowed callback hosts as [{"name":"claude","url":"https://claude.ai/api/mcp/auth_callback"}]; an empty list permits any registered client.
+      resources: <%= get_env(name="YORISHIRO_MCP_OAUTH_RESOURCES", default="[]") %>
       clients: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS", default="[]") %>
 <% endif %>
   embedding:

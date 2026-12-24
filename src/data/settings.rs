@@ -258,6 +258,9 @@ impl Default for Mcp {
 pub(crate) struct McpOAuth {
     /// Public origin that serves the OAuth metadata and endpoints.
     pub(crate) origin: String,
+    /// Canonical MCP URLs. The first is the default when the client omits its target.
+    #[serde(default)]
+    pub(crate) resources: Vec<String>,
     /// Allowed clients: a name and its callback URL.
     /// Empty allows every host; otherwise only the listed hosts may complete a flow.
     /// Each exact URL also registers an additional IAM callback for this server.

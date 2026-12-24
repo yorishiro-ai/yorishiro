@@ -65,9 +65,10 @@ async fn exchange_token(
         .authenticate(&credential, &[])
         .await
         .map_err(|error| token_error(&error))?;
-    let (key, expires_in) = Entity::exchange_long_term_key(&ctx.db, &caller, form.duration_seconds)
-        .await
-        .map_err(|error| token_error(&error))?;
+    let (key, expires_in) =
+        Entity::exchange_long_term_key(&ctx.db, &caller, form.duration_seconds, None)
+            .await
+            .map_err(|error| token_error(&error))?;
     Ok(TokenResponse {
         credentials: SessionCredentialParts::try_from(&key).map_err(|error| token_error(&error))?,
         access_token: key.plaintext,
