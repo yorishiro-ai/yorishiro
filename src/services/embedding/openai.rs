@@ -260,10 +260,14 @@ pub(crate) enum RejectionKind {
 
 impl RejectionKind {
     fn of(status: u16, detail: &str) -> Self {
-        if input_too_long(status, detail) {
+        let transient = status == 408 || status >= 500;
+        if status == 413 || names_length_limit(detail) {
             Self::InputTooLong
-        } else if status == 408 || status >= 500 {
+        } else if transient {
+            // "context deadline exceeded" is a timeout, not a length limit, so a loose match on the words must not beat the status.
             Self::ServerError
+        } else if mentions_context_exceeded(detail) {
+            Self::InputTooLong
         } else {
             Self::Refused
         }
@@ -304,17 +308,20 @@ impl std::fmt::Display for ProviderVectorWidth {
 
 impl std::error::Error for ProviderVectorWidth {}
 
-/// Providers word this differently, so a refusal counts as "input too long" on status 413 or when the reason names a context or length limit.
-fn input_too_long(status: u16, detail: &str) -> bool {
-    if status == 413 {
-        return true;
-    }
+/// Wording that only a length refusal uses, so it counts whatever the status.
+/// Providers word this differently, so each wording seen in practice is listed.
+fn names_length_limit(detail: &str) -> bool {
     let detail = detail.to_ascii_lowercase();
     detail.contains("context_length_exceeded")
         || detail.contains("exceed_context_size")
-        || (detail.contains("context") && detail.contains("exceed"))
         || detail.contains("maximum context length")
         || detail.contains("input is too long")
+}
+
+/// A looser reading for a refusal that is not a server failure: the reason names a context that was exceeded.
+fn mentions_context_exceeded(detail: &str) -> bool {
+    let detail = detail.to_ascii_lowercase();
+    detail.contains("context") && detail.contains("exceed")
 }
 
 impl OpenAiCompatibleProvider {

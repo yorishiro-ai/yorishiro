@@ -194,7 +194,10 @@ mod conflict {
                 crate::http_stub::HttpStub::start(axum::Router::new().route(
                     "/embeddings",
                     axum::routing::post(|| async {
-                        (axum::http::StatusCode::BAD_GATEWAY, "upstream failed")
+                        (
+                            axum::http::StatusCode::BAD_GATEWAY,
+                            "context deadline exceeded",
+                        )
                     }),
                 ))
                 .await
