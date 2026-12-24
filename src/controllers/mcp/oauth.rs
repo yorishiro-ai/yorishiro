@@ -30,6 +30,8 @@ pub(crate) struct McpRestRequest;
 pub(super) struct OAuth {
     ctx: AppContext,
     origin: String,
+    resources: Vec<String>,
+    explicit: bool,
     clients: Vec<McpClientNote>,
 }
 
@@ -48,7 +50,26 @@ impl OAuth {
                 return Err("client callback URLs must be HTTPS or loopback".into());
             }
         }
+        let mut resources = settings.resources.clone();
+        if resources.is_empty() {
+            resources.push(format!("{}/mcp", origin.origin().ascii_serialization()));
+        }
+        let mut hosts = std::collections::HashSet::new();
+        for value in &resources {
+            let url = reqwest::Url::parse(value).map_err(|e| e.to_string())?;
+            if !matches!(url.scheme(), "http" | "https")
+                || *value != format!("{}/mcp", url.origin().ascii_serialization())
+                || !hosts.insert(url.authority().to_owned())
+            {
+                return Err(
+                    "MCP resources require canonical HTTP(S) /mcp URLs with distinct authorities"
+                        .into(),
+                );
+            }
+        }
         Ok(Self {
+            resources,
+            explicit: !settings.resources.is_empty(),
             ctx,
             origin: origin.origin().ascii_serialization(),
             clients: settings.clients.clone(),
@@ -75,25 +96,21 @@ impl OAuth {
             .route("/auth/mcp/register", post(registration::register))
             .route("/auth/rest/register", post(registration::register));
         let oauth = oauth.with_state(Arc::clone(&state));
-        let challenge = format!(
-            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
-            state.origin
-        );
         // With OAuth on, a request that names neither a credential nor a session is challenged so a client can discover how to sign in.
         // An expired or invalid MCP session is challenged here too: a JSON-RPC error inside a 200 would not start the client's reauthorization.
         let app = state.ctx.clone();
         let transport = transport.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
-                let challenge = challenge.clone();
+                let oauth = Arc::clone(&state);
                 let app = app.clone();
                 async move {
                     let headers = request.headers();
-                    let token = headers
-                        .get(header::AUTHORIZATION)
-                        .and_then(|value| value.to_str().ok())
-                        .and_then(|value| value.strip_prefix("Bearer "))
-                        .filter(|token| token.starts_with("YSIA") || token.starts_with("YSMC"))
-                        .map(str::to_owned);
+                    let Some(target) = oauth.target(headers,request.uri()) else { return StatusCode::BAD_REQUEST.into_response(); };
+                    let challenge = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",target.trim_end_matches("/mcp"));
+                    let token = match crate::controllers::middleware::auth::extract_credential(headers) {
+                        Some(PresentedCredential::Bearer(value)) if value.starts_with("YSIA") || value.starts_with("YSMC") => Some(value.to_owned()),
+                        _ => None,
+                    };
                     let pairs = header_pairs(headers).unwrap_or_default();
                     let named = headers.contains_key(header::AUTHORIZATION)
                         || headers.contains_key("mcp-session-id");
@@ -115,7 +132,13 @@ impl OAuth {
                             )
                             .await;
                         // Only an unusable credential starts reauthorization; the tool layer reports header and internal errors.
-                        if matches!(outcome, Err(YorishiroError::Unauthenticated)) {
+                        if let Ok(actor) = &outcome {
+                            match Entity::check_resource(&app.db, actor.access_key_id, Some(target)).await {
+                                Ok(()) => (),
+                                Err(YorishiroError::Unauthenticated) => return challenge_response(&challenge),
+                                Err(error) => return ApiError(error).into_response(),
+                            }
+                        } else if matches!(outcome, Err(YorishiroError::Unauthenticated)) {
                             return challenge_response(&challenge);
                         }
                     } else if !named {
@@ -150,16 +173,41 @@ impl OAuth {
             .any(|note| host_of(&note.url).as_deref() == Some(host.as_str()))
     }
 
-    /// RFC 8707: a token is only requested for a resource on this server, without a fragment.
-    ///
-    /// One value is read: axum's form and query extractors cannot collect repeated keys into a
-    /// struct field, and this server serves a single origin, so a repeat adds nothing.
-    fn allows_resource(&self, resource: Option<&str>) -> bool {
-        resource.is_none_or(|resource| {
-            reqwest::Url::parse(resource).is_ok_and(|url| {
-                url.fragment().is_none() && url.origin().ascii_serialization() == self.origin
-            })
+    fn target(&self, headers: &HeaderMap, uri: &axum::http::Uri) -> Option<&str> {
+        if !self.explicit {
+            return Some(&self.resources[0]);
+        }
+        let host = headers
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .or_else(|| uri.authority().map(axum::http::uri::Authority::as_str))?;
+        self.resources.iter().map(String::as_str).find(|url| {
+            url.split('/')
+                .nth(2)
+                .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
         })
+    }
+
+    fn allows_resource(&self, audience: OAuthAudience, resource: Option<&str>) -> bool {
+        resource.is_none_or(|value| match audience {
+            OAuthAudience::Mcp => self.resources.iter().any(|url| url == value),
+            OAuthAudience::Rest => reqwest::Url::parse(value).is_ok_and(|url| {
+                url.fragment().is_none() && url.origin().ascii_serialization() == self.origin
+            }),
+        })
+    }
+
+    fn target_binding(
+        &self,
+        mut binding: String,
+        audience: OAuthAudience,
+        resource: Option<&str>,
+    ) -> String {
+        if matches!(audience, OAuthAudience::Mcp) {
+            binding.push('\n');
+            binding.push_str(resource.unwrap_or(&self.resources[0]));
+        }
+        binding
     }
 
     async fn binding(
@@ -230,12 +278,20 @@ fn challenge_response(challenge: &str) -> Response {
     response
 }
 
-async fn protected_resource(State(oauth): State<Arc<OAuth>>) -> Json<serde_json::Value> {
+async fn protected_resource(
+    State(oauth): State<Arc<OAuth>>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+) -> Response {
+    let Some(target) = oauth.target(&headers, &uri) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     Json(json!({
-        "resource": format!("{}/mcp", oauth.origin),
+        "resource": target,
         "authorization_servers": [oauth.origin],
         "bearer_methods_supported": ["header"],
     }))
+    .into_response()
 }
 
 async fn authorization_server(State(oauth): State<Arc<OAuth>>) -> Json<serde_json::Value> {
@@ -292,7 +348,7 @@ async fn authorize(
     oauth
         .binding(&query.client_id, &query.redirect_uri, audience)
         .await?;
-    if !oauth.allows_resource(query.resource.as_deref()) {
+    if !oauth.allows_resource(audience, query.resource.as_deref()) {
         return Ok(authorization_error(
             &query.redirect_uri,
             "invalid_target",
@@ -346,12 +402,13 @@ async fn approve(
     headers: HeaderMap,
     Json(body): Json<Approval>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), ApiError> {
-    if !oauth.allows_resource(body.resource.as_deref()) {
+    if !oauth.allows_resource(audience, body.resource.as_deref()) {
         return Err(YorishiroError::Unauthenticated.into());
     }
     let binding = oauth
         .binding(&body.client_id, &body.redirect_uri, audience)
         .await?;
+    let binding = oauth.target_binding(binding, audience, body.resource.as_deref());
     let actor = approve_caller(&oauth.ctx, &headers, body.user_id).await?;
     let code = Entity::approve_browser_code(
         &oauth.ctx.db,
@@ -471,12 +528,12 @@ async fn token(
     headers: HeaderMap,
     Form(mut body): Form<TokenRequest>,
 ) -> Response {
-    if !oauth.allows_resource(body.resource.as_deref()) {
+    if !oauth.allows_resource(audience, body.resource.as_deref()) {
         return token_error_response(StatusCode::BAD_REQUEST, "invalid_target");
     }
     if body.grant_type == "client_credentials" {
         oauth_check("grant", "client_credentials");
-        return exchange_client_credentials(&oauth, &headers, &body).await;
+        return exchange_client_credentials(&oauth, &headers, &body, audience).await;
     }
     let client = match browser_client(&oauth, audience, &headers, &mut body).await {
         Ok(client) => client,
@@ -501,6 +558,7 @@ async fn token(
                 {
                     return Err(YorishiroError::Unauthenticated);
                 }
+                let binding = oauth.target_binding(binding, audience, body.resource.as_deref());
                 let (session, refresh, seconds) = Entity::redeem_browser_code(
                     &oauth.ctx.db,
                     code,
@@ -524,9 +582,18 @@ async fn token(
                     return Err(YorishiroError::Unauthenticated);
                 }
                 let client_id = client.as_deref().unwrap_or(client_id);
-                let (session, next, seconds) =
-                    Entity::refresh_oauth_session(&oauth.ctx.db, token, client_id, audience)
-                        .await?;
+                let (session, next, seconds) = Entity::refresh_oauth_session(
+                    &oauth.ctx.db,
+                    token,
+                    client_id,
+                    audience,
+                    body.redirect_uri.as_deref(),
+                    body.resource
+                        .as_deref()
+                        .filter(|_| matches!(audience, OAuthAudience::Mcp)),
+                    &oauth.resources,
+                )
+                .await?;
                 Ok((session.plaintext, Some(next), seconds))
             }
             .await
@@ -563,6 +630,7 @@ async fn exchange_client_credentials(
     oauth: &OAuth,
     headers: &HeaderMap,
     body: &TokenRequest,
+    audience: OAuthAudience,
 ) -> Response {
     if body.scope.as_deref().is_some_and(|scope| !scope.is_empty()) {
         return token_error_response(StatusCode::BAD_REQUEST, "invalid_scope");
@@ -582,7 +650,15 @@ async fn exchange_client_credentials(
         Ok(caller) => caller,
         Err(error) => return token_failure(&error),
     };
-    match Entity::exchange_long_term_key(&oauth.ctx.db, &caller, body.duration_seconds).await {
+    match Entity::exchange_long_term_key(
+        &oauth.ctx.db,
+        &caller,
+        body.duration_seconds,
+        matches!(audience, OAuthAudience::Mcp)
+            .then(|| body.resource.as_deref().unwrap_or(&oauth.resources[0])),
+    )
+    .await
+    {
         Ok((key, seconds)) => token_response(&key.plaintext, None, seconds),
         Err(error) => token_failure(&error),
     }

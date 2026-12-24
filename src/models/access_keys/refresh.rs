@@ -34,7 +34,7 @@ impl Entity {
         tenant_id: Uuid,
         user_id: Uuid,
         parent_id: Uuid,
-        client_id: &str,
+        (client_id, tags): (&str, serde_json::Value),
         audience: OAuthAudience,
         expires_at: chrono::DateTime<chrono::FixedOffset>,
     ) -> Result<String, YorishiroError> {
@@ -43,6 +43,7 @@ impl Entity {
             tenant_id: Set(tenant_id),
             user_id: Set(Some(user_id)),
             key_hash: Set(refresh_hash(&token, client_id, audience)),
+            resource_tags: Set(tags),
             key_prefix: Set("mcp-refresh".into()),
             kind: Set(CredentialKind::McpRefresh.as_db_str().into()),
             expires_at: Set(Some(expires_at)),
@@ -90,6 +91,9 @@ impl Entity {
         token: &str,
         client_id: &str,
         audience: OAuthAudience,
+        redirect: Option<&str>,
+        resource: Option<&str>,
+        allowed: &[String],
     ) -> Result<(CreatedTenantAccessKey, String, u32), YorishiroError> {
         if token.len() != 48 || !token.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             return Err(YorishiroError::Unauthenticated);
@@ -108,6 +112,16 @@ impl Entity {
             .await
             .internal()?
             .ok_or(YorishiroError::Unauthenticated)?;
+        let target = row.resource_tags["oauth_resource"].as_str();
+        if (client_id.starts_with("iam:")
+            && redirect.is_some_and(|uri| {
+                row.resource_tags["oauth_redirect"] != serde_json::json!(hash_key(uri))
+            }))
+            || target.is_some_and(|url| !allowed.iter().any(|item| item == url))
+            || (resource.is_some() && resource != target)
+        {
+            return Err(YorishiroError::Unauthenticated);
+        }
         if row.revoked_at.is_some() {
             Self::delete_descendants(&txn, row.id).await?;
             txn.commit().await.internal()?;
@@ -158,6 +172,7 @@ impl Entity {
             user_id,
             session_expiry,
             Some(audience.source(row.id)),
+            target,
         )
         .await?;
         let next = Self::issue_refresh(
@@ -165,7 +180,7 @@ impl Entity {
             row.tenant_id,
             user_id,
             row.id,
-            client_id,
+            (client_id, row.resource_tags),
             audience,
             expires_at,
         )

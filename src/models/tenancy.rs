@@ -117,7 +117,7 @@ pub(crate) async fn issue_login_session(
         None,
     );
     let key = crate::models::access_keys::Entity::create_login_key(
-        &txn, tenant_id, user_id, expires_at, source,
+        &txn, tenant_id, user_id, expires_at, source, None,
     )
     .await?;
     txn.commit().await.internal()?;

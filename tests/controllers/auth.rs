@@ -920,9 +920,9 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
         let mcp = initialize_with_bearer(&request, access).await;
         let caller = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
         assert_eq!(tool_result_json(&caller)["user_id"], user_id);
-        // A session is one credential whichever entry point issued it.
+        // Only the MCP bridge may present a resource-bound token to REST.
         request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {access}"))
-            .await.assert_status_ok();
+            .await.assert_status(StatusCode::UNAUTHORIZED);
 
         let row = access_keys::Entity::find().all(&ctx.db).await.unwrap().into_iter()
             .find(|row| row.session_source.as_deref() == Some("mcp_oauth")).unwrap();
@@ -1164,6 +1164,47 @@ async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
 }
 
 #[tokio::test]
+async fn mcp_resource_metadata_and_bearers_follow_the_configured_authority() {
+    use crate::requests::fixtures::{
+        TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
+    };
+    use serde_json::{Value, json};
+    let local = "http://localhost:5150/mcp";
+    let remote = "https://api.example.com/mcp";
+    let overrides = [(
+        "settings.mcp.oauth",
+        json!({
+            "origin":"https://auth.example.com", "resources":[remote,local]
+        }),
+    )];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let metadata = |host: &str| request.get("/.well-known/oauth-protected-resource/mcp").add_header("Host",host);
+        let doc = metadata("localhost:5150").await.json::<Value>();
+        assert_eq!(doc["resource"],local);
+        assert_eq!(doc["authorization_servers"],json!(["https://auth.example.com"]));
+        assert_eq!(metadata("api.example.com").await.json::<Value>()["resource"],remote);
+        metadata("other.example.com").await.assert_status(StatusCode::BAD_REQUEST);
+        let tenant = TestTenant::create(&request,&ctx,TenantArgs::default()).await;
+        let user = create_iam_administrator(&request,&ctx,tenant.tenant_id).await;
+        let issuer = issue_tenant_key(&ctx,tenant.tenant_id,user).await;
+        let key = request.post("/api/access-keys").add_header("Authorization",format!("Bearer {issuer}"))
+            .json(&json!({"resource_tags":{"Name":"target"}})).await.json::<Value>();
+        let exchange = |target: &str| request.post("/auth/mcp/token").add_header("Authorization",basic_authorization(&key))
+            .form(&[("grant_type","client_credentials"),("resource",target)]);
+        exchange("https://api.example.com/other").await.assert_status(StatusCode::BAD_REQUEST);
+        let token = exchange(local).await.json::<Value>();
+        let access = token["access_token"].as_str().unwrap();
+        let call = |host: &str| request.post("/mcp").add_header("Host",host)
+            .add_header("Authorization",format!("Bearer {access}"))
+            .add_header("Accept","application/json, text/event-stream")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}));
+        call("api.example.com").await.assert_status(StatusCode::UNAUTHORIZED);
+        call("localhost:5150").await.assert_status_ok();
+    }).await;
+}
+
+#[tokio::test]
 async fn iam_callbacks_respect_configured_hosts_and_exact_custom_urls() {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, create_iam_administrator, issue_tenant_key,
@@ -1258,6 +1299,18 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
             .add_header("Authorization",basic_authorization(&key))
             .form(&[("grant_type","refresh_token"),("refresh_token",value)]);
         let next = refresh(token.json::<Value>()["refresh_token"].as_str().unwrap()).await;
+        next.assert_status_ok();
+        let next = next.json::<Value>();
+        let rotated = next["refresh_token"].as_str().unwrap();
+        request.post("/auth/mcp/token")
+            .add_header("Authorization",basic_authorization(&key))
+            .form(&[("grant_type","refresh_token"),("refresh_token",rotated),("resource","https://other.example.com/mcp")])
+            .await.assert_status(StatusCode::BAD_REQUEST);
+        let with_uri = |uri: &str| request.post("/auth/mcp/token")
+            .add_header("Authorization", basic_authorization(&key))
+            .form(&[("grant_type","refresh_token"),("refresh_token",rotated),("redirect_uri",uri)]);
+        with_uri(other).await.assert_status(StatusCode::BAD_REQUEST);
+        let next = with_uri(redirect).await;
         next.assert_status_ok();
         revoke_key(&ctx,key["access_key_id"].as_str().unwrap().parse().unwrap()).await;
         refresh(next.json::<Value>()["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::UNAUTHORIZED);

@@ -114,6 +114,16 @@ where
             .inspect_err(|err| log_auth_rejection(parts, err))
             .map_err(authentication_rejection)?;
 
+        if parts
+            .extensions
+            .get::<crate::controllers::mcp::McpRestRequest>()
+            .is_none()
+            && matches!(presented_key, access_keys::PresentedCredential::Bearer(value) if value.starts_with("YSIA"))
+        {
+            access_keys::Entity::check_resource(&app_ctx.db, ctx.access_key_id, None)
+                .await
+                .map_err(authentication_rejection)?;
+        }
         Ok(Self(ctx))
     }
 }
