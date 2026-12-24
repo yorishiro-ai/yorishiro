@@ -71,13 +71,14 @@ fn recommended_permissions(profile: Option<&str>) -> Result<GetPromptResult, Err
             None,
         ));
     }
-    let mut text = String::from(
+    let header = String::from(
         "Least-privilege policy documents for an access key. Create one with create_policy and attach it with attach_user_policy.\n\
          Neither profile can delete, administer IAM, or change schemas. Narrow Resource to a workspace YRN to limit the key to that workspace; workspace listing and template actions apply to the whole tenant.\n",
     );
-    for (name, actions) in chosen {
-        text.push_str(&format!("\n{name}:\n{}\n", profile_document(actions)));
-    }
+    let sections = chosen
+        .into_iter()
+        .map(|(name, actions)| format!("\n{name}:\n{}\n", profile_document(actions)));
+    let text = std::iter::once(header).chain(sections).collect::<String>();
     Ok(
         GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
             .with_description("Recommended permission sets."),
