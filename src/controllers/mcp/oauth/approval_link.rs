@@ -75,14 +75,20 @@ pub(super) async fn issue(
     if caller.access_key_id != owner.access_key_id {
         return Err(YorishiroError::Unauthenticated.into());
     }
-    let ticket = Entity::issue_approval_ticket(&oauth.ctx.db, &caller, &body.request_query).await?;
-    let link = format!(
-        "{}/auth/mcp/authorize?{}#approval={ticket}",
+    let mut link = reqwest::Url::parse(&format!(
+        "{}/auth/mcp/authorize?{}",
         oauth.origin, body.request_query
-    );
+    ))
+    .map_err(|_| YorishiroError::Unauthenticated)?;
+    // The browser must send back the exact query bound to the ticket.
+    if link.query() != Some(body.request_query.as_str()) {
+        return Err(YorishiroError::Unauthenticated.into());
+    }
+    let ticket = Entity::issue_approval_ticket(&oauth.ctx.db, &caller, &body.request_query).await?;
+    link.set_fragment(Some(&format!("approval={ticket}")));
     Ok((
         crate::controllers::auth::credential_response_headers(),
-        Json(json!({ "url": link })),
+        Json(json!({ "url": link.as_str() })),
     ))
 }
 
