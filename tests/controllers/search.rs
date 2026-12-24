@@ -743,6 +743,25 @@ async fn keyword_search_matches_words_without_embeddings() {
             ["100% done"],
             "a percent sign is literal, not a wildcard"
         );
+        // Words with a backslash, a quote or a non-ASCII letter are matched on the decoded values.
+        for (title, query) in [
+            ("C:\\temp notes", "C%3A%5Ctemp"),
+            ("say \"hello\" now", "%22hello%22"),
+            ("\u{c9}cole du soir", "%C3%A9cole"),
+        ] {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&serde_json::json!({"entity_type": "note", "data": {"title": title}}))
+                .await
+                .assert_status(StatusCode::CREATED);
+            assert_eq!(titles(&search(query).await), [title], "{query}");
+        }
+        request
+            .get("/api/search?mode=keyword&query_text=a%20b%20c%20d%20e%20f%20g%20h%20i")
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         request
             .get("/api/search?mode=keyword&query_text=%20%20")
             .add_header("Authorization", &auth)
@@ -966,6 +985,12 @@ async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
             !titles(&narrowed).contains(&"beta plan".to_owned()),
             "{narrowed}"
         );
+        for kept in ["alpha plan", "gamma plan"] {
+            assert!(
+                titles(&narrowed).contains(&kept.to_owned()),
+                "{kept} stays: {narrowed}"
+            );
+        }
         assert_eq!(
             narrowed["search"]["default_filter"],
             serde_json::json!({"status": "active"})

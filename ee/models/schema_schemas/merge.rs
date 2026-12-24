@@ -313,5 +313,19 @@ pub fn apply_plan(
         }
     }
 
+    // A default search filter may only name fields the entity type still has, so a merge that removes a field also drops the filter keys that named it.
+    // The filter is local state a merge does not compare, so the rest of it is kept as the workspace has it.
+    for entity_type in merged.entity_types.values_mut() {
+        let Some(filter) = entity_type.search_default_filter.as_mut() else {
+            continue;
+        };
+        if let Some(object) = filter.as_object_mut() {
+            object.retain(|key, _| entity_type.fields.contains_key(key));
+            if object.is_empty() {
+                entity_type.search_default_filter = None;
+            }
+        }
+    }
+
     Ok(merged)
 }
