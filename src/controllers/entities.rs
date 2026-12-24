@@ -363,16 +363,6 @@ pub fn routes() -> Routes {
             }),
         )
         .add(
-            "/patches",
-            aide::axum::routing::post_with(patch_each_entity, |op| {
-                super::mcp::document_tool(
-                    op.id("PatchEachEntity"),
-                    "patch_each_entity",
-                    "Apply a different JSON Merge Patch to each of up to 100 records, given as patches: [{entity_id, patch}]. Each record is written on its own: one that fails validation, conflicts or does not exist is reported in results with its error, and the others are still written.",
-                )
-            }),
-        )
-        .add(
             "/{entity_id}",
             aide::axum::routing::get_with(get_entity, |op| {
                 super::mcp::document_tool(op.id("GetEntity"), "get_entity", "Get an entity by ID.")
@@ -452,6 +442,16 @@ pub fn routes() -> Routes {
 /// Mounted apart from [`routes`] with full paths, like the entity references, so each stays under the function length limit.
 pub fn embedding_failure_routes() -> Routes {
     Routes::new().tag("community")
+        .add(
+            "/api/entities/patches",
+            aide::axum::routing::post_with(patch_each_entity, |op| {
+                super::mcp::document_tool(
+                    op.id("PatchEachEntity"),
+                    "patch_each_entity",
+                    "Apply a different JSON Merge Patch to each of up to 100 records, given as patches: [{entity_id, patch}]. Each record is written on its own: one that fails validation, conflicts or does not exist is reported in results with its error, and the others are still written.",
+                )
+            }),
+        )
         .add(
             "/api/entities/embedding-failures",
             aide::axum::routing::get_with(list_failed_embeddings, |op| {
