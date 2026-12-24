@@ -58,6 +58,10 @@ async fn tool_names_match_the_policy_action_catalog() {
         expected.insert("list_entity_reference_summaries".to_owned());
         // The stale report is a filtered relation listing.
         expected.insert("list_stale_relations".to_owned());
+        // Listing failed embeddings authorizes as ListEntities.
+        expected.insert("list_failed_embeddings".to_owned());
+        // Retrying them authorizes as ReindexWorkspace.
+        expected.insert("retry_failed_embeddings".to_owned());
         // A bulk patch authorizes as UpdateEntity.
         expected.insert("bulk_patch_entities".to_owned());
         // The merge patch authorizes as UpdateEntity.

@@ -1,21 +1,26 @@
 //! Variable-dimension embedding storage and workspace reindex operations.
 
+mod failure;
 mod indexes;
 mod lock;
 mod persistence;
+mod recovery;
 pub(crate) mod reindex;
 mod resolution;
 mod results;
 mod stamp;
 mod write;
 
+pub use failure::EmbeddingFailure;
 pub use indexes::maintain_workspace_indexes;
 pub(crate) use lock::with_reindex_lock;
 pub use lock::{
     WorkspaceReindexLockGuard, acquire_workspace_reindex_lock, workspace_reindex_lock_key,
 };
+pub use recovery::{FailedEmbeddingsPage, RetryFailedEmbeddings};
+pub(crate) use recovery::{list_failures_for_actor, retry_failures_for_actor};
 pub use reindex::{ReindexFailure, ReindexOutcome, reindex_workspace};
-pub(crate) use results::{has_failed_embeddings, record_failure};
+pub(crate) use results::{count_failed_embeddings, record_failure};
 pub(crate) use write::EmbeddingWriteOutcome;
 pub(crate) use write::sync_embedding_for_snapshot;
 

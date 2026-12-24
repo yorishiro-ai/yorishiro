@@ -664,6 +664,9 @@ pub(crate) async fn detail_for_actor(
     let relation_count = crate::models::entity_relations::count(&txn, id).await?;
     let schema_count = crate::models::schema_schemas::count_active(&txn, id).await?;
     let schema_id = super::schema_bodies::workspace_schema_id(&txn, id).await?;
+    let revision = embedding_revision(&txn, id).await?;
+    let failed_embeddings =
+        crate::models::entity_embeddings::count_failed_embeddings(&txn, id, revision).await?;
     txn.commit().await.internal()?;
     authorization.commit().await.internal()?;
     // The plan caps may open their own connection, so resolve them after this request has released both of its transactions.
@@ -689,6 +692,7 @@ pub(crate) async fn detail_for_actor(
         entity_count,
         relation_count,
         schema_count,
+        failed_embeddings,
     })
 }
 

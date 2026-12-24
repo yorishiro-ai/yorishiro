@@ -195,7 +195,11 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
                 });
             }
             return Err(YorishiroError::Internal(
-                format!("embedding provider returned HTTP {status}").into(),
+                ProviderRejection {
+                    message: format!("embedding provider returned HTTP {status}"),
+                    input_too_long: input_too_long(status.as_u16(), &detail),
+                }
+                .into(),
             ));
         }
 
@@ -242,6 +246,35 @@ impl EmbeddingProvider for OpenAiCompatibleProvider {
 
         Ok(vectors)
     }
+}
+
+/// A request the provider refused for good, kept as a typed source so a worker can classify the failure without parsing its text.
+#[derive(Debug)]
+pub(crate) struct ProviderRejection {
+    message: String,
+    /// The provider said the input is longer than the model accepts.
+    pub(crate) input_too_long: bool,
+}
+
+impl std::fmt::Display for ProviderRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ProviderRejection {}
+
+/// Providers word this differently, so a refusal counts as "input too long" on status 413 or when the reason names a context or length limit.
+fn input_too_long(status: u16, detail: &str) -> bool {
+    if status == 413 {
+        return true;
+    }
+    let detail = detail.to_ascii_lowercase();
+    detail.contains("context_length_exceeded")
+        || detail.contains("exceed_context_size")
+        || (detail.contains("context") && detail.contains("exceed"))
+        || detail.contains("maximum context length")
+        || detail.contains("input is too long")
 }
 
 impl OpenAiCompatibleProvider {

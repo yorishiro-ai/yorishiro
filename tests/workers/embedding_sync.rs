@@ -137,6 +137,21 @@ mod conflict {
         Busy,
         Unreachable,
         InvalidVector,
+        TooLong,
+        Rejected,
+    }
+
+    impl FailureKind {
+        /// The reason the worker must record for a provider failing this way.
+        fn expected_reason(self) -> &'static str {
+            match self {
+                Self::Busy => "rate_limited",
+                Self::Unreachable => "provider_unavailable",
+                Self::InvalidVector => "dimension_mismatch",
+                Self::TooLong => "context_length_exceeded",
+                Self::Rejected => "provider_rejected",
+            }
+        }
     }
 
     async fn failing_provider(
@@ -151,6 +166,23 @@ mod conflict {
                             axum::http::StatusCode::SERVICE_UNAVAILABLE,
                             [("Retry-After", "1")],
                             "private provider diagnostic",
+                        )
+                    }),
+                ))
+                .await
+            }
+            FailureKind::TooLong | FailureKind::Rejected => {
+                let reason = if matches!(kind, FailureKind::TooLong) {
+                    "request (82627 tokens) exceeds the available context size (32768 tokens)"
+                } else {
+                    "unsupported parameter"
+                };
+                crate::http_stub::HttpStub::start(axum::Router::new().route(
+                    "/embeddings",
+                    axum::routing::post(move || async move {
+                        (
+                            axum::http::StatusCode::BAD_REQUEST,
+                            axum::Json(serde_json::json!({"error": {"message": reason}})),
                         )
                     }),
                 ))
@@ -806,6 +838,8 @@ mod conflict {
             FailureKind::Busy,
             FailureKind::Unreachable,
             FailureKind::InvalidVector,
+            FailureKind::TooLong,
+            FailureKind::Rejected,
         ] {
             boot_request::<App, _, _>(|request, ctx| async move {
                 let (workspace_id, entity_id) = seed(&request, &ctx).await;
@@ -845,6 +879,8 @@ mod conflict {
                     assert!(lifecycle.error.is_some());
                     let entity = entity_entities::Entity::find_by_id(entity_id).one(&ctx.db).await.unwrap().unwrap();
                     assert_eq!(entity.embedding_result_failed, Some(true));
+                    assert_eq!(entity.embedding_result_error.as_deref(), Some(kind.expected_reason()));
+                    assert!(entity.embedding_result_failed_at.is_some());
                     assert_eq!(entity.embedding_result_token.as_deref(), Some(entity.embedding_sync_token.as_str()));
                     let outbox = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(lifecycle_id).one(&ctx.db).await.unwrap().unwrap();
                     assert!(outbox.published_at.is_some());

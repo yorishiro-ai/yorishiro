@@ -251,6 +251,38 @@ pub(crate) async fn reindex_workspace(
     }))
 }
 
+async fn list_failed_embeddings(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Query(params): Query<crate::dtos::entities::ListFailedEmbeddingsParams>,
+) -> Result<Json<crate::models::entity_embeddings::FailedEmbeddingsPage>, ApiError> {
+    let to_u64 = |value: Option<i64>| value.map(|value| u64::try_from(value).unwrap_or(0));
+    Ok(Json(
+        crate::models::entity_embeddings::list_failures_for_actor(
+            &ctx,
+            &actor,
+            to_u64(params.page.limit),
+            to_u64(params.page.offset),
+        )
+        .await?,
+    ))
+}
+
+async fn retry_failed_embeddings(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Json(body): Json<crate::dtos::entities::RetryFailedEmbeddingsRequest>,
+) -> Result<Accepted<crate::models::entity_embeddings::RetryFailedEmbeddings>, ApiError> {
+    Ok(Accepted(
+        crate::models::entity_embeddings::retry_failures_for_actor(
+            &ctx,
+            &actor,
+            body.include_permanent,
+        )
+        .await?,
+    ))
+}
+
 /// The worker records completed counts in the audit log and uses this ID for undo snapshots.
 pub(crate) async fn fill_defaults(
     State(ctx): State<AppContext>,
@@ -381,6 +413,23 @@ pub fn routes() -> Routes {
             "/{entity_id}/versions/{version}/restore",
             aide::axum::routing::post_with(restore_entity_version, |op| {
                 super::mcp::document_tool(op.id("RestoreEntityVersion"), "restore_entity_version", "Write a stored version back as the entity's newest state, validated against the schema version recorded in that stored version.")
+            }),
+        )
+}
+
+/// Mounted apart from [`routes`] with full paths, like the entity references, so each stays under the function length limit.
+pub fn embedding_failure_routes() -> Routes {
+    Routes::new().tag("community")
+        .add(
+            "/api/entities/embedding-failures",
+            aide::axum::routing::get_with(list_failed_embeddings, |op| {
+                super::mcp::document_tool(op.id("ListFailedEmbeddings"), "list_failed_embeddings", "List entities missing from semantic search because their embedding failed, each with a reason code, fixed guidance on what to do, when it failed and whether retrying unchanged can succeed. Entity content is not returned.")
+            }),
+        )
+        .add(
+            "/api/entities/embedding-failures/retry",
+            aide::axum::routing::post_with(retry_failed_embeddings, |op| {
+                super::mcp::document_tool(op.id("RetryFailedEmbeddings"), "retry_failed_embeddings", "Queue the failed embeddings again without rebuilding the whole workspace. By default only failures that can succeed unchanged are queued. A success clears the entity's failure.")
             }),
         )
 }

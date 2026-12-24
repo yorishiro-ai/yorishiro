@@ -133,6 +133,21 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
     }
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct ListFailedEmbeddingsParams {
+    #[serde(flatten)]
+    pub(crate) page: crate::dtos::common::PageParams,
+}
+
+#[derive(Default, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RetryFailedEmbeddingsRequest {
+    /// Also queue failures that retrying the same text cannot fix, such as a document longer than the model accepts.
+    /// Leave false to retry only what can succeed unchanged.
+    #[serde(default)]
+    pub(crate) include_permanent: bool,
+}
+
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct ReindexResponse {
     /// The ID of the queued migration job.

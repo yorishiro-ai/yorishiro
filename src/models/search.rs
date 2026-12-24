@@ -134,8 +134,8 @@ async fn search_text(
                 super::queue_job_lifecycles::Entity::has_pending_embedding(txn, workspace_id)
                     .await
                     .internal()?;
-            let has_failed_embeddings =
-                super::entity_embeddings::has_failed_embeddings(txn, workspace_id, revision)
+            let failed_embeddings =
+                super::entity_embeddings::count_failed_embeddings(txn, workspace_id, revision)
                     .await?;
             let started = std::time::Instant::now();
             let hits = search_by_vector(txn, workspace_id, embedded.vector, query).await?;
@@ -155,7 +155,8 @@ async fn search_text(
                     workspace_id,
                     embedding_revision: revision,
                     indexing,
-                    has_failed_embeddings,
+                    has_failed_embeddings: failed_embeddings > 0,
+                    failed_embeddings,
                 },
             ))
         },
@@ -204,6 +205,9 @@ struct SearchIndex {
     /// A current document embedding failed and has not recovered in this workspace, regardless of the search filter.
     /// False means no known unresolved failure; it does not certify coverage.
     has_failed_embeddings: bool,
+    /// How many documents are missing from semantic search because their embedding failed.
+    /// `list_failed_embeddings` names them and gives each reason; `retry_failed_embeddings` queues them again.
+    failed_embeddings: u64,
 }
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
