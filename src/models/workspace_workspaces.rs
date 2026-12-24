@@ -696,6 +696,34 @@ pub(crate) async fn detail_for_actor(
     })
 }
 
+/// Reports what deleting a workspace removes without changing anything.
+/// Reading the counts needs the same permission as reading the workspace.
+pub(crate) async fn deletion_preview_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    id: Uuid,
+) -> Result<crate::dtos::workspaces::WorkspaceDeletionPreview, YorishiroError> {
+    let detail = detail_for_actor(ctx, actor, id).await?;
+    let remaining = Entity::find()
+        .filter(
+            crate::models::_entities::workspace_workspaces::Column::TenantId.eq(detail.tenant_id),
+        )
+        .count(&ctx.db)
+        .await
+        .internal()?;
+    let blocked_reason = (remaining <= 1)
+        .then(|| "the tenant's only remaining workspace cannot be deleted".to_owned());
+    Ok(crate::dtos::workspaces::WorkspaceDeletionPreview {
+        id,
+        entity_count: detail.entity_count,
+        relation_count: detail.relation_count,
+        schema_count: detail.schema_count,
+        reversible: false,
+        can_delete: blocked_reason.is_none(),
+        blocked_reason,
+    })
+}
+
 pub(crate) async fn stamp_embedding_if_missing(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

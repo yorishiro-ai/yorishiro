@@ -2,6 +2,7 @@
 //!
 //! Prompts need no authentication and their audit events exclude prompt arguments and text.
 
+use crate::models::iam::policy::Action;
 use rmcp::ErrorData;
 use rmcp::model::{
     GetPromptRequestParams, GetPromptResult, ListPromptsResult, Prompt, PromptArgument,
@@ -10,6 +11,78 @@ use rmcp::model::{
 
 const DESIGN_SCHEMA: &str = "design_schema";
 const FILL_MISSING_FIELDS: &str = "fill_missing_fields";
+const RECOMMENDED_PERMISSIONS: &str = "recommended_permissions";
+
+/// What an agent that keeps and recalls records needs, and nothing that deletes or administers.
+const MEMORY_OPERATION: &[Action] = &[
+    Action::ListWorkspaces,
+    Action::DiscoverWorkspaces,
+    Action::GetWorkspace,
+    Action::GetActiveSchema,
+    Action::GetEntityTypeJsonSchema,
+    Action::ListEntities,
+    Action::GetEntity,
+    Action::CreateEntity,
+    Action::UpdateEntity,
+    Action::GetEntityDrift,
+    Action::SearchEntities,
+    Action::RecallEntityContext,
+    Action::RecordEntityReference,
+    Action::GetEntityReferenceSummary,
+    Action::ListRelations,
+    Action::GetRelation,
+    Action::CreateRelation,
+    Action::UpdateRelation,
+];
+
+/// What an agent that only browses the official and marketplace templates needs.
+const TEMPLATE_READER: &[Action] = &[
+    Action::ListTemplateLibraryItems,
+    Action::GetTemplateLibraryItem,
+    Action::ListMarketplaceTemplates,
+    Action::GetMarketplaceTemplate,
+];
+
+const PERMISSION_PROFILES: &[(&str, &[Action])] = &[
+    ("memory_operation", MEMORY_OPERATION),
+    ("template_reader", TEMPLATE_READER),
+];
+
+fn profile_document(actions: &[Action]) -> String {
+    serde_json::to_string_pretty(&serde_json::json!({
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow",
+            "Action": actions.iter().map(|action| action.qualified()).collect::<Vec<_>>(),
+            "Resource": "*",
+        }],
+    }))
+    .unwrap_or_default()
+}
+
+fn recommended_permissions(profile: Option<&str>) -> Result<GetPromptResult, ErrorData> {
+    let chosen: Vec<_> = PERMISSION_PROFILES
+        .iter()
+        .filter(|(name, _)| profile.is_none_or(|wanted| wanted == *name))
+        .collect();
+    if chosen.is_empty() {
+        return Err(ErrorData::invalid_params(
+            "profile must be memory_operation or template_reader",
+            None,
+        ));
+    }
+    let mut text = String::from(
+        "Least-privilege policy documents for an access key. Create one with create_policy and attach it with attach_user_policy.\n\
+         Neither profile can delete, administer IAM, or change schemas. Narrow Resource to a workspace YRN to limit the key to that workspace; workspace listing and template actions apply to the whole tenant.\n",
+    );
+    for (name, actions) in chosen {
+        text.push_str(&format!("\n{name}:\n{}\n", profile_document(actions)));
+    }
+    Ok(
+        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
+            .with_description("Recommended permission sets."),
+    )
+}
 
 pub(super) fn list() -> ListPromptsResult {
     ListPromptsResult {
@@ -30,6 +103,16 @@ pub(super) fn list() -> ListPromptsResult {
                 None,
             )
             .with_title("Fill missing fields"),
+            Prompt::new(
+                RECOMMENDED_PERMISSIONS,
+                Some("Show least-privilege policy documents for an agent that keeps records or reads templates."),
+                Some(vec![
+                    PromptArgument::new("profile")
+                        .with_description("memory_operation or template_reader; omit for both.")
+                        .with_required(false),
+                ]),
+            )
+            .with_title("Recommended permissions"),
         ],
         ..Default::default()
     }
@@ -46,6 +129,14 @@ pub(super) fn get(request: &GetPromptRequestParams) -> Result<GetPromptResult, E
              4. Show the proposed values and ask for confirmation. Use update_entity with patch to write just those values. Pass expected_updated_at from the entity read to detect a concurrent edit.",
         )])
         .with_description("Fill missing fields."));
+    }
+    if request.name == RECOMMENDED_PERMISSIONS {
+        let profile = request
+            .arguments
+            .as_ref()
+            .and_then(|arguments| arguments.get("profile"))
+            .and_then(|profile| profile.as_str());
+        return recommended_permissions(profile);
     }
     if request.name != DESIGN_SCHEMA {
         return Err(ErrorData::invalid_params("prompt not found", None));

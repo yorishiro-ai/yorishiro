@@ -150,6 +150,7 @@ const fn is_additive(action: Action) -> bool {
             | Action::CreateWorkspace
             | Action::ForkMarketplaceTemplate
             | Action::ForkTemplateLibraryItem
+            | Action::RecordEntityReference
     )
 }
 
@@ -191,6 +192,7 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "list_stale_relations" => Some(Action::ListRelations),
         "list_failed_embeddings" => Some(Action::ListEntities),
         "retry_failed_embeddings" => Some(Action::ReindexWorkspace),
+        "preview_delete_workspace" => Some(Action::GetWorkspace),
         _ => ACTIONS.get(name).copied(),
     }
 }

@@ -211,6 +211,28 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
         assert_eq!(created_at.offset().local_minus_utc(), expected_offset);
 
         let response = request
+            .get(&format!("/api/workspaces/{staging_id}/deletion-preview"))
+            .add_header("Authorization", &owner_auth)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::OK);
+        let preview: serde_json::Value = response.json();
+        assert_eq!(preview["workspace_id"], staging_id.as_str());
+        assert_eq!(preview["entity_count"], 0);
+        assert_eq!(preview["reversible"], false);
+        assert_eq!(preview["can_delete"], true);
+        assert!(preview["blocked_reason"].is_null(), "{preview}");
+
+        let response = request
+            .get(&format!("/api/workspaces/{staging_id}"))
+            .add_header("Authorization", &owner_auth)
+            .await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "a preview deletes nothing"
+        );
+
+        let response = request
             .delete(&format!("/api/workspaces/{staging_id}"))
             .add_header("Authorization", &owner_auth)
             .await;
@@ -221,6 +243,24 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
             .add_header("Authorization", &owner_auth)
             .await;
         assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+
+        let response = request
+            .get(&format!("/api/workspaces/{staging_id}/deletion-preview"))
+            .add_header("Authorization", &owner_auth)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+
+        let response = request
+            .get(&format!(
+                "/api/workspaces/{}/deletion-preview",
+                tenant.workspace_id
+            ))
+            .add_header("Authorization", &owner_auth)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::OK);
+        let preview: serde_json::Value = response.json();
+        assert_eq!(preview["can_delete"], false, "{preview}");
+        assert!(preview["blocked_reason"].is_string(), "{preview}");
     })
     .await;
 }

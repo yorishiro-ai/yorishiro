@@ -91,6 +91,16 @@ pub(crate) async fn delete_workspace(
     Ok(axum::response::NoContent)
 }
 
+async fn preview_workspace_deletion(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+) -> Result<Json<crate::dtos::workspaces::WorkspaceDeletionPreview>, ApiError> {
+    Ok(Json(
+        workspace_workspaces::deletion_preview_for_actor(&ctx, &actor, workspace_id).await?,
+    ))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .tag("community")
@@ -113,7 +123,17 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{workspace_id}",
-            aide::axum::routing::delete_with(delete_workspace, |op| super::mcp::document_tool(op.id("DeleteWorkspace"), "delete_workspace", "Permanently delete a workspace and its data. The tenant's last workspace cannot be deleted.")),
+            aide::axum::routing::delete_with(delete_workspace, |op| super::mcp::document_tool(op.id("DeleteWorkspace"), "delete_workspace", "Permanently delete a workspace and its data. This cannot be undone, so call preview_delete_workspace first. The tenant's last workspace cannot be deleted.")),
+        )
+        .add(
+            "/{workspace_id}/deletion-preview",
+            aide::axum::routing::get_with(preview_workspace_deletion, |op| {
+                super::mcp::document_tool(
+                    op.id("PreviewWorkspaceDeletion"),
+                    "preview_delete_workspace",
+                    "Show how many entities, relations and schemas delete_workspace would remove and whether it would be refused now, without deleting anything. Deletion cannot be undone.",
+                )
+            }),
         )
         .add(
             "/{workspace_id}/versioning",

@@ -62,6 +62,10 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
             ("simulate_principal_policy", true, false, true),
             ("list_failed_embeddings", true, false, true),
             ("retry_failed_embeddings", false, true, false),
+            ("preview_delete_workspace", true, false, true),
+            ("delete_workspace", false, true, false),
+            ("record_entity_reference", false, false, false),
+            ("patch_entity", false, true, false),
             ("create_access_key", false, false, false),
             ("create_entity", false, false, false),
             ("create_policy_version", false, true, false),
@@ -149,6 +153,33 @@ async fn the_prompts_are_listed_and_filled() {
             .expect("text");
         assert!(text.contains("get_entity_drift"), "{fill}");
         assert!(text.contains("update_entity"), "{fill}");
+
+        let permissions = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            6,
+            "prompts/get",
+            json!({"name": "recommended_permissions", "arguments": {"profile": "memory_operation"}}),
+        )
+        .await;
+        let text = permissions["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .expect("text");
+        assert!(text.contains("entity:RecordEntityReference"), "{permissions}");
+        assert!(!text.contains("DeleteEntity"), "{permissions}");
+        assert!(!text.contains("iam:"), "{permissions}");
+
+        let unknown = mcp_call(
+            &request,
+            &session,
+            &tenant.api_key,
+            7,
+            "prompts/get",
+            json!({"name": "recommended_permissions", "arguments": {"profile": "root"}}),
+        )
+        .await;
+        assert!(unknown["error"].is_object(), "{unknown}");
     })
     .await;
 }
