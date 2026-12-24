@@ -68,6 +68,7 @@ async fn tool_names_match_the_policy_action_catalog() {
         expected.insert("preview_delete_workspace".to_owned());
         // A bulk patch authorizes as UpdateEntity.
         expected.insert("bulk_patch_entities".to_owned());
+        expected.insert("patch_each_entity".to_owned());
         // The merge patch authorizes as UpdateEntity.
         expected.insert("patch_entity".to_owned());
         assert_eq!(names, expected);

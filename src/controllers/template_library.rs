@@ -82,7 +82,7 @@ pub fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::post_with(create_template, |op| {
-                super::mcp::document_tool(op.id("CreateTemplateLibraryItem"), "create_template_library_item", "Create a template in the tenant library; no workspace schema is created.")
+                super::mcp::document_tool(op.id("CreateTemplateLibraryItem"), "create_template_library_item", "Create a template in the tenant library; no workspace schema is created. The definition name only has to be non-empty, and the official templates name themselves in lowercase words joined by hyphens, such as general-notes; follow that form so templates sort and read alike.")
             }),
         )
         .add(

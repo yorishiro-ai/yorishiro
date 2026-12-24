@@ -976,3 +976,118 @@ async fn list_entity_page_reads_in_cursor_order_with_an_optional_total() {
     })
     .await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request mixes written, rejected and missing records, then reads each back"
+)]
+async fn patch_each_entity_writes_every_record_it_can_and_reports_the_rest() {
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "note",
+                "entity_types": { "note": { "fields": {
+                    "title": { "type": "string", "required": true },
+                    "count": { "type": "integer" }
+                } } }
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let mut ids = Vec::new();
+        for title in ["a", "b", "c"] {
+            let created = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"entity_type": "note", "data": {"title": title}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            ids.push(
+                created.json::<Value>()["entity_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        let missing = Uuid::new_v4().to_string();
+        let patched = request
+            .post("/api/entities/patches")
+            .add_header("Authorization", &auth)
+            .json(&json!({"patches": [
+                {"entity_id": ids[0], "patch": {"count": 1}},
+                {"entity_id": ids[1], "patch": {"count": "not a number"}},
+                {"entity_id": missing, "patch": {"count": 3}},
+                {"entity_id": ids[2], "patch": {"count": 4}}
+            ]}))
+            .await;
+        patched.assert_status_ok();
+        let patched: Value = patched.json();
+        assert_eq!(patched["updated"], 2, "{patched}");
+        assert_eq!(patched["failed"], 2, "{patched}");
+        let results = patched["results"].as_array().unwrap();
+        let outcome: Vec<(&str, bool)> = results
+            .iter()
+            .map(|r| {
+                (
+                    r["entity_id"].as_str().unwrap(),
+                    r["updated"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            outcome,
+            [
+                (ids[0].as_str(), true),
+                (ids[1].as_str(), false),
+                (missing.as_str(), false),
+                (ids[2].as_str(), true)
+            ],
+            "results keep the order sent"
+        );
+        assert!(results[0]["error"].is_null(), "{patched}");
+        assert!(results[1]["error"]["code"].is_string(), "{patched}");
+        assert_eq!(results[2]["error"]["code"], "not_found", "{patched}");
+
+        let count_of = |id: String| {
+            let request = &request;
+            let auth = &auth;
+            async move {
+                request
+                    .get(&format!("/api/entities/{id}"))
+                    .add_header("Authorization", auth)
+                    .await
+                    .json::<Value>()["data"]["count"]
+                    .clone()
+            }
+        };
+        assert_eq!(count_of(ids[0].clone()).await, 1);
+        assert!(
+            count_of(ids[1].clone()).await.is_null(),
+            "a rejected patch changes nothing"
+        );
+        assert_eq!(count_of(ids[2].clone()).await, 4);
+
+        for bad in [
+            json!({"patches": []}),
+            json!({"patches": [
+                {"entity_id": ids[0], "patch": {"count": 1}},
+                {"entity_id": ids[0], "patch": {"count": 2}}
+            ]}),
+        ] {
+            request
+                .post("/api/entities/patches")
+                .add_header("Authorization", &auth)
+                .json(&bad)
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    })
+    .await;
+}

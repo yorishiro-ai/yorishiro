@@ -24,6 +24,7 @@ pub trait McpToolPolicy: Send + Sync {
 const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "archive_schema",
     "bulk_patch_entities",
+    "patch_each_entity",
     "create_access_key",
     "create_entity",
     "create_import_job",
@@ -189,7 +190,7 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "delete_schema_version" => Some(Action::DeleteSchema),
         "follow_schema_fork" => Some(Action::UpdateSchemaFork),
         "list_entity_reference_summaries" => Some(Action::GetEntityReferenceSummary),
-        "bulk_patch_entities" | "patch_entity" => Some(Action::UpdateEntity),
+        "bulk_patch_entities" | "patch_each_entity" | "patch_entity" => Some(Action::UpdateEntity),
         "list_stale_relations" => Some(Action::ListRelations),
         "list_failed_embeddings" | "list_entity_page" => Some(Action::ListEntities),
         "retry_failed_embeddings" => Some(Action::ReindexWorkspace),

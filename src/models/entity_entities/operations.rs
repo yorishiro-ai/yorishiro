@@ -294,7 +294,7 @@ fn stale_basis_after(
     }
 }
 
-async fn write_update(
+pub(super) async fn write_update(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     id: Uuid,
