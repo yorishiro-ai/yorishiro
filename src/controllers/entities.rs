@@ -344,16 +344,6 @@ pub fn routes() -> Routes {
             }),
         )
         .add(
-            "/page",
-            aide::axum::routing::get_with(list_entity_page, |op| {
-                super::mcp::document_tool(
-                    op.id("ListEntityPage"),
-                    "list_entity_page",
-                    "List entities one page at a time with the filters of list_entities. Returns items, next_cursor (pass it as cursor for the next page, keeping the filters and order) and, with include_total, total_count. Sort with order_by (created_at or updated_at) and order (asc or desc).",
-                )
-            }),
-        )
-        .add(
             "/",
             aide::axum::routing::patch_with(bulk_patch_entities, |op| {
                 super::mcp::document_tool(
@@ -443,6 +433,16 @@ pub fn routes() -> Routes {
 /// Mounted apart from [`routes`] with full paths, like the entity references, so each stays under the function length limit.
 pub fn embedding_failure_routes() -> Routes {
     Routes::new().tag("community")
+        .add(
+            "/api/entities/page",
+            aide::axum::routing::get_with(list_entity_page, |op| {
+                super::mcp::document_tool(
+                    op.id("ListEntityPage"),
+                    "list_entity_page",
+                    "List entities one page at a time with the filters of list_entities. Returns items, next_cursor (pass it as cursor for the next page, keeping the filters and order) and, with include_total, total_count. Sort with order_by (created_at or updated_at) and order (asc or desc).",
+                )
+            }),
+        )
         .add(
             "/api/entities/embedding-failures",
             aide::axum::routing::get_with(list_failed_embeddings, |op| {
