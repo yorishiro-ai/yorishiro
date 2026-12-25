@@ -23,6 +23,8 @@ impl MigrationTrait for Migration {
             .col(helpers::uuid_pk(manager))
             .col(helpers::uuid_col(manager, Alias::new("workspace_id")).not_null())
             .col(helpers::uuid_col(manager, Alias::new("entity_id")).not_null())
+            // The record's own event number, assigned under its lock: the clock can step back or differ between processes.
+            .col(ColumnDef::new(Alias::new("seq")).big_integer().not_null())
             .col(ColumnDef::new(Alias::new("kind")).text().not_null())
             .col(ColumnDef::new(Alias::new("reason")).text().not_null())
             // What would bring a demoted record back, as its demotion stated it.
@@ -50,8 +52,10 @@ impl MigrationTrait for Migration {
                 Index::create()
                     .name("entity_retention_events_entity")
                     .table(Alias::new(EVENTS))
+                    .unique()
                     .col(Alias::new("workspace_id"))
                     .col(Alias::new("entity_id"))
+                    .col(Alias::new("seq"))
                     .to_owned(),
             )
             .await?;

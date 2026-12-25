@@ -192,3 +192,81 @@ async fn a_record_is_demoted_missed_and_restored_with_reasons() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_change_to_a_related_record_raises_a_restore_candidate_page_by_page() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "name": "note",
+                "entity_types": {"note": {"fields": {"title": {"type": "string"}}}},
+                "relation_types": {"based_on": {"source": "note", "target": "note"}}
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+        let mut ids = Vec::new();
+        for title in ["source", "other source", "target"] {
+            let created = request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"entity_type": "note", "data": {"title": title}}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            ids.push(
+                created.json::<Value>()["entity_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        for source in &ids[..2] {
+            request
+                .post("/api/relations")
+                .add_header("Authorization", &auth)
+                .json(
+                    &json!({"source_id": source, "target_id": ids[2], "relation_type": "based_on"}),
+                )
+                .await
+                .assert_status(StatusCode::CREATED);
+            request
+                .post(&format!("/api/entities/{source}/retention"))
+                .add_header("Authorization", &auth)
+                .json(&json!({"event": "demoted", "reason": "quiet"}))
+                .await
+                .assert_status_ok();
+        }
+        let page = |query: &'static str| {
+            let request = &request;
+            let auth = &auth;
+            async move {
+                let response = request
+                    .get(&format!("/api/retention-candidates?kind=restore{query}"))
+                    .add_header("Authorization", auth)
+                    .await;
+                response.assert_status_ok();
+                response.json::<Vec<Value>>()
+            }
+        };
+        assert_eq!(page("").await, [] as [Value; 0]);
+
+        request
+            .put(&format!("/api/entities/{}", ids[2]))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "corrected"}}))
+            .await
+            .assert_status_ok();
+        let first = page("&limit=1").await;
+        let second = page("&limit=1&offset=1").await;
+        assert_eq!((first.len(), second.len()), (1, 1));
+        assert_ne!(first[0]["entity_id"], second[0]["entity_id"]);
+        assert_eq!(
+            first[0]["reasons"],
+            json!([format!("related record {} changed", ids[2])])
+        );
+    })
+    .await;
+}
