@@ -1,4 +1,4 @@
-//! Stores credential material and installs the PostgreSQL lookup functions that read it.
+//! Stores credential material and installs the PostgreSQL lookup functions that read it, and records when an OAuth client was last seen so stale registrations can be pruned without breaking live grants.
 //! The function definitions and grants use PostgreSQL DDL because `SeaORM` does not express `SECURITY DEFINER` or function privileges.
 
 use sea_orm_migration::prelude::*;
@@ -56,10 +56,26 @@ impl MigrationTrait for Migration {
                      REVOKE ALL ON FUNCTION access_key_by_prefix(text) FROM PUBLIC;
                      GRANT EXECUTE ON FUNCTION access_key_by_prefix(text) TO yorishiro_app;",
         )
-        .await
+        .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("mcp_oauth_clients"))
+                    .add_column(helpers::ts_tz_col(manager, Alias::new("last_used_at")))
+                    .to_owned(),
+            )
+            .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("mcp_oauth_clients"))
+                    .drop_column(Alias::new("last_used_at"))
+                    .to_owned(),
+            )
+            .await?;
         helpers::pg_only(
             manager,
             "DROP FUNCTION access_key_by_prefix(text);

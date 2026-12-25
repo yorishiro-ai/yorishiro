@@ -34,12 +34,9 @@ mod m20261215_000030_schema_name_lookup;
 mod m20261217_000031_session_credentials;
 mod m20261218_000032_memory_provenance;
 mod m20261222_000033_iam_roles;
-mod m20261222_000034_access_key_credentials;
+mod m20261222_000034_auth_credentials;
 mod m20261222_000035_template_marketplace_metadata;
-mod m20261222_000036_oauth_client_last_used;
-mod m20261223_000037_entity_reference_counts;
-mod m20261224_000038_embedding_failure_reason;
-mod m20261225_000039_stale_basis;
+mod m20261223_000036_entity_evidence;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -127,12 +124,9 @@ impl MigratorTrait for Migrations {
             Box::new(m20261217_000031_session_credentials::Migration),
             Box::new(m20261218_000032_memory_provenance::Migration),
             Box::new(m20261222_000033_iam_roles::Migration),
-            Box::new(m20261222_000034_access_key_credentials::Migration),
+            Box::new(m20261222_000034_auth_credentials::Migration),
             Box::new(m20261222_000035_template_marketplace_metadata::Migration),
-            Box::new(m20261222_000036_oauth_client_last_used::Migration),
-            Box::new(m20261223_000037_entity_reference_counts::Migration),
-            Box::new(m20261224_000038_embedding_failure_reason::Migration),
-            Box::new(m20261225_000039_stale_basis::Migration),
+            Box::new(m20261223_000036_entity_evidence::Migration),
             // inject-above (do not remove this comment)
         ]
     }
