@@ -1074,6 +1074,24 @@ async fn patch_each_entity_writes_every_record_it_can_and_reports_the_rest() {
         );
         assert_eq!(count_of(ids[2].clone()).await, 4);
 
+        // A missing record at the front is reported on its own, and the next one is still written.
+        let leading = request
+            .post("/api/entities/patches")
+            .add_header("Authorization", &auth)
+            .json(&json!({"patches": [
+                {"entity_id": Uuid::new_v4(), "patch": {"count": 5}},
+                {"entity_id": ids[0], "patch": {"count": 6}}
+            ]}))
+            .await;
+        leading.assert_status_ok();
+        let leading: Value = leading.json();
+        assert_eq!(
+            (leading["updated"].as_u64(), leading["failed"].as_u64()),
+            (Some(1), Some(1)),
+            "{leading}"
+        );
+        assert_eq!(count_of(ids[0].clone()).await, 6);
+
         for bad in [
             json!({"patches": []}),
             json!({"patches": [
