@@ -530,6 +530,16 @@ pub async fn delete(
     workspace_id: Uuid,
     id: Uuid,
 ) -> Result<(), YorishiroError> {
+    delete_counting(conn, workspace_id, id).await?;
+    Ok(())
+}
+
+/// [`delete`], returning how many relations went with the record.
+pub(crate) async fn delete_counting(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<u64, YorishiroError> {
     use crate::models::_entities::entity_entities::Column;
     use crate::models::_entities::{entity_embeddings, entity_relations};
 
@@ -544,6 +554,17 @@ pub async fn delete(
     let workspace_versioning =
         crate::models::workspace_workspaces::versioning(conn, workspace_id).await?;
 
+    // Removed before the record: a physical delete would otherwise cascade to them unseen.
+    let relations = entity_relations::Entity::delete_many()
+        .filter(entity_relations::Column::WorkspaceId.eq(workspace_id))
+        .filter(
+            Condition::any()
+                .add(entity_relations::Column::SourceId.eq(id))
+                .add(entity_relations::Column::TargetId.eq(id)),
+        )
+        .exec(conn)
+        .await
+        .internal()?;
     match workspace_versioning {
         WorkspaceVersioning::Enabled => {
             crate::models::entity_versions::record(
@@ -566,16 +587,6 @@ pub async fn delete(
         }
     }
 
-    entity_relations::Entity::delete_many()
-        .filter(entity_relations::Column::WorkspaceId.eq(workspace_id))
-        .filter(
-            Condition::any()
-                .add(entity_relations::Column::SourceId.eq(id))
-                .add(entity_relations::Column::TargetId.eq(id)),
-        )
-        .exec(conn)
-        .await
-        .internal()?;
     entity_embeddings::Entity::delete_many()
         .filter(entity_embeddings::Column::WorkspaceId.eq(workspace_id))
         .filter(entity_embeddings::Column::EntityId.eq(id))
@@ -585,7 +596,7 @@ pub async fn delete(
     super::touch_content_revision(conn, workspace_id)
         .await
         .internal()?;
-    Ok(())
+    Ok(relations.rows_affected)
 }
 
 /// Lists workspace entities with optional JSON containment filtering.

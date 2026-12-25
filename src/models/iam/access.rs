@@ -71,7 +71,8 @@ pub(crate) async fn check_workspace_target(
 pub(crate) enum WorkspaceTarget {
     Workspace(Uuid),
     Job(Uuid),
-    SnapshotJob(Uuid),
+    /// A job's snapshots, in the workspace among them that the caller may act in with this action.
+    SnapshotJob(Uuid, crate::models::iam::policy::Action),
     SchemaBody(Uuid),
     Relation(Uuid),
     Entity(Uuid),
@@ -92,7 +93,7 @@ impl WorkspaceTarget {
             return Ok(workspace_id);
         }
         match self {
-            Self::SnapshotJob(id) => {
+            Self::SnapshotJob(id, action) => {
                 use crate::models::_entities::entity_snapshots::{Column, Entity};
                 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
                 let workspaces = Entity::find()
@@ -104,14 +105,10 @@ impl WorkspaceTarget {
                     .all(db)
                     .await
                     .internal()?;
-                let permitted = read_workspaces(
-                    db,
-                    actor,
-                    crate::models::iam::policy::Action::UndoMigrationJob,
-                )
-                .await?
-                .into_iter()
-                .collect::<std::collections::HashSet<_>>();
+                let permitted = read_workspaces(db, actor, action)
+                    .await?
+                    .into_iter()
+                    .collect::<std::collections::HashSet<_>>();
                 let matching: Vec<_> = workspaces
                     .into_iter()
                     .filter(|workspace| permitted.contains(workspace))

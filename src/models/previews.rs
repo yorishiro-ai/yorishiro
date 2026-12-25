@@ -14,7 +14,7 @@ use super::iam::{
     session::WorkspaceSession,
 };
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::_entities::{entity_entities, entity_relations, entity_versions};
+use crate::models::_entities::{entity_entities, entity_versions};
 use crate::models::access_keys::AuthContext;
 
 /// What deleting a record removes.
@@ -138,21 +138,14 @@ pub(crate) async fn entity_deletion_for_actor(
             let txn = session.txn();
             let workspace_id = session.workspace_id()?;
             super::entity_entities::get(txn, workspace_id, entity_id).await?;
-            let relations_removed = entity_relations::Entity::find()
-                .filter(entity_relations::Column::WorkspaceId.eq(workspace_id))
-                .filter(
-                    sea_orm::Condition::any()
-                        .add(entity_relations::Column::SourceId.eq(entity_id))
-                        .add(entity_relations::Column::TargetId.eq(entity_id)),
-                )
-                .count(txn)
-                .await
-                .internal()?;
             let savepoint = txn.begin().await.internal()?;
-            let refused =
-                match super::entity_entities::delete(&savepoint, workspace_id, entity_id).await {
-                    Ok(()) => None,
-                    Err(error) => Some(refusal(error)?),
+            // The count comes from the delete itself, so a relation written meanwhile cannot make it stale.
+            let (relations_removed, refused) =
+                match super::entity_entities::delete_counting(&savepoint, workspace_id, entity_id)
+                    .await
+                {
+                    Ok(removed) => (removed, None),
+                    Err(error) => (0, Some(refusal(error)?)),
                 };
             let permanent =
                 refused.is_none() && !record_exists(&savepoint, workspace_id, entity_id).await?;
@@ -237,13 +230,11 @@ pub(crate) async fn undo_for_actor(
     let (mut preview, workspace_id) = WorkspaceSession::run(
         ctx,
         actor.clone(),
-        WorkspaceTarget::SnapshotJob(job_id),
+        WorkspaceTarget::SnapshotJob(job_id, Action::GetMigrationJob),
         Some(Action::GetMigrationJob),
         async |session| {
             let txn = session.txn();
             let workspace_id = session.workspace_id()?;
-            let keeps_later_edits =
-                super::entity_entities::keeps_later_edits(txn, workspace_id, job_id).await?;
             let savepoint = txn.begin().await.internal()?;
             let report = super::entity_entities::undo_job(&savepoint, workspace_id, job_id).await;
             savepoint.rollback().await.internal()?;
@@ -252,13 +243,14 @@ pub(crate) async fn undo_for_actor(
                 would_restore: Vec::new(),
                 missing: 0,
                 changed_since_job: 0,
-                keeps_later_edits,
+                keeps_later_edits: false,
                 can_undo: false,
                 blocked_reason: None,
             };
             match report {
                 Ok(report) => {
                     preview.would_restore = report.restored_ids;
+                    preview.keeps_later_edits = report.keeps_later_edits;
                     preview.missing = report.missing;
                     preview.changed_since_job = report.changed_since_job;
                 }
