@@ -42,17 +42,43 @@ fn refuse(message: impl Into<String>, hint: impl Into<String>) -> YorishiroError
 }
 
 fn failure(error: &YorishiroError) -> EntityPatchFailure {
-    // An internal error is logged where it is made, and its detail stays out of the reply.
+    // The detail of an internal error is logged here and stays out of the reply.
     error.code().map_or_else(
         || EntityPatchFailure {
             code: "internal".into(),
-            message: "internal server error".into(),
+            message: match error {
+                YorishiroError::Internal(source) => crate::error::report_internal(source),
+                _ => "internal server error",
+            }
+            .into(),
         },
         |code| EntityPatchFailure {
             code: code.as_str().to_owned(),
             message: error.to_string(),
         },
     )
+}
+
+/// The workspace the request writes in.
+/// Without a selected workspace, the first record that exists names it, so a missing record is reported on its own instead of failing the request.
+async fn resolve_target(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    patches: &[EntityPatch],
+) -> Result<WorkspaceTarget, YorishiroError> {
+    if let Some(workspace_id) = actor.workspace_id {
+        return Ok(WorkspaceTarget::Workspace(workspace_id));
+    }
+    let mut first_error = None;
+    for item in patches {
+        match super::workspace_for_actor(&ctx.db, actor, item.entity_id).await {
+            Ok(workspace_id) => return Ok(WorkspaceTarget::Workspace(workspace_id)),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(|| YorishiroError::not_found("no record was found")))
 }
 
 /// Applies each record's own patch, in one request.
@@ -83,10 +109,7 @@ pub(crate) async fn patch_each_for_actor(
             "merge its patches into one",
         ));
     }
-    let target = actor.workspace_id.map_or_else(
-        || WorkspaceTarget::Entity(patches[0].entity_id),
-        WorkspaceTarget::Workspace,
-    );
+    let target = resolve_target(ctx, actor, &patches).await?;
     let outcomes = WorkspaceSession::run(
         ctx,
         actor.clone(),
