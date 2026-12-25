@@ -71,20 +71,6 @@ pub async fn delete_snapshot(
     Ok(())
 }
 
-/// Whether an undo of `job_id` leaves records edited since the job alone, which only a fill that recorded what it wrote can do.
-pub(crate) async fn keeps_later_edits(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    job_id: Uuid,
-) -> Result<bool, YorishiroError> {
-    use crate::models::job_results::{self, JobKind};
-    Ok(
-        job_results::job_result(conn, workspace_id, job_id, JobKind::FillDefaults)
-            .await?
-            .is_some(),
-    )
-}
-
 /// Puts every entity in `job_id` back to what it held before.
 ///
 /// An entity deleted since the snapshot is counted rather than failed: refusing the whole undo because one row is gone would leave the rest wrong.
@@ -193,5 +179,6 @@ pub async fn undo_job(
         missing,
         changed_since_job,
         restored_ids,
+        keeps_later_edits: fill_tokens.is_some(),
     })
 }

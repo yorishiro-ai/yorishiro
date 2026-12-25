@@ -23,7 +23,7 @@ async fn delete_previews_report_the_effect_and_change_nothing() {
             .json(
                 &json!({"name": "note", "entity_types": {"note": {"fields": {
                     "title": {"type": "string"}
-                }}}}),
+                }}}, "relation_types": {"links": {"source": "note", "target": "note"}}}),
             )
             .await
             .assert_status(StatusCode::CREATED);
@@ -62,10 +62,24 @@ async fn delete_previews_report_the_effect_and_change_nothing() {
             }
         };
 
+        let other = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type": "note", "data": {"title": "other"}}))
+            .await
+            .json::<Value>()["entity_id"]
+            .clone();
+        request
+            .post("/api/relations")
+            .add_header("Authorization", &auth)
+            .json(&json!({"source_id": id, "target_id": other, "relation_type": "links"}))
+            .await
+            .assert_status(StatusCode::CREATED);
         let versions_before = get(format!("/api/entities/{id}/versions")).await;
         let preview = get(format!("/api/entities/{id}/deletion-preview")).await;
         assert_eq!(preview["permanent"], false, "{preview}");
         assert_eq!(preview["can_delete"], true, "{preview}");
+        assert_eq!(preview["relations_removed"], 1, "{preview}");
         assert!(preview["versions_kept"].as_u64().unwrap() >= 1, "{preview}");
 
         let current = get(format!("/api/entities/{id}")).await;

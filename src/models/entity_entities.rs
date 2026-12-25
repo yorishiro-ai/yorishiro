@@ -55,7 +55,7 @@ pub(crate) use operations::list_for_actor;
 pub(crate) use operations::page_for_actor;
 pub(crate) use operations::update_if_token_matches;
 pub(crate) use operations::{BulkPatchInput, bulk_patch_for_actor};
-pub(crate) use operations::{delete_for_actor, update_for_actor};
+pub(crate) use operations::{delete_counting, delete_for_actor, update_for_actor};
 
 pub(crate) async fn workspace_for_actor(
     conn: &impl ConnectionTrait,
@@ -78,7 +78,6 @@ pub use cursor::{EntityCursor, EntityOrderBy, SortDirection};
 pub use operations::{count, create, delete, get, list, update};
 pub(crate) use patches::{EntityPatch, patch_each_for_actor};
 pub use patches::{EntityPatchFailure, EntityPatchOutcome};
-pub(crate) use snapshots::keeps_later_edits;
 pub use snapshots::undo_job;
 pub use snapshots::{delete_snapshot, snapshot};
 pub(crate) use validation::resolve_entity_type;
@@ -469,4 +468,7 @@ pub struct UndoReport {
     pub changed_since_job: i64,
     #[serde(skip)]
     pub(crate) restored_ids: Vec<Uuid>,
+    /// Whether the undo compared each record with what the job wrote, so later edits were left alone.
+    #[serde(skip)]
+    pub(crate) keeps_later_edits: bool,
 }

@@ -84,7 +84,10 @@ pub(crate) async fn enqueue_for_actor(
     WorkspaceSession::run(
         ctx,
         actor,
-        crate::models::iam::access::WorkspaceTarget::SnapshotJob(snapshot_job_id),
+        crate::models::iam::access::WorkspaceTarget::SnapshotJob(
+            snapshot_job_id,
+            crate::models::iam::policy::Action::UndoMigrationJob,
+        ),
         None,
         async |session| enqueue(ctx, session.txn(), &session.ctx, snapshot_job_id).await,
     )
