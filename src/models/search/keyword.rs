@@ -150,7 +150,7 @@ pub(super) async fn search(
     if let Some(contains) = contains.clone().filter(|_| prefilter_in_sql) {
         select.and_where(contains);
     }
-    let (mut rows, _) = fetch(conn, &select, &terms).await?;
+    let (mut rows, complete) = fetch(conn, &select, &terms).await?;
     let excluded = match contains {
         // PostgreSQL left the excluded records out of the scan above, so they are counted by the opposite condition.
         Some(contains) if prefilter_in_sql => {
@@ -162,7 +162,11 @@ pub(super) async fn search(
                 exact: complete,
             })
         }
-        _ => super::retain_prefiltered(query, &mut rows),
+        // The word check above shrank the rows, so whether the scan read everything comes from the scan itself.
+        _ => super::retain_prefiltered(query, &mut rows).map(|excluded| Excluded {
+            exact: complete,
+            ..excluded
+        }),
     };
     rows.truncate(usize::try_from(ANN_CANDIDATE_LIMIT).unwrap_or(usize::MAX));
     if let Some(filter) = &query.filter {
