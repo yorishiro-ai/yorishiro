@@ -105,6 +105,41 @@ async fn patch_entity(
     .map_err(|error| ApiError::from(error).into_response())
 }
 
+async fn preview_delete_entity(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
+        crate::dtos::common::EntityIdPath<Uuid>,
+    >,
+) -> Result<Json<crate::models::previews::EntityDeletionPreview>, ApiError> {
+    Ok(Json(
+        crate::models::previews::entity_deletion_for_actor(&ctx, &actor, entity_id).await?,
+    ))
+}
+
+async fn preview_delete_entity_version(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(EntityVersionPath { entity_id, version }): Path<EntityVersionPath>,
+) -> Result<Json<crate::models::previews::VersionDeletionPreview>, ApiError> {
+    Ok(Json(
+        crate::models::previews::version_deletion_for_actor(&ctx, &actor, entity_id, version)
+            .await?,
+    ))
+}
+
+async fn preview_undo_migration_job(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::MigrationJobIdPath { migration_job_id }): Path<
+        crate::dtos::common::MigrationJobIdPath,
+    >,
+) -> Result<Json<crate::models::previews::UndoPreview>, ApiError> {
+    Ok(Json(
+        crate::models::previews::undo_for_actor(&ctx, &actor, migration_job_id).await?,
+    ))
+}
+
 pub(crate) async fn delete_entity(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -476,6 +511,18 @@ pub fn embedding_failure_routes() -> Routes {
             }),
         )
         .add(
+            "/api/entities/{entity_id}/deletion-preview",
+            aide::axum::routing::get_with(preview_delete_entity, |op| {
+                super::mcp::document_tool(op.id("PreviewDeleteEntity"), "preview_delete_entity", "Show what delete_entity would do without doing it: whether the record is removed for good or kept restorable, how many relations go, how many versions stay, and why it would be refused.")
+            }),
+        )
+        .add(
+            "/api/entities/{entity_id}/versions/{version}/deletion-preview",
+            aide::axum::routing::get_with(preview_delete_entity_version, |op| {
+                super::mcp::document_tool(op.id("PreviewDeleteEntityVersion"), "preview_delete_entity_version", "Show what delete_entity_version would do without doing it: how many versions remain, whether the last version of a deleted record would remove the record for good, and why it would be refused.")
+            }),
+        )
+        .add(
             "/api/entities/embedding-failures",
             aide::axum::routing::get_with(list_failed_embeddings, |op| {
                 super::mcp::document_tool(op.id("ListFailedEmbeddings"), "list_failed_embeddings", "List entities missing from semantic search because their embedding failed, each with a reason code, fixed guidance on what to do, when it failed and whether retrying unchanged can succeed. Entity content is not returned.")
@@ -503,6 +550,12 @@ pub fn migration_routes() -> Routes {
             "/{migration_job_id}",
             aide::axum::routing::get_with(migration_job_status, |op| {
                 super::mcp::document_tool(op.id("GetMigrationJob"), "get_migration_job", "Get a migration job's status.")
+            }),
+        )
+        .add(
+            "/{migration_job_id}/undo-preview",
+            aide::axum::routing::get_with(preview_undo_migration_job, |op| {
+                super::mcp::document_tool(op.id("PreviewUndoMigrationJob"), "preview_undo_migration_job", "Show what undo_migration_job would restore without restoring anything: the records it would write, those missing or edited since the job, whether later edits are kept, and why it would be refused.")
             }),
         )
         .add_action(

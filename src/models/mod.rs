@@ -69,6 +69,7 @@ pub mod entity_retention_events;
 pub mod entity_snapshots;
 pub mod entity_versions;
 mod json_containment;
+pub mod previews;
 pub mod query_embedding_requests;
 pub mod recall;
 pub mod search;
