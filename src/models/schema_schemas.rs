@@ -40,10 +40,14 @@ db_enum! {
 /// Serializes every producer of a schema version for one workspace: a workspace has one schema, so one lock covers its versions.
 ///
 /// Fork heads use this same lock as ordinary schema creation, so both paths observe one version sequence even when they run concurrently.
+/// The template deletion lock is shared first, so that nothing waits for a deletion while holding a workspace's version lock.
 pub async fn lock_version(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
 ) -> Result<(), YorishiroError> {
+    crate::db::lock_for_share(conn, crate::models::template_templates::DELETION_LOCK)
+        .await
+        .internal()?;
     crate::db::lock_for_update(conn, &format!("{workspace_id}:schema"))
         .await
         .internal()
@@ -584,10 +588,6 @@ pub(crate) async fn create_schema_with_status(
     // A workspace has one schema body with a fixed name. Each version carries the name from its definition.
     let name = definition.name.clone();
 
-    // Taken before the version lock, so that no creation waits for a template deletion while holding a workspace's version lock.
-    crate::db::lock_for_share(conn, crate::models::template_templates::DELETION_LOCK)
-        .await
-        .internal()?;
     lock_version(conn, workspace_id).await?;
 
     let previous = Entity::find()

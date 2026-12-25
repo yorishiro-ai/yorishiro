@@ -627,7 +627,7 @@ pub async fn update_template(
     Ok(record)
 }
 
-/// The advisory lock shared by every new schema version and held alone by a template deletion.
+/// The advisory lock shared by every holder of a schema version lock and held alone by a template deletion.
 /// Both take it before reading or writing any schema row, so a version never inherits a deleted origin and the two cannot deadlock.
 /// One key covers all templates: a transaction deleting several would otherwise need them in one order.
 pub(crate) const DELETION_LOCK: &str = "template-deletion";
