@@ -634,21 +634,17 @@ pub(crate) async fn delete_template(
     tenant_id: Uuid,
     template_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    // The row lock waits for schemas still being created from this template, so that they are detached too.
-    let owned = Entity::find()
+    let template = Entity::find()
         .filter(Column::Id.eq(template_id))
-        .filter(Column::TenantId.eq(tenant_id))
-        .lock_exclusive()
-        .one(conn)
-        .await
-        .internal()?
-        .is_some();
-    if owned {
-        schema_schemas::detach_origins(
-            conn,
-            crate::models::_entities::schema_schemas::Column::OriginTemplateId.eq(template_id),
-        )
-        .await?;
+        .filter(Column::TenantId.eq(tenant_id));
+    if template.clone().one(conn).await.internal()?.is_some() {
+        let linked =
+            || crate::models::_entities::schema_schemas::Column::OriginTemplateId.eq(template_id);
+        // Schema rows are locked before the template, the order in which a new version takes them.
+        schema_schemas::detach_origins(conn, linked()).await?;
+        // The template lock waits for schemas still being created from it, which the second pass detaches.
+        template.lock_exclusive().one(conn).await.internal()?;
+        schema_schemas::detach_origins(conn, linked()).await?;
     }
     let result = Entity::delete_many()
         .filter(Column::Id.eq(template_id))
