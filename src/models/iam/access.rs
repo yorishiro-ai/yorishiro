@@ -84,6 +84,21 @@ impl WorkspaceTarget {
         actor.workspace_id.is_none() && !matches!(self, Self::Permission(_))
     }
 
+    /// The action that reads what this target names.
+    /// A caller allowed it already knows the resource exists, so a refusal of anything else is reported as such.
+    /// A job is only ever inferred for a read of that job, so it has none.
+    pub(crate) const fn read_action(&self) -> Option<crate::models::iam::policy::Action> {
+        use crate::models::iam::policy::Action;
+        match self {
+            Self::Workspace(_) => Some(Action::GetWorkspace),
+            Self::SnapshotJob(..) => Some(Action::GetMigrationJob),
+            Self::SchemaBody(_) => Some(Action::GetSchema),
+            Self::Relation(_) => Some(Action::GetRelation),
+            Self::Entity(_) => Some(Action::GetEntity),
+            Self::Job(_) | Self::Permission(_) => None,
+        }
+    }
+
     pub(crate) async fn resolve(
         self,
         db: &sea_orm::DatabaseConnection,
@@ -105,14 +120,21 @@ impl WorkspaceTarget {
                     .all(db)
                     .await
                     .internal()?;
-                let permitted = read_workspaces(db, actor, action)
-                    .await?
-                    .into_iter()
-                    .collect::<std::collections::HashSet<_>>();
-                let matching: Vec<_> = workspaces
-                    .into_iter()
-                    .filter(|workspace| permitted.contains(workspace))
-                    .collect();
+                let among = async |action| {
+                    let permitted = read_workspaces(db, actor, action).await?;
+                    Ok::<Vec<_>, YorishiroError>(
+                        workspaces
+                            .iter()
+                            .copied()
+                            .filter(|workspace| permitted.contains(workspace))
+                            .collect(),
+                    )
+                };
+                let mut matching = among(action).await?;
+                if matching.is_empty() {
+                    // A caller who may read the job gets the operation's own refusal, which every caller of this target checks.
+                    matching = among(crate::models::iam::policy::Action::GetMigrationJob).await?;
+                }
                 match matching.as_slice() {
                     [workspace] => Ok(*workspace),
                     [] => Err(YorishiroError::not_found("snapshot job was not found")),

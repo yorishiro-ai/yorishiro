@@ -6,9 +6,9 @@ use crate::error::ResultExt;
 use crate::error::YorishiroError;
 use crate::models::access_keys::AuthContext;
 use crate::models::iam::access::{
-    WorkspaceTarget, authorize_workspace_action, hide_inferred_resource,
+    WorkspaceTarget, authorize_workspace_action, hide_inferred_resource, permits_iam_action,
 };
-use crate::models::iam::policy::Action;
+use crate::models::iam::policy::{Action, Resource};
 
 /// An authenticated caller bound to one workspace, with a transaction whose RLS context is already set.
 ///
@@ -22,6 +22,7 @@ pub struct WorkspaceSession {
     identity: DatabaseConnection,
     authorization: Option<DatabaseTransaction>,
     inferred_resource: bool,
+    read_action: Option<Action>,
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +62,7 @@ impl WorkspaceSession {
             identity: app.db.clone(),
             authorization: None,
             inferred_resource: false,
+            read_action: None,
         })
     }
 
@@ -72,6 +74,7 @@ impl WorkspaceSession {
         target: WorkspaceTarget,
     ) -> Result<Self, YorishiroError> {
         let inferred_resource = target.inferred_resource(&actor);
+        let read_action = target.read_action();
         actor.workspace_id = Some(
             target
                 .resolve(&app.db, &actor)
@@ -80,6 +83,7 @@ impl WorkspaceSession {
         );
         let mut session = Self::begin_in_mode(app, actor, mode).await?;
         session.inferred_resource = inferred_resource;
+        session.read_action = read_action;
         Ok(session)
     }
 
@@ -147,11 +151,36 @@ impl WorkspaceSession {
 
     /// Checks the IAM action inside the session; the authorization transaction commits with it.
     pub async fn require_action(&mut self, action: Action) -> Result<(), YorishiroError> {
-        self.authorization =
-            authorize_workspace_action(&self.txn, &self.identity, &self.ctx, action)
-                .await
-                .map_err(|error| hide_inferred_resource(self.inferred_resource, error))?;
-        Ok(())
+        match authorize_workspace_action(&self.txn, &self.identity, &self.ctx, action).await {
+            Ok(authorization) => {
+                self.authorization = authorization;
+                Ok(())
+            }
+            Err(error @ YorishiroError::AccessDenied { .. }) if self.may_read().await? => {
+                Err(error)
+            }
+            Err(error) => Err(hide_inferred_resource(self.inferred_resource, error)),
+        }
+    }
+
+    /// Whether the caller may read what an inferred target names.
+    async fn may_read(&self) -> Result<bool, YorishiroError> {
+        let Some(action) = self.read_action.filter(|_| self.inferred_resource) else {
+            return Ok(false);
+        };
+        let authorization = crate::db::begin_authorization(&self.identity)
+            .await
+            .internal()?;
+        permits_iam_action(
+            authorization.as_ref().unwrap_or(&self.txn),
+            &self.ctx,
+            action,
+            Resource::Workspace {
+                tenant_id: self.ctx.tenant_id,
+                workspace_id: self.ctx.require_workspace()?,
+            },
+        )
+        .await
     }
 
     /// Commits the workspace transaction and then the authorization one.
