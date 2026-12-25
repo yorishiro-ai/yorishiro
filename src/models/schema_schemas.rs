@@ -585,6 +585,9 @@ pub(crate) async fn create_schema_with_status(
     let name = definition.name.clone();
 
     lock_version(conn, workspace_id).await?;
+    crate::db::lock_for_share(conn, crate::models::template_templates::DELETION_LOCK)
+        .await
+        .internal()?;
 
     let previous = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
@@ -610,11 +613,6 @@ pub(crate) async fn create_schema_with_status(
             (Some(id), Some(snapshot), Some(crate::data::time::now()))
         }
     };
-
-    if let Some(template_id) = origin_template_id {
-        let key = crate::models::template_templates::deletion_lock_key(template_id);
-        crate::db::lock_for_share(conn, &key).await.internal()?;
-    }
 
     let (body_id, next_version) =
         super::schema_bodies::issue_version(conn, tenant_id, workspace_id, schema_name).await?;
