@@ -6,7 +6,10 @@ use yorishiro::App;
 use yorishiro::models::entity_entities;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::{
+    TenantArgs, TestTenant, create_iam_reader, issue_member_key, issue_tenant_key,
+    rest_create_workspace,
+};
 
 #[tokio::test]
 #[expect(
@@ -199,6 +202,29 @@ async fn an_undo_preview_names_what_would_be_restored_and_restores_nothing() {
             .await
             .json::<Value>();
         assert_eq!(current["data"]["title"], "after", "nothing was restored");
+
+        // With the workspace inferred, a refusal is named to a caller who may read the resource and hidden from one who may not.
+        // A key of a tenant with one workspace has it selected, so nothing would be inferred.
+        rest_create_workspace(&request, &tenant.api_key).await;
+        let reader = create_iam_reader(&request, &ctx, tenant.tenant_id).await;
+        let reader = issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
+        let member = issue_member_key(&request, &ctx, tenant.tenant_id).await;
+        for (key, expected) in [
+            (reader, StatusCode::FORBIDDEN),
+            (member, StatusCode::NOT_FOUND),
+        ] {
+            let auth = format!("Bearer {key}");
+            request
+                .delete(&format!("/api/entities/{id}"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(expected);
+            request
+                .post(&format!("/api/migration-jobs/{job_id}:undo"))
+                .add_header("Authorization", &auth)
+                .await
+                .assert_status(expected);
+        }
     })
     .await;
 }
