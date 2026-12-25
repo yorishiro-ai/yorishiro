@@ -230,8 +230,8 @@ async fn verify_schema_references(uri: &str) {
     let definition = |name: &str| json!({"name":name,"entity_types":{}});
     for (id, workspace, body, version, status) in [
         (archived, workspace, active, 1, "archived"),
-        (active, workspace, active, 2, "active"),
-        (fork_schema, fork_workspace, fork_schema, 1, "active"),
+        (Uuid::new_v4(), workspace, active, 2, "active"),
+        (Uuid::new_v4(), fork_workspace, fork_schema, 1, "active"),
     ] {
         db.execute(&insert(
             "schema_schemas",
@@ -343,7 +343,17 @@ async fn verify_schema_references(uri: &str) {
     .await
     .unwrap();
 
-    for (body, version) in [(active, 99), (fork_schema, 1), (archived, 2)] {
+    // A reference names the body and a version, so an older version stays valid and a version row's own ID does not.
+    db.execute(
+        &Query::update()
+            .table(Alias::new("entity_entities"))
+            .value(Alias::new("schema_version"), 1)
+            .and_where(Expr::col(Alias::new("id")).eq(entity))
+            .to_owned(),
+    )
+    .await
+    .unwrap();
+    for (body, version) in [(active, 99), (fork_schema, 1), (archived, 1)] {
         let error = db
             .execute(
                 &Query::update()
