@@ -205,14 +205,13 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         | "patch_each_entity"
         | "patch_entity"
         | "record_entity_retention" => Some(Action::UpdateEntity),
-        "get_entity_retention" => Some(Action::GetEntity),
+        "get_entity_retention" | "preview_delete_entity" => Some(Action::GetEntity),
         "list_stale_relations" => Some(Action::ListRelations),
         "list_failed_embeddings" | "list_entity_page" | "list_retention_candidates" => {
             Some(Action::ListEntities)
         }
         "retry_failed_embeddings" => Some(Action::ReindexWorkspace),
         "preview_delete_workspace" => Some(Action::GetWorkspace),
-        "preview_delete_entity" => Some(Action::GetEntity),
         "preview_delete_entity_version" => Some(Action::GetEntityVersion),
         "preview_undo_migration_job" => Some(Action::GetMigrationJob),
         _ => ACTIONS.get(name).copied(),
