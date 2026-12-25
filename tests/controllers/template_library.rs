@@ -221,3 +221,46 @@ async fn seeding_drops_an_official_template_that_is_no_longer_built_in() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_archived_memory_card_is_left_out_of_an_ordinary_search() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        use serde_json::{Value, json};
+
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let workspace = tenant.workspace_id.to_string();
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(
+                &serde_json::from_str::<Value>(include_str!(
+                    "../../src/templates/agent-memory.json"
+                ))
+                .unwrap(),
+            )
+            .await
+            .assert_status(StatusCode::CREATED);
+        for data in [
+            json!({"title":"kept", "body":"lesson", "status":"active"}),
+            json!({"title":"retired", "body":"lesson", "status":"archived"}),
+        ] {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"entity_type":"memory_card", "data":data}))
+                .await
+                .assert_status(StatusCode::CREATED);
+        }
+        let found = request
+            .get("/api/search?query_text=lesson&mode=keyword&entity_type=memory_card")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", workspace)
+            .await;
+        found.assert_status_ok();
+        let found = found.json::<Value>().to_string();
+        assert!(found.contains("\"kept\""), "{found}");
+        assert!(!found.contains("\"retired\""), "{found}");
+    })
+    .await;
+}

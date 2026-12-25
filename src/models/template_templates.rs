@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use crate::error::OptionExt;
 pub use crate::models::_entities::template_templates::{ActiveModel, Column, Entity, Model};
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveValue, Condition, DatabaseTransaction, QueryOrder, QuerySelect};
+use sea_orm::{
+    ActiveValue, Condition, DatabaseConnection, DatabaseTransaction, QueryOrder, QuerySelect,
+};
 use serde::Serialize;
 
 use crate::error::{ResultExt, YorishiroError};
@@ -207,7 +209,7 @@ pub struct OfficialTemplate {
 /// A row no longer built in is deleted with its marketplace versions and reviews; schemas created from it stay.
 /// A tenant lists and uses them like any community-visible template.
 pub async fn seed_official_library(
-    conn: &impl ConnectionTrait,
+    conn: &DatabaseConnection,
 ) -> Result<Vec<OfficialTemplate>, YorishiroError> {
     ensure_official_tenant(conn).await?;
     let mut seeded = Vec::new();
@@ -227,22 +229,25 @@ pub async fn seed_official_library(
             definition,
         });
     }
+    // Detaching origins and deleting the row commit together.
+    let txn = crate::db::begin_write(conn).await.internal()?;
     let retired: Vec<Uuid> = Entity::find()
         .select_only()
         .column(Column::Id)
         .filter(Column::TenantId.eq(OFFICIAL_TENANT_ID))
         .filter(Column::Id.is_not_in(seeded.iter().map(|template| template.id)))
         .into_tuple()
-        .all(conn)
+        .all(&txn)
         .await
         .internal()?;
     for id in retired {
-        match delete_template(conn, OFFICIAL_TENANT_ID, id).await {
+        match delete_template(&txn, OFFICIAL_TENANT_ID, id).await {
             // Another starting process may have deleted it first.
             Ok(()) | Err(YorishiroError::NotFound { .. }) => {}
             Err(error) => return Err(error),
         }
     }
+    txn.commit().await.internal()?;
     Ok(seeded)
 }
 
