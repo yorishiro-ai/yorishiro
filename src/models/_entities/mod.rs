@@ -33,6 +33,8 @@ pub mod queue_job_dispatch_outbox;
 pub mod queue_job_lifecycles;
 pub mod schema_bodies;
 pub mod schema_schemas;
+pub mod schema_trial_sightings;
+pub mod schema_trials;
 pub mod stripe_events;
 pub mod system_maintenance;
 pub mod template_reviews;

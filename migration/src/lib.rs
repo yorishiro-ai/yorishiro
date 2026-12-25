@@ -37,6 +37,7 @@ mod m20261222_000033_iam_roles;
 mod m20261222_000034_auth_credentials;
 mod m20261222_000035_template_marketplace_metadata;
 mod m20261223_000036_entity_evidence;
+mod m20261225_000037_schema_trials;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -127,6 +128,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261222_000034_auth_credentials::Migration),
             Box::new(m20261222_000035_template_marketplace_metadata::Migration),
             Box::new(m20261223_000036_entity_evidence::Migration),
+            Box::new(m20261225_000037_schema_trials::Migration),
             // inject-above (do not remove this comment)
         ]
     }
