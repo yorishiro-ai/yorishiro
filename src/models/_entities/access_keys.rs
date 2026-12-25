@@ -30,6 +30,7 @@ pub struct Model {
     pub secret_ciphertext: Option<Vec<u8>>,
     #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
     pub session_token_hash: Option<Vec<u8>>,
+    pub oauth_key_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

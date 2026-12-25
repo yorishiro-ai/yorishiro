@@ -192,7 +192,7 @@ impl Entity {
                 Self::management_target(txn, actor, access_key_id).await?;
                 Self::delete_for_tenant(txn, actor.tenant_id, access_key_id).await?;
                 // Whatever the key issued ends with it, rather than at its own expiry.
-                Self::delete_descendants(txn, access_key_id).await?;
+                Self::end_issued_by(txn, access_key_id).await?;
                 crate::models::api_events::record(
                     actor,
                     crate::models::iam::policy::Action::DeleteAccessKey,
@@ -236,7 +236,7 @@ impl Entity {
                 if let Some(enabled) = change.enabled {
                     active.enabled = ActiveValue::Set(enabled);
                     if !enabled {
-                        Self::delete_descendants(txn, access_key_id).await?;
+                        Self::end_issued_by(txn, access_key_id).await?;
                     }
                 }
                 let updated = active.update(txn).await.map_err(|error| {
