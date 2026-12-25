@@ -73,6 +73,9 @@ const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "preview_migration",
     "recall_entity_context",
     "record_entity_reference",
+    "record_entity_retention",
+    "get_entity_retention",
+    "list_retention_candidates",
     "record_schema_trial",
     "reindex_workspace",
     "restore_entity_version",
@@ -195,9 +198,15 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "follow_schema_fork" => Some(Action::UpdateSchemaFork),
         "decide_schema_trial" => Some(Action::UpdateSchema),
         "list_entity_reference_summaries" => Some(Action::GetEntityReferenceSummary),
-        "bulk_patch_entities" | "patch_each_entity" | "patch_entity" => Some(Action::UpdateEntity),
+        "bulk_patch_entities"
+        | "patch_each_entity"
+        | "patch_entity"
+        | "record_entity_retention" => Some(Action::UpdateEntity),
+        "get_entity_retention" => Some(Action::GetEntity),
         "list_stale_relations" => Some(Action::ListRelations),
-        "list_failed_embeddings" | "list_entity_page" => Some(Action::ListEntities),
+        "list_failed_embeddings" | "list_entity_page" | "list_retention_candidates" => {
+            Some(Action::ListEntities)
+        }
         "retry_failed_embeddings" => Some(Action::ReindexWorkspace),
         "preview_delete_workspace" => Some(Action::GetWorkspace),
         _ => ACTIONS.get(name).copied(),

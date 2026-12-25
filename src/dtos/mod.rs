@@ -6,6 +6,7 @@ pub(crate) mod caller_identity;
 pub mod common;
 pub mod entities;
 pub(crate) mod entity_references;
+pub(crate) mod entity_retention;
 pub(crate) mod groups;
 pub(crate) mod iam;
 pub(crate) mod jobs;
