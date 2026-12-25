@@ -35,6 +35,17 @@ pub(crate) async fn workspace_for_actor(
     crate::models::iam::access::check_workspace_target(db, actor, fork.workspace_id).await
 }
 
+async fn target_for_actor(
+    db: &impl ConnectionTrait,
+    actor: &crate::models::access_keys::AuthContext,
+    fork_id: Uuid,
+) -> Result<crate::models::iam::access::WorkspaceTarget, YorishiroError> {
+    Ok(crate::models::iam::access::WorkspaceTarget::Record(
+        workspace_for_actor(db, actor, fork_id).await?,
+        crate::models::iam::policy::Action::GetSchemaFork,
+    ))
+}
+
 pub(crate) async fn list_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
@@ -585,9 +596,7 @@ pub(crate) async fn get_for_actor(
     actor: crate::models::access_keys::AuthContext,
     fork_id: Uuid,
 ) -> Result<ForkRecord, YorishiroError> {
-    let target = crate::models::iam::access::WorkspaceTarget::Workspace(
-        workspace_for_actor(&ctx.db, &actor, fork_id).await?,
-    );
+    let target = target_for_actor(&ctx.db, &actor, fork_id).await?;
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
         actor,
@@ -650,9 +659,7 @@ pub(crate) async fn update_for_actor(
     fork_id: Uuid,
     input: UpdateInput,
 ) -> Result<ForkRecord, YorishiroError> {
-    let target = crate::models::iam::access::WorkspaceTarget::Workspace(
-        workspace_for_actor(&ctx.db, &actor, fork_id).await?,
-    );
+    let target = target_for_actor(&ctx.db, &actor, fork_id).await?;
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
@@ -677,9 +684,7 @@ pub(crate) async fn delete_for_actor(
     actor: crate::models::access_keys::AuthContext,
     fork_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    let target = crate::models::iam::access::WorkspaceTarget::Workspace(
-        workspace_for_actor(&ctx.db, &actor, fork_id).await?,
-    );
+    let target = target_for_actor(&ctx.db, &actor, fork_id).await?;
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,

@@ -9,6 +9,7 @@ use yorishiro::App;
 use yorishiro::models::_entities::{
     entity_entities, workspace_schema_fork_heads, workspace_schema_forks,
 };
+use yorishiro::models::iam::policy::Action;
 
 // Fork heads are archived, so normal entity creation cannot reference them.
 // Direct write (a): no operation creates an entity on an archived schema version.
@@ -108,6 +109,47 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         let original_head_id: Uuid = fork["fork_schema_id"].as_str().unwrap().parse().unwrap();
         let original_head_version =
             i32::try_from(fork["fork_schema_version"].as_i64().unwrap()).unwrap();
+        // With the workspace inferred, `GetWorkspace` alone must not tell an existing fork from a missing one.
+        let looker = fixtures::create_member(&request, &ctx, tenant_id, "looker").await;
+        let root = fixtures::issue_tenant_key(&ctx, tenant_id, owner_id).await;
+        let policy = fixtures::create_policy(
+            &request,
+            &format!("Bearer {root}"),
+            "get-workspace",
+            &fixtures::policy_document(
+                "Allow",
+                &[&Action::GetWorkspace.qualified()],
+                &["*".to_owned()],
+            ),
+        )
+        .await;
+        request
+            .put(&format!("/api/users/{}/policies/{policy}", looker.id))
+            .add_header("Authorization", format!("Bearer {root}"))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let looker = fixtures::issue_tenant_key(&ctx, tenant_id, looker.id).await;
+        let looker = format!("Bearer {looker}");
+        for id in [fork_id.clone(), Uuid::new_v4().to_string()] {
+            let path = format!("/api/schema-forks/{id}");
+            request
+                .get(&path)
+                .add_header("Authorization", &looker)
+                .await
+                .assert_status(StatusCode::NOT_FOUND);
+            request
+                .patch(&path)
+                .add_header("Authorization", &looker)
+                .json(&serde_json::json!({"definition": fork["definition"]}))
+                .await
+                .assert_status(StatusCode::NOT_FOUND);
+            request
+                .delete(&path)
+                .add_header("Authorization", &looker)
+                .await
+                .assert_status(StatusCode::NOT_FOUND);
+        }
+
         let listed = request
             .get("/api/schema-forks")
             .add_header("Authorization", format!("Bearer {read_key}"))
