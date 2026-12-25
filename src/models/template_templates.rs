@@ -634,13 +634,15 @@ pub(crate) async fn delete_template(
     tenant_id: Uuid,
     template_id: Uuid,
 ) -> Result<(), YorishiroError> {
+    // The row lock waits for schemas still being created from this template, so that they are detached too.
     let owned = Entity::find()
         .filter(Column::Id.eq(template_id))
         .filter(Column::TenantId.eq(tenant_id))
-        .count(conn)
+        .lock_exclusive()
+        .one(conn)
         .await
         .internal()?
-        > 0;
+        .is_some();
     if owned {
         schema_schemas::detach_origins(
             conn,

@@ -668,6 +668,15 @@ pub(crate) async fn create_schema_with_status(
         ..Default::default()
     };
     let row = active.insert(conn).await.map_err(|err| {
+        // The template can be deleted between being read and being recorded as the origin.
+        if origin_template_id.is_some()
+            && matches!(
+                err.sql_err(),
+                Some(SqlErr::ForeignKeyConstraintViolation(_))
+            )
+        {
+            return YorishiroError::not_found("template was not found");
+        }
         YorishiroError::conflict_on_unique(
             err,
             format!("schema '{name}' version {next_version} already exists (concurrent create?)"),
