@@ -45,6 +45,8 @@ pub enum Relation {
     EntityEmbeddings,
     #[sea_orm(has_many = "super::entity_reference_counts::Entity")]
     EntityReferenceCounts,
+    #[sea_orm(has_many = "super::entity_retention_events::Entity")]
+    EntityRetentionEvents,
     #[sea_orm(has_many = "super::entity_versions::Entity")]
     EntityVersions,
     #[sea_orm(
@@ -96,6 +98,12 @@ impl Related<super::entity_embeddings::Entity> for Entity {
 impl Related<super::entity_reference_counts::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EntityReferenceCounts.def()
+    }
+}
+
+impl Related<super::entity_retention_events::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EntityRetentionEvents.def()
     }
 }
 

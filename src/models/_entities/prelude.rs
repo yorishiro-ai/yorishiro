@@ -12,6 +12,7 @@ pub use super::entity_embeddings::Entity as EntityEmbeddings;
 pub use super::entity_entities::Entity as EntityEntities;
 pub use super::entity_reference_counts::Entity as EntityReferenceCounts;
 pub use super::entity_relations::Entity as EntityRelations;
+pub use super::entity_retention_events::Entity as EntityRetentionEvents;
 pub use super::entity_snapshots::Entity as EntitySnapshots;
 pub use super::entity_versions::Entity as EntityVersions;
 pub use super::iam_group_memberships::Entity as IamGroupMemberships;

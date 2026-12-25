@@ -14,6 +14,7 @@ pub mod entity_embeddings;
 pub mod entity_entities;
 pub mod entity_reference_counts;
 pub mod entity_relations;
+pub mod entity_retention_events;
 pub mod entity_snapshots;
 pub mod entity_versions;
 pub mod iam_group_memberships;
