@@ -96,14 +96,20 @@ pub(crate) async fn name_is_available(
     if validate_name("schema", name, MAX_SCHEMA_NAME_CHARS).is_err() {
         return Ok(false);
     }
-    // Raw SQL on PostgreSQL: schema_bodies is isolated to the session's workspace, so a tenant-wide check must run through the SECURITY DEFINER function instead of the entity query.
+    // On PostgreSQL schema_bodies is isolated to the session's workspace, so a tenant-wide check calls the SECURITY DEFINER function, as a function-call `SELECT` built with `sea-query`.
     if conn.get_database_backend() == sea_orm::DatabaseBackend::Postgres {
+        use sea_orm::sea_query::Expr;
+        let lookup = crate::db::select_calls([])
+            .expr_as(
+                crate::db::call(
+                    "schema_body_name_taken",
+                    [Expr::val(tenant_id), Expr::val(name_key(name))],
+                ),
+                "taken",
+            )
+            .to_owned();
         let row = conn
-            .query_one_raw(sea_orm::Statement::from_sql_and_values(
-                sea_orm::DatabaseBackend::Postgres,
-                "SELECT schema_body_name_taken($1, $2) AS taken",
-                [tenant_id.into(), name_key(name).into()],
-            ))
+            .query_one_raw(sea_orm::DatabaseBackend::Postgres.build(&lookup))
             .await
             .internal()?
             .or_not_found("schema name lookup returned no row")?;
