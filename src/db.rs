@@ -558,6 +558,11 @@ pub async fn lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Result<(
     lock_transaction(conn, key, false).await
 }
 
+/// Like [`lock_for_update`], but holders of the same key run side by side and exclude only an exclusive holder.
+pub async fn lock_for_share(conn: &impl ConnectionTrait, key: &str) -> Result<(), DbErr> {
+    lock_transaction(conn, key, true).await
+}
+
 async fn lock_transaction(
     conn: &impl ConnectionTrait,
     key: &str,

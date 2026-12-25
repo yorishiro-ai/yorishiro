@@ -627,6 +627,12 @@ pub async fn update_template(
     Ok(record)
 }
 
+/// The advisory lock shared by schemas recording this template as their origin and held alone by its deletion.
+/// Both take it before touching any schema row, so they cannot deadlock.
+pub(crate) fn origin_lock_key(template_id: Uuid) -> String {
+    format!("template-origin:{template_id}")
+}
+
 /// Deletes a template.
 /// Only the owning tenant may delete it.
 pub(crate) async fn delete_template(
@@ -634,17 +640,23 @@ pub(crate) async fn delete_template(
     tenant_id: Uuid,
     template_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    let template = Entity::find()
+    let owned = Entity::find()
         .filter(Column::Id.eq(template_id))
-        .filter(Column::TenantId.eq(tenant_id));
-    if template.clone().one(conn).await.internal()?.is_some() {
-        let linked =
-            || crate::models::_entities::schema_schemas::Column::OriginTemplateId.eq(template_id);
-        // Schema rows are locked before the template, the order in which a new version takes them.
-        schema_schemas::detach_origins(conn, linked()).await?;
-        // The template lock waits for schemas still being created from it, which the second pass detaches.
-        template.lock_exclusive().one(conn).await.internal()?;
-        schema_schemas::detach_origins(conn, linked()).await?;
+        .filter(Column::TenantId.eq(tenant_id))
+        .one(conn)
+        .await
+        .internal()?
+        .is_some();
+    if owned {
+        // Waits for schemas still being created from this template, so that they are detached too.
+        crate::db::lock_for_update(conn, &origin_lock_key(template_id))
+            .await
+            .internal()?;
+        schema_schemas::detach_origins(
+            conn,
+            crate::models::_entities::schema_schemas::Column::OriginTemplateId.eq(template_id),
+        )
+        .await?;
     }
     let result = Entity::delete_many()
         .filter(Column::Id.eq(template_id))
