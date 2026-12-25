@@ -1485,11 +1485,21 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
                 ancestor = Keys::find_by_id(ancestor).one(&ctx.db).await.unwrap().unwrap()
                     .session_issuer_key_id.expect("every link names its issuer");
             }
+            assert_eq!(refreshes[0].oauth_key_id, Some(key_id));
+            // Cleaning up an expired link in the chain does not detach what the key must still end.
+            Keys::delete_by_id(session).exec(&ctx.db).await.unwrap();
             // Disabling the key ends what it issued at once.
             request.patch(&format!("/api/access-keys/{key_id}"))
                 .add_header("Authorization", format!("Bearer {issuer}"))
                 .json(&json!({"enabled":false})).await.assert_status_ok();
             assert_eq!(live().await.unwrap().len(), 0);
+            // Enabling the key again does not bring the connection back.
+            request.patch(&format!("/api/access-keys/{key_id}"))
+                .add_header("Authorization", format!("Bearer {issuer}"))
+                .json(&json!({"enabled":true})).await.assert_status_ok();
+            refresh(next.json::<Value>()["refresh_token"].as_str().unwrap()).await
+                .assert_status(StatusCode::BAD_REQUEST);
+            assert_eq!(Keys::find().filter(Column::OauthKeyId.eq(key_id)).all(db).await.unwrap().len(), 0);
             assert!(Keys::find_by_id(session).one(&ctx.db).await.unwrap().is_none());
         }
         revoke_key(&ctx,key_id).await;

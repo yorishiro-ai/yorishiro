@@ -36,7 +36,7 @@ impl Entity {
         parent_id: Uuid,
         (client_id, tags): (&str, serde_json::Value),
         audience: OAuthAudience,
-        expires_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+        (expires_at, key_id): (Option<chrono::DateTime<chrono::FixedOffset>>, Option<Uuid>),
     ) -> Result<String, YorishiroError> {
         let token = loco_rs::hash::random_string(48);
         ActiveModel {
@@ -47,6 +47,7 @@ impl Entity {
             key_prefix: Set("mcp-refresh".into()),
             kind: Set(CredentialKind::McpRefresh.as_db_str().into()),
             expires_at: Set(expires_at),
+            oauth_key_id: Set(key_id),
             session_issuer_key_id: Set(Some(parent_id)),
             ..Default::default()
         }
@@ -54,6 +55,35 @@ impl Entity {
         .await
         .internal()?;
         Ok(token)
+    }
+
+    /// Records the long-term key a connection was made as, so ending the key ends the credential however its issuer links are cleaned up.
+    pub(super) async fn tie_to_key(
+        txn: &sea_orm::DatabaseTransaction,
+        id: Uuid,
+        key_id: Uuid,
+    ) -> Result<(), YorishiroError> {
+        Self::update_many()
+            .col_expr(Column::OauthKeyId, sea_orm::sea_query::Expr::value(key_id))
+            .filter(Column::Id.eq(id))
+            .exec(txn)
+            .await
+            .internal()?;
+        Ok(())
+    }
+
+    /// Ends everything a long-term key issued: its direct children and every credential tied to it as an OAuth connection.
+    pub(crate) async fn end_issued_by(
+        txn: &impl sea_orm::ConnectionTrait,
+        key_id: Uuid,
+    ) -> Result<(), YorishiroError> {
+        Self::delete_descendants(txn, key_id).await?;
+        Self::delete_many()
+            .filter(Column::OauthKeyId.eq(key_id))
+            .exec(txn)
+            .await
+            .internal()?;
+        Ok(())
     }
 
     /// Caps the initial refresh window before the browser session's expiry is applied.
@@ -133,11 +163,16 @@ impl Entity {
         }
         let user_id = row.user_id.ok_or(YorishiroError::Unauthenticated)?;
         let limit = Self::client_expiry(&txn, client_id, &row).await?;
-        // A long-term key's connection ends with the key, so its expiry replaces the refresh token's own.
-        let expires_at = if Self::iam_client_key(client_id).is_some() {
+        // A connection tied to a long-term key ends with the key, so its expiry replaces the refresh token's own.
+        // A token from before that keeps its own deadline, bounded by the key's.
+        let key_id = row
+            .oauth_key_id
+            .filter(|_| Self::iam_client_key(client_id).is_some());
+        let expires_at = if key_id.is_some() {
             limit
         } else {
             row.expires_at
+                .map(|own| limit.map_or(own, |key| own.min(key)))
         };
         if row.has_root_principal(&txn).await? {
             return Err(YorishiroError::Unauthenticated);
@@ -178,6 +213,9 @@ impl Entity {
             target,
         )
         .await?;
+        if let Some(key_id) = key_id {
+            Self::tie_to_key(&txn, session.id, key_id).await?;
+        }
         let next = Self::issue_refresh(
             &txn,
             row.tenant_id,
@@ -185,7 +223,7 @@ impl Entity {
             row.id,
             (client_id, row.resource_tags),
             audience,
-            expires_at,
+            (expires_at, key_id),
         )
         .await?;
         txn.commit().await.internal()?;

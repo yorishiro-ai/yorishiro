@@ -64,10 +64,45 @@ impl MigrationTrait for Migration {
                     .add_column(helpers::ts_tz_col(manager, Alias::new("last_used_at")))
                     .to_owned(),
             )
+            .await?;
+        // The long-term key an OAuth connection was made as, on every session and refresh token of it.
+        // It is separate from the issuer chain so cleaning up an expired link cannot detach what the key must still end.
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("access_keys"))
+                    .add_column(helpers::uuid_col(manager, Alias::new("oauth_key_id")))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("access_keys_oauth_key_id")
+                    .table(Alias::new("access_keys"))
+                    .col(Alias::new("oauth_key_id"))
+                    .to_owned(),
+            )
             .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .drop_index(
+                Index::drop()
+                    .name("access_keys_oauth_key_id")
+                    .table(Alias::new("access_keys"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("access_keys"))
+                    .drop_column(Alias::new("oauth_key_id"))
+                    .to_owned(),
+            )
+            .await?;
         manager
             .alter_table(
                 Table::alter()

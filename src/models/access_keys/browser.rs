@@ -237,6 +237,11 @@ impl Entity {
             tags["oauth_resource"].as_str(),
         )
         .await?;
+        let key_id = oauth_binding
+            .and_then(|(binding, _)| Self::iam_client_key(super::refresh::client_of(binding)));
+        if let Some(key_id) = key_id {
+            Self::tie_to_key(&txn, session.id, key_id).await?;
+        }
         let refresh = match oauth {
             Some((binding, audience, expires_at)) => Some(
                 Self::issue_refresh(
@@ -246,7 +251,7 @@ impl Entity {
                     session.id,
                     (super::refresh::client_of(binding), tags),
                     audience,
-                    expires_at,
+                    (expires_at, key_id),
                 )
                 .await?,
             ),
