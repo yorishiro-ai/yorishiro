@@ -35,15 +35,37 @@ pub(crate) async fn workspace_for_actor(
     crate::models::iam::access::check_workspace_target(db, actor, fork.workspace_id).await
 }
 
+/// The target of an operation on one fork.
+/// With an inferred workspace, a caller who may neither read the fork nor perform `action` gets the answer a missing fork gets.
 async fn target_for_actor(
-    db: &impl ConnectionTrait,
+    db: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
     fork_id: Uuid,
+    action: crate::models::iam::policy::Action,
 ) -> Result<crate::models::iam::access::WorkspaceTarget, YorishiroError> {
-    Ok(crate::models::iam::access::WorkspaceTarget::Record(
-        workspace_for_actor(db, actor, fork_id).await?,
-        crate::models::iam::policy::Action::GetSchemaFork,
-    ))
+    use crate::models::iam::access::{WorkspaceTarget, hide_inferred_resource, permits_iam_action};
+    use crate::models::iam::policy::{Action, Resource};
+
+    let inferred = actor.workspace_id.is_none();
+    let resolve = async {
+        let workspace_id = workspace_for_actor(db, actor, fork_id).await?;
+        if inferred {
+            let txn = sea_orm::TransactionTrait::begin(db).await.internal()?;
+            let resource = Resource::Workspace {
+                tenant_id: actor.tenant_id,
+                workspace_id,
+            };
+            if !permits_iam_action(&txn, actor, Action::GetSchemaFork, resource).await?
+                && !permits_iam_action(&txn, actor, action, resource).await?
+            {
+                return Err(YorishiroError::not_found("resource was not found"));
+            }
+        }
+        Ok(WorkspaceTarget::Workspace(workspace_id))
+    };
+    resolve
+        .await
+        .map_err(|error| hide_inferred_resource(inferred, error))
 }
 
 pub(crate) async fn list_for_actor(
@@ -596,7 +618,13 @@ pub(crate) async fn get_for_actor(
     actor: crate::models::access_keys::AuthContext,
     fork_id: Uuid,
 ) -> Result<ForkRecord, YorishiroError> {
-    let target = target_for_actor(&ctx.db, &actor, fork_id).await?;
+    let target = target_for_actor(
+        &ctx.db,
+        &actor,
+        fork_id,
+        crate::models::iam::policy::Action::GetSchemaFork,
+    )
+    .await?;
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
         actor,
@@ -659,7 +687,13 @@ pub(crate) async fn update_for_actor(
     fork_id: Uuid,
     input: UpdateInput,
 ) -> Result<ForkRecord, YorishiroError> {
-    let target = target_for_actor(&ctx.db, &actor, fork_id).await?;
+    let target = target_for_actor(
+        &ctx.db,
+        &actor,
+        fork_id,
+        crate::models::iam::policy::Action::UpdateSchemaFork,
+    )
+    .await?;
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
@@ -684,7 +718,13 @@ pub(crate) async fn delete_for_actor(
     actor: crate::models::access_keys::AuthContext,
     fork_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    let target = target_for_actor(&ctx.db, &actor, fork_id).await?;
+    let target = target_for_actor(
+        &ctx.db,
+        &actor,
+        fork_id,
+        crate::models::iam::policy::Action::DeleteSchemaFork,
+    )
+    .await?;
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
