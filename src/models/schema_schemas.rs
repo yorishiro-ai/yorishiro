@@ -611,6 +611,11 @@ pub(crate) async fn create_schema_with_status(
         }
     };
 
+    if let Some(template_id) = origin_template_id {
+        let key = crate::models::template_templates::origin_lock_key(template_id);
+        crate::db::lock_for_share(conn, &key).await.internal()?;
+    }
+
     let (body_id, next_version) =
         super::schema_bodies::issue_version(conn, tenant_id, workspace_id, schema_name).await?;
     let diff = previous.as_ref().map_or_else(
