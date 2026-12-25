@@ -1221,9 +1221,7 @@ pub(crate) async fn create_for_actor(
     actor: crate::models::access_keys::AuthContext,
     input: CreateRelationInput,
 ) -> Result<RelationRecord, YorishiroError> {
-    let target = crate::models::iam::access::WorkspaceTarget::Workspace(
-        entity_entities::workspace_for_actor(&ctx.db, &actor, input.source_id).await?,
-    );
+    let target = crate::models::iam::access::WorkspaceTarget::Entity(input.source_id);
     crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,

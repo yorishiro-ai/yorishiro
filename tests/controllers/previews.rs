@@ -151,6 +151,10 @@ async fn delete_previews_report_the_effect_and_change_nothing() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one job is previewed and then refused to callers in one workspace and in two"
+)]
 async fn an_undo_preview_names_what_would_be_restored_and_restores_nothing() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -210,7 +214,7 @@ async fn an_undo_preview_names_what_would_be_restored_and_restores_nothing() {
         let reader = issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
         let member = issue_member_key(&request, &ctx, tenant.tenant_id).await;
         for (key, expected) in [
-            (reader, StatusCode::FORBIDDEN),
+            (reader.clone(), StatusCode::FORBIDDEN),
             (member, StatusCode::NOT_FOUND),
         ] {
             let auth = format!("Bearer {key}");
@@ -225,6 +229,41 @@ async fn an_undo_preview_names_what_would_be_restored_and_restores_nothing() {
                 .await
                 .assert_status(expected);
         }
+
+        // The job also has a snapshot in a second workspace, so the reader may read it in several and undo it in none.
+        let second = rest_create_workspace(&request, &tenant.api_key).await;
+        let in_second = |path: &str| {
+            request
+                .post(path)
+                .add_header("Authorization", &auth)
+                .add_header("x-workspace-id", second.to_string())
+        };
+        in_second("/api/schemas")
+            .json(
+                &json!({"name": "note", "entity_types": {"note": {"fields": {
+                    "title": {"type": "string"}
+                }}}}),
+            )
+            .await
+            .assert_status(StatusCode::CREATED);
+        let other = in_second("/api/entities")
+            .json(&json!({"entity_type": "note", "data": {"title": "other"}}))
+            .await;
+        other.assert_status(StatusCode::CREATED);
+        let other = other.json::<Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        entity_entities::snapshot(&ctx.db, second, other, job_id)
+            .await
+            .unwrap();
+        let refused = request
+            .post(&format!("/api/migration-jobs/{job_id}:undo"))
+            .add_header("Authorization", format!("Bearer {reader}"))
+            .await;
+        refused.assert_status(StatusCode::FORBIDDEN);
+        assert_eq!(refused.json::<Value>()["error"]["code"], "access_denied");
     })
     .await;
 }

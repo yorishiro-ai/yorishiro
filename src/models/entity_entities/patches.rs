@@ -72,7 +72,7 @@ async fn resolve_target(
     let mut first_error = None;
     for item in patches {
         match super::workspace_for_actor(&ctx.db, actor, item.entity_id).await {
-            Ok(workspace_id) => return Ok(WorkspaceTarget::Workspace(workspace_id)),
+            Ok(_) => return Ok(WorkspaceTarget::Entity(item.entity_id)),
             Err(error) => {
                 first_error.get_or_insert(error);
             }

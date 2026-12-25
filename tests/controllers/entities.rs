@@ -1109,3 +1109,94 @@ async fn patch_each_entity_writes_every_record_it_can_and_reports_the_rest() {
     })
     .await;
 }
+
+/// With the workspace inferred, `GetWorkspace` alone must not tell an existing record from a missing one.
+#[tokio::test]
+async fn a_record_the_caller_may_not_read_is_indistinguishable_from_a_missing_one() {
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+    use yorishiro::models::iam::policy::Action;
+
+    use crate::requests::fixtures::{
+        create_iam_reader, create_member, create_policy, issue_tenant_key, policy_document,
+        rest_create_workspace,
+    };
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .post("/api/schemas")
+            .add_header("Authorization", &auth)
+            .json(
+                &json!({"name": "note", "entity_types": {"note": {"fields": {
+                    "title": {"type": "string"}
+                }}}, "relation_types": {"links": {"source": "note", "target": "note"}}}),
+            )
+            .await
+            .assert_status(StatusCode::CREATED);
+        let created = request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&json!({"entity_type": "note", "data": {"title": "a"}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let id: Uuid = created.json::<Value>()["entity_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        // A key of a tenant with one workspace has it selected, so nothing would be inferred.
+        rest_create_workspace(&request, &tenant.api_key).await;
+
+        let looker = create_member(&request, &ctx, tenant.tenant_id, "looker").await;
+        let policy = create_policy(
+            &request,
+            &auth,
+            "get-workspace",
+            &policy_document(
+                "Allow",
+                &[&Action::GetWorkspace.qualified()],
+                &["*".to_owned()],
+            ),
+        )
+        .await;
+        request
+            .put(&format!("/api/users/{}/policies/{policy}", looker.id))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let looker = issue_tenant_key(&ctx, tenant.tenant_id, looker.id).await;
+        let reader = create_iam_reader(&request, &ctx, tenant.tenant_id).await;
+        let reader = issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
+
+        for (key, entity, expected) in [
+            (&looker, id, StatusCode::NOT_FOUND),
+            (&looker, Uuid::new_v4(), StatusCode::NOT_FOUND),
+            (&reader, id, StatusCode::FORBIDDEN),
+        ] {
+            let auth = format!("Bearer {key}");
+            let patched = request
+                .post("/api/entities/patches")
+                .add_header("Authorization", &auth)
+                .json(&json!({"patches": [{"entity_id": entity, "patch": {"title": "b"}}]}))
+                .await;
+            assert_eq!(patched.status_code(), expected, "patches {entity}");
+            let related = request
+                .post("/api/relations")
+                .add_header("Authorization", &auth)
+                .json(&json!({"source_id": entity, "target_id": entity, "relation_type": "links"}))
+                .await;
+            assert_eq!(related.status_code(), expected, "relation from {entity}");
+            // A reader may recall, so only the caller who may not read is refused.
+            if expected == StatusCode::NOT_FOUND {
+                let recalled = request
+                    .get(&format!("/api/entities/{entity}/recall"))
+                    .add_header("Authorization", &auth)
+                    .await;
+                assert_eq!(recalled.status_code(), expected, "recall {entity}");
+            }
+        }
+    })
+    .await;
+}

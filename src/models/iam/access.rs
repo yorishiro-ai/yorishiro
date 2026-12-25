@@ -76,6 +76,8 @@ pub(crate) enum WorkspaceTarget {
     SchemaBody(Uuid),
     Relation(Uuid),
     Entity(Uuid),
+    /// The workspace of a record the caller named and no other variant covers, with the action that reads that record.
+    Record(Uuid, crate::models::iam::policy::Action),
     Permission(crate::models::iam::policy::Action),
 }
 
@@ -95,6 +97,7 @@ impl WorkspaceTarget {
             Self::SchemaBody(_) => Some(Action::GetSchema),
             Self::Relation(_) => Some(Action::GetRelation),
             Self::Entity(_) => Some(Action::GetEntity),
+            Self::Record(_, action) => Some(*action),
             Self::Job(_) | Self::Permission(_) => None,
         }
     }
@@ -134,6 +137,10 @@ impl WorkspaceTarget {
                 if matching.is_empty() {
                     // A caller who may read the job gets the operation's own refusal, which every caller of this target checks.
                     matching = among(crate::models::iam::policy::Action::GetMigrationJob).await?;
+                    // Readable in several and permitted in none: selecting a workspace cannot help.
+                    if matching.len() > 1 {
+                        return Err(YorishiroError::WorkspaceAccessDenied);
+                    }
                 }
                 match matching.as_slice() {
                     [workspace] => Ok(*workspace),
@@ -155,7 +162,9 @@ impl WorkspaceTarget {
                     .or_not_found("workspace job was not found")?;
                 check_workspace_target(db, actor, workspace).await
             }
-            Self::Workspace(id) => check_workspace_target(db, actor, id).await,
+            Self::Workspace(id) | Self::Record(id, _) => {
+                check_workspace_target(db, actor, id).await
+            }
             Self::SchemaBody(id) => {
                 crate::models::schema_bodies::workspace_for_actor(db, actor, id).await
             }

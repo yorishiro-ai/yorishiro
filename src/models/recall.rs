@@ -173,9 +173,7 @@ pub(crate) async fn recall_context_for_actor(
     entity_id: Uuid,
     query: RecallQuery,
 ) -> Result<RecallContext, YorishiroError> {
-    let target = crate::models::iam::access::WorkspaceTarget::Workspace(
-        entity_entities::workspace_for_actor(&ctx.db, &actor, entity_id).await?,
-    );
+    let target = crate::models::iam::access::WorkspaceTarget::Entity(entity_id);
     crate::models::iam::session::WorkspaceSession::read(
         ctx,
         actor,
