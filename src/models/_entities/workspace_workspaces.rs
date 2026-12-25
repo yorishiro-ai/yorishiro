@@ -67,6 +67,10 @@ pub enum Relation {
     SchemaBodies,
     #[sea_orm(has_many = "super::schema_schemas::Entity")]
     SchemaSchemas,
+    #[sea_orm(has_many = "super::schema_trial_sightings::Entity")]
+    SchemaTrialSightings,
+    #[sea_orm(has_many = "super::schema_trials::Entity")]
+    SchemaTrials,
     #[sea_orm(
         belongs_to = "super::tenant_tenants::Entity",
         from = "Column::TenantId",
@@ -156,6 +160,18 @@ impl Related<super::schema_bodies::Entity> for Entity {
 impl Related<super::schema_schemas::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SchemaSchemas.def()
+    }
+}
+
+impl Related<super::schema_trial_sightings::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SchemaTrialSightings.def()
+    }
+}
+
+impl Related<super::schema_trials::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SchemaTrials.def()
     }
 }
 

@@ -31,6 +31,8 @@ pub use super::queue_job_dispatch_outbox::Entity as QueueJobDispatchOutbox;
 pub use super::queue_job_lifecycles::Entity as QueueJobLifecycles;
 pub use super::schema_bodies::Entity as SchemaBodies;
 pub use super::schema_schemas::Entity as SchemaSchemas;
+pub use super::schema_trial_sightings::Entity as SchemaTrialSightings;
+pub use super::schema_trials::Entity as SchemaTrials;
 pub use super::stripe_events::Entity as StripeEvents;
 pub use super::system_maintenance::Entity as SystemMaintenance;
 pub use super::template_reviews::Entity as TemplateReviews;
