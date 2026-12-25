@@ -58,6 +58,10 @@ async fn tool_names_match_the_policy_action_catalog() {
         expected.insert("list_entity_reference_summaries".to_owned());
         // Trials authorize as RecordEntityReference, GetSchema and UpdateSchema.
         expected.insert("record_schema_trial".to_owned());
+        // Retention authorizes as UpdateEntity, GetEntity and ListEntities.
+        expected.insert("record_entity_retention".to_owned());
+        expected.insert("get_entity_retention".to_owned());
+        expected.insert("list_retention_candidates".to_owned());
         expected.insert("list_schema_trials".to_owned());
         expected.insert("decide_schema_trial".to_owned());
         // The stale report is a filtered relation listing.

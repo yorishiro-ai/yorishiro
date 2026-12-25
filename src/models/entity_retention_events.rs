@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
     ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    sea_query::{Expr, ExprTrait, Query},
+    sea_query::{Expr, ExprTrait, Query, SelectStatement},
 };
 use uuid::Uuid;
 
@@ -159,6 +159,20 @@ async fn history(
     Ok(by_entity)
 }
 
+/// The records among `entity_ids` that are demoted or folded, with their state.
+pub(crate) async fn out_of_use(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_ids: Vec<Uuid>,
+) -> Result<BTreeMap<Uuid, RetentionState>, YorishiroError> {
+    Ok(history(conn, workspace_id, entity_ids)
+        .await?
+        .into_iter()
+        .map(|(entity_id, entries)| (entity_id, state_of(&entries)))
+        .filter(|(_, state)| *state != RetentionState::Active)
+        .collect())
+}
+
 async fn require_record(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -257,7 +271,10 @@ pub(crate) async fn record_for_actor(
     reason: String,
     revisit_when: Option<String>,
 ) -> Result<Retention, YorishiroError> {
-    for (name, value) in [("reason", Some(&reason)), ("revisit_when", revisit_when.as_ref())] {
+    for (name, value) in [
+        ("reason", Some(&reason)),
+        ("revisit_when", revisit_when.as_ref()),
+    ] {
         if value.is_some_and(|value| {
             value.trim().is_empty() || value.chars().count() > MAX_REASON_CHARS
         }) {
@@ -325,10 +342,10 @@ pub(crate) async fn candidates_for_actor(
     query: CandidateQuery,
 ) -> Result<Vec<RetentionCandidate>, YorishiroError> {
     let quiet_days = query.quiet_days.unwrap_or(DEFAULT_QUIET_DAYS);
-    if quiet_days > MAX_QUIET_DAYS {
+    if !(1..=MAX_QUIET_DAYS).contains(&quiet_days) {
         return Err(refuse(
-            format!("quiet_days is at most {MAX_QUIET_DAYS}"),
-            "ask for a shorter period",
+            format!("quiet_days must be 1 to {MAX_QUIET_DAYS}"),
+            "ask for another period",
         ));
     }
     let workspace_id =
@@ -349,6 +366,30 @@ pub(crate) async fn candidates_for_actor(
         },
     )
     .await
+}
+
+/// Matches a record that left ordinary use: a demotion or fold that no later state event superseded.
+fn left_ordinary_use(mut events: SelectStatement) -> SelectStatement {
+    let later = sea_orm::sea_query::Alias::new("later");
+    let state_events = [
+        RetentionEvent::Demoted.as_db_str(),
+        RetentionEvent::Folded.as_db_str(),
+        RetentionEvent::Restored.as_db_str(),
+    ];
+    let superseded = Query::select()
+        .expr(Expr::val(1))
+        .from_as(Entity, later.clone())
+        .and_where(Expr::col((later.clone(), Column::EntityId)).equals((Entity, Column::EntityId)))
+        .and_where(Expr::col((later.clone(), Column::Kind)).is_in(state_events))
+        .and_where(Expr::col((later, Column::Id)).gt(Expr::col((Entity, Column::Id))))
+        .to_owned();
+    events
+        .and_where(Expr::col((Entity, Column::Kind)).is_in([
+            RetentionEvent::Demoted.as_db_str(),
+            RetentionEvent::Folded.as_db_str(),
+        ]))
+        .and_where(Expr::exists(superseded).not());
+    events
 }
 
 /// Records in ordinary use for the whole period, declared about during it, and never declared to have changed a decision in it.
@@ -404,32 +445,7 @@ async fn demotion_candidates(
     let recently_kept = events()
         .and_where(Expr::col((Entity, Column::CreatedAt)).gte(since))
         .to_owned();
-    // Demoted and folded records have left ordinary use: their latest state event is not a restore.
-    let out_of_use = {
-        let later = sea_orm::sea_query::Alias::new("later");
-        let state_events = [
-            RetentionEvent::Demoted.as_db_str(),
-            RetentionEvent::Folded.as_db_str(),
-            RetentionEvent::Restored.as_db_str(),
-        ];
-        let superseded = Query::select()
-            .expr(Expr::val(1))
-            .from_as(Entity, later.clone())
-            .and_where(
-                Expr::col((later.clone(), Column::EntityId))
-                    .equals((Entity, Column::EntityId)),
-            )
-            .and_where(Expr::col((later.clone(), Column::Kind)).is_in(state_events))
-            .and_where(Expr::col((later, Column::Id)).gt(Expr::col((Entity, Column::Id))))
-            .to_owned();
-        events()
-            .and_where(Expr::col((Entity, Column::Kind)).is_in([
-                RetentionEvent::Demoted.as_db_str(),
-                RetentionEvent::Folded.as_db_str(),
-            ]))
-            .and_where(Expr::exists(superseded).not())
-            .to_owned()
-    };
+    let out_of_use = left_ordinary_use(events());
     let mut select = entity_entities::Entity::find()
         .filter(entity_entities::Column::WorkspaceId.eq(workspace_id))
         .filter(entity_entities::Column::DeletedAt.is_null())
@@ -516,7 +532,8 @@ async fn restore_candidates(
         let Some(demoted) = at(RetentionEvent::Demoted) else {
             continue;
         };
-        let since = at(RetentionEvent::Dismissed).map_or(demoted, |dismissed| dismissed.max(demoted));
+        let since =
+            at(RetentionEvent::Dismissed).map_or(demoted, |dismissed| Ord::max(dismissed, demoted));
         let mut reasons: Vec<String> = entries
             .iter()
             .filter(|entry| {
@@ -554,10 +571,7 @@ async fn signals(
         .filter(entity_reference_counts::Column::WorkspaceId.eq(workspace_id))
         .filter(entity_reference_counts::Column::EntityId.eq(entity_id))
         .filter(entity_reference_counts::Column::LastAt.gt(since))
-        .filter(
-            entity_reference_counts::Column::Outcome
-                .ne(ReferenceOutcome::Ignored.as_db_str()),
-        )
+        .filter(entity_reference_counts::Column::Outcome.ne(ReferenceOutcome::Ignored.as_db_str()))
         .all(conn)
         .await
         .internal()?;
@@ -565,7 +579,11 @@ async fn signals(
         .into_iter()
         .map(|row| format!("{} in {}", row.outcome, row.scene))
         .collect();
-    reasons.extend(scenes.into_iter().map(|seen| format!("came up again: {seen}")));
+    reasons.extend(
+        scenes
+            .into_iter()
+            .map(|seen| format!("came up again: {seen}")),
+    );
 
     let targets: Vec<Uuid> = entity_relations::Entity::find()
         .filter(entity_relations::Column::WorkspaceId.eq(workspace_id))
@@ -576,18 +594,21 @@ async fn signals(
         .all(conn)
         .await
         .internal()?;
-    let changed: Vec<(Uuid, Option<sea_orm::prelude::DateTimeWithTimeZone>, sea_orm::prelude::DateTimeWithTimeZone)> =
-        entity_entities::Entity::find()
-            .filter(entity_entities::Column::WorkspaceId.eq(workspace_id))
-            .filter(entity_entities::Column::Id.is_in(targets))
-            .select_only()
-            .column(entity_entities::Column::Id)
-            .column(entity_entities::Column::StaleBasis)
-            .column(entity_entities::Column::UpdatedAt)
-            .into_tuple()
-            .all(conn)
-            .await
-            .internal()?;
+    let changed: Vec<(
+        Uuid,
+        Option<sea_orm::prelude::DateTimeWithTimeZone>,
+        sea_orm::prelude::DateTimeWithTimeZone,
+    )> = entity_entities::Entity::find()
+        .filter(entity_entities::Column::WorkspaceId.eq(workspace_id))
+        .filter(entity_entities::Column::Id.is_in(targets))
+        .select_only()
+        .column(entity_entities::Column::Id)
+        .column(entity_entities::Column::StaleBasis)
+        .column(entity_entities::Column::UpdatedAt)
+        .into_tuple()
+        .all(conn)
+        .await
+        .internal()?;
     // Changes only in fields marked `x-stale: false` do not move the basis, so they raise nothing.
     reasons.extend(
         changed

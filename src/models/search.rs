@@ -180,8 +180,9 @@ async fn search_text(
             let index = index_state(txn, workspace_id, revision).await?;
             let started = std::time::Instant::now();
             let default_filter = query.prefilter.clone();
-            let (hits, excluded) =
+            let (mut hits, excluded) =
                 ranked_by_vector(txn, workspace_id, embedded.vector, query).await?;
+            mark_retention(txn, workspace_id, &mut hits).await?;
             let elapsed = started.elapsed();
             ensure_available(txn, workspace_id).await?;
             if search_revisions(txn, workspace_id).await? != revisions {
@@ -263,7 +264,8 @@ async fn keyword_text(
                 super::workspace_workspaces::embedding_revision(txn, workspace_id).await?;
             let mut query = query.clone();
             query.prefilter = resolve_default_filter(txn, workspace_id, &query).await?;
-            let (hits, excluded) = keyword::search(txn, workspace_id, text, &query).await?;
+            let (mut hits, excluded) = keyword::search(txn, workspace_id, text, &query).await?;
+            mark_retention(txn, workspace_id, &mut hits).await?;
             Ok(Found {
                 hits,
                 index: index_state(txn, workspace_id, revision).await?,
@@ -442,6 +444,22 @@ pub struct SearchHit {
     /// Cosine distance (PostgreSQL `<=>` or sqlite-vec cosine distance).
     /// Closer to 0 means more similar.
     pub distance: Option<f64>,
+    /// `reference` or `folded` when the record was demoted; absent for a record in ordinary use.
+    pub retention: Option<super::entity_retention_events::RetentionState>,
+}
+
+/// Marks the hits that were demoted, so a reader does not take them as current.
+async fn mark_retention(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    hits: &mut [SearchHit],
+) -> Result<(), YorishiroError> {
+    let ids = hits.iter().map(|hit| hit.entity.id).collect();
+    let states = super::entity_retention_events::out_of_use(conn, workspace_id, ids).await?;
+    for hit in hits {
+        hit.retention = states.get(&hit.entity.id).copied();
+    }
+    Ok(())
 }
 
 #[derive(FromQueryResult)]
@@ -457,6 +475,7 @@ impl SearchRow {
         SearchHit {
             entity: self.entity,
             distance: self.distance,
+            retention: None,
         }
     }
 }
