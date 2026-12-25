@@ -930,7 +930,19 @@ async fn configured_live_provider_embeds_stores_and_searches() {
 }
 
 /// The whole semantic path with the model only in the worker: the server enqueues the query, a worker embeds it as `Query`, and the vector ranks the entities.
+fn excluded(response: &serde_json::Value) -> (Option<u64>, Option<bool>) {
+    let search = &response["search"];
+    (
+        search["default_filter_excluded_count"].as_u64(),
+        search["default_filter_excluded_count_exact"].as_bool(),
+    )
+}
+
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one seeded workspace is searched in every mode and override"
+)]
 async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
     let (provider, _server, _inputs) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
@@ -995,6 +1007,7 @@ async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
             narrowed["search"]["default_filter"],
             serde_json::json!({"status": "active"})
         );
+        assert_eq!(excluded(&narrowed), (Some(1), Some(true)), "{narrowed}");
 
         let unnarrowed = search("&entity_type=note&default_filter=false").await;
         assert_eq!(titles(&unnarrowed)[0], "beta plan", "{unnarrowed}");
@@ -1002,6 +1015,7 @@ async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
             unnarrowed["search"]["default_filter"].is_null(),
             "{unnarrowed}"
         );
+        assert_eq!(excluded(&unnarrowed), (None, None), "{unnarrowed}");
 
         let overridden =
             search("&entity_type=note&filter=%7B%22status%22%3A%22archived%22%7D").await;
@@ -1010,6 +1024,7 @@ async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
             overridden["search"]["default_filter"].is_null(),
             "{overridden}"
         );
+        assert_eq!(excluded(&overridden), (None, None), "{overridden}");
 
         let untyped = search("").await;
         assert_eq!(
@@ -1022,6 +1037,18 @@ async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
         assert!(
             titles(&keyword).is_empty(),
             "the only match is archived: {keyword}"
+        );
+        assert_eq!(excluded(&keyword), (Some(1), Some(true)), "{keyword}");
+
+        let nothing_left_out = request
+            .get("/api/search?mode=keyword&entity_type=note&query_text=alpha")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<serde_json::Value>();
+        assert_eq!(
+            excluded(&nothing_left_out),
+            (Some(0), Some(true)),
+            "{nothing_left_out}"
         );
     })
     .await;

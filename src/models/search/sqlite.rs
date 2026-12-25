@@ -1,6 +1,6 @@
 //! SQLite candidate retrieval: exact sqlite-vec cosine distance over the workspace's embeddings.
 
-use super::{ANN_CANDIDATE_LIMIT, SearchQuery, SearchRow, join_embedding, scoped_search};
+use super::{ANN_CANDIDATE_LIMIT, Excluded, SearchQuery, SearchRow, join_embedding, scoped_search};
 use crate::error::{ResultExt, YorishiroError};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Order, SelectStatement};
 use sea_orm::{ConnectionTrait, FromQueryResult};
@@ -12,19 +12,19 @@ pub(super) async fn candidates(
     workspace_id: Uuid,
     vector: &[f32],
     query: &SearchQuery,
-) -> Result<Vec<SearchRow>, YorishiroError> {
+) -> Result<(Vec<SearchRow>, Option<Excluded>), YorishiroError> {
     let statement = vector_candidates(workspace_id, vector, query);
     let mut rows = SearchRow::find_by_statement(conn.get_database_backend().build(&statement))
         .all(conn)
         .await
         .internal()?;
     // The default filter narrows the candidates first and the cap applies after it, so the explicit filter sees the same window PostgreSQL gives it.
-    rows.retain(|row| super::passes_prefilter(query, &row.entity.data));
+    let excluded = super::retain_prefiltered(query, &mut rows);
     rows.truncate(usize::try_from(ANN_CANDIDATE_LIMIT).unwrap_or(usize::MAX));
     if let Some(filter) = &query.filter {
         rows.retain(|row| crate::models::json_containment::contains(&row.entity.data, filter));
     }
-    Ok(rows)
+    Ok((rows, excluded))
 }
 
 /// The candidate query: sqlite-vec cosine distance over the workspace's embeddings.
