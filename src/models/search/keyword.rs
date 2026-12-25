@@ -105,7 +105,10 @@ pub(super) async fn search(
         );
     }
     select
-        .expr_as(Expr::cust("CAST(NULL AS DOUBLE PRECISION)"), "distance")
+        .expr_as(
+            Expr::val(Option::<f64>::None).cast_as(Alias::new("double precision")),
+            "distance",
+        )
         .expr_as(Expr::val(true), "matches_filter")
         .order_by((Alias::new("e"), Alias::new("updated_at")), Order::Desc)
         .order_by((Alias::new("e"), Alias::new("id")), Order::Asc)

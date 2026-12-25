@@ -7,7 +7,7 @@ use sea_orm::sea_query::{
     Alias, Expr, ExprTrait, Func, JoinType, Order, SelectStatement,
     extension::postgres::{PgBinOper, PgExpr},
 };
-use sea_orm::{ConnectionTrait, FromQueryResult, Statement, TransactionSession, TransactionTrait};
+use sea_orm::{ConnectionTrait, FromQueryResult, TransactionSession, TransactionTrait};
 use uuid::Uuid;
 
 /// `hnsw.ef_search` for dimension bands above pgvector's full-precision limit.
@@ -20,8 +20,21 @@ const EF_SEARCH_BASE: i64 = 400;
 /// `force_custom_plan` keeps the candidate query out of the plan cache.
 /// `iterative_scan` lets the HNSW scan keep yielding rows until the candidate limit is satisfied.
 ///
-/// Raw SQL: pgvector's settings are set with `set_config`, which `SeaORM` has no form for.
-const SEARCH_GUCS_SQL: &str = "SELECT set_config('plan_cache_mode', 'force_custom_plan', true), set_config('hnsw.ef_search', $1, true), set_config('hnsw.iterative_scan', 'relaxed_order', true)";
+fn search_settings(ef_search: i64) -> SelectStatement {
+    use sea_orm::sea_query::Expr;
+
+    let local = |name: &str, value: String| {
+        crate::db::call(
+            "set_config",
+            [Expr::val(name), Expr::val(value), Expr::val(true)],
+        )
+    };
+    crate::db::select_calls([
+        local("plan_cache_mode", "force_custom_plan".into()),
+        local("hnsw.ef_search", ef_search.to_string()),
+        local("hnsw.iterative_scan", "relaxed_order".into()),
+    ])
+}
 
 /// Fetches the nearest candidates under the transaction-local index settings.
 pub(super) async fn candidates(
@@ -36,14 +49,9 @@ pub(super) async fn candidates(
     } else {
         EF_SEARCH_BASE
     };
-    // SeaORM cannot express transaction-local PostgreSQL settings.
-    txn.execute_raw(Statement::from_sql_and_values(
-        sea_orm::DatabaseBackend::Postgres,
-        SEARCH_GUCS_SQL,
-        [ef_search.to_string().into()],
-    ))
-    .await
-    .internal()?;
+    txn.execute_raw(sea_orm::DatabaseBackend::Postgres.build(&search_settings(ef_search)))
+        .await
+        .internal()?;
     let statement = vector_candidates(workspace_id, vector, query);
     let rows = SearchRow::find_by_statement(txn.get_database_backend().build(&statement))
         .all(&txn)

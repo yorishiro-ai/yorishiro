@@ -6,9 +6,7 @@
 //! Requests reach the database through `TenantDb::begin_for_workspace`, whose returned `DatabaseTransaction` carries both the entity API and raw SQL the entity layer can't express (JSONB containment, pgvector search, advisory locks).
 use crate::error::OptionExt;
 use sea_orm::sqlx::PgPool;
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Statement, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait};
 use sqlite_vec::sqlite3_vec_init;
 use uuid::Uuid;
 
@@ -21,18 +19,24 @@ pub(crate) async fn postgres_session_lock(
     wait: bool,
 ) -> Result<Option<sea_orm::sqlx::PgConnection>, sea_orm::sqlx::Error> {
     let mut conn = pool.acquire().await?.detach();
-    // Raw SQL: an advisory lock is held by the connection, and SeaORM has no form for it.
+    // The lock is held by this detached connection, which SeaORM cannot take, so the statement is built with `sea-query` and run on `sqlx`.
+    // `sea-query` writes the key as an escaped literal.
+    let function = if wait {
+        "pg_advisory_lock"
+    } else {
+        "pg_try_advisory_lock"
+    };
+    let lock = select_calls([])
+        .expr_as(call(function, [lock_key(key)]), "locked")
+        .to_owned();
+    let sql = lock.to_string(sea_orm::sea_query::PostgresQueryBuilder);
     if wait {
-        sea_orm::sqlx::query("SELECT pg_advisory_lock(hashtextextended($1, 0))")
-            .bind(key)
+        sea_orm::sqlx::raw_sql(sea_orm::sqlx::AssertSqlSafe(sql))
             .execute(&mut conn)
             .await?;
-    } else if !sea_orm::sqlx::query_scalar::<_, bool>(
-        "SELECT pg_try_advisory_lock(hashtextextended($1, 0))",
-    )
-    .bind(key)
-    .fetch_one(&mut conn)
-    .await?
+    } else if !sea_orm::sqlx::query_scalar::<_, bool>(sea_orm::sqlx::AssertSqlSafe(sql))
+        .fetch_one(&mut conn)
+        .await?
     {
         return Ok(None);
     }
@@ -234,14 +238,7 @@ impl TenantDb {
     {
         let mut conn = self.pool.acquire().await?;
 
-        // Raw SQL: set_config sets the RLS session variables on this pooled connection; SeaORM has no form for it.
-        sea_orm::sqlx::query(
-            "SELECT set_config('app.current_tenant', $1, false), set_config('app.current_workspace', $2, false)",
-        )
-            .bind(tenant_id.to_string())
-            .bind(workspace_id.to_string())
-            .execute(conn.as_mut())
-            .await?;
+        scope_session(&mut conn, tenant_id, &workspace_id.to_string()).await?;
         Ok(conn)
     }
 
@@ -251,15 +248,36 @@ impl TenantDb {
     ) -> Result<sea_orm::sqlx::pool::PoolConnection<sea_orm::sqlx::Postgres>, sea_orm::sqlx::Error>
     {
         let mut conn = self.pool.acquire().await?;
-        // Raw SQL: as above, for a tenant without a selected workspace.
-        sea_orm::sqlx::query(
-            "SELECT set_config('app.current_tenant', $1, false), set_config('app.current_workspace', '', false)",
-        )
-        .bind(tenant_id.to_string())
-        .execute(conn.as_mut())
-        .await?;
+        scope_session(&mut conn, tenant_id, "").await?;
         Ok(conn)
     }
+}
+
+/// Sets the session-level RLS variables on a pooled connection that `SeaORM` cannot take, so the statement is built with `sea-query` and run on `sqlx`.
+/// An empty workspace means a tenant without a selected workspace.
+async fn scope_session(
+    conn: &mut sea_orm::sqlx::PgConnection,
+    tenant_id: Uuid,
+    workspace: &str,
+) -> Result<(), sea_orm::sqlx::Error> {
+    use sea_orm::sea_query::{Expr, PostgresQueryBuilder};
+
+    let setting = |name: &str, value: String| {
+        call(
+            "set_config",
+            [Expr::val(name), Expr::val(value), Expr::val(false)],
+        )
+    };
+    let scope = select_calls([
+        setting("app.current_tenant", tenant_id.to_string()),
+        setting("app.current_workspace", workspace.to_owned()),
+    ]);
+    sea_orm::sqlx::raw_sql(sea_orm::sqlx::AssertSqlSafe(
+        scope.to_string(PostgresQueryBuilder),
+    ))
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// It sets the transaction-local `app.current_tenant` and `app.current_workspace`.
@@ -276,6 +294,34 @@ pub async fn set_workspace_scope(
     txn.execute_raw(sea_orm::DatabaseBackend::Postgres.build(&scope))
         .await?;
     Ok(())
+}
+
+/// A `SELECT` of PostgreSQL function calls, such as `set_config` or an advisory lock.
+/// A function call has no `SeaORM` entity form, so the statement is built with `sea-query` and its arguments are bound.
+pub(crate) fn select_calls(
+    calls: impl IntoIterator<Item = sea_orm::sea_query::SimpleExpr>,
+) -> sea_orm::sea_query::SelectStatement {
+    let mut select = sea_orm::sea_query::Query::select();
+    for call in calls {
+        select.expr(call);
+    }
+    select
+}
+
+/// `name(args...)` as an expression.
+pub(crate) fn call<const N: usize>(
+    name: &str,
+    args: [sea_orm::sea_query::SimpleExpr; N],
+) -> sea_orm::sea_query::SimpleExpr {
+    sea_orm::sea_query::Func::cust(sea_orm::sea_query::Alias::new(name))
+        .args(args)
+        .into()
+}
+
+/// The advisory lock key as the 64-bit integer PostgreSQL's lock functions take.
+fn lock_key(key: &str) -> sea_orm::sea_query::SimpleExpr {
+    use sea_orm::sea_query::Expr;
+    call("hashtextextended", [Expr::val(key), Expr::val(0)])
 }
 
 fn set_local(name: &str, value: String) -> sea_orm::sea_query::SimpleExpr {
@@ -520,17 +566,14 @@ async fn lock_transaction(
     if conn.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
         return Ok(());
     }
-    let sql = if shared {
-        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))"
+    let function = if shared {
+        "pg_advisory_xact_lock_shared"
     } else {
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+        "pg_advisory_xact_lock"
     };
-    conn.execute_raw(Statement::from_sql_and_values(
-        sea_orm::DatabaseBackend::Postgres,
-        sql,
-        [key.into()],
-    ))
-    .await?;
+    let lock = select_calls([call(function, [lock_key(key)])]);
+    conn.execute_raw(sea_orm::DatabaseBackend::Postgres.build(&lock))
+        .await?;
     Ok(())
 }
 
@@ -565,12 +608,11 @@ pub async fn try_lock_for_update(conn: &impl ConnectionTrait, key: &str) -> Resu
     if conn.get_database_backend() == sea_orm::DatabaseBackend::Sqlite {
         return Ok(true);
     }
+    let attempt = select_calls([])
+        .expr_as(call("pg_try_advisory_xact_lock", [lock_key(key)]), "locked")
+        .to_owned();
     let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            sea_orm::DatabaseBackend::Postgres,
-            "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS locked",
-            [key.into()],
-        ))
+        .query_one_raw(sea_orm::DatabaseBackend::Postgres.build(&attempt))
         .await?
         .ok_or_else(|| DbErr::Custom("advisory lock query returned no row".into()))?;
     row.try_get("", "locked")

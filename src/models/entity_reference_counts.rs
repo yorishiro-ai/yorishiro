@@ -131,16 +131,18 @@ pub(crate) async fn record_for_actor(
     .await
 }
 
-/// The greater of the stored and the incoming value of `column`, where `EXCLUDED` is the incoming row.
-fn later_of(conn: &impl ConnectionTrait, column: &str) -> sea_orm::sea_query::SimpleExpr {
-    use sea_orm::sea_query::Expr;
+/// The greater of the stored and the incoming value of `column`, where `excluded` is the incoming row.
+/// `sea-query` writes `GREATEST` on PostgreSQL and `MAX` on SQLite.
+fn later_of(
+    column: crate::models::_entities::entity_reference_counts::Column,
+) -> sea_orm::sea_query::Expr {
+    use sea_orm::sea_query::{Alias, Expr, Func};
 
-    let sql = if crate::db::is_postgres(conn) {
-        format!("GREATEST(entity_reference_counts.{column}, EXCLUDED.{column})")
-    } else {
-        format!("MAX({column}, excluded.{column})")
-    };
-    Expr::cust(sql)
+    Func::greatest([
+        Expr::col((Entity, column)),
+        Expr::col((Alias::new("excluded"), column)),
+    ])
+    .into()
 }
 
 /// Refuses the call unless every ID is a live record of the workspace.
@@ -176,15 +178,18 @@ async fn upsert(
     reference: ReferenceInput,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::entity_reference_counts::Column;
-    use sea_orm::sea_query::Expr;
+    use sea_orm::sea_query::{Expr, ExprTrait};
 
     let now = crate::data::time::now();
     // A concurrent declaration can commit out of order, so the stored times only move forward.
-    let keep_last_at = later_of(conn, "last_at");
-    let keep_updated_at = later_of(conn, "updated_at");
-    let version_if_later = Expr::cust(
-        "CASE WHEN entity_reference_counts.last_at < EXCLUDED.last_at THEN EXCLUDED.last_version ELSE entity_reference_counts.last_version END",
-    );
+    let keep_last_at = later_of(Column::LastAt);
+    let keep_updated_at = later_of(Column::UpdatedAt);
+    let incoming = |column| Expr::col((sea_orm::sea_query::Alias::new("excluded"), column));
+    let version_if_later = Expr::case(
+        Expr::col((Entity, Column::LastAt)).lt(incoming(Column::LastAt)),
+        incoming(Column::LastVersion),
+    )
+    .finally(Expr::col((Entity, Column::LastVersion)));
     Entity::insert(ActiveModel {
         id: ActiveValue::Set(crate::db::new_id()),
         workspace_id: ActiveValue::Set(workspace_id),
@@ -205,10 +210,7 @@ async fn upsert(
             Column::Outcome,
             Column::ActorId,
         ])
-        .value(
-            Column::Count,
-            Expr::cust("entity_reference_counts.count + 1"),
-        )
+        .value(Column::Count, Expr::col((Entity, Column::Count)).add(1))
         .value(Column::LastAt, keep_last_at)
         .value(Column::LastVersion, version_if_later)
         .value(Column::UpdatedAt, keep_updated_at)
