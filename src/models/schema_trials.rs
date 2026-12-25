@@ -113,6 +113,20 @@ fn require_text(name: &str, value: &str, max: usize) -> Result<(), YorishiroErro
     Ok(())
 }
 
+/// Drops surrounding whitespace, so one subject or scene is not counted twice for how it was typed.
+fn trimmed(input: TrialInput) -> TrialInput {
+    let trim = |value: String| value.trim().to_owned();
+    TrialInput {
+        entity_type: trim(input.entity_type),
+        field: input.field.map(trim),
+        choice: input.choice.map(trim),
+        description: input.description.map(trim),
+        scene: trim(input.scene),
+        reason: trim(input.reason),
+        entity_id: input.entity_id,
+    }
+}
+
 fn validate(input: &TrialInput) -> Result<(), YorishiroError> {
     require_text("entity_type", &input.entity_type, MAX_NAME_CHARS)?;
     for (name, value) in [("field", &input.field), ("choice", &input.choice)] {
@@ -147,6 +161,7 @@ pub(crate) async fn record_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     input: TrialInput,
 ) -> Result<TrialSummary, YorishiroError> {
+    let input = trimmed(input);
     validate(&input)?;
     let workspace_id =
         super::iam::access::read_workspace(&ctx.db, actor, Action::RecordEntityReference).await?;
@@ -166,7 +181,7 @@ pub(crate) async fn record_for_actor(
                 workspace_id: ActiveValue::Set(workspace_id),
                 trial_id: ActiveValue::Set(trial.id),
                 scene: ActiveValue::Set(input.scene.clone()),
-                reason: ActiveValue::Set(input.reason.trim().to_owned()),
+                reason: ActiveValue::Set(input.reason.clone()),
                 entity_id: ActiveValue::Set(input.entity_id),
                 actor_id: ActiveValue::Set(session.ctx.access_key_id),
                 created_at: ActiveValue::Set(crate::data::time::now().into()),

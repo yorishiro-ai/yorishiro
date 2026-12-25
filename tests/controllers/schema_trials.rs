@@ -44,7 +44,7 @@ async fn a_trial_gathers_reasons_and_recurs_in_a_second_scene() {
         let first = record("chat", "neither a note nor a task").await;
         assert_eq!(first["status"], "trial", "{first}");
         assert_eq!(first["recurred"], false, "{first}");
-        let again = record("chat", "neither a note nor a task").await;
+        let again = record(" chat ", "neither a note nor a task").await;
         assert_eq!(
             again["trial_id"], first["trial_id"],
             "one trial per subject"
