@@ -145,6 +145,43 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             }
         }
         assert_eq!(answers[..3], answers[3..]);
+        // One who may read the fork, but not the workspace, is told of the refusal.
+        let reader = fixtures::create_member(&request, &ctx, tenant_id, "fork-reader").await;
+        let policy = fixtures::create_policy(
+            &request,
+            &format!("Bearer {root}"),
+            "get-schema-fork",
+            &fixtures::policy_document(
+                "Allow",
+                &[&Action::GetSchemaFork.qualified()],
+                &["*".to_owned()],
+            ),
+        )
+        .await;
+        request
+            .put(&format!("/api/users/{}/policies/{policy}", reader.id))
+            .add_header("Authorization", format!("Bearer {root}"))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let reader = fixtures::issue_tenant_key(&ctx, tenant_id, reader.id).await;
+        let reader = format!("Bearer {reader}");
+        let path = format!("/api/schema-forks/{fork_id}");
+        request
+            .get(&path)
+            .add_header("Authorization", &reader)
+            .await
+            .assert_status_ok();
+        request
+            .patch(&path)
+            .add_header("Authorization", &reader)
+            .json(&serde_json::json!({"definition": fork["definition"]}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        request
+            .delete(&path)
+            .add_header("Authorization", &reader)
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
 
         let listed = request
             .get("/api/schema-forks")
