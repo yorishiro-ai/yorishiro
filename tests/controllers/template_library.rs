@@ -327,3 +327,84 @@ async fn deleting_a_template_detaches_a_schema_that_is_still_being_created_from_
     })
     .await;
 }
+
+#[tokio::test]
+async fn deleting_a_template_while_its_schema_gets_a_new_version_does_not_deadlock() {
+    use sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, DbBackend, EntityTrait, QuerySelect, TransactionTrait,
+    };
+    use yorishiro::models::_entities::schema_schemas;
+    use yorishiro::models::schema_schemas::{SchemaOrigin, create_schema};
+    use yorishiro::models::template_templates::{ActiveModel, Entity, seed_official_library};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        // SQLite has one writer at a time, so the two cannot overlap there.
+        if ctx.db.get_database_backend() != DbBackend::Postgres {
+            return;
+        }
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let built_in = seed_official_library(&ctx.db).await.unwrap();
+        let official = Entity::find_by_id(built_in[0].id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let retired = ActiveModel {
+            tenant_id: Set(official.tenant_id),
+            title: Set("retired".into()),
+            definition: Set(note_definition()),
+            visibility: Set("community".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let definition: yorishiro::models::schema_schemas::metaschema::MetaSchemaDefinition =
+            serde_json::from_value(note_definition()).unwrap();
+        let (first, _) = create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            definition.clone(),
+            SchemaOrigin::FromTemplate {
+                id: retired.id,
+                snapshot: definition.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let versioning = ctx.db.begin().await.unwrap();
+        // A new version locks its predecessor before it references the template.
+        schema_schemas::Entity::find_by_id(first.id)
+            .lock_exclusive()
+            .one(&versioning)
+            .await
+            .unwrap();
+        let (seeded, second) = tokio::join!(seed_official_library(&ctx.db), async {
+            // Long enough for the deletion to reach the locked schema.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let (second, _) = create_schema(
+                &versioning,
+                tenant.tenant_id,
+                tenant.workspace_id,
+                definition,
+                SchemaOrigin::Inherit,
+            )
+            .await
+            .unwrap();
+            versioning.commit().await.unwrap();
+            second
+        });
+        seeded.unwrap();
+
+        let stored = schema_schemas::Entity::find_by_id(second.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.origin_template_id, None);
+        assert_eq!(stored.origin_status, "detached");
+    })
+    .await;
+}
