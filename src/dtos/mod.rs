@@ -13,6 +13,7 @@ pub(crate) mod legacy;
 pub(crate) mod policies;
 pub mod relations;
 pub(crate) mod roles;
+pub(crate) mod schema_trials;
 pub(crate) mod schemas;
 pub(crate) mod search;
 pub mod setup;

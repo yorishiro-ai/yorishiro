@@ -13,6 +13,7 @@ mod openapi;
 mod policies;
 mod relations;
 mod roles;
+mod schema_trials;
 mod schemas;
 mod search;
 mod setup;

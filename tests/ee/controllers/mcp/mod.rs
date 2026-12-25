@@ -56,6 +56,10 @@ async fn tool_names_match_the_policy_action_catalog() {
         expected.insert("follow_schema_fork".to_owned());
         // Reading many records' reference summaries authorizes as GetEntityReferenceSummary.
         expected.insert("list_entity_reference_summaries".to_owned());
+        // Trials authorize as RecordEntityReference, GetSchema and UpdateSchema.
+        expected.insert("record_schema_trial".to_owned());
+        expected.insert("list_schema_trials".to_owned());
+        expected.insert("decide_schema_trial".to_owned());
         // The stale report is a filtered relation listing.
         expected.insert("list_stale_relations".to_owned());
         // Listing failed embeddings authorizes as ListEntities.
