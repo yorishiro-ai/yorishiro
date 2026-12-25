@@ -8,8 +8,12 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    #[sea_orm(unique_key = "entity_retention_events_entity")]
     pub workspace_id: Uuid,
+    #[sea_orm(unique_key = "entity_retention_events_entity")]
     pub entity_id: Uuid,
+    #[sea_orm(unique_key = "entity_retention_events_entity")]
+    pub seq: i64,
     #[sea_orm(column_type = "Text")]
     pub kind: String,
     #[sea_orm(column_type = "Text")]

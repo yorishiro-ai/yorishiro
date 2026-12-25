@@ -81,7 +81,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("ListRetentionCandidates"),
                     "list_retention_candidates",
-                    "List records to consider demoting (kind=demote: declared about over quiet_days with no changed decision) or restoring (kind=restore: missed, come up again or depending on changed records), each with its reasons. Records nothing was declared about are not candidates. Nothing is demoted or restored automatically.",
+                    "List records to consider demoting (kind=demote: declared about over quiet_days with no changed decision) or restoring (kind=restore: missed, come up again or depending on changed records), each with its reasons. For demotion, records with no declarations are not candidates. Nothing is demoted or restored automatically.",
                 )
             }),
         )

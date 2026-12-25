@@ -180,9 +180,8 @@ async fn search_text(
             let index = index_state(txn, workspace_id, revision).await?;
             let started = std::time::Instant::now();
             let default_filter = query.prefilter.clone();
-            let (mut hits, excluded) =
+            let (hits, excluded) =
                 ranked_by_vector(txn, workspace_id, embedded.vector, query).await?;
-            mark_retention(txn, workspace_id, &mut hits).await?;
             let elapsed = started.elapsed();
             ensure_available(txn, workspace_id).await?;
             if search_revisions(txn, workspace_id).await? != revisions {
@@ -650,6 +649,7 @@ async fn ranked_by_vector(
             hit.entity.data = Value::Null;
         }
     }
+    mark_retention(conn, workspace_id, &mut hits).await?;
     Ok((hits, excluded))
 }
 
