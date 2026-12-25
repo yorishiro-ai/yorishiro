@@ -176,6 +176,10 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one key is disabled, deleted and its user removed in turn"
+)]
 async fn exchanged_tokens_follow_user_state_independently_of_the_issuing_key() {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
@@ -1380,6 +1384,10 @@ async fn oauth_approval_session_check_avoids_basic_challenges() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one connection is approved, refreshed and then ended by its key"
+)]
 async fn iam_browser_client_requires_the_owner_and_secret() {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, attach_managed_policy, basic_authorization, create_member,
@@ -1481,7 +1489,7 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
             request.patch(&format!("/api/access-keys/{key_id}"))
                 .add_header("Authorization", format!("Bearer {issuer}"))
                 .json(&json!({"enabled":false})).await.assert_status_ok();
-            assert!(live().await.unwrap().is_empty());
+            assert_eq!(live().await.unwrap().len(), 0);
             assert!(Keys::find_by_id(session).one(&ctx.db).await.unwrap().is_none());
         }
         revoke_key(&ctx,key_id).await;
