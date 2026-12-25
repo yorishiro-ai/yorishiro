@@ -109,6 +109,17 @@ impl Entity {
             .exec(db)
             .await
             .internal()?;
+        // A refresh token with no expiry is kept for the retention window after it is used, so a replay still ends its chain.
+        Self::delete_many()
+            .filter(Column::Kind.eq(super::CredentialKind::McpRefresh.as_db_str()))
+            .filter(Column::ExpiresAt.is_null())
+            .filter(
+                Column::RevokedAt
+                    .lte((crate::data::time::now() - chrono::Duration::days(30)).fixed_offset()),
+            )
+            .exec(db)
+            .await
+            .internal()?;
         Ok(())
     }
 
@@ -180,6 +191,8 @@ impl Entity {
             async |txn| {
                 Self::management_target(txn, actor, access_key_id).await?;
                 Self::delete_for_tenant(txn, actor.tenant_id, access_key_id).await?;
+                // Whatever the key issued ends with it, rather than at its own expiry.
+                Self::delete_descendants(txn, access_key_id).await?;
                 crate::models::api_events::record(
                     actor,
                     crate::models::iam::policy::Action::DeleteAccessKey,
@@ -222,6 +235,9 @@ impl Entity {
                 }
                 if let Some(enabled) = change.enabled {
                     active.enabled = ActiveValue::Set(enabled);
+                    if !enabled {
+                        Self::delete_descendants(txn, access_key_id).await?;
+                    }
                 }
                 let updated = active.update(txn).await.map_err(|error| {
                     YorishiroError::not_found_on_missing(error, "access key was not found")

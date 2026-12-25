@@ -39,7 +39,15 @@ impl Entity {
         })
     }
 
+    /// The long-term key an `iam:` client stands for, or `None` for any other client.
+    pub(super) fn iam_client_key(client: &str) -> Option<Uuid> {
+        client
+            .strip_prefix("iam:")
+            .and_then(|id| Uuid::parse_str(id).ok())
+    }
+
     // Recheck the issuing key under the membership lock before consuming a code or refresh token.
+    // The expiry is the key's own, and `None` for a key that has none or a client that has no key.
     pub(super) async fn client_expiry(
         txn: &DatabaseTransaction,
         client: &str,
@@ -190,10 +198,14 @@ impl Entity {
         };
         let oauth = if let Some((binding, audience)) = oauth_binding {
             let client = super::refresh::client_of(binding);
-            let limit = Self::client_expiry(&txn, client, &pending)
-                .await?
-                .unwrap_or(parent_expiry);
-            let expires_at = Self::new_refresh_expiry(now).min(parent_expiry).min(limit);
+            let limit = Self::client_expiry(&txn, client, &pending).await?;
+            // A connection made as a long-term key lives as long as that key.
+            // The sign-in or approval link only consents, so neither its expiry nor the refresh cap applies.
+            let expires_at = if Self::iam_client_key(client).is_some() {
+                limit
+            } else {
+                Some(Self::new_refresh_expiry(now).min(parent_expiry))
+            };
             Some((binding, audience, expires_at))
         } else {
             None
@@ -201,7 +213,7 @@ impl Entity {
         let (expiry, seconds) = super::session_expiry(
             now,
             super::CLIENT_SESSION_SECONDS,
-            Some(oauth.map_or(parent_expiry, |(_, _, expires_at)| expires_at)),
+            oauth.map_or(Some(parent_expiry), |(_, _, expires_at)| expires_at),
         );
         if seconds == 0 {
             return Err(YorishiroError::Unauthenticated);
@@ -214,8 +226,12 @@ impl Entity {
             user_id,
             expiry,
             Some(
-                oauth_binding.map_or(SessionSource::Browser(issuer.id), |(_, audience)| {
-                    audience.source(issuer.id)
+                oauth_binding.map_or(SessionSource::Browser(issuer.id), |(binding, audience)| {
+                    // Hanging the connection off its long-term key, not the sign-in, lets the key end it and a sign-out leave it.
+                    audience.source(
+                        Self::iam_client_key(super::refresh::client_of(binding))
+                            .unwrap_or(issuer.id),
+                    )
                 }),
             ),
             tags["oauth_resource"].as_str(),
