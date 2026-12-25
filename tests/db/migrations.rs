@@ -1,6 +1,7 @@
 use futures::FutureExt;
+use futures::future::BoxFuture;
 use loco_rs::app::Hooks;
-use migration::{Migrator, MigratorTrait, SchemaManager};
+use migration::{Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, Database};
 use yorishiro::App;
 
@@ -71,475 +72,19 @@ async fn concurrent_first_sqlite_migrations_serialize_before_reading_versions() 
     race_migrations(&uri).await;
 }
 
-async fn verify_user_tag_backfill(uri: &str) {
-    use sea_orm::sea_query::{Alias, Query};
-    use sea_orm::{ConnectionTrait, EntityTrait};
-    use serde_json::json;
-    use uuid::Uuid;
-    use yorishiro::models::user_users;
-
-    let db = Database::connect(uri).await.unwrap();
-    let old_versions = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(old_versions).unwrap()))
-        .await
-        .unwrap();
-    let names = [Some("  Émilie \"Example\"  "), None];
-    let mut users = Vec::new();
-    for (index, name) in names.into_iter().enumerate() {
-        let id = Uuid::now_v7();
-        let row = Query::insert()
-            .into_table(Alias::new("user_users"))
-            .columns(["id", "email", "password_hash", "display_name", "created_at"].map(Alias::new))
-            .values_panic([
-                id.into(),
-                format!("legacy-{index}@example.com").into(),
-                "legacy-hash".into(),
-                name.into(),
-                chrono::Utc::now().fixed_offset().into(),
-            ])
-            .to_owned();
-        db.execute(&row).await.unwrap();
-        users.push((id, name));
-    }
-    Migrator::up(&db, None).await.unwrap();
-    for (id, name) in users {
-        let user = user_users::Entity::find_by_id(id)
-            .one(&db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(user.id, id);
-        assert_eq!(
-            user.resource_tags,
-            name.map_or_else(|| json!({}), |name| json!({"Name": name})),
-        );
-    }
-    db.close().await.unwrap();
-}
-
-async fn verify_resource_name_backfill(uri: &str) {
-    use sea_orm::sea_query::{Alias, Query, Value};
-    use sea_orm::{ConnectionTrait, EntityTrait};
-    use serde_json::json;
-    use uuid::Uuid;
-    use yorishiro::models::{access_keys, tenant_tenants, workspace_workspaces};
-
-    let db = Database::connect(uri).await.unwrap();
-    let before = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
-        .await
-        .unwrap();
-    let (tenant, workspace, key) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    let now = chrono::Utc::now().fixed_offset();
-    for (table, columns, values) in [
-        (
-            "tenant_tenants",
-            vec!["id", "name", "created_at"],
-            vec![tenant.into(), "old tenant".into(), now.into()],
-        ),
-        (
-            "workspace_workspaces",
-            vec!["id", "tenant_id", "name", "created_at"],
-            vec![
-                workspace.into(),
-                tenant.into(),
-                "old workspace".into(),
-                now.into(),
-            ],
-        ),
-        (
-            "access_keys",
-            vec![
-                "id",
-                "tenant_id",
-                "name",
-                "created_at",
-                "key_hash",
-                "key_prefix",
-            ],
-            vec![
-                key.into(),
-                tenant.into(),
-                "old key".into(),
-                now.into(),
-                Value::from(vec![1_u8]),
-                "test".into(),
-            ],
-        ),
-    ] {
-        let row = Query::insert()
-            .into_table(Alias::new(table))
-            .columns(columns.into_iter().map(Alias::new))
-            .values_panic(values.into_iter().map(Into::into))
-            .to_owned();
-        db.execute(&row).await.unwrap();
-    }
-    verify_policy_name_collisions(&db, tenant, now).await;
-    let tenant = tenant_tenants::Entity::find_by_id(tenant)
-        .one(&db)
-        .await
-        .unwrap()
-        .unwrap();
-    let workspace = workspace_workspaces::Entity::find_by_id(workspace)
-        .one(&db)
-        .await
-        .unwrap()
-        .unwrap();
-    let key = access_keys::Entity::find_by_id(key)
-        .one(&db)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(tenant.resource_tags, json!({"Name":"old tenant"}));
-    assert_eq!(workspace.resource_tags, json!({"Name":"old workspace"}));
-    assert_eq!(
-        workspace.name,
-        format!("workspace-{}", workspace.id.simple())
-    );
-    assert_eq!(workspace.name_key, workspace.name);
-    assert_eq!(key.resource_tags, json!({"Name":"old key"}));
-    db.close().await.unwrap();
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "keep the legacy policy and attachment fixture with its migration assertions"
-)]
-async fn verify_policy_name_collisions(
-    db: &sea_orm::DatabaseConnection,
-    tenant: uuid::Uuid,
-    now: chrono::DateTime<chrono::FixedOffset>,
-) {
-    use sea_orm::ConnectionTrait;
-    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-    use uuid::Uuid;
-
-    let [first, renamed, occupied, group, attachment] = std::array::from_fn(|_| Uuid::new_v4());
-    let occupied_name = format!("policy-{}", renamed.simple());
-    for (id, name, created_at) in [
-        (first, "Reader", now - chrono::Duration::seconds(1)),
-        (renamed, "reader", now),
-        (occupied, &occupied_name, now),
-    ] {
-        db.execute(
-            &Query::insert()
-                .into_table(Alias::new("iam_policies"))
-                .columns(["id", "tenant_id", "name", "created_at", "updated_at"].map(Alias::new))
-                .values_panic([
-                    id.into(),
-                    tenant.into(),
-                    name.into(),
-                    created_at.into(),
-                    now.into(),
-                ])
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    }
-    for (table, columns, values) in [
-        (
-            "iam_groups",
-            vec![
-                "id",
-                "tenant_id",
-                "name",
-                "name_key",
-                "created_at",
-                "updated_at",
-            ],
-            vec![
-                group.into(),
-                tenant.into(),
-                "readers".into(),
-                "readers".into(),
-                now.into(),
-                now.into(),
-            ],
-        ),
-        (
-            "iam_group_policy_attachments",
-            vec!["id", "tenant_id", "group_id", "policy_id", "created_at"],
-            vec![
-                attachment.into(),
-                tenant.into(),
-                group.into(),
-                renamed.into(),
-                now.into(),
-            ],
-        ),
-    ] {
-        db.execute(
-            &Query::insert()
-                .into_table(Alias::new(table))
-                .columns(columns.into_iter().map(Alias::new))
-                .values_panic(values)
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    }
-    Migrator::up(db, None).await.unwrap();
-    for (id, expected) in [
-        (first, "Reader".to_owned()),
-        (renamed, format!("{occupied_name}-1")),
-        (occupied, occupied_name),
-    ] {
-        let row = db
-            .query_one(
-                Query::select()
-                    .columns(["name", "name_key"].map(Alias::new))
-                    .from(Alias::new("iam_policies"))
-                    .and_where(Expr::col(Alias::new("id")).eq(id)),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.try_get::<String>("", "name").unwrap(), expected);
-        assert_eq!(
-            row.try_get::<String>("", "name_key").unwrap(),
-            expected.to_ascii_lowercase()
-        );
-    }
-    let row = db
-        .query_one(
-            Query::select()
-                .column(Alias::new("policy_id"))
-                .from(Alias::new("iam_group_policy_attachments"))
-                .and_where(Expr::col(Alias::new("id")).eq(attachment)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.try_get::<Uuid>("", "policy_id").unwrap(), renamed);
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one legacy template and its four references must cross the same migration"
-)]
-async fn verify_template_references(uri: &str) {
-    use sea_orm::ConnectionTrait;
-    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, Value};
-    use serde_json::json;
-    use uuid::Uuid;
-
-    let db = Database::connect(uri).await.unwrap();
-    let before = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
-        .await
-        .unwrap();
-
-    let official = Uuid::nil();
-    let [legacy, tenant, fork, version, review, workspace, schema] =
-        std::array::from_fn(|_| Uuid::now_v7());
-    let now = chrono::Utc::now().fixed_offset();
-    let definition = json!({"name":"general-notes","entity_types":{}});
-    let insert = |table: &str, columns: &[&str], values: Vec<Value>| {
-        Query::insert()
-            .into_table(Alias::new(table))
-            .columns(columns.iter().map(|column| Alias::new(*column)))
-            .values_panic(values.into_iter().map(Into::into))
-            .to_owned()
-    };
-    for id in [official, tenant] {
-        db.execute(&insert(
-            "tenant_tenants",
-            &["id", "name", "created_at"],
-            vec![id.into(), "legacy tenant".into(), now.into()],
-        ))
-        .await
-        .unwrap();
-    }
-    let templates = [
-        (legacy, official, "general-notes", None),
-        (fork, tenant, "fork", Some(legacy)),
-    ];
-    for (id, owner, name, parent) in templates {
-        db.execute(&insert(
-            "template_templates",
-            &[
-                "id",
-                "tenant_id",
-                "name",
-                "definition",
-                "tags",
-                "fork_of",
-                "created_at",
-                "updated_at",
-            ],
-            vec![
-                id.into(),
-                owner.into(),
-                name.into(),
-                definition.clone().into(),
-                json!(["notes"]).into(),
-                parent.into(),
-                now.into(),
-                now.into(),
-            ],
-        ))
-        .await
-        .unwrap();
-    }
-    for (table, row) in [
-        (
-            "template_versions",
-            insert(
-                "template_versions",
-                &[
-                    "id",
-                    "template_id",
-                    "version",
-                    "definition",
-                    "status",
-                    "created_at",
-                ],
-                vec![
-                    version.into(),
-                    legacy.into(),
-                    1.into(),
-                    definition.clone().into(),
-                    "stable".into(),
-                    now.into(),
-                ],
-            ),
-        ),
-        (
-            "template_reviews",
-            insert(
-                "template_reviews",
-                &[
-                    "id",
-                    "template_id",
-                    "tenant_id",
-                    "rating",
-                    "created_at",
-                    "updated_at",
-                ],
-                vec![
-                    review.into(),
-                    legacy.into(),
-                    tenant.into(),
-                    5_i16.into(),
-                    now.into(),
-                    now.into(),
-                ],
-            ),
-        ),
-        (
-            "workspace_workspaces",
-            insert(
-                "workspace_workspaces",
-                &["id", "tenant_id", "name", "created_at"],
-                vec![
-                    workspace.into(),
-                    tenant.into(),
-                    "legacy workspace".into(),
-                    now.into(),
-                ],
-            ),
-        ),
-        (
-            "schema_schemas",
-            insert(
-                "schema_schemas",
-                &[
-                    "id",
-                    "workspace_id",
-                    "tenant_id",
-                    "name",
-                    "definition",
-                    "origin_template_id",
-                    "created_at",
-                ],
-                vec![
-                    schema.into(),
-                    workspace.into(),
-                    tenant.into(),
-                    "general-notes".into(),
-                    definition.into(),
-                    legacy.into(),
-                    now.into(),
-                ],
-            ),
-        ),
-    ] {
-        db.execute(&row)
-            .await
-            .unwrap_or_else(|err| panic!("insert {table}: {err}"));
-    }
-
-    Migrator::up(&db, None).await.unwrap();
-    let expected = Uuid::parse_str("22374310-21f5-4437-b28e-24b9763bcd19").unwrap();
-    for (table, column, id) in [
-        ("template_templates", "fork_of", fork),
-        ("template_versions", "template_id", version),
-        ("template_reviews", "template_id", review),
-        ("schema_schemas", "origin_template_id", schema),
-    ] {
-        let row = db
-            .query_one(
-                Query::select()
-                    .column(Alias::new(column))
-                    .from(Alias::new(table))
-                    .and_where(Expr::col(Alias::new("id")).eq(id)),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            row.try_get::<Uuid>("", column).unwrap(),
-            expected,
-            "{table}.{column}"
-        );
-    }
-    let mut listing = Query::select();
-    listing
-        .columns(["id", "categories", "resource_tags"].map(Alias::new))
-        .from(Alias::new("template_templates"))
-        .and_where(Expr::col(Alias::new("tenant_id")).eq(official));
-    let rows = db.query_all(&listing).await.unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].try_get::<Uuid>("", "id").unwrap(), expected);
-    assert_eq!(
-        rows[0]
-            .try_get::<serde_json::Value>("", "categories")
-            .unwrap(),
-        json!(["notes"])
-    );
-    assert_eq!(
-        rows[0]
-            .try_get::<serde_json::Value>("", "resource_tags")
-            .unwrap(),
-        json!({})
-    );
-    db.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn template_migration_preserves_references_to_official_templates() {
-    let _environment = crate::EnvironmentRead::enter();
+/// Runs `check` against an empty database of the backend under test.
+async fn on_empty_database(check: impl for<'a> Fn(&'a str) -> BoxFuture<'a, ()> + Send + Sync) {
     if crate::require_sqlite_backend() {
         yorishiro::db::register_sqlite_extensions();
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("templates.sqlite");
-        verify_template_references(&format!("sqlite://{}?mode=rwc", path.display())).await;
+        let path = directory.path().join("migrations.sqlite");
+        check(&format!("sqlite://{}?mode=rwc", path.display())).await;
     } else {
         let config = App::load_config(&loco_rs::environment::Environment::Test)
             .await
             .unwrap();
         let uri = crate::requests::postgres::create(&config.database.uri).await;
-        let outcome = std::panic::AssertUnwindSafe(verify_template_references(&uri))
+        let outcome = std::panic::AssertUnwindSafe(check(&uri))
             .catch_unwind()
             .await;
         crate::requests::postgres::drop(&uri).await;
@@ -549,30 +94,91 @@ async fn template_migration_preserves_references_to_official_templates() {
     }
 }
 
+const LAST_REPLACED: &str = "m20261223_000036_entity_evidence";
+
+/// Rewrites the history as one that a build from before the baseline recorded.
+async fn record_replaced_history(db: &sea_orm::DatabaseConnection, versions: &[&str]) {
+    db.execute_unprepared("DELETE FROM seaql_migrations")
+        .await
+        .unwrap();
+    for version in versions {
+        db.execute_unprepared(&format!(
+            "INSERT INTO seaql_migrations (version, applied_at) VALUES ('{version}', 1)"
+        ))
+        .await
+        .unwrap();
+    }
+}
+
+async fn recorded_versions(db: &sea_orm::DatabaseConnection) -> Vec<String> {
+    Migrator::get_migration_models(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|model| model.version)
+        .collect()
+}
+
+async fn verify_history_adoption(uri: &str) {
+    let db = Database::connect(uri).await.unwrap();
+    // The baseline alone is the schema the replaced history produced.
+    let baseline = Migrator::migrations()
+        .iter()
+        .filter(|migration| migration.name() < "m20261225")
+        .count();
+    Migrator::up(&db, Some(u32::try_from(baseline).unwrap()))
+        .await
+        .unwrap();
+
+    let short = [
+        "m20261020_000000_tenancy",
+        "m20261222_000035_template_marketplace_metadata",
+    ];
+    record_replaced_history(&db, &short).await;
+    for error in [
+        Migrator::up(&db, None).await.unwrap_err(),
+        Migrator::status(&db).await.unwrap_err(),
+    ] {
+        assert!(error.to_string().contains(LAST_REPLACED), "{error}");
+    }
+    assert_eq!(recorded_versions(&db).await, short);
+
+    record_replaced_history(&db, &["m20261020_000000_tenancy", LAST_REPLACED]).await;
+    Migrator::status(&db).await.unwrap();
+    db.close().await.unwrap();
+    // Two processes starting together adopt the history once, and a third start changes nothing.
+    race_migrations(uri).await;
+    let db = Database::connect(uri).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    let expected: Vec<String> = Migrator::migrations()
+        .iter()
+        .map(|migration| migration.name().to_owned())
+        .collect();
+    assert_eq!(recorded_versions(&db).await, expected);
+    Migrator::status(&db).await.unwrap();
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn replaced_history_is_adopted_and_an_older_one_is_refused() {
+    let _environment = crate::EnvironmentRead::enter();
+    on_empty_database(|uri| Box::pin(verify_history_adoption(uri))).await;
+}
+
 #[expect(
     clippy::too_many_lines,
-    reason = "seed legacy versions and their references before applying the migration"
+    reason = "one seeded workspace pair serves every reference it can violate"
 )]
-async fn verify_schema_reference_backfill(uri: &str) {
-    use sea_orm::ConnectionTrait;
+async fn verify_schema_references(uri: &str) {
     use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, Value};
     use serde_json::json;
     use uuid::Uuid;
 
     let db = Database::connect(uri).await.unwrap();
-    let before = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == "m20261212_000027_schema_identity")
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
-        .await
-        .unwrap();
+    Migrator::up(&db, None).await.unwrap();
 
-    let [tenant, workspace, archived, active, entity, snapshot, job] =
-        std::array::from_fn(|_| Uuid::new_v4());
-    let [fork_workspace, fork_schema, fork, fork_head, relation] =
-        std::array::from_fn(|_| Uuid::new_v4());
-    let orphan = Uuid::new_v4();
+    let [tenant, workspace, archived, active, entity] = std::array::from_fn(|_| Uuid::new_v4());
+    let [fork_workspace, fork_schema, fork, fork_head] = std::array::from_fn(|_| Uuid::new_v4());
     let now = chrono::Utc::now().fixed_offset();
     let insert = |table: &str, columns: &[&str], values: Vec<Value>| {
         Query::insert()
@@ -588,24 +194,44 @@ async fn verify_schema_reference_backfill(uri: &str) {
     ))
     .await
     .unwrap();
-    for id in [workspace, fork_workspace] {
+    for (id, name) in [(workspace, "source"), (fork_workspace, "fork")] {
         db.execute(&insert(
             "workspace_workspaces",
-            &["id", "tenant_id", "created_at"],
-            vec![id.into(), tenant.into(), now.into()],
+            &["id", "tenant_id", "name", "name_key", "created_at"],
+            vec![
+                id.into(),
+                tenant.into(),
+                name.into(),
+                name.into(),
+                now.into(),
+            ],
         ))
         .await
         .unwrap();
     }
-    let definition = |name: &str| {
-        json!({"name":name,"entity_types":{"Note":{
-            "fields":{"tags":{"type":"array","items":{"type":"string"}}}
-        }}})
-    };
-    for (workspace, id, version, name, status) in [
-        (workspace, archived, 1, "original", "archived"),
-        (workspace, active, 1, "revised", "active"),
-        (fork_workspace, fork_schema, 1, "original", "active"),
+    for (body, workspace, name) in [
+        (active, workspace, "source"),
+        (fork_schema, fork_workspace, "fork"),
+    ] {
+        db.execute(&insert(
+            "schema_bodies",
+            &["id", "workspace_id", "tenant_id", "name", "name_key"],
+            vec![
+                body.into(),
+                workspace.into(),
+                tenant.into(),
+                name.into(),
+                name.into(),
+            ],
+        ))
+        .await
+        .unwrap();
+    }
+    let definition = |name: &str| json!({"name":name,"entity_types":{}});
+    for (id, workspace, body, version, status) in [
+        (archived, workspace, active, 1, "archived"),
+        (active, workspace, active, 2, "active"),
+        (fork_schema, fork_workspace, fork_schema, 1, "active"),
     ] {
         db.execute(&insert(
             "schema_schemas",
@@ -613,6 +239,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
                 "id",
                 "tenant_id",
                 "workspace_id",
+                "schema_body_id",
                 "name",
                 "version",
                 "status",
@@ -623,25 +250,17 @@ async fn verify_schema_reference_backfill(uri: &str) {
                 id.into(),
                 tenant.into(),
                 workspace.into(),
-                name.into(),
+                body.into(),
+                "note".into(),
                 version.into(),
                 status.into(),
-                definition(name).into(),
+                definition("note").into(),
                 now.into(),
             ],
         ))
         .await
         .unwrap();
     }
-    db.execute(
-        &Query::update()
-            .table(Alias::new("workspace_workspaces"))
-            .value(Alias::new("schema_id"), archived)
-            .and_where(Expr::col(Alias::new("id")).eq(workspace))
-            .to_owned(),
-    )
-    .await
-    .unwrap();
     db.execute(&insert(
         "entity_entities",
         &[
@@ -658,10 +277,10 @@ async fn verify_schema_reference_backfill(uri: &str) {
         vec![
             entity.into(),
             workspace.into(),
-            archived.into(),
-            1.into(),
+            active.into(),
+            2.into(),
             "Note".into(),
-            json!({"tags":["live"]}).into(),
+            json!({}).into(),
             "token".into(),
             now.into(),
             now.into(),
@@ -669,35 +288,6 @@ async fn verify_schema_reference_backfill(uri: &str) {
     ))
     .await
     .unwrap();
-    // The active row supplies the body ID, but a snapshot for a missing version stays unresolved.
-    for (id, legacy_schema, legacy_version) in [(snapshot, archived, 1), (orphan, active, 2)] {
-        db.execute(&insert(
-            "entity_snapshots",
-            &[
-                "id",
-                "workspace_id",
-                "schema_id",
-                "schema_version",
-                "entity_id",
-                "job_id",
-                "data",
-                "created_at",
-            ],
-            vec![
-                id.into(),
-                workspace.into(),
-                legacy_schema.into(),
-                legacy_version.into(),
-                entity.into(),
-                job.into(),
-                json!({"tags":["before"]}).into(),
-                now.into(),
-            ],
-        ))
-        .await
-        .unwrap();
-    }
-
     db.execute(&insert(
         "workspace_schema_forks",
         &[
@@ -705,10 +295,11 @@ async fn verify_schema_reference_backfill(uri: &str) {
             "tenant_id",
             "workspace_id",
             "source_workspace_id",
-            "source_schema_id",
+            "source_schema_body_id",
             "source_schema_version",
             "source_schema_name",
-            "fork_schema_id",
+            "fork_schema_body_id",
+            "fork_schema_version",
             "created_at",
             "updated_at",
         ],
@@ -717,10 +308,11 @@ async fn verify_schema_reference_backfill(uri: &str) {
             tenant.into(),
             fork_workspace.into(),
             workspace.into(),
-            archived.into(),
-            1.into(),
-            "original".into(),
+            active.into(),
+            2.into(),
+            "note".into(),
             fork_schema.into(),
+            1.into(),
             now.into(),
             now.into(),
         ],
@@ -734,7 +326,8 @@ async fn verify_schema_reference_backfill(uri: &str) {
             "tenant_id",
             "workspace_id",
             "fork_id",
-            "schema_id",
+            "schema_body_id",
+            "schema_version",
             "created_at",
         ],
         vec![
@@ -743,87 +336,14 @@ async fn verify_schema_reference_backfill(uri: &str) {
             fork_workspace.into(),
             fork.into(),
             fork_schema.into(),
+            1.into(),
             now.into(),
         ],
     ))
     .await
     .unwrap();
 
-    db.execute(&insert(
-        "entity_relations",
-        &[
-            "id",
-            "workspace_id",
-            "source_id",
-            "target_id",
-            "relation_type",
-            "created_at",
-        ],
-        vec![
-            relation.into(),
-            workspace.into(),
-            entity.into(),
-            entity.into(),
-            "related".into(),
-            now.into(),
-        ],
-    ))
-    .await
-    .unwrap();
-    Migrator::up(&db, None).await.unwrap();
-    for body in [active, fork_schema] {
-        let row = db
-            .query_one(
-                Query::select()
-                    .columns(["tenant_id", "name", "name_key"].map(Alias::new))
-                    .from(Alias::new("schema_bodies"))
-                    .and_where(Expr::col(Alias::new("id")).eq(body)),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let expected = format!("schema-{}", body.simple());
-        assert_eq!(row.try_get::<Uuid>("", "tenant_id").unwrap(), tenant);
-        assert_eq!(row.try_get::<String>("", "name").unwrap(), expected);
-        assert_eq!(row.try_get::<String>("", "name_key").unwrap(), expected);
-    }
-    let orphan_row = db
-        .query_one(
-            Query::select()
-                .columns(["schema_id", "unresolved_schema_id", "data"].map(Alias::new))
-                .from(Alias::new("entity_snapshots"))
-                .and_where(Expr::col(Alias::new("id")).eq(orphan)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        orphan_row.try_get::<Option<Uuid>>("", "schema_id").unwrap(),
-        None
-    );
-    assert_eq!(
-        orphan_row
-            .try_get::<Uuid>("", "unresolved_schema_id")
-            .unwrap(),
-        active
-    );
-    assert_eq!(
-        orphan_row.try_get::<serde_json::Value>("", "data").unwrap(),
-        json!({"tags":["before"]})
-    );
-    let row = db
-        .query_one(
-            Query::select()
-                .columns(["source_id", "target_id"].map(Alias::new))
-                .from(Alias::new("entity_relations"))
-                .and_where(Expr::col(Alias::new("id")).eq(relation)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.try_get::<Uuid>("", "source_id").unwrap(), entity);
-    assert_eq!(row.try_get::<Uuid>("", "target_id").unwrap(), entity);
-    for (body, version) in [(active, 99), (fork_schema, 1), (archived, 1)] {
+    for (body, version) in [(active, 99), (fork_schema, 1), (archived, 2)] {
         let error = db
             .execute(
                 &Query::update()
@@ -861,94 +381,6 @@ async fn verify_schema_reference_backfill(uri: &str) {
             .contains("not null"),
         "{error}"
     );
-    for (table, id, body_column, version_column, expected_body, version) in [
-        (
-            "schema_bodies",
-            active,
-            "id",
-            "last_issued_version",
-            active,
-            2,
-        ),
-        (
-            "schema_bodies",
-            fork_schema,
-            "id",
-            "last_issued_version",
-            fork_schema,
-            1,
-        ),
-        (
-            "entity_entities",
-            entity,
-            "schema_id",
-            "schema_version",
-            active,
-            2,
-        ),
-        (
-            "entity_snapshots",
-            snapshot,
-            "schema_id",
-            "schema_version",
-            active,
-            2,
-        ),
-        (
-            "workspace_schema_forks",
-            fork,
-            "source_schema_body_id",
-            "source_schema_version",
-            active,
-            2,
-        ),
-        (
-            "workspace_schema_forks",
-            fork,
-            "fork_schema_body_id",
-            "fork_schema_version",
-            fork_schema,
-            1,
-        ),
-        (
-            "workspace_schema_fork_heads",
-            fork_head,
-            "schema_body_id",
-            "schema_version",
-            fork_schema,
-            1,
-        ),
-    ] {
-        let row = db
-            .query_one(
-                Query::select()
-                    .columns([body_column, version_column].map(Alias::new))
-                    .from(Alias::new(table))
-                    .and_where(Expr::col(Alias::new("id")).eq(id)),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.try_get::<Uuid>("", body_column).unwrap(), expected_body);
-        assert_eq!(row.try_get::<i32>("", version_column).unwrap(), version);
-    }
-    for (table, column) in [
-        ("schema_bodies", "active_version"),
-        ("workspace_workspaces", "schema_id"),
-        ("workspace_workspaces", "schema_body_id"),
-        ("workspace_workspaces", "schema_version"),
-        ("workspace_schema_forks", "source_schema_id"),
-        ("workspace_schema_forks", "fork_schema_id"),
-        ("workspace_schema_fork_heads", "schema_id"),
-    ] {
-        assert!(
-            !SchemaManager::new(&db)
-                .has_column(table, column)
-                .await
-                .unwrap(),
-            "{table}.{column}"
-        );
-    }
     let active_conflict = db
         .execute(
             &Query::update()
@@ -1056,87 +488,13 @@ async fn verify_schema_reference_backfill(uri: &str) {
             .contains("foreign key"),
         "{invalid_head}"
     );
-    let versions = db
-        .query_all(
-            Query::select()
-                .columns(["schema_body_id", "name", "definition"].map(Alias::new))
-                .from(Alias::new("schema_schemas"))
-                .and_where(Expr::col(Alias::new("workspace_id")).eq(workspace)),
-        )
-        .await
-        .unwrap();
-    assert_eq!(versions.len(), 2);
-    for row in versions {
-        assert_eq!(row.try_get::<Uuid>("", "schema_body_id").unwrap(), active);
-        let name = row.try_get::<String>("", "name").unwrap();
-        assert_eq!(
-            row.try_get::<serde_json::Value>("", "definition").unwrap(),
-            definition(&name)
-        );
-    }
     db.close().await.unwrap();
 }
 
 #[tokio::test]
-async fn schema_migration_backfills_body_and_exact_version_references() {
+async fn schema_references_name_an_exact_version_of_their_own_workspace() {
     let _environment = crate::EnvironmentRead::enter();
-    if crate::require_sqlite_backend() {
-        yorishiro::db::register_sqlite_extensions();
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("schemas.sqlite");
-        verify_schema_reference_backfill(&format!("sqlite://{}?mode=rwc", path.display())).await;
-    } else {
-        let config = App::load_config(&loco_rs::environment::Environment::Test)
-            .await
-            .unwrap();
-        let uri = crate::requests::postgres::create(&config.database.uri).await;
-        let outcome = std::panic::AssertUnwindSafe(verify_schema_reference_backfill(&uri))
-            .catch_unwind()
-            .await;
-        crate::requests::postgres::drop(&uri).await;
-        if let Err(panic) = outcome {
-            std::panic::resume_unwind(panic);
-        }
-    }
-}
-
-#[tokio::test]
-async fn user_display_names_migrate_to_name_tags() {
-    let _environment = crate::EnvironmentRead::enter();
-    if crate::require_sqlite_backend() {
-        yorishiro::db::register_sqlite_extensions();
-        let directory = tempfile::tempdir().unwrap();
-        let uri = format!(
-            "sqlite://{}?mode=rwc",
-            directory.path().join("user-tags.sqlite").display()
-        );
-        verify_user_tag_backfill(&uri).await;
-        verify_resource_name_backfill(&format!(
-            "sqlite://{}?mode=rwc",
-            directory.path().join("resource-tags.sqlite").display()
-        ))
-        .await;
-    } else {
-        let config = App::load_config(&loco_rs::environment::Environment::Test)
-            .await
-            .unwrap();
-        let uri = crate::requests::postgres::create(&config.database.uri).await;
-        let outcome = std::panic::AssertUnwindSafe(verify_user_tag_backfill(&uri))
-            .catch_unwind()
-            .await;
-        crate::requests::postgres::drop(&uri).await;
-        if let Err(panic) = outcome {
-            std::panic::resume_unwind(panic);
-        }
-        let uri = crate::requests::postgres::create(&config.database.uri).await;
-        let outcome = std::panic::AssertUnwindSafe(verify_resource_name_backfill(&uri))
-            .catch_unwind()
-            .await;
-        crate::requests::postgres::drop(&uri).await;
-        if let Err(panic) = outcome {
-            std::panic::resume_unwind(panic);
-        }
-    }
+    on_empty_database(|uri| Box::pin(verify_schema_references(uri))).await;
 }
 
 #[tokio::test]
@@ -1163,16 +521,6 @@ async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_le
         ] {
             assert!(names.iter().any(|name| name == index), "{index}");
         }
-        for index in [
-            "entity_embeddings_workspace_idx",
-            "schema_schemas_workspace_id_idx",
-            "template_templates_tenant_id_idx",
-            "template_reviews_template_idx",
-            "template_versions_template_idx",
-            "workspace_schema_forks_workspace_idx",
-        ] {
-            assert!(!names.iter().any(|name| name == index), "{index}");
-        }
         if backend == DbBackend::Postgres {
             let granted = ctx
                 .db
@@ -1186,185 +534,7 @@ async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_le
                 .try_get::<bool>("", "granted")
                 .unwrap();
             assert!(!granted);
-            // Only the two-argument authentication function is called, so the one-argument form is gone.
-            let legacy = ctx
-                .db
-                .query_one_raw(Statement::from_string(
-                    backend,
-                    "SELECT to_regprocedure('authenticate_access_key(bytea)') IS NOT NULL AS present",
-                ))
-                .await
-                .unwrap()
-                .unwrap()
-                .try_get::<bool>("", "present")
-                .unwrap();
-            assert!(!legacy);
         }
     })
     .await;
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "the round trip reads as one sequence: apply, inspect, roll back, reapply"
-)]
-async fn verify_memory_provenance_migration(uri: &str) {
-    use sea_orm::{ConnectionTrait, DbBackend, Statement};
-
-    let db = Database::connect(uri).await.unwrap();
-    // Apply exactly through the memory provenance migration; later migrations must not change this round trip.
-    let provenance = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name().starts_with("m20261218_000032"))
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(provenance).unwrap()))
-        .await
-        .unwrap();
-    Migrator::up(&db, Some(1)).await.unwrap();
-    let backend = db.get_database_backend();
-    let columns = async |table: &str| -> Vec<String> {
-        let sql = if backend == DbBackend::Postgres {
-            format!(
-                "SELECT column_name AS name FROM information_schema.columns \
-                 WHERE table_schema = current_schema() AND table_name = '{table}'"
-            )
-        } else {
-            format!("SELECT name FROM pragma_table_info('{table}')")
-        };
-        db.query_all_raw(Statement::from_string(backend, sql))
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| row.try_get::<String>("", "name").unwrap())
-            .collect()
-    };
-    let has_reference_check = async || -> bool {
-        let sql = if backend == DbBackend::Postgres {
-            "SELECT pg_get_constraintdef(oid) AS sql FROM pg_constraint \
-             WHERE conname = 'content_relations_status_check'"
-                .to_owned()
-        } else {
-            "SELECT sql FROM sqlite_master \
-             WHERE type = 'table' AND name = 'entity_relations'"
-                .to_owned()
-        };
-        db.query_all_raw(Statement::from_string(backend, sql))
-            .await
-            .unwrap()
-            .iter()
-            .any(|row| {
-                row.try_get::<String>("", "sql")
-                    .unwrap()
-                    .contains("reference")
-            })
-    };
-
-    assert!(
-        columns("entity_entities")
-            .await
-            .iter()
-            .any(|name| name == "provenance")
-    );
-    let relation_columns = columns("entity_relations").await;
-    for column in [
-        "reference_version",
-        "reference_updated_at",
-        "referenced_at",
-        "verified_by",
-        "verification_method",
-        "verified_at",
-        "doubt_after",
-        "demotion_reason",
-        "demoted_at",
-    ] {
-        assert!(
-            relation_columns.iter().any(|name| name == column),
-            "{column}"
-        );
-    }
-    assert!(has_reference_check().await);
-
-    Migrator::down(&db, Some(1)).await.unwrap();
-    assert!(
-        !columns("entity_entities")
-            .await
-            .iter()
-            .any(|name| name == "provenance")
-    );
-    assert!(
-        !columns("entity_relations")
-            .await
-            .iter()
-            .any(|name| name == "reference_version")
-    );
-    assert!(!has_reference_check().await);
-
-    Migrator::up(&db, None).await.unwrap();
-    assert!(
-        columns("entity_entities")
-            .await
-            .iter()
-            .any(|name| name == "provenance")
-    );
-    assert!(
-        columns("entity_relations")
-            .await
-            .iter()
-            .any(|name| name == "reference_version")
-    );
-    assert!(has_reference_check().await);
-
-    // The role rename round trips too, with whatever migrations sit above it.
-    let rename = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name().starts_with("m20261222_000033"))
-        .unwrap();
-    let steps = u32::try_from(Migrator::migrations().len() - rename).unwrap();
-    Migrator::down(&db, Some(steps)).await.unwrap();
-    assert!(
-        !columns("access_keys")
-            .await
-            .iter()
-            .any(|name| name == "role_id")
-    );
-    assert!(
-        columns("access_keys")
-            .await
-            .iter()
-            .any(|name| name == "workload_role_id")
-    );
-    Migrator::up(&db, None).await.unwrap();
-    assert!(
-        columns("access_keys")
-            .await
-            .iter()
-            .any(|name| name == "role_id")
-    );
-    db.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn memory_provenance_migration_round_trips_on_both_backends() {
-    let _environment = crate::EnvironmentRead::enter();
-    if crate::require_sqlite_backend() {
-        yorishiro::db::register_sqlite_extensions();
-        let directory = tempfile::tempdir().unwrap();
-        let uri = format!(
-            "sqlite://{}?mode=rwc",
-            directory.path().join("memory-provenance.sqlite").display()
-        );
-        verify_memory_provenance_migration(&uri).await;
-    } else {
-        let config = App::load_config(&loco_rs::environment::Environment::Test)
-            .await
-            .unwrap();
-        let uri = crate::requests::postgres::create(&config.database.uri).await;
-        let outcome = std::panic::AssertUnwindSafe(verify_memory_provenance_migration(&uri))
-            .catch_unwind()
-            .await;
-        crate::requests::postgres::drop(&uri).await;
-        if let Err(panic) = outcome {
-            std::panic::resume_unwind(panic);
-        }
-    }
 }
