@@ -612,7 +612,7 @@ pub(crate) async fn create_schema_with_status(
     };
 
     if let Some(template_id) = origin_template_id {
-        let key = crate::models::template_templates::origin_lock_key(template_id);
+        let key = crate::models::template_templates::deletion_lock_key(template_id);
         crate::db::lock_for_share(conn, &key).await.internal()?;
     }
 

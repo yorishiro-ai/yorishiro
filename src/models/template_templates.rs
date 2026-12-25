@@ -629,8 +629,8 @@ pub async fn update_template(
 
 /// The advisory lock shared by schemas recording this template as their origin and held alone by its deletion.
 /// Both take it before touching any schema row, so they cannot deadlock.
-pub(crate) fn origin_lock_key(template_id: Uuid) -> String {
-    format!("template-origin:{template_id}")
+pub(crate) fn deletion_lock_key(template_id: Uuid) -> String {
+    format!("template-deletion:{template_id}")
 }
 
 /// Deletes a template.
@@ -649,7 +649,7 @@ pub(crate) async fn delete_template(
         .is_some();
     if owned {
         // Waits for schemas still being created from this template, so that they are detached too.
-        crate::db::lock_for_update(conn, &origin_lock_key(template_id))
+        crate::db::lock_for_update(conn, &deletion_lock_key(template_id))
             .await
             .internal()?;
         schema_schemas::detach_origins(
