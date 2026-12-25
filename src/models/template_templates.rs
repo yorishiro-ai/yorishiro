@@ -201,9 +201,10 @@ pub struct OfficialTemplate {
     pub definition: serde_json::Value,
 }
 
-/// Writes the official templates into the library as community-visible rows of the Official tenant.
+/// Makes the Official tenant's library match the built-in templates, as community-visible rows.
 ///
 /// Idempotent: the Official tenant and each row are created or refreshed in place.
+/// A row no longer built in is deleted with its marketplace versions and reviews; schemas created from it stay.
 /// A tenant lists and uses them like any community-visible template.
 pub async fn seed_official_library(
     conn: &impl ConnectionTrait,
@@ -225,6 +226,22 @@ pub async fn seed_official_library(
             title: template.definition.name,
             definition,
         });
+    }
+    let retired: Vec<Uuid> = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::TenantId.eq(OFFICIAL_TENANT_ID))
+        .filter(Column::Id.is_not_in(seeded.iter().map(|template| template.id)))
+        .into_tuple()
+        .all(conn)
+        .await
+        .internal()?;
+    for id in retired {
+        match delete_template(conn, OFFICIAL_TENANT_ID, id).await {
+            // Another starting process may have deleted it first.
+            Ok(()) | Err(YorishiroError::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
     }
     Ok(seeded)
 }

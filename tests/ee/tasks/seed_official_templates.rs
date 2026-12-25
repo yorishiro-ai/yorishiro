@@ -61,9 +61,10 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
         // A starting process publishes the official templates itself, so a fresh deployment's marketplace is not empty.
         App::before_run(&ctx).await.expect("Hooks::before_run");
 
-        let tenant = yorishiro::models::tenant_tenants::Model::find_by_id(&ctx.db, OFFICIAL_TENANT_ID)
-            .await
-            .unwrap();
+        let tenant =
+            yorishiro::models::tenant_tenants::Model::find_by_id(&ctx.db, OFFICIAL_TENANT_ID)
+                .await
+                .unwrap();
         assert_eq!(tenant.id, OFFICIAL_TENANT_ID);
 
         let second = official_templates::seed_official_templates(&ctx)
@@ -84,11 +85,16 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
         )
         .await
         .unwrap();
-        let templates = templates.into_iter().filter(|template| template.tenant_id == OFFICIAL_TENANT_ID).collect::<Vec<_>>();
+        let templates = templates
+            .into_iter()
+            .filter(|template| template.tenant_id == OFFICIAL_TENANT_ID)
+            .collect::<Vec<_>>();
         assert_eq!(templates.len(), built_in_count);
         for template in templates {
-            yorishiro::models::schema_schemas::metaschema::validate_definition(&template.definition)
-                .unwrap_or_else(|error| panic!("{}: {error}", template.title));
+            yorishiro::models::schema_schemas::metaschema::validate_definition(
+                &template.definition,
+            )
+            .unwrap_or_else(|error| panic!("{}: {error}", template.title));
             assert_eq!(template.id.get_version_num(), 4);
             let latest = yorishiro::edition::ee::models::marketplace::list_versions(
                 &ctx.db,
@@ -96,30 +102,41 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
                 template.id,
                 ListParams::new(Some(1), None),
             )
-                .await
-                .unwrap()
-                .into_iter()
-                .next()
-                .unwrap();
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
             assert_eq!(latest.status.as_db_str(), "stable");
-            if !matches!(template.title.as_str(), "task-management" | "worldbuilding") {
+            if !matches!(template.title.as_str(), "task-management" | "general-notes") {
                 continue;
             }
             let mut previous = latest.definition;
             if template.title == "task-management" {
                 for entity in ["client", "milestone", "assignee", "work_session", "handoff"] {
-                    previous["entity_types"].as_object_mut().unwrap().remove(entity);
+                    previous["entity_types"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove(entity);
                 }
                 for relation in [
-                    "for_client", "milestone_of", "targets_milestone", "assigned_to", "worked_on",
-                    "performed_by", "handoff_from", "handoff_to", "handoff_about",
+                    "for_client",
+                    "milestone_of",
+                    "targets_milestone",
+                    "assigned_to",
+                    "worked_on",
+                    "performed_by",
+                    "handoff_from",
+                    "handoff_to",
+                    "handoff_about",
                 ] {
-                    previous["relation_types"].as_object_mut().unwrap().remove(relation);
+                    previous["relation_types"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove(relation);
                 }
             } else {
-                previous["description"] = serde_json::json!(
-                    "Characters, locations, factions, and items for creative writing and TRPG worldbuilding"
-                );
+                previous["description"] = serde_json::json!("An earlier description");
             }
             // Simulate a version published by an older binary; the current publisher only ships current definitions.
             let updated = template_versions::Entity::update_many()
