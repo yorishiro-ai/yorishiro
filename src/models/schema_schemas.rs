@@ -584,10 +584,11 @@ pub(crate) async fn create_schema_with_status(
     // A workspace has one schema body with a fixed name. Each version carries the name from its definition.
     let name = definition.name.clone();
 
-    lock_version(conn, workspace_id).await?;
+    // Taken before the version lock, so that no creation waits for a template deletion while holding a workspace's version lock.
     crate::db::lock_for_share(conn, crate::models::template_templates::DELETION_LOCK)
         .await
         .internal()?;
+    lock_version(conn, workspace_id).await?;
 
     let previous = Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
