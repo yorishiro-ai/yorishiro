@@ -52,6 +52,8 @@ pub(crate) mod mcp_oauth_clients;
 // Schemas, forks and the template library.
 pub(crate) mod schema_bodies;
 pub mod schema_schemas;
+pub mod schema_trial_sightings;
+pub mod schema_trials;
 pub mod template_reviews;
 pub mod template_templates;
 pub mod template_versions;
@@ -90,5 +92,3 @@ pub mod compute_daily_token_usage;
 pub mod entity_reference_counts;
 pub mod stripe_events;
 pub mod tenant_billing;
-pub mod schema_trial_sightings;
-pub mod schema_trials;

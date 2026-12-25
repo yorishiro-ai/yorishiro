@@ -13,6 +13,7 @@ pub mod import;
 pub(crate) mod policies;
 pub mod relations;
 pub(crate) mod roles;
+pub(crate) mod schema_trials;
 pub mod schemas;
 pub mod search;
 pub(crate) mod setup;

@@ -1,22 +1,7 @@
-use sea_orm::entity::prelude::*;
-pub use super::_entities::schema_trial_sightings::{ActiveModel, Model, Entity};
-pub type SchemaTrialSightings = Entity;
+//! The `schema_trial_sightings` table: each time a trial's subject was needed, in which scene and why.
+//!
+//! `schema_trials` owns the reads and writes, since a sighting has no meaning without its trial.
 
-#[async_trait::async_trait]
-impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, _insert: bool) -> std::result::Result<Self, DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        Ok(self)
-    }
-}
+pub use super::_entities::schema_trial_sightings::{ActiveModel, Column, Entity, Model};
 
-// implement your read-oriented logic here
-impl Model {}
-
-// implement your write-oriented logic here
-impl ActiveModel {}
-
-// implement your custom finders, selectors oriented logic here
-impl Entity {}
+crate::models::stamped::stamped_behavior!(id, created);

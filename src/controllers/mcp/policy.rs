@@ -66,11 +66,14 @@ const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "list_relations",
     "list_stale_relations",
     "list_schema_versions",
+    "list_schema_trials",
+    "decide_schema_trial",
     "list_schemas",
     "patch_entity",
     "preview_migration",
     "recall_entity_context",
     "record_entity_reference",
+    "record_schema_trial",
     "reindex_workspace",
     "restore_entity_version",
     "retry_failed_embeddings",
@@ -185,10 +188,12 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
             .collect()
     });
     match name {
-        "get_schema_version" => Some(Action::GetSchema),
+        "get_schema_version" | "list_schema_trials" => Some(Action::GetSchema),
         "list_schema_versions" => Some(Action::ListSchemas),
+        "record_schema_trial" => Some(Action::RecordEntityReference),
         "delete_schema_version" => Some(Action::DeleteSchema),
         "follow_schema_fork" => Some(Action::UpdateSchemaFork),
+        "decide_schema_trial" => Some(Action::UpdateSchema),
         "list_entity_reference_summaries" => Some(Action::GetEntityReferenceSummary),
         "bulk_patch_entities" | "patch_each_entity" | "patch_entity" => Some(Action::UpdateEntity),
         "list_stale_relations" => Some(Action::ListRelations),
