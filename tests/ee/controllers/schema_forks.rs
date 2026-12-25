@@ -130,25 +130,21 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .assert_status(StatusCode::NO_CONTENT);
         let looker = fixtures::issue_tenant_key(&ctx, tenant_id, looker.id).await;
         let looker = format!("Bearer {looker}");
+        let mut answers = Vec::new();
         for id in [fork_id.clone(), Uuid::new_v4().to_string()] {
             let path = format!("/api/schema-forks/{id}");
-            request
-                .get(&path)
-                .add_header("Authorization", &looker)
-                .await
-                .assert_status(StatusCode::NOT_FOUND);
-            request
+            let read = request.get(&path);
+            let update = request
                 .patch(&path)
-                .add_header("Authorization", &looker)
-                .json(&serde_json::json!({"definition": fork["definition"]}))
-                .await
-                .assert_status(StatusCode::NOT_FOUND);
-            request
-                .delete(&path)
-                .add_header("Authorization", &looker)
-                .await
-                .assert_status(StatusCode::NOT_FOUND);
+                .json(&serde_json::json!({"definition": fork["definition"]}));
+            let delete = request.delete(&path);
+            for call in [read, update, delete] {
+                let response = call.add_header("Authorization", &looker).await;
+                response.assert_status(StatusCode::NOT_FOUND);
+                answers.push(response.text());
+            }
         }
+        assert_eq!(answers[..3], answers[3..]);
 
         let listed = request
             .get("/api/schema-forks")
