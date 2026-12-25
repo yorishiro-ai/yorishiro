@@ -264,3 +264,66 @@ async fn an_archived_memory_card_is_left_out_of_an_ordinary_search() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn deleting_a_template_detaches_a_schema_that_is_still_being_created_from_it() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, DbBackend, EntityTrait, TransactionTrait};
+    use yorishiro::models::_entities::schema_schemas;
+    use yorishiro::models::schema_schemas::{SchemaOrigin, create_schema};
+    use yorishiro::models::template_templates::{ActiveModel, Entity, seed_official_library};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        // SQLite has one writer at a time, so the two cannot overlap there.
+        if ctx.db.get_database_backend() != DbBackend::Postgres {
+            return;
+        }
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let built_in = seed_official_library(&ctx.db).await.unwrap();
+        let official = Entity::find_by_id(built_in[0].id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let retired = ActiveModel {
+            tenant_id: Set(official.tenant_id),
+            title: Set("retired".into()),
+            definition: Set(note_definition()),
+            visibility: Set("community".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let definition: yorishiro::models::schema_schemas::metaschema::MetaSchemaDefinition =
+            serde_json::from_value(note_definition()).unwrap();
+
+        let creating = ctx.db.begin().await.unwrap();
+        let (schema, _) = create_schema(
+            &creating,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            definition.clone(),
+            SchemaOrigin::FromTemplate {
+                id: retired.id,
+                snapshot: definition,
+            },
+        )
+        .await
+        .unwrap();
+        let (seeded, ()) = tokio::join!(seed_official_library(&ctx.db), async {
+            // Long enough for the deletion to reach the row the insert holds.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            creating.commit().await.unwrap();
+        });
+        seeded.unwrap();
+
+        let stored = schema_schemas::Entity::find_by_id(schema.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.origin_template_id, None);
+        assert_eq!(stored.origin_status, "detached");
+    })
+    .await;
+}
