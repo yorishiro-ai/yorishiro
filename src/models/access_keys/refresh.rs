@@ -118,32 +118,44 @@ impl Entity {
     /// Deletes every credential issued, directly or not, from `id`.
     ///
     /// One recursive statement collects the whole chain and deletes it, so the cost does not grow with the number of refresh rotations.
-    /// A recursive query is raw SQL because `SeaORM` cannot express one, and the same text runs on both backends.
     pub(crate) async fn delete_descendants(
         txn: &impl sea_orm::ConnectionTrait,
         id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let backend = txn.get_database_backend();
-        let placeholder = if backend == sea_orm::DatabaseBackend::Postgres {
-            "$1"
-        } else {
-            "?"
+        use sea_orm::sea_query::{
+            Alias, CommonTableExpression, Expr, ExprTrait, Query, UnionType, WithClause,
         };
-        let sql = format!(
-            "WITH RECURSIVE chain(id) AS (
-                SELECT id FROM access_keys WHERE session_issuer_key_id = {placeholder}
-                UNION
-                SELECT k.id FROM access_keys k JOIN chain c ON k.session_issuer_key_id = c.id
-            )
-            DELETE FROM access_keys WHERE id IN (SELECT id FROM chain)"
-        );
-        txn.execute_raw(sea_orm::Statement::from_sql_and_values(
-            backend,
-            sql,
-            [id.into()],
-        ))
-        .await
-        .internal()?;
+
+        let chain = Alias::new("chain");
+        let keys = Alias::new("access_keys");
+        let issuer = Alias::new("session_issuer_key_id");
+        let mut children = Query::select();
+        children
+            .column(Column::Id)
+            .from(keys.clone())
+            .and_where(Expr::col(issuer.clone()).eq(id));
+        let mut grandchildren = Query::select();
+        grandchildren
+            .expr(Expr::col((keys.clone(), Column::Id)))
+            .from(keys.clone())
+            .inner_join(
+                chain.clone(),
+                Expr::col((keys.clone(), issuer)).equals((chain.clone(), Column::Id)),
+            );
+        children.union(UnionType::Distinct, grandchildren);
+        let cte = CommonTableExpression::new()
+            .query(children)
+            .table_name(chain.clone())
+            .column(Column::Id)
+            .to_owned();
+        let mut members = Query::select();
+        members.column(Column::Id).from(chain);
+        let delete = Query::delete()
+            .from_table(keys)
+            .and_where(Expr::col(Column::Id).in_subquery(members))
+            .to_owned()
+            .with(WithClause::new().recursive(true).cte(cte).to_owned());
+        txn.execute(&delete).await.internal()?;
         Ok(())
     }
 
