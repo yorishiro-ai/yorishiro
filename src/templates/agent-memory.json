@@ -5,6 +5,9 @@
   "entity_types": {
     "memory_card": {
       "description": "A short lesson the agent recalls when the situation matches",
+      "x-search-default-filter": {
+        "status": "active"
+      },
       "fields": {
         "title": {
           "type": "string",
@@ -44,8 +47,8 @@
             "active",
             "archived"
           ],
-          "default": "active",
-          "description": "Archived cards are kept but no longer recalled"
+          "required": true,
+          "description": "`active` to be recalled; archived cards are kept but left out of searches unless asked for"
         },
         "tags": {
           "type": "array",
