@@ -177,3 +177,47 @@ async fn official_templates_are_listed_and_usable_from_the_start() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn seeding_drops_an_official_template_that_is_no_longer_built_in() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use yorishiro::models::template_templates::{ActiveModel, Entity, seed_official_library};
+
+    boot_request::<App, _, _>(|_request, ctx| async move {
+        let built_in = seed_official_library(&ctx.db).await.unwrap();
+        let tenant_id = Entity::find_by_id(built_in[0].id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .tenant_id;
+        let retired = ActiveModel {
+            tenant_id: Set(tenant_id),
+            title: Set("retired".into()),
+            definition: Set(note_definition()),
+            visibility: Set("community".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+
+        seed_official_library(&ctx.db).await.unwrap();
+
+        assert!(
+            Entity::find_by_id(retired.id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            Entity::find_by_id(built_in[0].id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    })
+    .await;
+}

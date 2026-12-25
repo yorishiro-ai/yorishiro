@@ -32,12 +32,12 @@ const TEMPLATES: &[BuiltinTemplate] = &[
         source: include_str!("../templates/research-knowledge-base.json"),
     },
     BuiltinTemplate {
-        slug: "worldbuilding",
-        source: include_str!("../templates/worldbuilding.json"),
-    },
-    BuiltinTemplate {
         slug: "software-adr",
         source: include_str!("../templates/software-adr.json"),
+    },
+    BuiltinTemplate {
+        slug: "agent-memory",
+        source: include_str!("../templates/agent-memory.json"),
     },
 ];
 
