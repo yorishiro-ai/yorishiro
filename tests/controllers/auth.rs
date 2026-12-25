@@ -255,20 +255,24 @@ async fn exchanged_tokens_follow_user_state_independently_of_the_issuing_key() {
             .json(&json!({"enabled":false}))
             .await
             .assert_status_ok();
-        // Recording the issuer does not change the legacy exchange's revocation contract.
+        // Disabling the long-term key ends the temporary keys it issued at once, not at their own expiry.
         let child_identity = || {
             request
                 .get("/api/caller-identity")
                 .add_header("Authorization", &bearer)
         };
-        child_identity().await.assert_status_ok();
+        child_identity()
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
         exchange().await.assert_status(StatusCode::UNAUTHORIZED);
         request
             .delete(&key_path)
             .add_header("Authorization", &root)
             .await
             .assert_status(StatusCode::NO_CONTENT);
-        child_identity().await.assert_status_ok();
+        child_identity()
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
         exchange().await.assert_status(StatusCode::UNAUTHORIZED);
 
         request
@@ -1451,7 +1455,36 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
         with_uri(other).await.assert_status(StatusCode::BAD_REQUEST);
         let next = with_uri(redirect).await;
         next.assert_status_ok();
-        revoke_key(&ctx,key["access_key_id"].as_str().unwrap().parse().unwrap()).await;
+        let key_id: uuid::Uuid = key["access_key_id"].as_str().unwrap().parse().unwrap();
+        {
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+            use yorishiro::models::_entities::access_keys::{Column, Entity as Keys};
+            // The connection lives as long as its long-term key, and hangs off that key rather than the sign-in.
+            let db = &ctx.db;
+            let live = || {
+                Keys::find()
+                    .filter(Column::Kind.eq("mcp_refresh"))
+                    .filter(Column::RevokedAt.is_null())
+                    .all(db)
+            };
+            let refreshes = live().await.unwrap();
+            assert_eq!(refreshes.len(), 1);
+            assert!(refreshes[0].expires_at.is_none(), "no expiry of its own");
+            let mut ancestor = refreshes[0].session_issuer_key_id.unwrap();
+            let mut session = ancestor;
+            while ancestor != key_id {
+                session = ancestor;
+                ancestor = Keys::find_by_id(ancestor).one(&ctx.db).await.unwrap().unwrap()
+                    .session_issuer_key_id.expect("every link names its issuer");
+            }
+            // Disabling the key ends what it issued at once.
+            request.patch(&format!("/api/access-keys/{key_id}"))
+                .add_header("Authorization", format!("Bearer {issuer}"))
+                .json(&json!({"enabled":false})).await.assert_status_ok();
+            assert!(live().await.unwrap().is_empty());
+            assert!(Keys::find_by_id(session).one(&ctx.db).await.unwrap().is_none());
+        }
+        revoke_key(&ctx,key_id).await;
         refresh(next.json::<Value>()["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::UNAUTHORIZED);
         page(redirect).await.assert_status(StatusCode::UNAUTHORIZED);
     }).await;

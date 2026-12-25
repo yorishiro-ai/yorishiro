@@ -36,7 +36,7 @@ impl Entity {
         parent_id: Uuid,
         (client_id, tags): (&str, serde_json::Value),
         audience: OAuthAudience,
-        expires_at: chrono::DateTime<chrono::FixedOffset>,
+        expires_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     ) -> Result<String, YorishiroError> {
         let token = loco_rs::hash::random_string(48);
         ActiveModel {
@@ -46,7 +46,7 @@ impl Entity {
             resource_tags: Set(tags),
             key_prefix: Set("mcp-refresh".into()),
             kind: Set(CredentialKind::McpRefresh.as_db_str().into()),
-            expires_at: Set(Some(expires_at)),
+            expires_at: Set(expires_at),
             session_issuer_key_id: Set(Some(parent_id)),
             ..Default::default()
         }
@@ -65,7 +65,7 @@ impl Entity {
 
     /// Deletes every credential issued, directly or not, from `id`.
     pub(crate) async fn delete_descendants(
-        txn: &sea_orm::DatabaseTransaction,
+        txn: &impl sea_orm::ConnectionTrait,
         id: Uuid,
     ) -> Result<(), YorishiroError> {
         let mut frontier = vec![id];
@@ -128,14 +128,17 @@ impl Entity {
             return Err(YorishiroError::Unauthenticated);
         }
         let now = crate::data::time::now().fixed_offset();
-        let expires_at = row
-            .expires_at
-            .filter(|expiry| *expiry > now)
-            .ok_or(YorishiroError::Unauthenticated)?;
+        if row.expires_at.is_some_and(|expiry| expiry <= now) {
+            return Err(YorishiroError::Unauthenticated);
+        }
         let user_id = row.user_id.ok_or(YorishiroError::Unauthenticated)?;
-        let expires_at = Self::client_expiry(&txn, client_id, &row)
-            .await?
-            .map_or(expires_at, |limit| expires_at.min(limit));
+        let limit = Self::client_expiry(&txn, client_id, &row).await?;
+        // A long-term key's connection ends with the key, so its expiry replaces the refresh token's own.
+        let expires_at = if Self::iam_client_key(client_id).is_some() {
+            limit
+        } else {
+            row.expires_at
+        };
         if row.has_root_principal(&txn).await? {
             return Err(YorishiroError::Unauthenticated);
         }
@@ -162,7 +165,7 @@ impl Entity {
             return Err(YorishiroError::Unauthenticated);
         }
         let (session_expiry, seconds) =
-            super::session_expiry(now, super::CLIENT_SESSION_SECONDS, Some(expires_at));
+            super::session_expiry(now, super::CLIENT_SESSION_SECONDS, expires_at);
         if seconds == 0 {
             return Err(YorishiroError::Unauthenticated);
         }
