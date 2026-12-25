@@ -62,6 +62,10 @@ async fn tool_names_match_the_policy_action_catalog() {
         expected.insert("record_entity_retention".to_owned());
         expected.insert("get_entity_retention".to_owned());
         expected.insert("list_retention_candidates".to_owned());
+        // The previews authorize as GetEntity, GetEntityVersion and GetMigrationJob.
+        expected.insert("preview_delete_entity".to_owned());
+        expected.insert("preview_delete_entity_version".to_owned());
+        expected.insert("preview_undo_migration_job".to_owned());
         expected.insert("list_schema_trials".to_owned());
         expected.insert("decide_schema_trial".to_owned());
         // The stale report is a filtered relation listing.

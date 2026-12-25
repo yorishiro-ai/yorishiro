@@ -165,7 +165,7 @@ async fn list(
         .internal()
 }
 
-async fn get(
+pub(crate) async fn get(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     entity_id: Uuid,

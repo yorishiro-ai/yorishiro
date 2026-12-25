@@ -78,6 +78,7 @@ pub use cursor::{EntityCursor, EntityOrderBy, SortDirection};
 pub use operations::{count, create, delete, get, list, update};
 pub(crate) use patches::{EntityPatch, patch_each_for_actor};
 pub use patches::{EntityPatchFailure, EntityPatchOutcome};
+pub(crate) use snapshots::keeps_later_edits;
 pub use snapshots::undo_job;
 pub use snapshots::{delete_snapshot, snapshot};
 pub(crate) use validation::resolve_entity_type;

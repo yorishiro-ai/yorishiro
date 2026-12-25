@@ -70,6 +70,9 @@ const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "decide_schema_trial",
     "list_schemas",
     "patch_entity",
+    "preview_delete_entity",
+    "preview_delete_entity_version",
+    "preview_undo_migration_job",
     "preview_migration",
     "recall_entity_context",
     "record_entity_reference",
@@ -209,6 +212,9 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         }
         "retry_failed_embeddings" => Some(Action::ReindexWorkspace),
         "preview_delete_workspace" => Some(Action::GetWorkspace),
+        "preview_delete_entity" => Some(Action::GetEntity),
+        "preview_delete_entity_version" => Some(Action::GetEntityVersion),
+        "preview_undo_migration_job" => Some(Action::GetMigrationJob),
         _ => ACTIONS.get(name).copied(),
     }
 }

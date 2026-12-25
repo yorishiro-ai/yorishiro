@@ -12,6 +12,7 @@ pub(crate) mod mcp;
 mod middleware;
 mod openapi;
 mod policies;
+mod previews;
 mod relations;
 mod roles;
 mod schema_trials;
