@@ -116,24 +116,34 @@ impl Entity {
     }
 
     /// Deletes every credential issued, directly or not, from `id`.
+    ///
+    /// One recursive statement collects the whole chain and deletes it, so the cost does not grow with the number of refresh rotations.
+    /// A recursive query is raw SQL because `SeaORM` cannot express one, and the same text runs on both backends.
     pub(crate) async fn delete_descendants(
         txn: &impl sea_orm::ConnectionTrait,
         id: Uuid,
     ) -> Result<(), YorishiroError> {
-        let mut frontier = vec![id];
-        while let Some(parent) = frontier.pop() {
-            let children = Self::find()
-                .filter(Column::SessionIssuerKeyId.eq(parent))
-                .all(txn)
-                .await
-                .internal()?;
-            frontier.extend(children.iter().map(|child| child.id));
-            Self::delete_many()
-                .filter(Column::SessionIssuerKeyId.eq(parent))
-                .exec(txn)
-                .await
-                .internal()?;
-        }
+        let backend = txn.get_database_backend();
+        let placeholder = if backend == sea_orm::DatabaseBackend::Postgres {
+            "$1"
+        } else {
+            "?"
+        };
+        let sql = format!(
+            "WITH RECURSIVE chain(id) AS (
+                SELECT id FROM access_keys WHERE session_issuer_key_id = {placeholder}
+                UNION
+                SELECT k.id FROM access_keys k JOIN chain c ON k.session_issuer_key_id = c.id
+            )
+            DELETE FROM access_keys WHERE id IN (SELECT id FROM chain)"
+        );
+        txn.execute_raw(sea_orm::Statement::from_sql_and_values(
+            backend,
+            sql,
+            [id.into()],
+        ))
+        .await
+        .internal()?;
         Ok(())
     }
 
