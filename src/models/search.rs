@@ -34,6 +34,15 @@ const DEFAULT_SEARCH_LIMIT: i64 = 10;
 /// Nearest candidates fetched before the content filter and the limit apply.
 const ANN_CANDIDATE_LIMIT: i64 = 1000;
 
+/// How many records a search could have ranked but the default filter left out.
+/// Semantic search counts embedded records of the entity type, and keyword search counts records that match every word.
+#[derive(Debug, Clone, Copy)]
+struct Excluded {
+    count: u64,
+    /// False when a scan limit was reached, so `count` is a lower bound.
+    exact: bool,
+}
+
 /// How a search finds its results.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, Serialize, schemars::JsonSchema,
@@ -127,12 +136,20 @@ async fn search_revisions(
         .or_not_found(format!("workspace {workspace_id} not found"))
 }
 
+/// What one search produced, before it is wrapped in a response.
+struct Found {
+    hits: Vec<SearchHit>,
+    index: SearchIndex,
+    default_filter: Option<Value>,
+    excluded: Option<Excluded>,
+}
+
 async fn search_text(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
-) -> Result<(Vec<SearchHit>, SearchIndex, Option<Value>), YorishiroError> {
+) -> Result<Found, YorishiroError> {
     let tenant_id = actor.tenant_id;
     let workspace_id = actor.require_workspace()?;
     let revision = super::workspace_workspaces::embedding_revision(&ctx.db, workspace_id).await?;
@@ -163,7 +180,8 @@ async fn search_text(
             let index = index_state(txn, workspace_id, revision).await?;
             let started = std::time::Instant::now();
             let default_filter = query.prefilter.clone();
-            let hits = search_by_vector(txn, workspace_id, embedded.vector, query).await?;
+            let (hits, excluded) =
+                ranked_by_vector(txn, workspace_id, embedded.vector, query).await?;
             let elapsed = started.elapsed();
             ensure_available(txn, workspace_id).await?;
             if search_revisions(txn, workspace_id).await? != revisions {
@@ -174,7 +192,12 @@ async fn search_text(
                 elapsed_ms = elapsed.as_millis(),
                 "database vector search finished"
             );
-            Ok((hits, index, default_filter))
+            Ok(Found {
+                hits,
+                index,
+                default_filter,
+                excluded,
+            })
         },
     )
     .await
@@ -227,7 +250,7 @@ async fn keyword_text(
     actor: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
-) -> Result<(Vec<SearchHit>, SearchIndex, Option<Value>), YorishiroError> {
+) -> Result<Found, YorishiroError> {
     let workspace_id = actor.require_workspace()?;
     super::iam::session::WorkspaceSession::read(
         ctx,
@@ -240,12 +263,13 @@ async fn keyword_text(
                 super::workspace_workspaces::embedding_revision(txn, workspace_id).await?;
             let mut query = query.clone();
             query.prefilter = resolve_default_filter(txn, workspace_id, &query).await?;
-            let hits = keyword::search(txn, workspace_id, text, &query).await?;
-            Ok((
+            let (hits, excluded) = keyword::search(txn, workspace_id, text, &query).await?;
+            Ok(Found {
                 hits,
-                index_state(txn, workspace_id, revision).await?,
-                query.prefilter,
-            ))
+                index: index_state(txn, workspace_id, revision).await?,
+                default_filter: query.prefilter,
+                excluded,
+            })
         },
     )
     .await
@@ -312,22 +336,17 @@ async fn semantic_response(
     let requested = query.mode;
     ensure_available(&ctx.db, workspace_id).await?;
     crate::controllers::middleware::rate_limit::charge_search_tokens(limiter, workspace_id, text)?;
-    let (hits, index, default_filter) = search_text(ctx, selected, text, query).await?;
+    let found = search_text(ctx, selected, text, query).await?;
     crate::controllers::middleware::access_log::noted(
         crate::models::iam::policy::Action::SearchEntities,
-        &serde_json::json!({"workspace_id": index.workspace_id, "embedding_revision": index.embedding_revision, "indexing": index.indexing}),
+        &serde_json::json!({"workspace_id": found.index.workspace_id, "embedding_revision": found.index.embedding_revision, "indexing": found.index.indexing}),
     );
-    Ok(SearchResponse {
-        hits,
-        index,
-        search: SearchInfo {
-            requested_mode: requested,
-            effective_mode: SearchMode::Semantic,
-            degraded: false,
-            reason: None,
-            default_filter,
-        },
-    })
+    Ok(SearchResponse::new(
+        found,
+        requested,
+        SearchMode::Semantic,
+        None,
+    ))
 }
 
 async fn keyword_response(
@@ -338,22 +357,17 @@ async fn keyword_response(
     requested: SearchMode,
     fallback_reason: Option<&'static str>,
 ) -> Result<SearchResponse, YorishiroError> {
-    let (hits, index, default_filter) = keyword_text(ctx, selected, text, query).await?;
+    let found = keyword_text(ctx, selected, text, query).await?;
     crate::controllers::middleware::access_log::noted(
         crate::models::iam::policy::Action::SearchEntities,
-        &serde_json::json!({"workspace_id": index.workspace_id, "mode": "keyword", "degraded": fallback_reason.is_some()}),
+        &serde_json::json!({"workspace_id": found.index.workspace_id, "mode": "keyword", "degraded": fallback_reason.is_some()}),
     );
-    Ok(SearchResponse {
-        hits,
-        index,
-        search: SearchInfo {
-            requested_mode: requested,
-            effective_mode: SearchMode::Keyword,
-            degraded: fallback_reason.is_some(),
-            reason: fallback_reason,
-            default_filter,
-        },
-    })
+    Ok(SearchResponse::new(
+        found,
+        requested,
+        SearchMode::Keyword,
+        fallback_reason,
+    ))
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -362,6 +376,29 @@ pub(crate) struct SearchResponse {
     index: SearchIndex,
     /// How the results were found, and whether the search fell back from the mode that was asked for.
     search: SearchInfo,
+}
+
+impl SearchResponse {
+    fn new(
+        found: Found,
+        requested_mode: SearchMode,
+        effective_mode: SearchMode,
+        reason: Option<&'static str>,
+    ) -> Self {
+        Self {
+            hits: found.hits,
+            index: found.index,
+            search: SearchInfo {
+                requested_mode,
+                effective_mode,
+                degraded: reason.is_some(),
+                reason,
+                default_filter: found.default_filter,
+                default_filter_excluded_count: found.excluded.map(|excluded| excluded.count),
+                default_filter_excluded_count_exact: found.excluded.map(|excluded| excluded.exact),
+            },
+        }
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -376,6 +413,12 @@ struct SearchInfo {
     /// The entity type's `x-search-default-filter` that narrowed this search; absent when none applied.
     /// Pass `filter` to replace it or `default_filter=false` to search without it.
     default_filter: Option<Value>,
+    /// How many records the default filter kept out of this search; null when no default filter applied.
+    /// Semantic search counts embedded records of the entity type, and keyword search counts records matching every word.
+    /// Zero results with a positive count do not mean the records are absent.
+    default_filter_excluded_count: Option<u64>,
+    /// False when the count stopped at the scan limit, so it is a lower bound; null when no default filter applied.
+    default_filter_excluded_count_exact: Option<bool>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -451,6 +494,18 @@ fn entity_scope(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
 
 /// How many nearest candidates an exact scan keeps when a prefilter must be applied in Rust afterwards, so the filter does not starve the result.
 const PREFILTERED_SCAN_LIMIT: u64 = 20_000;
+
+/// Applies the prefilter to a scan that did not apply it in SQL, counting what it removed.
+/// The scan is complete only when it returned fewer rows than [`PREFILTERED_SCAN_LIMIT`].
+fn retain_prefiltered(query: &SearchQuery, rows: &mut Vec<SearchRow>) -> Option<Excluded> {
+    query.prefilter.as_ref()?;
+    let scanned = rows.len();
+    rows.retain(|row| passes_prefilter(query, &row.entity.data));
+    Some(Excluded {
+        count: (scanned - rows.len()) as u64,
+        exact: (scanned as u64) < PREFILTERED_SCAN_LIMIT,
+    })
+}
 
 /// Whether `row` satisfies the prefilter, for backends that cannot push containment into SQL.
 fn passes_prefilter(query: &SearchQuery, data: &Value) -> bool {
@@ -533,11 +588,22 @@ pub async fn search_by_vector(
     vector: Vec<f32>,
     query: SearchQuery,
 ) -> Result<Vec<SearchHit>, YorishiroError> {
+    let (hits, _) = ranked_by_vector(conn, workspace_id, vector, query).await?;
+    Ok(hits)
+}
+
+/// [`search_by_vector`], also counting what the default filter left out.
+async fn ranked_by_vector(
+    conn: &(impl ConnectionTrait + TransactionTrait),
+    workspace_id: Uuid,
+    vector: Vec<f32>,
+    query: SearchQuery,
+) -> Result<(Vec<SearchHit>, Option<Excluded>), YorishiroError> {
     super::entity_embeddings::validate_vector(&vector, vector.len())?;
     ensure_available(conn, workspace_id).await?;
     check_query_width(conn, workspace_id, vector.len()).await?;
     let backend = conn.get_database_backend();
-    let mut rows = match backend {
+    let (mut rows, excluded) = match backend {
         sea_orm::DatabaseBackend::Postgres => {
             postgres::candidates(conn, workspace_id, vector, &query).await?
         }
@@ -565,7 +631,7 @@ pub async fn search_by_vector(
             hit.entity.data = Value::Null;
         }
     }
-    Ok(hits)
+    Ok((hits, excluded))
 }
 
 /// Builds the production vector candidate query for execution or EXPLAIN diagnostics.

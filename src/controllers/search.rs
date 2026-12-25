@@ -31,7 +31,7 @@ pub fn routes() -> Routes {
     Routes::new().tag("community").prefix("api/search").add(
         "/",
         aide::axum::routing::get_with(search_entities, |op| {
-            super::mcp::document_tool(op.id("SearchEntities"), "search_entities", "Search entities within one workspace. mode=semantic (default) ranks by embedding similarity; mode=keyword matches words in the data without embeddings; mode=auto falls back to keyword search while embeddings are unavailable and sets search.degraded. index.indexing indicates pending document embedding jobs; index.has_failed_embeddings indicates known unresolved document embedding failures.")
+            super::mcp::document_tool(op.id("SearchEntities"), "search_entities", "Search entities within one workspace. mode=semantic (default) ranks by embedding similarity; mode=keyword matches words in the data without embeddings; mode=auto falls back to keyword search while embeddings are unavailable and sets search.degraded. When the entity type default filter applies, search.default_filter_excluded_count says how many records it left out, so empty hits do not mean the records are absent. index.indexing indicates pending document embedding jobs; index.has_failed_embeddings indicates known unresolved document embedding failures.")
         }),
     )
 }

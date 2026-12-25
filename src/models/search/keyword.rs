@@ -2,9 +2,14 @@
 //!
 //! It needs no embedding, so it works while a workspace's embeddings are being rebuilt and for documents whose embedding failed.
 
-use super::{ANN_CANDIDATE_LIMIT, SearchHit, SearchQuery, SearchRow, entity_scope};
+use super::{
+    ANN_CANDIDATE_LIMIT, Excluded, PREFILTERED_SCAN_LIMIT, SearchHit, SearchQuery, SearchRow,
+    entity_scope,
+};
 use crate::error::{ResultExt, YorishiroError};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, LikeExpr, Order, extension::postgres::PgExpr};
+use sea_orm::sea_query::{
+    Alias, Expr, ExprTrait, LikeExpr, Order, SelectStatement, extension::postgres::PgExpr,
+};
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use serde_json::Value;
 use uuid::Uuid;
@@ -58,6 +63,59 @@ fn readable_text(data: &Value) -> String {
     out
 }
 
+/// The records in scope that hold every word the database can test exactly, newest first.
+fn matching(
+    backend: sea_orm::DatabaseBackend,
+    workspace_id: Uuid,
+    terms: &[String],
+    query: &SearchQuery,
+) -> SelectStatement {
+    let mut select = entity_scope(workspace_id, query);
+    for term in terms.iter().filter(|term| is_plain_ascii(term)) {
+        let data = Expr::col((Alias::new("e"), Alias::new("data")));
+        let predicate = match backend {
+            // PostgreSQL's LIKE already escapes with a backslash.
+            sea_orm::DatabaseBackend::Postgres => {
+                data.cast_as(Alias::new("text")).ilike(like_pattern(term))
+            }
+            // SQLite has no default escape character, and its LIKE ignores ASCII case.
+            _ => data.like(LikeExpr::new(like_pattern(term)).escape('\\')),
+        };
+        select.and_where(predicate);
+    }
+    select
+        .expr_as(
+            Expr::val(Option::<f64>::None).cast_as(Alias::new("double precision")),
+            "distance",
+        )
+        .expr_as(Expr::val(true), "matches_filter")
+        .order_by((Alias::new("e"), Alias::new("updated_at")), Order::Desc)
+        .order_by((Alias::new("e"), Alias::new("id")), Order::Asc)
+        .limit(PREFILTERED_SCAN_LIMIT);
+    select
+}
+
+/// Runs a scan and keeps the rows whose decoded values hold every word.
+/// The flag is false when the scan reached its limit, so records may be left unread.
+async fn fetch(
+    conn: &impl ConnectionTrait,
+    select: &SelectStatement,
+    terms: &[String],
+) -> Result<(Vec<SearchRow>, bool), YorishiroError> {
+    let mut rows = SearchRow::find_by_statement(conn.get_database_backend().build(select))
+        .all(conn)
+        .await
+        .internal()?;
+    let complete = (rows.len() as u64) < PREFILTERED_SCAN_LIMIT;
+    rows.retain(|row| {
+        let readable = readable_text(&row.entity.data);
+        terms
+            .iter()
+            .all(|term| str::contains(&readable, term.as_str()))
+    });
+    Ok((rows, complete))
+}
+
 /// Finds the workspace's entities whose data contains every word of `text`, most recently updated first.
 ///
 /// The database narrows by the words it can test exactly, and the rest is decided on the decoded values, so a word with a backslash, a quote or a non-ASCII letter matches as a person would expect.
@@ -67,7 +125,7 @@ pub(super) async fn search(
     workspace_id: Uuid,
     text: &str,
     query: &SearchQuery,
-) -> Result<Vec<SearchHit>, YorishiroError> {
+) -> Result<(Vec<SearchHit>, Option<Excluded>), YorishiroError> {
     let terms: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
     if terms.is_empty() {
         return Err(YorishiroError::ValidationFailed {
@@ -84,46 +142,28 @@ pub(super) async fn search(
         });
     }
     let backend = conn.get_database_backend();
-    let mut select = entity_scope(workspace_id, query);
-    for term in terms.iter().filter(|term| is_plain_ascii(term)) {
-        let data = Expr::col((Alias::new("e"), Alias::new("data")));
-        let predicate = match backend {
-            // PostgreSQL's LIKE already escapes with a backslash.
-            sea_orm::DatabaseBackend::Postgres => {
-                data.cast_as(Alias::new("text")).ilike(like_pattern(term))
-            }
-            // SQLite has no default escape character, and its LIKE ignores ASCII case.
-            _ => data.like(LikeExpr::new(like_pattern(term)).escape('\\')),
-        };
-        select.and_where(predicate);
-    }
-    if backend == sea_orm::DatabaseBackend::Postgres
-        && let Some(prefilter) = &query.prefilter
-    {
-        select.and_where(
-            Expr::col((Alias::new("e"), Alias::new("data"))).contains(Expr::val(prefilter.clone())),
-        );
-    }
-    select
-        .expr_as(
-            Expr::val(Option::<f64>::None).cast_as(Alias::new("double precision")),
-            "distance",
-        )
-        .expr_as(Expr::val(true), "matches_filter")
-        .order_by((Alias::new("e"), Alias::new("updated_at")), Order::Desc)
-        .order_by((Alias::new("e"), Alias::new("id")), Order::Asc)
-        .limit(super::PREFILTERED_SCAN_LIMIT);
-    let mut rows = SearchRow::find_by_statement(backend.build(&select))
-        .all(conn)
-        .await
-        .internal()?;
-    rows.retain(|row| {
-        let readable = readable_text(&row.entity.data);
-        terms
-            .iter()
-            .all(|term| str::contains(&readable, term.as_str()))
+    let prefilter_in_sql = backend == sea_orm::DatabaseBackend::Postgres;
+    let contains = query.prefilter.as_ref().map(|prefilter| {
+        Expr::col((Alias::new("e"), Alias::new("data"))).contains(Expr::val(prefilter.clone()))
     });
-    rows.retain(|row| super::passes_prefilter(query, &row.entity.data));
+    let mut select = matching(backend, workspace_id, &terms, query);
+    if let Some(contains) = contains.clone().filter(|_| prefilter_in_sql) {
+        select.and_where(contains);
+    }
+    let (mut rows, _) = fetch(conn, &select, &terms).await?;
+    let excluded = match contains {
+        // PostgreSQL left the excluded records out of the scan above, so they are counted by the opposite condition.
+        Some(contains) if prefilter_in_sql => {
+            let mut select = matching(backend, workspace_id, &terms, query);
+            select.and_where(contains.not());
+            let (excluded, complete) = fetch(conn, &select, &terms).await?;
+            Some(Excluded {
+                count: excluded.len() as u64,
+                exact: complete,
+            })
+        }
+        _ => super::retain_prefiltered(query, &mut rows),
+    };
     rows.truncate(usize::try_from(ANN_CANDIDATE_LIMIT).unwrap_or(usize::MAX));
     if let Some(filter) = &query.filter {
         rows.retain(|row| crate::models::json_containment::contains(&row.entity.data, filter));
@@ -136,5 +176,5 @@ pub(super) async fn search(
             hit.entity.data = Value::Null;
         }
     }
-    Ok(hits)
+    Ok((hits, excluded))
 }

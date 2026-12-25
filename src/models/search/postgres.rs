@@ -1,6 +1,6 @@
 //! PostgreSQL candidate retrieval: the workspace HNSW index selects candidates and the distance is the original full-precision cosine distance.
 
-use super::{ANN_CANDIDATE_LIMIT, SearchQuery, SearchRow, join_embedding, scoped_search};
+use super::{ANN_CANDIDATE_LIMIT, Excluded, SearchQuery, SearchRow, join_embedding, scoped_search};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::entity_embeddings::{PGVECTOR_HNSW_VECTOR_MAX_DIMS, hnsw_halfvec_dimensions};
 use sea_orm::sea_query::{
@@ -8,6 +8,7 @@ use sea_orm::sea_query::{
     extension::postgres::{PgBinOper, PgExpr},
 };
 use sea_orm::{ConnectionTrait, FromQueryResult, TransactionSession, TransactionTrait};
+use serde_json::Value;
 use uuid::Uuid;
 
 /// `hnsw.ef_search` for dimension bands above pgvector's full-precision limit.
@@ -42,7 +43,13 @@ pub(super) async fn candidates(
     workspace_id: Uuid,
     vector: Vec<f32>,
     query: &SearchQuery,
-) -> Result<Vec<SearchRow>, YorishiroError> {
+) -> Result<(Vec<SearchRow>, Option<Excluded>), YorishiroError> {
+    let excluded = match &query.prefilter {
+        Some(prefilter) => {
+            Some(count_excluded(conn, workspace_id, vector.len(), query, prefilter).await?)
+        }
+        None => None,
+    };
     let txn = conn.begin().await.internal()?;
     let ef_search = if vector.len() > PGVECTOR_HNSW_VECTOR_MAX_DIMS {
         EF_SEARCH_HIGH
@@ -59,7 +66,60 @@ pub(super) async fn candidates(
         .internal()?;
     // Roll back the read-only savepoint so settings do not leak to an outer RLS transaction.
     txn.rollback().await.internal()?;
-    Ok(rows)
+    Ok((rows, excluded))
+}
+
+/// Counts the embedded records in scope that the default filter does not match.
+async fn count_excluded(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    dimensions: usize,
+    query: &SearchQuery,
+    prefilter: &Value,
+) -> Result<Excluded, YorishiroError> {
+    let mut select = embedded_scope(workspace_id, dimensions, query);
+    select
+        .clear_selects()
+        .expr_as(
+            Expr::col((Alias::new("e"), Alias::new("id"))).count(),
+            "count",
+        )
+        .and_where(
+            Expr::col((Alias::new("e"), Alias::new("data")))
+                .contains(Expr::val(prefilter.clone()))
+                .not(),
+        );
+    let row = conn
+        .query_one_raw(conn.get_database_backend().build(&select))
+        .await
+        .internal()?
+        .ok_or_else(|| sea_orm::DbErr::Custom("count returned no row".into()))
+        .internal()?;
+    let count: i64 = row.try_get("", "count").internal()?;
+    Ok(Excluded {
+        count: count.cast_unsigned(),
+        exact: true,
+    })
+}
+
+/// The workspace's live records in scope that hold an embedding of the query's width.
+fn embedded_scope(workspace_id: Uuid, dimensions: usize, query: &SearchQuery) -> SelectStatement {
+    let embedding = Expr::col((Alias::new("ee"), Alias::new("embedding")));
+    let mut select = scoped_search(workspace_id, query);
+    join_embedding(
+        &mut select,
+        crate::models::entity_embeddings::TABLE,
+        JoinType::InnerJoin,
+    );
+    select.and_where(Expr::col((Alias::new("ee"), Alias::new("workspace_id"))).eq(workspace_id));
+    // A literal typmod and dimension predicate match workspace partial expression indexes.
+    select.and_where(
+        Func::cust(Alias::new("vector_dims"))
+            .arg(embedding.clone())
+            .eq(Expr::cust(dimensions.to_string())),
+    );
+    select.and_where(embedding.is_not_null());
+    select
 }
 
 /// Original full-precision cosine distance between a stored embedding and a query vector.
@@ -108,29 +168,17 @@ pub(super) fn vector_candidates(
     );
     // The order expression is the index expression, while the distance column keeps original coordinates.
     let order = hnsw_distance(
-        embedding.clone(),
+        embedding,
         Expr::val(sea_orm::entity::prelude::PgVector::from(vector)),
         dimensions,
     );
-    let mut knn = scoped_search(workspace_id, query);
+    let mut knn = embedded_scope(workspace_id, dimensions, query);
     // Unlike the explicit filter below, the default filter narrows the candidates themselves, so it cannot be crowded out by the candidate limit.
     if let Some(prefilter) = &query.prefilter {
         knn.and_where(
             Expr::col((Alias::new("e"), Alias::new("data"))).contains(Expr::val(prefilter.clone())),
         );
     }
-    join_embedding(
-        &mut knn,
-        crate::models::entity_embeddings::TABLE,
-        JoinType::InnerJoin,
-    );
-    knn.and_where(Expr::col((Alias::new("ee"), Alias::new("workspace_id"))).eq(workspace_id));
-    // A literal typmod and dimension predicate match workspace partial expression indexes.
-    knn.and_where(
-        Func::cust(Alias::new("vector_dims"))
-            .arg(embedding.clone())
-            .eq(Expr::cust(dimensions.to_string())),
-    );
     // Project containment so filtering does not change the bounded ANN candidate set.
     let matches_filter = query.filter.as_ref().map_or_else(
         || Expr::val(true),
@@ -140,7 +188,6 @@ pub(super) fn vector_candidates(
     );
     knn.expr_as(distance, "distance")
         .expr_as(matches_filter, "matches_filter")
-        .and_where(embedding.is_not_null())
         .order_by_expr(order, Order::Asc)
         .limit(ANN_CANDIDATE_LIMIT.cast_unsigned());
     knn
