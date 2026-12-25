@@ -11,6 +11,9 @@
   2. `git checkout develop && git pull origin develop`
   3. `git checkout -b <branch-name>`
 
+Work in the main checkout and switch branches there.
+Do not use `git worktree`: each worktree builds its own `target` directory from scratch, which costs tens of gigabytes and a full rebuild of this crate.
+
 ## Before pushing
 
 Run `make check-all` for CE changes.

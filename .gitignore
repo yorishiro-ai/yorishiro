@@ -20,7 +20,6 @@ __pycache__/
 *.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
-.worktrees/
 /models/
 # Loco rebuild reference: the pre-rebuild tree, kept locally for porting. Never committed:
 # old/ee/** sits outside ee/, so committing it would relicense paid code as BUSL.

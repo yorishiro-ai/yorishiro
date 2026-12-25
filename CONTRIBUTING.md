@@ -45,6 +45,18 @@ $ make check-all
 $ make check-all-ee
 ```
 
+## Official templates
+
+The templates in `src/templates/` follow one naming form.
+
+- The `name` is lowercase ASCII letters and digits in words joined by single hyphens, matching `^[a-z0-9]+(-[a-z0-9]+)*$`, such as `general-notes`.
+- The file is named after it, as `<name>.json`.
+- The library title of an official template is its `name`.
+- The `description` is preferably one short English sentence.
+
+`tests/data/templates.rs` checks the name and the file name.
+This form applies to official templates only, and a tenant's own templates keep any title and any non-blank definition name.
+
 ## Git workflow
 
 Branch from `develop`.
