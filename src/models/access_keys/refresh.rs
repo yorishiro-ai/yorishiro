@@ -57,6 +57,28 @@ impl Entity {
         Ok(token)
     }
 
+    /// The key a successor stays tied to and the deadline it gets.
+    /// A connection tied to a long-term key ends with the key, so the key's expiry replaces the refresh token's own.
+    /// A token from before that keeps its own deadline, bounded by the key's.
+    fn successor_expiry(
+        row: &Model,
+        client_id: &str,
+        limit: Option<chrono::DateTime<chrono::FixedOffset>>,
+    ) -> (Option<Uuid>, Option<chrono::DateTime<chrono::FixedOffset>>) {
+        let key_id = row
+            .oauth_key_id
+            .filter(|_| Self::iam_client_key(client_id).is_some());
+        if key_id.is_some() {
+            (key_id, limit)
+        } else {
+            (
+                None,
+                row.expires_at
+                    .map(|own| limit.map_or(own, |key| own.min(key))),
+            )
+        }
+    }
+
     /// Records the long-term key a connection was made as, so ending the key ends the credential however its issuer links are cleaned up.
     pub(super) async fn tie_to_key(
         txn: &sea_orm::DatabaseTransaction,
@@ -163,17 +185,7 @@ impl Entity {
         }
         let user_id = row.user_id.ok_or(YorishiroError::Unauthenticated)?;
         let limit = Self::client_expiry(&txn, client_id, &row).await?;
-        // A connection tied to a long-term key ends with the key, so its expiry replaces the refresh token's own.
-        // A token from before that keeps its own deadline, bounded by the key's.
-        let key_id = row
-            .oauth_key_id
-            .filter(|_| Self::iam_client_key(client_id).is_some());
-        let expires_at = if key_id.is_some() {
-            limit
-        } else {
-            row.expires_at
-                .map(|own| limit.map_or(own, |key| own.min(key)))
-        };
+        let (key_id, expires_at) = Self::successor_expiry(&row, client_id, limit);
         if row.has_root_principal(&txn).await? {
             return Err(YorishiroError::Unauthenticated);
         }

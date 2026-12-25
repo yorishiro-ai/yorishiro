@@ -71,6 +71,21 @@ impl Entity {
         Ok(key.expires_at)
     }
 
+    /// A connection made as a long-term key lives as long as that key.
+    /// The sign-in or approval link only consents, so neither its expiry nor the refresh cap applies.
+    fn first_refresh_expiry(
+        client: &str,
+        key_limit: Option<chrono::DateTime<chrono::FixedOffset>>,
+        now: chrono::DateTime<chrono::FixedOffset>,
+        parent_expiry: chrono::DateTime<chrono::FixedOffset>,
+    ) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        if Self::iam_client_key(client).is_some() {
+            key_limit
+        } else {
+            Some(Self::new_refresh_expiry(now).min(parent_expiry))
+        }
+    }
+
     pub(crate) async fn approve_browser_code(
         db: &DatabaseConnection,
         actor: &AuthContext,
@@ -199,14 +214,11 @@ impl Entity {
         let oauth = if let Some((binding, audience)) = oauth_binding {
             let client = super::refresh::client_of(binding);
             let limit = Self::client_expiry(&txn, client, &pending).await?;
-            // A connection made as a long-term key lives as long as that key.
-            // The sign-in or approval link only consents, so neither its expiry nor the refresh cap applies.
-            let expires_at = if Self::iam_client_key(client).is_some() {
-                limit
-            } else {
-                Some(Self::new_refresh_expiry(now).min(parent_expiry))
-            };
-            Some((binding, audience, expires_at))
+            Some((
+                binding,
+                audience,
+                Self::first_refresh_expiry(client, limit, now, parent_expiry),
+            ))
         } else {
             None
         };
@@ -225,15 +237,7 @@ impl Entity {
             pending.tenant_id,
             user_id,
             expiry,
-            Some(
-                oauth_binding.map_or(SessionSource::Browser(issuer.id), |(binding, audience)| {
-                    // Hanging the connection off its long-term key, not the sign-in, lets the key end it and a sign-out leave it.
-                    audience.source(
-                        Self::iam_client_key(super::refresh::client_of(binding))
-                            .unwrap_or(issuer.id),
-                    )
-                }),
-            ),
+            Some(session_source(issuer.id, oauth_binding)),
             tags["oauth_resource"].as_str(),
         )
         .await?;
@@ -260,6 +264,14 @@ impl Entity {
         txn.commit().await.internal()?;
         Ok((session, refresh, seconds))
     }
+}
+
+/// Hanging a connection off its long-term key, not the sign-in, lets the key end it and a sign-out leave it.
+fn session_source(issuer: Uuid, oauth_binding: Option<(&str, OAuthAudience)>) -> SessionSource {
+    oauth_binding.map_or(SessionSource::Browser(issuer), |(binding, audience)| {
+        audience
+            .source(Entity::iam_client_key(super::refresh::client_of(binding)).unwrap_or(issuer))
+    })
 }
 
 async fn code_issuer(
