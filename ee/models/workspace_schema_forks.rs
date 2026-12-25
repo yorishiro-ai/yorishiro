@@ -36,36 +36,36 @@ pub(crate) async fn workspace_for_actor(
 }
 
 /// The target of an operation on one fork.
-/// With an inferred workspace, a caller who may neither read the fork nor perform `action` gets the answer a missing fork gets.
+/// With an inferred workspace the session only knows the caller may read the workspace, so fork access is decided here: a caller who may neither read the fork nor perform `action` gets the answer a missing fork gets, and one who may only read it is refused.
 async fn target_for_actor(
     db: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
     fork_id: Uuid,
     action: crate::models::iam::policy::Action,
 ) -> Result<crate::models::iam::access::WorkspaceTarget, YorishiroError> {
-    use crate::models::iam::access::{WorkspaceTarget, hide_inferred_resource, permits_iam_action};
+    use crate::models::iam::access::{
+        WorkspaceTarget, hide_inferred_resource, permits_iam_action, require_iam_action,
+    };
     use crate::models::iam::policy::{Action, Resource};
 
     let inferred = actor.workspace_id.is_none();
-    let resolve = async {
-        let workspace_id = workspace_for_actor(db, actor, fork_id).await?;
-        if inferred {
-            let txn = sea_orm::TransactionTrait::begin(db).await.internal()?;
-            let resource = Resource::Workspace {
-                tenant_id: actor.tenant_id,
-                workspace_id,
-            };
-            if !permits_iam_action(&txn, actor, Action::GetSchemaFork, resource).await?
-                && !permits_iam_action(&txn, actor, action, resource).await?
-            {
+    let workspace_id = workspace_for_actor(db, actor, fork_id)
+        .await
+        .map_err(|error| hide_inferred_resource(inferred, error))?;
+    if inferred {
+        let txn = sea_orm::TransactionTrait::begin(db).await.internal()?;
+        let resource = Resource::Workspace {
+            tenant_id: actor.tenant_id,
+            workspace_id,
+        };
+        if !permits_iam_action(&txn, actor, action, resource).await? {
+            if !permits_iam_action(&txn, actor, Action::GetSchemaFork, resource).await? {
                 return Err(YorishiroError::not_found("resource was not found"));
             }
+            require_iam_action(&txn, actor, action, resource).await?;
         }
-        Ok(WorkspaceTarget::Workspace(workspace_id))
-    };
-    resolve
-        .await
-        .map_err(|error| hide_inferred_resource(inferred, error))
+    }
+    Ok(WorkspaceTarget::Workspace(workspace_id))
 }
 
 pub(crate) async fn list_for_actor(
