@@ -315,36 +315,13 @@ async fn insert_fork_head<C: ConnectionTrait>(
     definition: &MetaSchemaDefinition,
 ) -> Result<schema_schemas::Model, YorishiroError> {
     validate_definition(definition)?;
-    let name = definition.name.clone();
     schema_schemas::lock_version(conn, workspace_id).await?;
-    let (body_id, version) =
-        crate::models::schema_bodies::issue_version(conn, tenant_id, workspace_id, None).await?;
-    schema_schemas::ActiveModel {
-        id: ActiveValue::Set(if version == 1 {
-            body_id
-        } else {
-            crate::db::new_id()
-        }),
-        tenant_id: ActiveValue::Set(tenant_id),
-        workspace_id: ActiveValue::Set(workspace_id),
-        schema_body_id: ActiveValue::Set(body_id),
-        name: ActiveValue::Set(name),
-        version: ActiveValue::Set(version),
-        definition: ActiveValue::Set(serde_json::to_value(definition).internal()?),
-        status: ActiveValue::Set(schema_schemas::SchemaStatus::Archived.as_db_str().into()),
-        origin_template_id: ActiveValue::Set(None),
-        origin_status: ActiveValue::Set(
-            schema_schemas::SchemaOriginStatus::Detached
-                .as_db_str()
-                .into(),
-        ),
-        origin_snapshot: ActiveValue::Set(None),
-        origin_updated_at: ActiveValue::Set(None),
-        ..Default::default()
-    }
-    .insert(conn)
-    .await
-    .internal()
+    // The row's defaults are what a fork head is: archived and following no template.
+    schema_schemas::next_version_row(conn, tenant_id, workspace_id, definition, None)
+        .await?
+        .insert(conn)
+        .await
+        .internal()
 }
 
 async fn to_record<C: ConnectionTrait>(conn: &C, row: Model) -> Result<ForkRecord, YorishiroError> {
@@ -428,9 +405,9 @@ pub async fn create<C: ConnectionTrait>(
             continue;
         }
         if source_id == workspace_id {
-            return Err(YorishiroError::Conflict {
-                message: "creating this fork would create a workspace cycle".into(),
-            });
+            return Err(YorishiroError::conflict(
+                "creating this fork would create a workspace cycle",
+            ));
         }
         pending.extend(fork_edges(conn, tenant_id, source_id).await?);
     }
@@ -493,9 +470,9 @@ pub async fn update<C: ConnectionTrait>(
     if let Some(expected) = input.expected_fork_schema_version
         && expected != fork.fork_schema_version
     {
-        return Err(YorishiroError::Conflict {
-            message: "the schema fork changed since it was read".into(),
-        });
+        return Err(YorishiroError::conflict(
+            "the schema fork changed since it was read",
+        ));
     }
     let (definition, source_update) = if let Some(definition) = input.definition {
         validate_definition(&definition)?;
@@ -508,22 +485,22 @@ pub async fn update<C: ConnectionTrait>(
             ));
         }
         if fork.customized && !input.force {
-            return Err(YorishiroError::Conflict {
-                message: "following would discard local fork edits; set force=true".into(),
-            });
+            return Err(YorishiroError::conflict(
+                "following would discard local fork edits; set force=true",
+            ));
         }
         let source = latest_source(conn, tenant_id, fork.source_workspace_id).await?;
         if source.schema_body_id != fork.source_schema_body_id {
-            return Err(YorishiroError::Conflict {
-                message: "the source workspace has a different schema body".into(),
-            });
+            return Err(YorishiroError::conflict(
+                "the source workspace has a different schema body",
+            ));
         }
         if let Some(expected) = input.expected_source_schema_version
             && expected != source.version
         {
-            return Err(YorishiroError::Conflict {
-                message: "the source schema changed since it was read".into(),
-            });
+            return Err(YorishiroError::conflict(
+                "the source schema changed since it was read",
+            ));
         }
         (parse_definition(source.definition.clone())?, Some(source))
     };
@@ -548,9 +525,9 @@ pub async fn update<C: ConnectionTrait>(
         .await
         .internal()?;
     if updated.rows_affected == 0 {
-        return Err(YorishiroError::Conflict {
-            message: "the schema fork changed since it was read".into(),
-        });
+        return Err(YorishiroError::conflict(
+            "the schema fork changed since it was read",
+        ));
     }
     fork_heads::ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
@@ -601,9 +578,9 @@ pub async fn delete<C: ConnectionTrait>(
         .internal()?
         > 0;
     if referenced {
-        return Err(YorishiroError::Conflict {
-            message: "the schema fork is referenced by an entity and cannot be detached".into(),
-        });
+        return Err(YorishiroError::conflict(
+            "the schema fork is referenced by an entity and cannot be detached",
+        ));
     }
     Entity::delete_by_id(fork_id).exec(conn).await.internal()?;
     Ok(())

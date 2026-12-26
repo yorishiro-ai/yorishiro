@@ -524,6 +524,39 @@ pub enum SchemaOrigin {
     },
 }
 
+/// The next version of the workspace's schema body as an unsaved row, archived and following no template.
+/// Call under [`lock_version`].
+pub(crate) async fn next_version_row(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    definition: &MetaSchemaDefinition,
+    schema_name: Option<&str>,
+) -> Result<ActiveModel, YorishiroError> {
+    let (body_id, version) =
+        super::schema_bodies::issue_version(conn, tenant_id, workspace_id, schema_name).await?;
+    Ok(ActiveModel {
+        id: ActiveValue::Set(if version == 1 {
+            body_id
+        } else {
+            crate::db::new_id()
+        }),
+        tenant_id: ActiveValue::Set(tenant_id),
+        workspace_id: ActiveValue::Set(workspace_id),
+        schema_body_id: ActiveValue::Set(body_id),
+        // Each version carries the name from its definition; the body's own name is fixed.
+        name: ActiveValue::Set(definition.name.clone()),
+        version: ActiveValue::Set(version),
+        definition: ActiveValue::Set(serde_json::to_value(definition).internal()?),
+        status: ActiveValue::Set(SchemaStatus::Archived.as_db_str().to_string()),
+        origin_template_id: ActiveValue::Set(None),
+        origin_status: ActiveValue::Set(SchemaOriginStatus::Detached.as_db_str().to_string()),
+        origin_snapshot: ActiveValue::Set(None),
+        origin_updated_at: ActiveValue::Set(None),
+        ..Default::default()
+    })
+}
+
 /// Creates the next version of a schema and archives the previous active one.
 ///
 /// # Errors
@@ -559,8 +592,6 @@ pub(crate) async fn create_schema_with_status(
     use crate::models::_entities::schema_schemas::Column;
 
     validate_definition(&definition)?;
-    // A workspace has one schema body with a fixed name. Each version carries the name from its definition.
-    let name = definition.name.clone();
 
     lock_version(conn, workspace_id).await?;
 
@@ -589,8 +620,8 @@ pub(crate) async fn create_schema_with_status(
         }
     };
 
-    let (body_id, next_version) =
-        super::schema_bodies::issue_version(conn, tenant_id, workspace_id, schema_name).await?;
+    let row = next_version_row(conn, tenant_id, workspace_id, &definition, schema_name).await?;
+    let next_version = *row.version.as_ref();
     let diff = previous.as_ref().map_or_else(
         || VersioningDiff {
             is_breaking: false,
@@ -614,7 +645,6 @@ pub(crate) async fn create_schema_with_status(
             .internal()?;
     }
 
-    let definition_json = serde_json::to_value(&definition).internal()?;
     let origin_snapshot_json = origin_snapshot
         .map(|snapshot| serde_json::to_value(&snapshot))
         .transpose()
@@ -625,25 +655,13 @@ pub(crate) async fn create_schema_with_status(
         SchemaOriginStatus::Detached.as_db_str()
     };
 
-    let id = if next_version == 1 {
-        body_id
-    } else {
-        crate::db::new_id()
-    };
     let active = ActiveModel {
-        id: ActiveValue::Set(id),
-        tenant_id: ActiveValue::Set(tenant_id),
-        workspace_id: ActiveValue::Set(workspace_id),
-        schema_body_id: ActiveValue::Set(body_id),
-        name: ActiveValue::Set(name.clone()),
-        version: ActiveValue::Set(next_version),
-        definition: ActiveValue::Set(definition_json),
         status: ActiveValue::Set(status.as_db_str().to_string()),
         origin_template_id: ActiveValue::Set(origin_template_id),
         origin_status: ActiveValue::Set(origin_status.to_string()),
         origin_snapshot: ActiveValue::Set(origin_snapshot_json),
         origin_updated_at: ActiveValue::Set(origin_updated_at.map(Into::into)),
-        ..Default::default()
+        ..row
     };
     let row = active.insert(conn).await.map_err(|err| {
         // The template can be deleted between being read and being recorded as the origin.
@@ -657,7 +675,10 @@ pub(crate) async fn create_schema_with_status(
         }
         YorishiroError::conflict_on_unique(
             err,
-            format!("schema '{name}' version {next_version} already exists (concurrent create?)"),
+            format!(
+                "schema '{}' version {next_version} already exists (concurrent create?)",
+                definition.name
+            ),
         )
     })?;
 

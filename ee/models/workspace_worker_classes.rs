@@ -75,7 +75,7 @@ async fn set_on(
     super::stamped::upsert(
         conn,
         active,
-        Column::WorkspaceId,
+        [Column::WorkspaceId],
         [Column::WorkerClass, Column::UpdatedAt],
     )
     .await?;

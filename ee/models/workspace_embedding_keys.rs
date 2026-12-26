@@ -154,7 +154,7 @@ async fn save(
     super::stamped::upsert(
         conn,
         active,
-        Column::WorkspaceId,
+        [Column::WorkspaceId],
         [
             Column::BaseUrl,
             Column::Model,

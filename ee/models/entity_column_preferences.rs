@@ -5,7 +5,6 @@
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::entity_column_preferences::{ActiveModel, Column, Entity};
 use crate::models::pagination::ListParams;
-use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
@@ -37,24 +36,7 @@ fn to_preference(
     }
 }
 
-/// Every stored preference in the workspace, so a caller can switch entity types without a round trip each time.
-pub(crate) async fn list(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    page: ListParams,
-) -> Result<Vec<ColumnPreference>, YorishiroError> {
-    let rows = Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .order_by_asc(Column::EntityType)
-        .limit(page.limit())
-        .offset(page.offset())
-        .all(conn)
-        .await
-        .internal()?;
-
-    Ok(rows.into_iter().map(to_preference).collect())
-}
-
+/// Every stored preference in the workspaces the caller may list, so a caller can switch entity types without a round trip each time.
 pub(crate) async fn list_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
@@ -63,24 +45,17 @@ pub(crate) async fn list_for_actor(
     use crate::models::iam::{access::read_workspaces, policy::Action};
     let workspaces = read_workspaces(&ctx.db, actor, Action::ListWorkspaceEntityColumns).await?;
     let txn = crate::db::begin_workspace_list(ctx, actor.tenant_id, &workspaces).await?;
-    let records = if let [workspace] = workspaces.as_slice() {
-        list(&txn, *workspace, page).await?
-    } else {
-        Entity::find()
-            .filter(Column::WorkspaceId.is_in(workspaces))
-            .order_by_asc(Column::EntityType)
-            .order_by_asc(Column::WorkspaceId)
-            .limit(page.limit())
-            .offset(page.offset())
-            .all(&txn)
-            .await
-            .internal()?
-            .into_iter()
-            .map(to_preference)
-            .collect()
-    };
+    let rows = Entity::find()
+        .filter(Column::WorkspaceId.is_in(workspaces))
+        .order_by_asc(Column::EntityType)
+        .order_by_asc(Column::WorkspaceId)
+        .limit(page.limit())
+        .offset(page.offset())
+        .all(&txn)
+        .await
+        .internal()?;
     txn.commit().await.internal()?;
-    Ok(records)
+    Ok(rows.into_iter().map(to_preference).collect())
 }
 
 /// Stores the choice, replacing whatever was there.
@@ -118,19 +93,13 @@ pub(crate) async fn set(
         columns: ActiveValue::Set(encoded),
         ..Default::default()
     };
-    // `Entity::insert` skips model hooks, so run `before_save` for the id and timestamps.
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    Entity::insert(active)
-        .on_conflict(
-            OnConflict::columns([Column::WorkspaceId, Column::EntityType])
-                .update_columns([Column::Columns, Column::UpdatedAt])
-                .to_owned(),
-        )
-        .exec(conn)
-        .await
-        .internal()?;
+    super::stamped::upsert(
+        conn,
+        active,
+        [Column::WorkspaceId, Column::EntityType],
+        [Column::Columns, Column::UpdatedAt],
+    )
+    .await?;
 
     Ok(ColumnPreference {
         workspace_id,
