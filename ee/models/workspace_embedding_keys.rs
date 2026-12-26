@@ -97,13 +97,69 @@ pub(crate) async fn resolve(
         return Ok(None);
     };
     let settings = crate::data::settings::configured(ctx).internal()?;
-    Ok(Some(Arc::new(OpenAiCompatibleProvider::with_client(
+    let provider = OpenAiCompatibleProvider::with_client(
         config,
         crate::edition::ee::services::outbound::tenant_client(
             settings.http_timeouts.embedding_request(),
             &settings.provider_allowed_networks,
         ),
-    ))))
+    );
+    Ok(Some(Arc::new(StoredKeyProvider(provider))))
+}
+
+/// The provider built from a workspace's stored key, held to that row when its vectors are published.
+struct StoredKeyProvider(OpenAiCompatibleProvider);
+
+#[async_trait]
+impl EmbeddingProvider for StoredKeyProvider {
+    async fn check_assignment(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        workspace_id: Uuid,
+    ) -> Result<(), YorishiroError> {
+        if let Some(stored) = Entity::find_by_id(workspace_id).one(txn).await.internal()?
+            && (stored.model != self.model_name()
+                || usize::try_from(stored.dimensions).ok() != Some(self.dimensions())
+                || stored.document_prefix != self.document_prefix())
+        {
+            return Err(YorishiroError::conflict(
+                "embedding provider assignment changed; resolve the provider again",
+            ));
+        }
+        Ok(())
+    }
+
+    fn document_prefix(&self) -> &str {
+        self.0.document_prefix()
+    }
+
+    fn availability(&self) -> crate::services::embedding::EmbeddingProviderAvailability {
+        self.0.availability()
+    }
+
+    fn dimensions(&self) -> usize {
+        self.0.dimensions()
+    }
+
+    fn model_name(&self) -> String {
+        self.0.model_name()
+    }
+
+    fn count_tokens(&self, text: &str) -> u32 {
+        self.0.count_tokens(text)
+    }
+
+    async fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, YorishiroError> {
+        self.0.embed_batch(texts).await
+    }
+
+    async fn embed_as(
+        &self,
+        kind: crate::services::embedding::EmbedKind,
+        text: &str,
+    ) -> Result<Vec<f32>, YorishiroError> {
+        self.0.embed_as(kind, text).await
+    }
 }
 
 /// What a workspace has configured, without the key itself.
