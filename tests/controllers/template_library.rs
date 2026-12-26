@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::requests::boot_request;
+use crate::requests::{boot_request, boot_request_with, unlicensed};
 use axum::http::StatusCode;
 use yorishiro::App;
 
@@ -27,14 +27,14 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
         let key = fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await.unwrap();
         let actor = access_keys::AuthContext { access_key_id:key.id, workspace_id:None,
             tenant_id:tenant.tenant_id, user_id:Some(administrator), };
-        template_templates::update_as(&ctx.db, &actor, id, UpdateTemplateInput {
+        template_templates::update_as(&ctx, &actor, id, UpdateTemplateInput {
             title: None, description: NullableUpdate::Replace(Some("before-revocation".into())), definition: None, categories: None, listing_description: NullableUpdate::Keep, listing_tags: None, resource_tags: BTreeMap::new(), locale: NullableUpdate::Keep,
         }).await.unwrap();
         let input = || UpdateTemplateInput { title:None,description:NullableUpdate::Replace(Some("must-not-save".into())),definition:None,categories:None,listing_description:NullableUpdate::Keep,listing_tags:None,resource_tags:BTreeMap::new(),locale:NullableUpdate::Keep };
         fixtures::revoke_key(&ctx, key.id).await;
-        assert!(matches!(template_templates::update_as(&ctx.db, &actor, id, input()).await,
+        assert!(matches!(template_templates::update_as(&ctx, &actor, id, input()).await,
             Err(yorishiro::YorishiroError::Unauthenticated)));
-        let stored = template_templates::get_template(&ctx.db, tenant.tenant_id, id).await.unwrap();
+        let stored = template_templates::get_template(&ctx.db, tenant.tenant_id, None, id).await.unwrap();
         assert_eq!(stored.description.as_deref(), Some("before-revocation"));
     }).await;
 }
@@ -174,6 +174,16 @@ async fn official_templates_are_listed_and_usable_from_the_start() {
             created["schema"]["origin_template_id"],
             official["template_id"]
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn other_tenants_community_templates_are_hidden_without_a_licence() {
+    boot_request_with::<App, _, _>(&[unlicensed()], |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let foreign = fixtures::foreign_community_template(&ctx).await;
+        fixtures::assert_template_shared(&request, &tenant.api_key, foreign, false).await;
     })
     .await;
 }

@@ -12,12 +12,12 @@ use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
 use crate::controllers::openapi::Routes;
-use crate::data::tenant_policy::TenantCap;
+use crate::data::tenant_policy;
 use crate::dtos::setup::{SetupRequest, SetupResponse, SetupStatusResponse};
 use crate::models::{tenancy, tenant_tenants};
 
 async fn status(State(ctx): State<AppContext>) -> Result<Json<SetupStatusResponse>, ApiError> {
-    let setup_required = if TenantCap::resolve(&ctx)?.is_some() {
+    let setup_required = if tenant_policy::cap(&ctx)?.is_some() {
         tenant_tenants::count_tenants(&ctx.db).await? == 0
     } else {
         false
@@ -32,7 +32,7 @@ async fn setup(
     let resource_tags = body.take_resource_tags();
     let account = tenancy::setup_first_account(
         &ctx.db,
-        TenantCap::resolve(&ctx)?,
+        tenant_policy::cap(&ctx)?,
         &body.email,
         &body.password,
         resource_tags,

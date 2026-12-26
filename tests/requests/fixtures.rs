@@ -500,3 +500,131 @@ pub(crate) async fn create_key(
         .tenant_id;
     try_issue_login(db, tenant_id, user_id).await
 }
+
+/// Another tenant's community template with a stable version, written directly as a licensed Enterprise deployment would have left it.
+pub(crate) async fn foreign_community_template(ctx: &AppContext) -> Uuid {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    use yorishiro::models::_entities::{template_templates, template_versions, tenant_tenants};
+
+    let tenant = tenant_tenants::ActiveModel {
+        resource_tags: Set(serde_json::json!({})),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let definition = note_schema("foreign-template", false);
+    let template = template_templates::ActiveModel {
+        tenant_id: Set(tenant.id),
+        title: Set("foreign-template".into()),
+        definition: Set(definition.clone()),
+        visibility: Set("community".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    template_versions::ActiveModel {
+        template_id: Set(template.id),
+        version: Set(1),
+        definition: Set(definition),
+        status: Set("stable".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    template.id
+}
+
+/// Whether REST and MCP list, read, fork and instantiate `template` for the caller, or refuse all four.
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+pub(crate) async fn assert_template_shared(
+    request: &loco_rs::TestServer,
+    api_key: &str,
+    template: Uuid,
+    shared: bool,
+) {
+    use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    let auth = format!("Bearer {api_key}");
+    let id = template.to_string();
+    let listed = request
+        .get("/api/template-library?limit=200")
+        .add_header("Authorization", &auth)
+        .await;
+    listed.assert_status_ok();
+    // A fork names its source in `fork_of`, so only a listed `template_id` counts.
+    let entry = format!("\"template_id\":\"{id}\"");
+    assert_eq!(listed.text().contains(&entry), shared, "{}", listed.text());
+    let read = request
+        .get(&format!("/api/template-library/{id}"))
+        .add_header("Authorization", &auth)
+        .await;
+    let expected = |ok| {
+        if shared { ok } else { StatusCode::NOT_FOUND }
+    };
+    assert_eq!(
+        read.status_code(),
+        expected(StatusCode::OK),
+        "{}",
+        read.text()
+    );
+    let forked = request
+        .post(&format!("/api/template-library/{id}/fork"))
+        .add_header("Authorization", &auth)
+        .json(&json!({"title": format!("rest-{shared}")}))
+        .await;
+    assert_eq!(
+        forked.status_code(),
+        expected(StatusCode::CREATED),
+        "{}",
+        forked.text()
+    );
+    let created = request
+        .post("/api/schemas")
+        .add_header("Authorization", &auth)
+        .json(&json!({"template_id": id}))
+        .await;
+    assert_eq!(
+        created.status_code(),
+        expected(StatusCode::CREATED),
+        "{}",
+        created.text()
+    );
+
+    let session = initialize(request).await;
+    let listed = call_tool(
+        request,
+        &session,
+        api_key,
+        "list_template_library_items",
+        json!({"limit": 200}),
+    )
+    .await;
+    assert_eq!(
+        tool_result_json(&listed).to_string().contains(&entry),
+        shared,
+        "{listed}"
+    );
+    for (tool, arguments) in [
+        ("get_template_library_item", json!({"template_id": id})),
+        (
+            "fork_template_library_item",
+            json!({"template_id": id, "title": format!("mcp-{shared}")}),
+        ),
+        ("create_schema", json!({"template_id": id})),
+    ] {
+        let response = call_tool(request, &session, api_key, tool, arguments).await;
+        assert_eq!(
+            response["result"]["isError"] != true && response.get("error").is_none(),
+            shared,
+            "{tool}: {response}"
+        );
+    }
+}

@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use crate::edition::ee::models::schema_schemas::MergeDiffSummary;
+use crate::models::schema_schemas::SchemaRecord;
 use crate::models::schema_schemas::metaschema::VersioningDiff;
-use crate::models::schema_schemas::{MergeDiffSummary, SchemaRecord};
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct MergeResponse {

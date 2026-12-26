@@ -7,6 +7,7 @@ pub mod embedding;
 pub mod entity_columns;
 pub mod marketplace;
 pub mod oauth;
+pub(crate) mod openapi;
 pub mod origin;
 pub mod schema_forks;
 pub mod stripe;

@@ -88,6 +88,7 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
         let templates = yorishiro::models::template_templates::list_templates(
             &ctx.db,
             OFFICIAL_TENANT_ID,
+            None,
             ListParams::new(Some(200), None),
         )
         .await

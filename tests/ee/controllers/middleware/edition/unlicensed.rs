@@ -399,3 +399,51 @@ async fn a_tools_cursor_outlives_the_licence() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn community_templates_of_other_tenants_are_shared_only_while_licensed() {
+    boot_request_with::<App, _, _>(&[unlicensed()], |request, ctx| async move {
+        install_licence(&ctx, "pro");
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let foreign = crate::requests::fixtures::foreign_community_template(&ctx).await;
+        crate::requests::fixtures::assert_template_shared(&request, &tenant.api_key, foreign, true)
+            .await;
+
+        expire(&ctx);
+        crate::requests::fixtures::assert_template_shared(
+            &request,
+            &tenant.api_key,
+            foreign,
+            false,
+        )
+        .await;
+
+        // A schema already created from the shared template, and the tenant's fork of it, keep working.
+        let schemas = request
+            .get("/api/schemas")
+            .add_header("Authorization", &auth)
+            .await;
+        schemas.assert_status_ok();
+        assert!(
+            schemas.text().contains("foreign-template"),
+            "{}",
+            schemas.text()
+        );
+        let library = request
+            .get("/api/template-library?limit=200")
+            .add_header("Authorization", &auth)
+            .await;
+        assert!(library.text().contains("rest-true"), "{}", library.text());
+        let official = yorishiro::models::template_templates::seed_official_library(&ctx.db)
+            .await
+            .unwrap()[0]
+            .id;
+        request
+            .get(&format!("/api/template-library/{official}"))
+            .add_header("Authorization", &auth)
+            .await
+            .assert_status_ok();
+    })
+    .await;
+}

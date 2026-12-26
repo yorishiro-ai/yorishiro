@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::controllers::mcp::McpToolPolicy;
 use crate::controllers::mcp::policy::action_for_tool;
-use crate::models::iam::policy::Service;
+use crate::models::iam::policy::{Action, Service};
 
 struct ManagementToolPolicy;
 
@@ -36,10 +36,22 @@ impl McpToolPolicy for ManagementToolPolicy {
             || ENTERPRISE_WORKSPACE_TOOLS.contains(&name)
     }
 
+    fn gates(&self, name: &str) -> bool {
+        ENTERPRISE_WORKSPACE_TOOLS.contains(&name)
+            || self
+                .action_for_tool(name)
+                .is_some_and(|action| action.service() == Service::Marketplace)
+    }
+
+    fn action_for_tool(&self, name: &str) -> Option<Action> {
+        match name {
+            "follow_schema_fork" => Some(Action::UpdateSchemaFork),
+            _ => action_for_tool(name),
+        }
+    }
+
     fn allows(&self, ctx: &loco_rs::app::AppContext, name: &str) -> bool {
-        let gated = ENTERPRISE_WORKSPACE_TOOLS.contains(&name)
-            || action_for_tool(name).is_some_and(|action| action.service() == Service::Marketplace);
-        !gated || crate::edition::ee::controllers::middleware::edition::is_active(ctx)
+        !self.gates(name) || crate::edition::ee::controllers::middleware::edition::is_active(ctx)
     }
 }
 

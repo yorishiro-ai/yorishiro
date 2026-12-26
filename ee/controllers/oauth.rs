@@ -110,7 +110,7 @@ async fn callback(
         oauth::handle_callback(&config, &code, &request_state, csrf_cookie_value.as_deref())
             .await?;
 
-    let max_tenants = crate::data::tenant_policy::TenantCap::resolve(&ctx)?;
+    let max_tenants = crate::data::tenant_policy::cap(&ctx)?;
 
     let user_id = crate::edition::ee::models::user_users::find_or_create(
         &ctx.db,
@@ -154,7 +154,7 @@ fn login_failure_redirect(clear_cookie: String) -> Response {
 
 pub fn routes() -> Routes {
     Routes::new()
-        .licensed()
+        .gated()
         .tag("enterprise")
         .prefix("auth/oauth")
         .add(
@@ -169,7 +169,8 @@ pub fn routes() -> Routes {
                 })
             }),
         )
-        .add(
+        // The identity provider redirects the browser with `GET`, so the callback cannot be a `POST`, yet it provisions the user and issues a login key.
+        .add_write_on_read(
             "/callback",
             aide::axum::routing::get_with(callback, |op| {
                 op.id("HandleOAuthCallback")

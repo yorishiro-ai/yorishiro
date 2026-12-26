@@ -8,7 +8,7 @@ use crate::controllers::extractors::AuthContext;
 use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
 use crate::dtos::schemas::SchemaVersionPath;
-use crate::models::schema_schemas::UpstreamChange;
+use crate::edition::ee::models::schema_schemas::UpstreamChange;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;

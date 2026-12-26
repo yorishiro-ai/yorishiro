@@ -1,4 +1,4 @@
-use std::{cell::RefCell, time::Instant};
+use std::{cell::RefCell, sync::Arc, time::Instant};
 
 use axum::{
     extract::{MatchedPath, Query, Request},
@@ -196,23 +196,21 @@ pub(crate) fn is_read_only_post(path: &str) -> bool {
     path == "/api/simulate-principal-policy"
 }
 
-/// Paths that change state while arriving as a read method.
+/// Paths that change state while arriving as a read method, as declared with `Routes::add_write_on_read`.
 ///
-/// The identity provider redirects the browser with `GET`, so the OAuth callback cannot be a `POST`, yet it provisions the user and issues a login key.
-/// Maintenance and the audit trail both read this classification, so a route cannot be a write for one and a read for the other.
-fn has_write_effect(path: &str) -> bool {
-    path == "/auth/oauth/callback"
-}
+/// Maintenance and the audit trail both read this one list, so a route cannot be a write for one and a read for the other.
+#[derive(Clone)]
+pub(crate) struct WritesOnRead(pub(crate) Arc<[String]>);
 
 /// Whether a request only reads state.
 ///
 /// MCP performs its own check at tool dispatch, where the operation is known, so the HTTP request itself counts as a read.
 #[must_use]
-pub fn request_is_read_only(method: &str, path: &str) -> bool {
+pub fn request_is_read_only(method: &str, path: &str, writes_on_read: &[String]) -> bool {
     if path == "/mcp" {
         return true;
     }
-    if has_write_effect(path) {
+    if writes_on_read.iter().any(|write| write == path) {
         return false;
     }
     matches!(method, "GET" | "HEAD" | "OPTIONS") || is_read_only_post(path)
@@ -351,12 +349,17 @@ pub(crate) fn completion_log_enabled(ctx: &AppContext) -> bool {
         .is_none_or(|logger| logger.enable)
 }
 
-pub(crate) fn layer(mut router: axum::Router, ctx: &AppContext) -> axum::Router {
+pub(crate) fn layer(
+    mut router: axum::Router,
+    ctx: &AppContext,
+    writes_on_read: WritesOnRead,
+) -> axum::Router {
     let config = &ctx.config.server.middlewares;
     router = router.layer(axum::middleware::from_fn_with_state(
         AuditState {
             db: ctx.db.clone(),
             trace: completion_log_enabled(ctx),
+            writes_on_read,
         },
         log_request,
     ));
@@ -371,6 +374,7 @@ pub(crate) fn layer(mut router: axum::Router, ctx: &AppContext) -> axum::Router 
 struct AuditState {
     db: DatabaseConnection,
     trace: bool,
+    writes_on_read: WritesOnRead,
 }
 
 async fn log_request(
@@ -405,7 +409,11 @@ async fn log_request(
         },
         operation: &operation,
         request_id: request_id.as_deref(),
-        read_only: request_is_read_only(request.method().as_str(), request.uri().path()),
+        read_only: request_is_read_only(
+            request.method().as_str(),
+            request.uri().path(),
+            &state.writes_on_read.0,
+        ),
         trace: state.trace,
         source_ip: source_ip(request.extensions()),
         user_agent: &user_agent,

@@ -19,11 +19,10 @@ use rmcp::{
 use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
-use super::YorishiroMcpServer;
+use super::{McpToolPolicy, YorishiroMcpServer};
 use crate::controllers::extractors::{AuthenticationFailure, InvalidAuthParameters};
 use crate::controllers::middleware::access_log;
 use crate::error::mcp_internal;
-use crate::models::iam::policy::Service;
 
 const TOOL_NAME: &str = "x-yorishiro-mcp-tool";
 const JSON_QUERY: &str = "x-yorishiro-json-query";
@@ -43,6 +42,7 @@ pub(crate) fn document_tool<'a>(
 pub(super) fn tools(
     api: &OpenApi,
     router: &Router,
+    policy: &dyn McpToolPolicy,
 ) -> loco_rs::Result<ToolRouter<YorishiroMcpServer>> {
     let document = serde_json::to_value(api).map_err(loco_rs::Error::wrap)?;
     let mut tools = ToolRouter::new();
@@ -62,17 +62,15 @@ pub(super) fn tools(
                 "delete" => Method::DELETE,
                 _ => return Err(invalid_operation(name, "unsupported HTTP method")),
             };
-            // A licence-gated route is bridged only when the MCP policy hides its tool without a licence, which it does for marketplace actions.
-            let licence_gated = operation["x-yorishiro-licence-required"] == true;
-            let hidden_without_licence = super::policy::action_for_tool(name)
-                .is_some_and(|action| action.service() == Service::Marketplace);
+            // A gated route is bridged only when the MCP policy can withhold its tool too.
+            let ungated_tool = operation["x-yorishiro-gated"] == true && !policy.gates(name);
             if !path.starts_with("/api/")
                 || !operation["security"].as_array().is_some_and(|security| {
                     security
                         .iter()
                         .any(|requirement| requirement.get("session_bearer").is_some())
                 })
-                || (licence_gated && !hidden_without_licence)
+                || ungated_tool
                 || tools.map.contains_key(name)
             {
                 return Err(invalid_operation(name, "unsafe or duplicate operation"));

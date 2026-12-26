@@ -15,8 +15,18 @@ pub trait McpToolPolicy: Send + Sync {
     fn accepts_workspace_selection(&self, name: &str) -> bool {
         workspace_selection_tool(name)
     }
+    /// Whether `allows` can withhold the tool, which every tool bridged from a gated REST route needs.
+    fn gates(&self, _name: &str) -> bool {
+        false
+    }
+    /// The action the tool performs, which classifies it as read-only, additive or destructive.
+    fn action_for_tool(&self, name: &str) -> Option<Action> {
+        action_for_tool(name)
+    }
     fn read_only(&self, name: &str) -> bool {
-        read_only_tool(name)
+        // Unknown tools fail closed as writes; scope alone cannot distinguish reads from IAM writes.
+        name == "get_caller_identity"
+            || self.action_for_tool(name).is_some_and(Action::is_read_only)
     }
 }
 
@@ -117,7 +127,8 @@ impl McpToolSet {
         api: &aide::openapi::OpenApi,
         router: &axum::Router,
     ) -> loco_rs::Result<Self> {
-        self.router = compose_tool_routers([self.router, super::rest::tools(api, router)?]);
+        let bridged = super::rest::tools(api, router, self.policy.as_ref())?;
+        self.router = compose_tool_routers([self.router, bridged]);
         Ok(self)
     }
 
@@ -137,11 +148,6 @@ impl McpToolSet {
     pub(crate) fn server(&self, ctx: AppContext) -> YorishiroMcpServer {
         YorishiroMcpServer::new(ctx, self.router.clone(), self.policy.clone())
     }
-}
-
-fn read_only_tool(name: &str) -> bool {
-    // Unknown tools fail closed as writes; scope alone cannot distinguish reads from IAM writes.
-    name == "get_caller_identity" || action_for_tool(name).is_some_and(Action::is_read_only)
 }
 
 /// Whether performing the action adds state without replacing or removing any.
@@ -165,8 +171,12 @@ const fn is_additive(action: Action) -> bool {
     )
 }
 
-pub(super) fn tool_annotations(name: &str, read_only: bool) -> ToolAnnotations {
-    let additive = action_for_tool(name).is_some_and(is_additive);
+pub(super) fn tool_annotations(
+    name: &str,
+    read_only: bool,
+    action: Option<Action>,
+) -> ToolAnnotations {
+    let additive = action.is_some_and(is_additive);
     let title = name
         .split('_')
         .map(|word| match word {
@@ -198,7 +208,6 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         "list_schema_versions" => Some(Action::ListSchemas),
         "record_schema_trial" => Some(Action::RecordEntityReference),
         "delete_schema_version" => Some(Action::DeleteSchema),
-        "follow_schema_fork" => Some(Action::UpdateSchemaFork),
         "decide_schema_trial" => Some(Action::UpdateSchema),
         "list_entity_reference_summaries" => Some(Action::GetEntityReferenceSummary),
         "bulk_patch_entities"

@@ -62,7 +62,7 @@ async fn list_and_get_respect_tenant_and_community_visibility() {
             assert_eq!(response.status_code(), 204, "{}", response.text());
             // Another tenant sees a community template only once a non-draft version exists.
             assert!(
-                templates::get_template(&ctx.db, tenant_a, community)
+                templates::get_template(&ctx.db, tenant_a, templates::shared_templates(&ctx), community)
                     .await
                     .is_err(),
                 "a community template with nothing published must stay hidden"
@@ -84,6 +84,7 @@ async fn list_and_get_respect_tenant_and_community_visibility() {
             let page = templates::list_templates(
                 &ctx.db,
                 tenant_a,
+                templates::shared_templates(&ctx),
                 ListParams::new(Some(200), Some(offset)),
             )
             .await
@@ -105,13 +106,13 @@ async fn list_and_get_respect_tenant_and_community_visibility() {
             "another tenant's private template must not be visible"
         );
 
-        templates::get_template(&ctx.db, tenant_a, private)
+        templates::get_template(&ctx.db, tenant_a, templates::shared_templates(&ctx), private)
             .await
             .expect("own template is gettable");
-        templates::get_template(&ctx.db, tenant_a, community)
+        templates::get_template(&ctx.db, tenant_a, templates::shared_templates(&ctx), community)
             .await
             .expect("community template is gettable");
-        let denied = templates::get_template(&ctx.db, tenant_a, hidden).await;
+        let denied = templates::get_template(&ctx.db, tenant_a, templates::shared_templates(&ctx), hidden).await;
         assert!(
             denied.is_err(),
             "another tenant's private template must 404, got {denied:?}"

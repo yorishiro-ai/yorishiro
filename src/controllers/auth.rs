@@ -14,7 +14,7 @@ use loco_rs::app::AppContext;
 use crate::controllers::ApiError;
 use crate::controllers::middleware::auth::{RequestAuth, extract_credential};
 use crate::controllers::openapi::Routes;
-use crate::data::tenant_policy::TenantCap;
+use crate::data::tenant_policy;
 use crate::dtos::auth::{
     LoginResponse, RootLoginRequest, SignupRequest, SignupResponse, TenantLoginRequest,
     WebLoginResponse,
@@ -78,7 +78,7 @@ async fn signup(
     Json(mut body): Json<SignupRequest>,
 ) -> Result<Created<SignupResponse>, ApiError> {
     let resource_tags = body.take_resource_tags();
-    let max_tenants = TenantCap::resolve(&ctx)?;
+    let max_tenants = tenant_policy::cap(&ctx)?;
     let (user, tenant_id) = tenancy::signup_account(
         &ctx.db,
         max_tenants,
