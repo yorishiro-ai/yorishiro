@@ -1,6 +1,7 @@
 use futures::FutureExt;
 use loco_rs::app::Hooks;
 use migration::{Migrator, MigratorTrait, SchemaManager};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, Value};
 use sea_orm::{ConnectionTrait, Database};
 use yorishiro::App;
 
@@ -72,8 +73,7 @@ async fn concurrent_first_sqlite_migrations_serialize_before_reading_versions() 
 }
 
 async fn verify_user_tag_backfill(uri: &str) {
-    use sea_orm::sea_query::{Alias, Query};
-    use sea_orm::{ConnectionTrait, EntityTrait};
+    use sea_orm::EntityTrait;
     use serde_json::json;
     use uuid::Uuid;
     use yorishiro::models::user_users;
@@ -1238,25 +1238,45 @@ async fn verify_memory_provenance_migration(uri: &str) {
             .map(|row| row.try_get::<String>("", "name").unwrap())
             .collect()
     };
-    let has_reference_check = async || -> bool {
-        let sql = if backend == DbBackend::Postgres {
-            "SELECT pg_get_constraintdef(oid) AS sql FROM pg_constraint \
-             WHERE conname = 'content_relations_status_check'"
-                .to_owned()
-        } else {
-            "SELECT sql FROM sqlite_master \
-             WHERE type = 'table' AND name = 'entity_relations'"
-                .to_owned()
-        };
-        db.query_all_raw(Statement::from_string(backend, sql))
-            .await
-            .unwrap()
-            .iter()
-            .any(|row| {
-                row.try_get::<String>("", "sql")
-                    .unwrap()
-                    .contains("reference")
-            })
+    let (workspace, entity) = seed_entity(&db).await;
+    let relate = async |status: &str| -> Result<uuid::Uuid, sea_orm::DbErr> {
+        let id = uuid::Uuid::now_v7();
+        db.execute(&insert(
+            "entity_relations",
+            &[
+                "id",
+                "workspace_id",
+                "source_id",
+                "target_id",
+                "relation_type",
+                "status",
+                "created_at",
+            ],
+            vec![
+                id.into(),
+                workspace.into(),
+                entity.into(),
+                entity.into(),
+                format!("related-{id}").into(),
+                status.into(),
+                chrono::Utc::now().fixed_offset().into(),
+            ],
+        ))
+        .await?;
+        Ok(id)
+    };
+    let status_of = async |id: uuid::Uuid| -> String {
+        db.query_one(
+            Query::select()
+                .column(Alias::new("status"))
+                .from(Alias::new("entity_relations"))
+                .and_where(Expr::col(Alias::new("id")).eq(id)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "status")
+        .unwrap()
     };
 
     assert!(
@@ -1282,7 +1302,8 @@ async fn verify_memory_provenance_migration(uri: &str) {
             "{column}"
         );
     }
-    assert!(has_reference_check().await);
+    let referenced = relate("reference").await.unwrap();
+    relate("bogus").await.unwrap_err();
 
     Migrator::down(&db, Some(1)).await.unwrap();
     assert!(
@@ -1297,7 +1318,8 @@ async fn verify_memory_provenance_migration(uri: &str) {
             .iter()
             .any(|name| name == "reference_version")
     );
-    assert!(!has_reference_check().await);
+    assert_eq!(status_of(referenced).await, "deprecated");
+    relate("reference").await.unwrap_err();
 
     Migrator::up(&db, None).await.unwrap();
     assert!(
@@ -1312,7 +1334,7 @@ async fn verify_memory_provenance_migration(uri: &str) {
             .iter()
             .any(|name| name == "reference_version")
     );
-    assert!(has_reference_check().await);
+    relate("reference").await.unwrap();
 
     // The role rename round trips too, with whatever migrations sit above it.
     let rename = Migrator::migrations()
@@ -1367,4 +1389,320 @@ async fn memory_provenance_migration_round_trips_on_both_backends() {
             std::panic::resume_unwind(panic);
         }
     }
+}
+
+fn insert(
+    table: &str,
+    columns: &[&str],
+    values: Vec<Value>,
+) -> sea_orm::sea_query::InsertStatement {
+    Query::insert()
+        .into_table(Alias::new(table))
+        .columns(columns.iter().map(|column| Alias::new(*column)))
+        .values_panic(values.into_iter().map(Into::into))
+        .to_owned()
+}
+
+/// Runs a migration check on a throwaway database of the backend under test.
+#[expect(
+    clippy::future_not_send,
+    reason = "the check borrows its connection and runs on the test's own thread"
+)]
+async fn on_throwaway_database(check: impl AsyncFnOnce(&str)) {
+    let _environment = crate::EnvironmentRead::enter();
+    if crate::require_sqlite_backend() {
+        yorishiro::db::register_sqlite_extensions();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("rollback.sqlite");
+        check(&format!("sqlite://{}?mode=rwc", path.display())).await;
+    } else {
+        let config = App::load_config(&loco_rs::environment::Environment::Test)
+            .await
+            .unwrap();
+        let uri = crate::requests::postgres::create(&config.database.uri).await;
+        let outcome = std::panic::AssertUnwindSafe(check(&uri))
+            .catch_unwind()
+            .await;
+        crate::requests::postgres::drop(&uri).await;
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
+/// Applies every migration up to and including the one whose name starts with `through`.
+async fn migrate_through(uri: &str, through: &str) -> sea_orm::DatabaseConnection {
+    let db = Database::connect(uri).await.unwrap();
+    let index = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name().starts_with(through))
+        .unwrap();
+    Migrator::up(&db, Some(u32::try_from(index + 1).unwrap()))
+        .await
+        .unwrap();
+    db
+}
+
+/// Inserts one entity with its parents, from the schema identity migration on, and returns its workspace and id.
+async fn seed_entity(db: &sea_orm::DatabaseConnection) -> (uuid::Uuid, uuid::Uuid) {
+    let [tenant, workspace, body, schema, entity] = std::array::from_fn(|_| uuid::Uuid::now_v7());
+    let now = chrono::Utc::now().fixed_offset();
+    for row in [
+        insert(
+            "tenant_tenants",
+            &["id", "created_at"],
+            vec![tenant.into(), now.into()],
+        ),
+        insert(
+            "workspace_workspaces",
+            &["id", "tenant_id", "name", "name_key", "created_at"],
+            vec![
+                workspace.into(),
+                tenant.into(),
+                "seeded".into(),
+                "seeded".into(),
+                now.into(),
+            ],
+        ),
+        insert(
+            "schema_bodies",
+            &[
+                "id",
+                "tenant_id",
+                "workspace_id",
+                "name",
+                "name_key",
+                "last_issued_version",
+            ],
+            vec![
+                body.into(),
+                tenant.into(),
+                workspace.into(),
+                "seeded".into(),
+                "seeded".into(),
+                1.into(),
+            ],
+        ),
+        insert(
+            "schema_schemas",
+            &[
+                "id",
+                "tenant_id",
+                "workspace_id",
+                "schema_body_id",
+                "name",
+                "version",
+                "status",
+                "definition",
+                "created_at",
+            ],
+            vec![
+                schema.into(),
+                tenant.into(),
+                workspace.into(),
+                body.into(),
+                "seeded".into(),
+                1.into(),
+                "active".into(),
+                serde_json::json!({}).into(),
+                now.into(),
+            ],
+        ),
+        insert(
+            "entity_entities",
+            &[
+                "id",
+                "workspace_id",
+                "schema_id",
+                "schema_version",
+                "entity_type",
+                "data",
+                "embedding_sync_token",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                entity.into(),
+                workspace.into(),
+                body.into(),
+                1.into(),
+                "Note".into(),
+                serde_json::json!({}).into(),
+                "token".into(),
+                now.into(),
+                now.into(),
+            ],
+        ),
+    ] {
+        db.execute(&row).await.unwrap();
+    }
+    (workspace, entity)
+}
+
+#[tokio::test]
+async fn fork_source_rollback_restores_the_lookup_by_name() {
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    on_throwaway_database(async |uri| {
+        let db = migrate_through(uri, "m20261209_000023").await;
+        let restored = async |signature: &str| -> (bool, bool, bool) {
+            let row = db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    format!(
+                        "SELECT p IS NOT NULL AS present, \
+                         COALESCE(has_function_privilege('yorishiro_app', p, 'EXECUTE'), false) AS app, \
+                         COALESCE(has_function_privilege('public', p, 'EXECUTE'), false) AS public \
+                         FROM (SELECT to_regprocedure('{signature}') AS p) f"
+                    ),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            (
+                row.try_get("", "present").unwrap(),
+                row.try_get("", "app").unwrap(),
+                row.try_get("", "public").unwrap(),
+            )
+        };
+        let by_name = "workspace_schema_fork_latest_source(uuid,uuid,text)";
+        Migrator::down(&db, Some(1)).await.unwrap();
+        assert_eq!(restored(by_name).await, (true, true, false));
+        Migrator::up(&db, Some(1)).await.unwrap();
+        assert_eq!(restored(by_name).await, (false, false, false));
+        db.close().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn versioning_rollback_refuses_soft_deleted_entities() {
+    on_throwaway_database(async |uri| {
+        let db = migrate_through(uri, "m20261212_000028").await;
+        let (_, entity) = seed_entity(&db).await;
+        let mark = async |deleted_at: Option<chrono::DateTime<chrono::FixedOffset>>| {
+            db.execute(
+                &Query::update()
+                    .table(Alias::new("entity_entities"))
+                    .value(Alias::new("deleted_at"), deleted_at)
+                    .and_where(Expr::col(Alias::new("id")).eq(entity))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+        };
+        mark(Some(chrono::Utc::now().fixed_offset())).await;
+        let error = Migrator::down(&db, Some(1)).await.unwrap_err();
+        assert!(matches!(error, sea_orm::DbErr::Migration(_)), "{error}");
+        let schema = SchemaManager::new(&db);
+        assert!(schema.has_table("entity_versions").await.unwrap());
+        assert!(
+            schema
+                .has_column("entity_entities", "deleted_at")
+                .await
+                .unwrap()
+        );
+        mark(None).await;
+        Migrator::down(&db, Some(1)).await.unwrap();
+        assert!(
+            !schema
+                .has_column("entity_entities", "deleted_at")
+                .await
+                .unwrap()
+        );
+        db.close().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn iam_role_rollback_refuses_trust_policies_the_legacy_columns_cannot_hold() {
+    use serde_json::json;
+    on_throwaway_database(async |uri| {
+        let db = migrate_through(uri, "m20261222_000033").await;
+        let [tenant, role] = std::array::from_fn(|_| uuid::Uuid::now_v7());
+        let now = chrono::Utc::now().fixed_offset();
+        let statement = json!({
+            "Effect": "Allow",
+            "Principal": {"Federated": ["https://issuer.example"]},
+            "Action": ["sts:AssumeRoleWithWebIdentity"],
+            "Condition": {"StringEquals": {"issuer.example:aud": "audience", "issuer.example:sub": ["subject"]}},
+        });
+        let policy = |statements: serde_json::Value| json!({"Version": "2012-10-17", "Statement": statements});
+        db.execute(&insert(
+            "tenant_tenants",
+            &["id", "created_at"],
+            vec![tenant.into(), now.into()],
+        ))
+        .await
+        .unwrap();
+        db.execute(&insert(
+            "iam_roles",
+            &["id", "tenant_id", "public_key_pem", "policy", "created_at"],
+            vec![
+                role.into(),
+                tenant.into(),
+                "key".into(),
+                "{}".into(),
+                now.into(),
+            ],
+        ))
+        .await
+        .unwrap();
+        let store = async |document: serde_json::Value| {
+            db.execute(
+                &Query::update()
+                    .table(Alias::new("iam_roles"))
+                    .value(Alias::new("assume_role_policy"), document)
+                    .and_where(Expr::col(Alias::new("id")).eq(role))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+        };
+        let mut denied = statement.clone();
+        denied["Effect"] = json!("Deny");
+        let mut two_subjects = statement.clone();
+        two_subjects["Condition"]["StringEquals"]["issuer.example:sub"] = json!(["a", "b"]);
+        let schema = SchemaManager::new(&db);
+        for refused in [
+            json!([statement, statement]),
+            json!([denied]),
+            json!([two_subjects]),
+        ] {
+            store(policy(refused)).await;
+            let error = Migrator::down(&db, Some(1)).await.unwrap_err();
+            assert!(matches!(error, sea_orm::DbErr::Migration(_)), "{error}");
+            assert!(
+                schema
+                    .has_column("iam_roles", "assume_role_policy")
+                    .await
+                    .unwrap()
+            );
+            assert!(!schema.has_column("iam_roles", "issuer").await.unwrap());
+        }
+        // A single statement outside an array holds the same trust as one inside it.
+        store(policy(statement)).await;
+        Migrator::down(&db, Some(1)).await.unwrap();
+        let row = db
+            .query_one(
+                Query::select()
+                    .columns(["issuer", "audience", "subject"].map(Alias::new))
+                    .from(Alias::new("iam_workload_roles"))
+                    .and_where(Expr::col(Alias::new("id")).eq(role)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        for (column, expected) in [
+            ("issuer", "https://issuer.example"),
+            ("audience", "audience"),
+            ("subject", "subject"),
+        ] {
+            assert_eq!(row.try_get::<String>("", column).unwrap(), expected);
+        }
+        db.close().await.unwrap();
+    })
+    .await;
 }

@@ -5,6 +5,7 @@
 //! The trust-policy column stays nullable on both backends: SQLite cannot add a NOT NULL column with a computed backfill, and the model refuses a role without one.
 
 use sea_orm_migration::prelude::*;
+use sea_orm_migration::sea_orm::prelude::{Json, Uuid};
 
 use super::helpers::{
     by_backend, created_at, enable_rls_with_policy, grant, json_col, use_transaction, uuid_col,
@@ -44,19 +45,70 @@ UPDATE iam_roles SET assume_role_policy = json_object(
   ))
 )";
 
-const POSTGRES_RESTORE: &str = r"
-UPDATE iam_roles SET
-  issuer = assume_role_policy #>> '{Statement,0,Principal,Federated}',
-  audience = (SELECT value FROM jsonb_each_text(assume_role_policy #> '{Statement,0,Condition,StringEquals}') WHERE key LIKE '%:aud' LIMIT 1),
-  subject = (SELECT value FROM jsonb_each_text(assume_role_policy #> '{Statement,0,Condition,StringEquals}') WHERE key LIKE '%:sub' LIMIT 1)
-WHERE assume_role_policy IS NOT NULL";
+/// The legacy `(issuer, audience, subject)` of a trust policy, or `None` when those columns cannot hold it.
+/// They hold one `Allow` statement for one issuer, audience and subject, and nothing else.
+fn legacy_columns(policy: &Json) -> Option<[String; 3]> {
+    fn one(value: &Json) -> Option<&Json> {
+        match value.as_array() {
+            Some(values) if values.len() == 1 => values.first(),
+            Some(_) => None,
+            None => Some(value),
+        }
+    }
+    fn fields<'a, const N: usize>(value: &'a Json, keys: [&str; N]) -> Option<[&'a Json; N]> {
+        let object = value.as_object()?;
+        if object.len() != N {
+            return None;
+        }
+        let mut found = [value; N];
+        for (slot, key) in found.iter_mut().zip(keys) {
+            *slot = object.get(key)?;
+        }
+        Some(found)
+    }
+    let [version, statements] = fields(policy, ["Version", "Statement"])?;
+    let [effect, principal, action, condition] = fields(
+        one(statements)?,
+        ["Effect", "Principal", "Action", "Condition"],
+    )?;
+    let [federated] = fields(principal, ["Federated"])?;
+    let [equals] = fields(condition, ["StringEquals"])?;
+    let issuer = one(federated)?.as_str()?;
+    let host = issuer
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    let [audience, subject] = fields(equals, [&format!("{host}:aud"), &format!("{host}:sub")])?;
+    (version.as_str() == Some("2012-10-17")
+        && effect.as_str() == Some("Allow")
+        && one(action)?.as_str() == Some("sts:AssumeRoleWithWebIdentity"))
+    .then_some(())?;
+    Some([
+        issuer.to_owned(),
+        one(audience)?.as_str()?.to_owned(),
+        one(subject)?.as_str()?.to_owned(),
+    ])
+}
 
-const SQLITE_RESTORE: &str = r"
-UPDATE iam_roles SET
-  issuer = json_extract(assume_role_policy, '$.Statement[0].Principal.Federated'),
-  audience = (SELECT value FROM json_each(json_extract(assume_role_policy, '$.Statement[0].Condition.StringEquals')) WHERE key LIKE '%:aud' LIMIT 1),
-  subject = (SELECT value FROM json_each(json_extract(assume_role_policy, '$.Statement[0].Condition.StringEquals')) WHERE key LIKE '%:sub' LIMIT 1)
-WHERE assume_role_policy IS NOT NULL";
+/// Reads every trust policy as legacy columns before the rollback changes anything.
+async fn legacy_roles(manager: &SchemaManager<'_>) -> Result<Vec<(Uuid, [String; 3])>, DbErr> {
+    let select = Query::select()
+        .columns([Alias::new("id"), Alias::new("assume_role_policy")])
+        .from(Alias::new("iam_roles"))
+        .and_where(Expr::col(Alias::new("assume_role_policy")).is_not_null())
+        .to_owned();
+    let mut roles = Vec::new();
+    for row in manager.get_connection().query_all(&select).await? {
+        let id: Uuid = row.try_get("", "id")?;
+        let policy: Json = row.try_get("", "assume_role_policy")?;
+        let columns = legacy_columns(&policy).ok_or_else(|| {
+            DbErr::Migration(format!(
+                "the trust policy of role {id} cannot be represented by the legacy issuer, audience and subject columns"
+            ))
+        })?;
+        roles.push((id, columns));
+    }
+    Ok(roles)
+}
 
 #[expect(
     clippy::too_many_lines,
@@ -183,6 +235,7 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let roles = legacy_roles(manager).await?;
         for column in ["issuer", "audience", "subject"] {
             manager
                 .alter_table(
@@ -193,10 +246,16 @@ impl MigrationTrait for Migration {
                 )
                 .await?;
         }
-        manager
-            .get_connection()
-            .execute_unprepared(by_backend(manager, POSTGRES_RESTORE, SQLITE_RESTORE))
-            .await?;
+        for (id, [issuer, audience, subject]) in roles {
+            let restore = Query::update()
+                .table(Alias::new("iam_roles"))
+                .value(Alias::new("issuer"), issuer)
+                .value(Alias::new("audience"), audience)
+                .value(Alias::new("subject"), subject)
+                .and_where(Expr::col(Alias::new("id")).eq(id))
+                .to_owned();
+            manager.get_connection().execute(&restore).await?;
+        }
         manager
             .alter_table(
                 Table::alter()
