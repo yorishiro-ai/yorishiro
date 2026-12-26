@@ -74,10 +74,19 @@ fn legacy_columns(policy: &Json) -> Option<[String; 3]> {
     let [federated] = fields(principal, ["Federated"])?;
     let [equals] = fields(condition, ["StringEquals"])?;
     let issuer = one(federated)?.as_str()?;
-    let host = issuer
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-    let [audience, subject] = fields(equals, [&format!("{host}:aud"), &format!("{host}:sub")])?;
+    // A key names the issuer's host, as the role validator requires, or everything after the scheme, as `up` writes it.
+    let rest = issuer.split_once("://").map_or(issuer, |(_, rest)| rest);
+    let host = rest.split('/').next().unwrap_or(rest);
+    let equals = equals.as_object().filter(|keys| keys.len() == 2)?;
+    let claim = |name: &str| {
+        equals.iter().find_map(|(key, value)| {
+            let (prefix, found) = key.rsplit_once(':')?;
+            (found == name
+                && (prefix.eq_ignore_ascii_case(host) || prefix.eq_ignore_ascii_case(rest)))
+            .then_some(value)
+        })
+    };
+    let (audience, subject) = (claim("aud")?, claim("sub")?);
     (version.as_str() == Some("2012-10-17")
         && effect.as_str() == Some("Allow")
         && one(action)?.as_str() == Some("sts:AssumeRoleWithWebIdentity"))
@@ -89,7 +98,8 @@ fn legacy_columns(policy: &Json) -> Option<[String; 3]> {
     ])
 }
 
-/// Reads every trust policy as legacy columns before the rollback changes anything.
+/// Reads every trust policy as legacy columns.
+/// The caller has already locked the table, so no role can appear after this read, and an error rolls its changes back.
 async fn legacy_roles(manager: &SchemaManager<'_>) -> Result<Vec<(Uuid, [String; 3])>, DbErr> {
     let select = Query::select()
         .columns([Alias::new("id"), Alias::new("assume_role_policy")])
@@ -235,7 +245,6 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        let roles = legacy_roles(manager).await?;
         for column in ["issuer", "audience", "subject"] {
             manager
                 .alter_table(
@@ -246,7 +255,8 @@ impl MigrationTrait for Migration {
                 )
                 .await?;
         }
-        for (id, [issuer, audience, subject]) in roles {
+        // Adding the columns locked the table until commit.
+        for (id, [issuer, audience, subject]) in legacy_roles(manager).await? {
             let restore = Query::update()
                 .table(Alias::new("iam_roles"))
                 .value(Alias::new("issuer"), issuer)

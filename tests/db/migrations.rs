@@ -1599,6 +1599,12 @@ async fn versioning_rollback_refuses_soft_deleted_entities() {
         assert!(schema.has_table("entity_versions").await.unwrap());
         assert!(
             schema
+                .has_column("entity_entities", "version")
+                .await
+                .unwrap()
+        );
+        assert!(
+            schema
                 .has_column("entity_entities", "deleted_at")
                 .await
                 .unwrap()
@@ -1617,6 +1623,10 @@ async fn versioning_rollback_refuses_soft_deleted_entities() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the refused and restored trust policies share one migrated database"
+)]
 async fn iam_role_rollback_refuses_trust_policies_the_legacy_columns_cannot_hold() {
     use serde_json::json;
     on_throwaway_database(async |uri| {
@@ -1683,7 +1693,42 @@ async fn iam_role_rollback_refuses_trust_policies_the_legacy_columns_cannot_hold
             assert!(!schema.has_column("iam_roles", "issuer").await.unwrap());
         }
         // A single statement outside an array holds the same trust as one inside it.
-        store(policy(statement)).await;
+        store(policy(statement.clone())).await;
+        // Issuers with a path, keyed by host as the validator accepts and by full prefix as `up` writes.
+        let with_path = [
+            ("https://Issuer.example/realm", "issuer.example"),
+            ("https://issuer.example/other", "issuer.example/other"),
+        ]
+        .map(|(issuer, prefix)| (uuid::Uuid::now_v7(), issuer, prefix));
+        for (id, issuer, prefix) in with_path {
+            let mut keyed = statement.clone();
+            keyed["Principal"]["Federated"] = json!(issuer);
+            keyed["Condition"]["StringEquals"] = json!({
+                format!("{prefix}:aud"): "audience",
+                format!("{prefix}:sub"): "subject",
+            });
+            db.execute(&insert(
+                "iam_roles",
+                &[
+                    "id",
+                    "tenant_id",
+                    "public_key_pem",
+                    "policy",
+                    "assume_role_policy",
+                    "created_at",
+                ],
+                vec![
+                    id.into(),
+                    tenant.into(),
+                    "key".into(),
+                    "{}".into(),
+                    policy(keyed).into(),
+                    now.into(),
+                ],
+            ))
+            .await
+            .unwrap();
+        }
         Migrator::down(&db, Some(1)).await.unwrap();
         let row = db
             .query_one(
@@ -1701,6 +1746,19 @@ async fn iam_role_rollback_refuses_trust_policies_the_legacy_columns_cannot_hold
             ("subject", "subject"),
         ] {
             assert_eq!(row.try_get::<String>("", column).unwrap(), expected);
+        }
+        for (id, issuer, _) in with_path {
+            let row = db
+                .query_one(
+                    Query::select()
+                        .column(Alias::new("issuer"))
+                        .from(Alias::new("iam_workload_roles"))
+                        .and_where(Expr::col(Alias::new("id")).eq(id)),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.try_get::<String>("", "issuer").unwrap(), issuer);
         }
         db.close().await.unwrap();
     })
