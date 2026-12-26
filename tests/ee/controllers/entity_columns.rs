@@ -198,11 +198,11 @@ async fn entity_column_tools_match_rest_and_enforce_write_scope() {
         let invalid = crate::controllers::mcp::call_tool(&request, &session, &tenant.api_key, "update_workspace_entity_columns", serde_json::json!({"entity_type":"note","columns":["title","title"]})).await;
         assert_eq!(invalid["result"]["isError"], true);
         let read_key = crate::requests::fixtures::create_key(&ctx.db, tenant.workspace_id, Some(crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await)).await.unwrap().plaintext;
-        for (_id, name, arguments) in [
-            (5, "update_workspace_entity_columns", json!({"entity_type":"note","columns":[]})),
-            (6, "delete_workspace_entity_columns", json!({"entity_type":"note"})),
+        for (name, arguments) in [
+            ("update_workspace_entity_columns", json!({"entity_type":"note","columns":[]})),
+            ("delete_workspace_entity_columns", json!({"entity_type":"note"})),
         ] {
-            let denied = crate::controllers::mcp::call_tool(&request, &session, &read_key, name, arguments.clone()).await;
+            let denied = crate::controllers::mcp::call_tool(&request, &session, &read_key, name, arguments).await;
             assert_eq!(denied["result"]["isError"], true);
         }
         let unchanged = crate::controllers::mcp::call_tool(&request, &session, &read_key, "list_workspace_entity_columns", serde_json::json!({})).await;

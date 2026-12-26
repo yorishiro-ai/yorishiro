@@ -83,11 +83,8 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
             .await;
         http_response.assert_status_ok();
         assert_eq!(metadata, http_response.json::<Value>());
-        for (_id, name, arguments) in [
-            (4, tool("update"), input.clone()),
-            (5, tool("delete"), json!({})),
-        ] {
-            let denied = call_tool(&request, &session, &read_key, &name, arguments.clone()).await;
+        for (name, arguments) in [(tool("update"), input.clone()), (tool("delete"), json!({}))] {
+            let denied = call_tool(&request, &session, &read_key, &name, arguments).await;
             assert_eq!(denied["result"]["isError"], true);
         }
         let mut bad = input;

@@ -39,22 +39,16 @@ async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
         assert_eq!(tool_result_json(&current)["worker_class"], "shared");
         let read_key =
             crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
-        for (_id, name, arguments) in [
+        for (name, arguments) in [
             (
-                4,
                 "update_workspace_worker_class",
                 json!({"worker_class":"shared"}),
             ),
-            (5, "delete_workspace_worker_class", json!({})),
+            ("delete_workspace_worker_class", json!({})),
         ] {
-            let denied = crate::controllers::mcp::call_tool(
-                &request,
-                &session,
-                &read_key,
-                name,
-                arguments.clone(),
-            )
-            .await;
+            let denied =
+                crate::controllers::mcp::call_tool(&request, &session, &read_key, name, arguments)
+                    .await;
             assert_eq!(denied["result"]["isError"], true);
         }
         let reset = crate::controllers::mcp::call_tool(

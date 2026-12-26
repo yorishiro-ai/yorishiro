@@ -62,7 +62,7 @@ async fn mcp_dynamic_registration_registers_public_clients() {
 
 #[tokio::test]
 async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
-    use crate::controllers::mcp::{call_tool, initialize_with_bearer};
+    use crate::controllers::mcp::{call_tool, initialize_with_bearer, tool_result_json};
     use crate::requests::fixtures::{TenantArgs, TestTenant, create_member};
     use aws_lc_rs::digest::{SHA256, digest};
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -122,7 +122,7 @@ async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
         assert_eq!(rest(access).await.json::<Value>()["user_id"], user.id.to_string());
         let mcp = initialize_with_bearer(&request, access).await;
         let accepted = call_tool(&request, &mcp, access, "get_caller_identity", json!({})).await;
-        assert!(accepted.get("error").is_none(), "{accepted}");
+        assert_eq!(tool_result_json(&accepted)["user_id"], user.id.to_string());
         let token = first["refresh_token"].as_str().unwrap();
         refresh("mcp", token).await.assert_status(StatusCode::BAD_REQUEST);
         let next = refresh("rest", token).await;
