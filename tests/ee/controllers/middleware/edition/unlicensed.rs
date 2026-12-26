@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 use yorishiro::App;
 use yorishiro::edition::ee::controllers::middleware::edition::{LicenceClaims, LicenceState};
-use yorishiro::models::_entities::{compute_chunks, template_versions};
+use yorishiro::models::_entities::{compute_chunks, template_versions, workspace_workspaces};
 use yorishiro::models::queue_job_lifecycles;
 use yorishiro::services::embedding::EmbeddingProvider;
 use yorishiro::workers::embedding_sync::WorkerClass;
@@ -242,6 +242,138 @@ async fn invalid_enterprise_settings_do_not_stop_an_unlicensed_start() {
             .await
             .unwrap();
         assert_eq!((policy.plan.as_str(), policy.limit), ("community", None));
+    })
+    .await;
+}
+
+/// A provider resolved while licensed must not publish after expiry; the reindex resolves the deployment provider instead.
+#[tokio::test]
+async fn a_reindex_crossing_expiry_publishes_with_the_deployment_provider() {
+    let overrides = [unlicensed()];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        install_licence(&ctx, "pro");
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request.post("/api/schemas").add_header("Authorization", &auth)
+            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
+            .await.assert_status(axum::http::StatusCode::CREATED);
+        let latest_reindex = async || {
+            use sea_orm::QueryOrder;
+            queue_job_lifecycles::Entity::find()
+                .filter(queue_job_lifecycles::Column::WorkspaceId.eq(tenant.workspace_id))
+                .filter(queue_job_lifecycles::Column::JobName.eq("reindex"))
+                .order_by_desc(queue_job_lifecycles::Column::EnqueueAt)
+                .one(&ctx.db).await.unwrap().expect("a reindex job")
+        };
+        let (default, _default_server, default_inputs) = crate::http_stub::keyword_provider(8).await;
+        ctx.shared_store.insert::<Arc<dyn EmbeddingProvider>>(default);
+
+        // The workspace's own endpoint lets the licence lapse while it computes, once armed.
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lapse = (armed.clone(), ctx.clone());
+        let own_server = crate::http_stub::HttpStub::start(axum::Router::new().route(
+            "/embeddings",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let (armed, ctx) = lapse.clone();
+                async move {
+                    if armed.load(std::sync::atomic::Ordering::SeqCst) {
+                        expire(&ctx);
+                    }
+                    let data: Vec<_> = (0..body["input"].as_array().unwrap().len())
+                        .map(|index| json!({"index": index, "embedding": vec![1.0_f32; 16]}))
+                        .collect();
+                    axum::Json(json!({"data": data}))
+                }
+            }),
+        ))
+        .await;
+        request.put("/api/workspace/embedding-provider").add_header("Authorization", &auth)
+            .json(&json!({"base_url": own_server.url, "model": "own-model", "api_key": "own-key",
+                "dimensions": 16, "send_dimensions_param": false}))
+            .await.assert_status(axum::http::StatusCode::NO_CONTENT);
+        finish_job(&ctx, latest_reindex().await.id, "completed", None).await;
+        request.post("/api/entities").add_header("Authorization", &auth)
+            .json(&json!({"entity_type":"note","data":{"title":"example"}}))
+            .await.assert_status(axum::http::StatusCode::CREATED);
+        // The entity's own embedding job must not be what lets the licence lapse.
+        let sync = queue_job_lifecycles::Entity::find()
+            .filter(queue_job_lifecycles::Column::WorkspaceId.eq(tenant.workspace_id))
+            .filter(queue_job_lifecycles::Column::JobName.eq("embedding_sync"))
+            .one(&ctx.db).await.unwrap().expect("an embedding job");
+        finish_job(&ctx, sync.id, "completed", None).await;
+
+        request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth)
+            .await.assert_status(axum::http::StatusCode::ACCEPTED);
+        armed.store(true, std::sync::atomic::Ordering::SeqCst);
+        finish_job(&ctx, latest_reindex().await.id, "completed", None).await;
+
+        assert!(!default_inputs.lock().unwrap().is_empty());
+        let workspace = workspace_workspaces::Entity::find_by_id(tenant.workspace_id)
+            .one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(workspace.embedding_dimensions, Some(8));
+
+        install_licence(&ctx, "pro");
+        let provider = request.get("/api/workspace/embedding-provider").add_header("Authorization", &auth).await;
+        assert_eq!(provider.json::<Value>()["base_url"], own_server.url);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_tools_cursor_outlives_the_licence() {
+    use crate::controllers::mcp::{initialize, mcp_page, tool_inventory};
+
+    let overrides = [unlicensed()];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        install_licence(&ctx, "pro");
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let list = async |cursor: Option<String>| {
+            let params = cursor.map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
+            mcp_page(&request, &session, &auth, 2, "tools/list", params).await
+        };
+        let names = async || {
+            let mut names = Vec::new();
+            let mut cursor = None;
+            loop {
+                let page = list(cursor).await;
+                names.extend(
+                    tool_inventory(&page)
+                        .iter()
+                        .map(|tool| tool["name"].as_str().unwrap().to_owned()),
+                );
+                cursor = page["result"]["nextCursor"].as_str().map(str::to_owned);
+                if cursor.is_none() {
+                    return names;
+                }
+            }
+        };
+        let licensed = names().await;
+        expire(&ctx);
+        let community = names().await;
+        let gated = licensed
+            .iter()
+            .find(|name| !community.contains(name))
+            .expect("an enterprise tool");
+
+        let page = list(Some(format!("tools:{gated}"))).await;
+        let resumed = tool_inventory(&page)[0]["name"].as_str().unwrap();
+        assert_eq!(
+            Some(resumed),
+            community
+                .iter()
+                .find(|name| *name > gated)
+                .map(String::as_str)
+        );
+        let unknown = list(Some("tools:no_such_tool".into())).await;
+        assert!(
+            unknown["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("invalid tools cursor"),
+            "{unknown}"
+        );
     })
     .await;
 }

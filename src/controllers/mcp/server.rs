@@ -137,16 +137,17 @@ impl YorishiroMcpServer {
         let supports_cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
-        // rmcp lists tools sorted by name, which the cursor's binary search relies on.
+        // rmcp lists tools sorted by name, which the cursor's partition point relies on.
         let mut tools = self.tool_router.list_all();
         tools.retain(|tool| self.tool_policy.allows(&self.ctx, tool.name.as_ref()));
         let start = match cursor {
             Some(cursor) => {
                 let name = cursor.strip_prefix("tools:").unwrap_or_default();
-                tools
-                    .binary_search_by(|tool| tool.name.as_ref().cmp(name))
-                    .map_err(|_| ErrorData::invalid_params("invalid tools cursor", None))?
-                    + 1
+                if self.tool_router.get(name).is_none() {
+                    return Err(ErrorData::invalid_params("invalid tools cursor", None));
+                }
+                // The policy can stop listing a tool between pages, so resume after its name, listed or not.
+                tools.partition_point(|tool| tool.name.as_ref() <= name)
             }
             None => 0,
         };

@@ -88,6 +88,7 @@ community = []
 enterprise = [
   "community",
   "dep:async-stripe-webhook",
+  "dep:serde_yaml",
 ]
 
 [workspace.dependencies]
@@ -154,6 +155,7 @@ libsqlite3-sys = "0.40.0"
 # Enterprise-only dependencies.
 # The async-stripe SDK splits webhook verification from its outbound HTTP client.
 async-stripe-webhook = { version = "1.0.0-rc.10", optional = true }
+serde_yaml = { package = "serde_yaml_ng", version = "0.10.0", optional = true }
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
 base64 = "0.23.1"
 

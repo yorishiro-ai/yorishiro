@@ -13,8 +13,11 @@ impl DailyTokenLimits {
             .as_ref()
             .and_then(|values| values.get("compute_daily_token_limits"))
             .map(|value| match value {
-                serde_json::Value::String(text) => serde_json::from_str(text),
-                value => serde_json::from_value(value.clone()),
+                // YAML, a superset of JSON, keeps a mapping with unquoted UUID keys valid.
+                serde_json::Value::String(text) => {
+                    serde_yaml::from_str(text).map_err(loco_rs::Error::wrap)
+                }
+                value => serde_json::from_value(value.clone()).map_err(loco_rs::Error::wrap),
             })
             .transpose()?
             .unwrap_or_default();

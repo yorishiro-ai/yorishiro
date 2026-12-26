@@ -240,6 +240,8 @@ async fn publish_attempt(
         let txn = crate::db::begin_write(conn).await.internal()?;
         authorize_reindex(&txn, workspace_id, actor).await?;
         workspace_workspaces::fence_embedding(&txn, workspace_id, revision).await?;
+        // Not `check_embedding_assignment`: this reindex has itself moved the revision the provider was resolved at.
+        provider.check_assignment(&txn, workspace_id).await?;
         if workspace_workspaces::embedding_content_revision(&txn, workspace_id).await?
             != content_revision
         {
