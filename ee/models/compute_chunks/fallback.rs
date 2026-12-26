@@ -147,10 +147,7 @@ pub async fn try_reindex_fallback(
     let current = load_reindex_inputs(&txn, &chunk).await?;
     workspaces::check_embedding_assignment(&txn, chunk.workspace_id, provider.as_ref()).await?;
     // The provider can change without the revision moving, and one reindex holds one source's vectors.
-    if !provider
-        .vector_source()
-        .accepts(reindex_split(&chunk)?.source.as_deref())
-    {
+    if !reindex_split(&chunk)?.issued_for(&provider.vector_source()) {
         return Err(YorishiroError::conflict(
             "workspace embedding provider changed since chunk issuance",
         ));

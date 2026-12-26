@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use loco_rs::app::{AppContext, Hooks};
 use loco_rs::{TestServer, task::Vars};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use yorishiro::App;
@@ -613,7 +615,18 @@ async fn a_partitioned_reindex_crossing_a_lapse_does_not_publish_the_other_endpo
         assert!(try_reindex_fallback(&configured, &actor, own_chunks[0]).await.unwrap());
         expire(&ctx);
         publish_reindex(&configured, &actor, parent).await.expect_err("chunks of the other endpoint");
-        assert_ne!(prepare().await, own_chunks, "the next attempt starts over");
+        let reissued = prepare().await;
+        assert_ne!(reissued, own_chunks, "the next attempt starts over");
+
+        // A chunk issued before endpoints were recorded may hold either one's vectors.
+        let mut chunk = compute_chunks::Entity::find_by_id(reissued[0])
+            .one(&ctx.db).await.unwrap().unwrap();
+        chunk.split.as_object_mut().unwrap().remove("source").expect("a recorded endpoint");
+        let split = chunk.split.clone();
+        let mut legacy = chunk.into_active_model();
+        legacy.split = sea_orm::Set(split);
+        legacy.update(&ctx.db).await.unwrap();
+        assert_ne!(prepare().await, reissued, "an unknown endpoint is not reused");
     })
     .await;
 }
