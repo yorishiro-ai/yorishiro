@@ -26,10 +26,10 @@ pub(crate) fn install(ctx: &AppContext) -> Result<()> {
     )? {
         ctx.shared_store.insert(Arc::new(limits));
     }
-    ctx.shared_store.insert(
-        Arc::new(workers::queue::PlanQueuePolicy(ctx.shared_store.clone()))
-            as Arc<dyn crate::workers::queue::QueuePolicy>,
-    );
+    ctx.shared_store
+        .insert(Arc::new(workers::queue::PlanQueuePolicy(Arc::downgrade(
+            &ctx.shared_store,
+        ))) as Arc<dyn crate::workers::queue::QueuePolicy>);
     Ok(())
 }
 

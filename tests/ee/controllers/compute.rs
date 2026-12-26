@@ -100,8 +100,8 @@ async fn assert_node_slots(
 }
 
 /// The task runs in its own process, which only a signed key can license.
-/// Without one it must refuse there, and the report is only checked to succeed in this process.
-async fn inspect_node(ctx: &AppContext, node_id: &str) -> Option<Value> {
+/// Without one it must refuse there, and the report is read from the task's own function in this process.
+async fn inspect_node(ctx: &AppContext, node_id: &str) -> Value {
     let directory = tempfile::tempdir().unwrap();
     let mut config = ctx.config.clone();
     config.logger.enable = false;
@@ -113,15 +113,10 @@ async fn inspect_node(ctx: &AppContext, node_id: &str) -> Option<Value> {
         serde_yaml::to_string(&config).unwrap(),
     )
     .unwrap();
-    let signed = !std::env::var("YORISHIRO_LICENSE_KEY")
-        .unwrap_or_default()
-        .is_empty();
-    if !signed {
-        let vars = loco_rs::task::Vars::from_cli_args(vec![("node_id".into(), node_id.to_owned())]);
-        loco_rs::boot::run_task::<App>(ctx, Some(&"inspect_compute_node".to_owned()), &vars)
-            .await
-            .unwrap();
-    }
+    let signed = ctx.config.settings.as_ref().unwrap()["licence_key"]
+        .as_str()
+        .is_some_and(|key| !key.is_empty());
+    let vars = loco_rs::task::Vars::from_cli_args(vec![("node_id".into(), node_id.to_owned())]);
     let node_id = format!("node_id:{node_id}");
     let output = tokio::task::spawn_blocking(move || {
         std::process::Command::new(env!("CARGO_BIN_EXE_yorishiro"))
@@ -140,13 +135,16 @@ async fn inspect_node(ctx: &AppContext, node_id: &str) -> Option<Value> {
             !output.status.success() && stderr.contains("licence"),
             "{stderr}"
         );
-        return None;
+        let report = yorishiro::edition::ee::tasks::inspect_compute_node::report(ctx, &vars)
+            .await
+            .unwrap();
+        return serde_json::from_str(&report).unwrap();
     }
     assert!(
         output.status.success(),
         "inspect_compute_node failed: {stderr}"
     );
-    Some(serde_json::from_slice(&output.stdout).unwrap())
+    serde_json::from_slice(&output.stdout).unwrap()
 }
 
 #[tokio::test]
@@ -221,9 +219,7 @@ async fn reindex_node_claim_replays_and_submits_once() {
         assert_eq!(replay.json::<Value>(), work);
         assert_node_slots(&request, &auth, &node_path, 1, 0).await;
         let inspected = inspect_node(&ctx, node["node_id"].as_str().unwrap()).await;
-        if let Some(inspected) = inspected {
-            assert_eq!((inspected["occupied"].as_u64(), inspected["available"].as_u64()), (Some(1), Some(0)));
-        }
+        assert_eq!((inspected["occupied"].as_u64(), inspected["available"].as_u64()), (Some(1), Some(0)));
 
         let replacement = request.post("/api/compute/nodes").add_header("Authorization", &auth)
             .json(&json!({"model": "private", "capacity": 1})).await;

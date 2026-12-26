@@ -14,12 +14,12 @@ use crate::workers::queue::{ConcurrencyPolicy, QueuePolicy};
 /// Plan admission is enabled only by both the configuration switch and a current licence.
 ///
 /// Plan selection remains part of the enterprise policy, while admission limits are deployment settings shared by all plans.
-pub(crate) struct PlanQueuePolicy(pub(crate) Arc<loco_rs::app::SharedStore>);
+pub(crate) struct PlanQueuePolicy(pub(crate) std::sync::Weak<loco_rs::app::SharedStore>);
 
 #[async_trait]
 impl QueuePolicy for PlanQueuePolicy {
     fn start_objective_seconds(&self, recorded_plan: &str) -> Option<u32> {
-        if !crate::edition::ee::controllers::middleware::edition::active_in(&self.0) {
+        if !crate::edition::ee::controllers::middleware::edition::active_in_weak(&self.0) {
             return None;
         }
         Plan::from_db_str(recorded_plan)
