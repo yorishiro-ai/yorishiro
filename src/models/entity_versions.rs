@@ -65,16 +65,9 @@ pub(crate) async fn lock_entity(
         .internal()
 }
 
-/// Stores a state under its version number, leaving an existing row alone.
-/// Earlier writes are not overwritten: the number identifies one state for good.
-/// A writer that knows the number is new uses [`record_new`] instead.
-pub(crate) async fn record(
-    conn: &impl ConnectionTrait,
-    entity: &EntityRecord,
-    created_by: Option<Uuid>,
-) -> Result<(), YorishiroError> {
-    // `Entity::insert(..).on_conflict(..)` skips `before_save`, so the id and timestamp are set here.
-    Entity::insert(ActiveModel {
+/// `Entity::insert` skips `before_save`, so the id and timestamp are set here.
+fn version_row(entity: &EntityRecord, created_by: Option<Uuid>) -> ActiveModel {
+    ActiveModel {
         id: ActiveValue::Set(crate::db::new_id()),
         workspace_id: ActiveValue::Set(entity.workspace_id),
         entity_id: ActiveValue::Set(entity.id),
@@ -84,11 +77,22 @@ pub(crate) async fn record(
         data: ActiveValue::Set(entity.data.clone()),
         created_by: ActiveValue::Set(created_by),
         created_at: ActiveValue::Set(crate::data::time::now().into()),
-    })
-    .on_conflict_do_nothing_on([Column::WorkspaceId, Column::EntityId, Column::Version])
-    .exec(conn)
-    .await
-    .internal()?;
+    }
+}
+
+/// Stores a state under its version number, leaving an existing row alone.
+/// Earlier writes are not overwritten: the number identifies one state for good.
+/// A writer that knows the number is new uses [`record_new`] instead.
+pub(crate) async fn record(
+    conn: &impl ConnectionTrait,
+    entity: &EntityRecord,
+    created_by: Option<Uuid>,
+) -> Result<(), YorishiroError> {
+    Entity::insert(version_row(entity, created_by))
+        .on_conflict_do_nothing_on([Column::WorkspaceId, Column::EntityId, Column::Version])
+        .exec(conn)
+        .await
+        .internal()?;
     Ok(())
 }
 
@@ -99,28 +103,18 @@ pub(crate) async fn record_new(
     entity: &EntityRecord,
     created_by: Option<Uuid>,
 ) -> Result<(), YorishiroError> {
-    Entity::insert(ActiveModel {
-        id: ActiveValue::Set(crate::db::new_id()),
-        workspace_id: ActiveValue::Set(entity.workspace_id),
-        entity_id: ActiveValue::Set(entity.id),
-        version: ActiveValue::Set(entity.version),
-        schema_id: ActiveValue::Set(entity.schema_id),
-        schema_version: ActiveValue::Set(entity.schema_version),
-        data: ActiveValue::Set(entity.data.clone()),
-        created_by: ActiveValue::Set(created_by),
-        created_at: ActiveValue::Set(crate::data::time::now().into()),
-    })
-    .exec(conn)
-    .await
-    .map_err(|error| {
-        YorishiroError::conflict_on_unique(
-            error,
-            format!(
-                "version {} of entity '{}' is already recorded; re-read the entity and retry",
-                entity.version, entity.id
-            ),
-        )
-    })?;
+    Entity::insert(version_row(entity, created_by))
+        .exec(conn)
+        .await
+        .map_err(|error| {
+            YorishiroError::conflict_on_unique(
+                error,
+                format!(
+                    "version {} of entity '{}' is already recorded; re-read the entity and retry",
+                    entity.version, entity.id
+                ),
+            )
+        })?;
     Ok(())
 }
 
