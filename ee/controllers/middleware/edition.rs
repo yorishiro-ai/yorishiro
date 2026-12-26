@@ -153,8 +153,13 @@ pub(crate) fn is_active(ctx: &loco_rs::app::AppContext) -> bool {
     active_in(&ctx.shared_store)
 }
 
-/// [`is_active`] for a seam that is handed no context and keeps the shared store instead.
-pub(crate) fn active_in(store: &loco_rs::app::SharedStore) -> bool {
+/// [`is_active`] for a seam that is handed no context.
+/// Such a seam is itself a value of the shared store, so it keeps a weak reference to it.
+pub(crate) fn active_in_weak(store: &std::sync::Weak<loco_rs::app::SharedStore>) -> bool {
+    store.upgrade().is_some_and(|store| active_in(&store))
+}
+
+fn active_in(store: &loco_rs::app::SharedStore) -> bool {
     store
         .get::<Arc<LicenceState>>()
         .is_some_and(|state| state.is_active())

@@ -148,7 +148,7 @@ pub(crate) async fn get(
 }
 
 /// The enterprise resolver: a workspace's stored assignment while licensed, or shared compute.
-pub(crate) struct AssignedWorkerClass(pub(crate) std::sync::Arc<loco_rs::app::SharedStore>);
+pub(crate) struct AssignedWorkerClass(pub(crate) std::sync::Weak<loco_rs::app::SharedStore>);
 
 #[async_trait]
 impl crate::workers::target::WorkerClassResolver for AssignedWorkerClass {
@@ -157,7 +157,7 @@ impl crate::workers::target::WorkerClassResolver for AssignedWorkerClass {
         conn: &sea_orm::DatabaseConnection,
         workspace_id: Uuid,
     ) -> Result<WorkerClass, YorishiroError> {
-        if !super::super::controllers::middleware::edition::active_in(&self.0) {
+        if !super::super::controllers::middleware::edition::active_in_weak(&self.0) {
             return Ok(WorkerClass::Shared);
         }
         Ok(get(conn, workspace_id)

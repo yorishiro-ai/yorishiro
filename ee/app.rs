@@ -47,9 +47,9 @@ pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
         Arc::new(crate::edition::ee::models::workspace_embedding_keys::StoredEmbeddingKeys);
     ctx.shared_store.insert(embedding);
     let worker_class: Arc<dyn crate::workers::target::WorkerClassResolver> = Arc::new(
-        crate::edition::ee::models::workspace_worker_classes::AssignedWorkerClass(
-            ctx.shared_store.clone(),
-        ),
+        crate::edition::ee::models::workspace_worker_classes::AssignedWorkerClass(Arc::downgrade(
+            &ctx.shared_store,
+        )),
     );
     ctx.shared_store.insert(worker_class);
     crate::edition::ee::initializers::queue::install(ctx)?;
@@ -65,8 +65,9 @@ fn tenant_creation_cap(
     configured: i32,
     ctx: &AppContext,
 ) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
-    let store = ctx.shared_store.clone();
-    let licensed = move || edition::active_in(&store);
+    // The cap is stored in the shared store, so a strong reference would keep the store alive.
+    let store = Arc::downgrade(&ctx.shared_store);
+    let licensed = move || edition::active_in_weak(&store);
     if !licensed() && configured != DEFAULT_TENANT_CAP {
         tracing::warn!(
             "YORISHIRO_MAX_TENANTS is ignored without a valid enterprise licence; enforcing one tenant"
