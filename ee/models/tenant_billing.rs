@@ -70,7 +70,7 @@ pub async fn link_stripe_customer(
     super::stamped::upsert(
         conn,
         active,
-        Column::TenantId,
+        [Column::TenantId],
         [Column::StripeCustomerId, Column::UpdatedAt],
     )
     .await?;
@@ -93,7 +93,7 @@ pub async fn set_plan(
     super::stamped::upsert(
         conn,
         active,
-        Column::TenantId,
+        [Column::TenantId],
         [Column::Plan, Column::UpdatedAt],
     )
     .await?;
