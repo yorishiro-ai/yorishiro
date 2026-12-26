@@ -9,6 +9,7 @@ mod entities;
 mod export;
 mod iam;
 mod import;
+mod oauth;
 mod parity;
 mod recall;
 mod schemas;

@@ -1,13 +1,7 @@
-mod embedding;
-mod entity_columns;
 mod origin;
-mod schema_forks;
 mod worker_class;
 
-pub(crate) use crate::controllers::mcp::{
-    initialize, mcp_call, provider_tools_keep_secrets_private_and_match_rest, tool_inventory,
-    tool_result_json,
-};
+pub(crate) use crate::controllers::mcp::{initialize, mcp_call, tool_inventory, tool_result_json};
 
 use std::collections::HashSet;
 
