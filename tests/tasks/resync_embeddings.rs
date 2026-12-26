@@ -52,15 +52,11 @@ async fn insert_entity(
     workspace_id: uuid::Uuid,
     title: &str,
 ) -> entity_entities::EntityRecord {
-    entity_entities::create(
+    crate::requests::fixtures::insert_entity(
         &ctx.db,
         workspace_id,
-        entity_entities::CreateEntityInput {
-            provenance: None,
-            entity_type: "note".into(),
-            data: serde_json::json!({ "title": title }),
-        },
-        None,
+        "note",
+        serde_json::json!({ "title": title }),
     )
     .await
     .expect("create entity")

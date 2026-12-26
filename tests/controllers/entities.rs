@@ -234,27 +234,19 @@ async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
         .await
         .expect("create schema");
 
-        let survivor = entity_entities::create(
+        let survivor = crate::requests::fixtures::insert_entity(
             &ctx.db,
             setup.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "before" }),
-            },
-            None,
+            "note",
+            serde_json::json!({ "title": "before" }),
         )
         .await
         .expect("create survivor");
-        let doomed = entity_entities::create(
+        let doomed = crate::requests::fixtures::insert_entity(
             &ctx.db,
             setup.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "also before" }),
-            },
-            None,
+            "note",
+            serde_json::json!({ "title": "also before" }),
         )
         .await
         .expect("create doomed");

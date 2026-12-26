@@ -6,7 +6,7 @@ use uuid::Uuid;
 use yorishiro::models::_entities::entity_embeddings;
 
 use yorishiro::models::_entities::workspace_workspaces;
-use yorishiro::models::{entity_entities, entity_entities::CreateEntityInput, schema_schemas};
+use yorishiro::models::schema_schemas;
 use yorishiro::services::embedding::{
     EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
@@ -216,16 +216,7 @@ async fn worker_uses_workspace_provider_and_keeps_key_out_of_payload() {
         serde_json::from_value(serde_json::json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string","required":true,"x-embed":true}}}}})).expect("definition"),
         schema_schemas::SchemaOrigin::Inherit,
     ).await.expect("schema");
-    let entity = entity_entities::create(
-        &ctx.db,
-        workspace_id,
-        CreateEntityInput {
-            provenance: None,
-            entity_type: "note".into(),
-            data: serde_json::json!({"title":"workspace provider candidate"}),
-        },
-        None,
-    )
+    let entity = crate::requests::fixtures::insert_entity(&ctx.db, workspace_id, "note", serde_json::json!({"title":"workspace provider candidate"}))
     .await
     .expect("entity");
     let configured = request

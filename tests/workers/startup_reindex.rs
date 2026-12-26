@@ -65,9 +65,7 @@ async fn queued(ctx: &AppContext, workspace: Uuid) -> bool {
 )]
 async fn deployment_document_prefix_change_queues_and_restamps_after_publication() {
     use loco_rs::bgworker::BackgroundWorker;
-    use yorishiro::models::{
-        entity_embeddings, entity_entities, schema_schemas, workspace_workspaces,
-    };
+    use yorishiro::models::{entity_embeddings, schema_schemas, workspace_workspaces};
     use yorishiro::workers::reindex::{ReindexArgs, ReindexWorker};
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -104,15 +102,11 @@ async fn deployment_document_prefix_change_queues_and_restamps_after_publication
         )
         .await
         .unwrap();
-        entity_entities::create(
+        crate::requests::fixtures::insert_entity(
             &ctx.db,
             workspace,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: serde_json::json!({"title":"stored document"}),
-            },
-            None,
+            "note",
+            serde_json::json!({"title":"stored document"}),
         )
         .await
         .unwrap();

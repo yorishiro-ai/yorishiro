@@ -436,6 +436,35 @@ pub(crate) fn uuid(value: &serde_json::Value) -> Uuid {
         .unwrap_or_else(|| panic!("not a UUID: {value}"))
 }
 
+/// Creates an entity through the model, without provenance or an acting user.
+pub(crate) async fn insert_entity(
+    db: &impl sea_orm::ConnectionTrait,
+    workspace_id: Uuid,
+    entity_type: &str,
+    data: serde_json::Value,
+) -> Result<yorishiro::models::entity_entities::EntityRecord, yorishiro::YorishiroError> {
+    use yorishiro::models::entity_entities;
+    let input = entity_entities::CreateEntityInput {
+        provenance: None,
+        entity_type: entity_type.into(),
+        data,
+    };
+    entity_entities::create(db, workspace_id, input, None).await
+}
+
+/// The arguments of an embedding sync delivery for the shared worker class.
+pub(crate) fn shared_sync_args(
+    workspace_id: Uuid,
+    entity_id: Uuid,
+) -> yorishiro::workers::embedding_sync::EmbeddingSyncArgs {
+    yorishiro::workers::embedding_sync::EmbeddingSyncArgs {
+        lifecycle_id: None,
+        workspace_id,
+        entity_id,
+        worker_class: yorishiro::workers::embedding_sync::WorkerClass::Shared,
+    }
+}
+
 /// Renames a table, for tests that inject a fault by hiding it from the code under test.
 pub(crate) async fn rename_table(db: &sea_orm::DatabaseConnection, from: &str, to: &str) {
     use sea_orm::{

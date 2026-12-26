@@ -42,15 +42,11 @@ async fn migration_diagnostics_inspect_each_stored_body_and_nested_required_fiel
             if valid["meta"].is_null() {
                 valid.as_object_mut().unwrap().remove("meta");
             }
-            let entity = entity_entities::create(
+            let entity = crate::requests::fixtures::insert_entity(
                 &ctx.db,
                 fixture.workspace_id,
-                entity_entities::CreateEntityInput {
-                    provenance: None,
-                    entity_type: "note".into(),
-                    data: valid,
-                },
-                None,
+                "note",
+                valid,
             )
             .await
             .unwrap();
@@ -82,15 +78,11 @@ async fn migration_diagnostics_inspect_each_stored_body_and_nested_required_fiel
         )
         .await
         .unwrap();
-        entity_entities::create(
+        crate::requests::fixtures::insert_entity(
             &ctx.db,
             fixture.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: serde_json::json!({"title":"current", "category":"general"}),
-            },
-            None,
+            "note",
+            serde_json::json!({"title":"current", "category":"general"}),
         )
         .await
         .unwrap();

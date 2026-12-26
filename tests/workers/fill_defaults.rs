@@ -47,7 +47,7 @@ async fn fill_does_not_overwrite_an_edit_after_reading_the_entity() {
 async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
     use axum::http::StatusCode;
     use serde_json::{Value, json};
-    use yorishiro::models::{entity_entities, schema_schemas};
+    use yorishiro::models::schema_schemas;
 
     use crate::requests::fixtures::{TenantArgs, TestTenant};
 
@@ -71,15 +71,11 @@ async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
         )
         .await
         .unwrap();
-        let entity = entity_entities::create(
+        let entity = crate::requests::fixtures::insert_entity(
             &ctx.db,
             tenant.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: json!({"title": "before"}),
-            },
-            None,
+            "note",
+            json!({"title": "before"}),
         )
         .await
         .unwrap();
@@ -217,14 +213,8 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
                 serde_json::from_value(json!({"name": "note", "entity_types": {"note": {"fields": fields}}})).unwrap(),
                 schema_schemas::SchemaOrigin::Inherit).await.unwrap();
             if version == 0 {
-                entity_id = Some(entity_entities::create(&ctx.db, workspace, entity_entities::CreateEntityInput {
-                    provenance: None,
-                    entity_type: "note".into(), data: json!({"title": "before"}),
-                }, None).await.unwrap().id);
-                let removed = entity_entities::create(&ctx.db, workspace, entity_entities::CreateEntityInput {
-                    provenance: None,
-                    entity_type: "note".into(), data: json!({"title": "deleted"}),
-                }, None).await.unwrap().id;
+                entity_id = Some(crate::requests::fixtures::insert_entity(&ctx.db, workspace, "note", json!({"title": "before"})).await.unwrap().id);
+                let removed = crate::requests::fixtures::insert_entity(&ctx.db, workspace, "note", json!({"title": "deleted"})).await.unwrap().id;
                 entity_entities::delete(&ctx.db, workspace, removed).await.unwrap();
                 marker_id = Some(removed);
             }
@@ -503,15 +493,11 @@ async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updata
         )
         .await
         .unwrap();
-        let entity = entity_entities::create(
+        let entity = crate::requests::fixtures::insert_entity(
             &ctx.db,
             tenant.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: json!({"title": "before"}),
-            },
-            None,
+            "note",
+            json!({"title": "before"}),
         )
         .await
         .unwrap();
@@ -601,15 +587,11 @@ async fn an_entity_the_active_version_rejects_is_left_as_it_is() {
         )
         .await
         .unwrap();
-        let entity = entity_entities::create(
+        let entity = crate::requests::fixtures::insert_entity(
             &ctx.db,
             tenant.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: json!({"title": "before"}),
-            },
-            None,
+            "note",
+            json!({"title": "before"}),
         )
         .await
         .unwrap();
@@ -696,27 +678,19 @@ async fn a_behind_but_valid_entity_migrates_and_can_use_a_new_relation_type() {
         )
         .await
         .unwrap();
-        let note = entity_entities::create(
+        let note = crate::requests::fixtures::insert_entity(
             &ctx.db,
             tenant.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: json!({"title": "note"}),
-            },
-            None,
+            "note",
+            json!({"title": "note"}),
         )
         .await
         .unwrap();
-        let project = entity_entities::create(
+        let project = crate::requests::fixtures::insert_entity(
             &ctx.db,
             tenant.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "project".into(),
-                data: json!({"title": "project"}),
-            },
-            None,
+            "project",
+            json!({"title": "project"}),
         )
         .await
         .unwrap();

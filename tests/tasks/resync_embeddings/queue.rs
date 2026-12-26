@@ -7,7 +7,7 @@ use loco_rs::task::Vars;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 use yorishiro::App;
-use yorishiro::models::{entity_entities, schema_schemas};
+use yorishiro::models::schema_schemas;
 use yorishiro::services::embedding::{
     EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
 };
@@ -79,15 +79,11 @@ async fn workspace_with_notes(
     .unwrap();
     let mut ids = Vec::new();
     for index in 0..notes {
-        let record = entity_entities::create(
+        let record = crate::requests::fixtures::insert_entity(
             &ctx.db,
             workspace,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": format!("alpha {index}") }),
-            },
-            None,
+            "note",
+            serde_json::json!({ "title": format!("alpha {index}") }),
         )
         .await
         .unwrap();
@@ -116,12 +112,7 @@ async fn resync_queues_a_job_for_each_entity_without_an_embedding() {
             .insert(Arc::new(provider) as Arc<dyn EmbeddingProvider>);
         yorishiro::workers::embedding_sync::enqueue_for_class(
             &ctx,
-            EmbeddingSyncArgs {
-                lifecycle_id: None,
-                workspace_id: workspace,
-                entity_id: ids[0],
-                worker_class: WorkerClass::Shared,
-            },
+            crate::requests::fixtures::shared_sync_args(workspace, ids[0]),
         )
         .await
         .unwrap();

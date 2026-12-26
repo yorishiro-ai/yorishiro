@@ -16,7 +16,7 @@ mod conflict {
     use yorishiro::models::queue_job_lifecycles::{Entity, LifecycleStatus};
     use yorishiro::models::{entity_entities, schema_schemas};
     use yorishiro::services::embedding::EmbeddingProvider;
-    use yorishiro::workers::embedding_sync::{EmbeddingSyncArgs, EmbeddingSyncWorker, WorkerClass};
+    use yorishiro::workers::embedding_sync::{EmbeddingSyncArgs, EmbeddingSyncWorker};
     use yorishiro::workers::target::WorkerTarget;
 
     use crate::requests::jobs::{try_wait_until, wait_until};
@@ -73,12 +73,7 @@ mod conflict {
         async fn enqueue(&self, workspace_id: Uuid, entity_id: Uuid) -> (Uuid, String) {
             yorishiro::workers::embedding_sync::enqueue_for_class(
                 &self.ctx,
-                EmbeddingSyncArgs {
-                    lifecycle_id: None,
-                    workspace_id,
-                    entity_id,
-                    worker_class: WorkerClass::Shared,
-                },
+                crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
             )
             .await
             .expect("enqueue through production dispatch");
@@ -542,15 +537,11 @@ mod conflict {
         )
         .await
         .expect("create schema");
-        let entity = entity_entities::create(
+        let entity = crate::requests::fixtures::insert_entity(
             &ctx.db,
             workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: serde_json::json!({ "title": "original" }),
-            },
-            None,
+            "note",
+            serde_json::json!({ "title": "original" }),
         )
         .await
         .expect("create entity");
@@ -599,15 +590,11 @@ mod conflict {
         )
         .await
         .expect("create schema");
-        let entity = entity_entities::create(
+        let entity = crate::requests::fixtures::insert_entity(
             &ctx.db,
             workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "plain".into(),
-                data: serde_json::json!({ "title": "not embedded" }),
-            },
-            None,
+            "plain",
+            serde_json::json!({ "title": "not embedded" }),
         )
         .await
         .expect("create entity");
@@ -635,12 +622,7 @@ mod conflict {
             let (workspace_id, entity_id) = seed(&request, &ctx).await;
             let (provider, _server, entered, release) = vector_provider(768, true).await;
             ctx.shared_store.insert(provider);
-            let args = EmbeddingSyncArgs {
-                lifecycle_id: None,
-                workspace_id,
-                entity_id,
-                worker_class: WorkerClass::Shared,
-            };
+            let args = crate::requests::fixtures::shared_sync_args(workspace_id, entity_id);
             yorishiro::workers::embedding_sync::enqueue_for_class(&ctx, args)
                 .await
                 .unwrap();
@@ -701,12 +683,7 @@ mod conflict {
             ctx.shared_store.insert(provider);
             yorishiro::workers::embedding_sync::enqueue_for_class(
                 &ctx,
-                EmbeddingSyncArgs {
-                    lifecycle_id: None,
-                    workspace_id,
-                    entity_id,
-                    worker_class: WorkerClass::Shared,
-                },
+                crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
             )
             .await
             .unwrap();
@@ -761,12 +738,7 @@ mod conflict {
             let (workspace_id, entity_id) = seed(&request, &ctx).await;
             yorishiro::workers::embedding_sync::enqueue_for_class(
                 &ctx,
-                EmbeddingSyncArgs {
-                    lifecycle_id: None,
-                    workspace_id,
-                    entity_id,
-                    worker_class: WorkerClass::Shared,
-                },
+                crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
             )
             .await
             .unwrap();
@@ -855,12 +827,7 @@ mod conflict {
                 let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
                 yorishiro::workers::embedding_sync::enqueue_for_class(
                     &ctx,
-                    EmbeddingSyncArgs {
-                        lifecycle_id: None,
-                        workspace_id,
-                        entity_id,
-                        worker_class: WorkerClass::Shared,
-                    },
+                    crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
                 ).await.unwrap();
                 let running = queue.clone();
                 let worker = tokio::spawn(async move { running.run(vec![WorkerTarget::Shared.tag()]).await });
@@ -920,36 +887,14 @@ mod conflict {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "three live worker entry points must contend for the same installed provider limiter before teardown"
-    )]
     async fn three_document_worker_entries_share_the_installed_limiter() {
         boot_request_with::<App, _, _>(&[("queue.num_workers", 3.into())], |request, ctx| async move {
             let (workspace_id, first) = seed(&request, &ctx).await;
-            let second = entity_entities::create(
-                &ctx.db,
-                workspace_id,
-                entity_entities::CreateEntityInput {
-                    provenance: None,
-                    entity_type: "note".into(),
-                    data: serde_json::json!({"title":"second"}),
-                },
-                None,
-            )
+            let second = crate::requests::fixtures::insert_entity(&ctx.db, workspace_id, "note", serde_json::json!({"title":"second"}))
             .await
             .unwrap()
             .id;
-            let third = entity_entities::create(
-                &ctx.db,
-                workspace_id,
-                entity_entities::CreateEntityInput {
-                    provenance: None,
-                    entity_type: "note".into(),
-                    data: serde_json::json!({"title":"third"}),
-                },
-                None,
-            )
+            let third = crate::requests::fixtures::insert_entity(&ctx.db, workspace_id, "note", serde_json::json!({"title":"third"}))
             .await
             .unwrap()
             .id;
@@ -1056,12 +1001,7 @@ mod conflict {
             let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
             yorishiro::workers::embedding_sync::enqueue_for_class(
                 &ctx,
-                EmbeddingSyncArgs {
-                    lifecycle_id: None,
-                    workspace_id,
-                    entity_id,
-                    worker_class: WorkerClass::Shared,
-                },
+                crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
             )
             .await
             .unwrap();
@@ -1227,12 +1167,7 @@ mod conflict {
                 let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
                 yorishiro::workers::embedding_sync::enqueue_for_class(
                     &ctx,
-                    EmbeddingSyncArgs {
-                        lifecycle_id: None,
-                        workspace_id,
-                        entity_id,
-                        worker_class: WorkerClass::Shared,
-                    },
+                    crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
                 )
                 .await
                 .unwrap();
@@ -1272,12 +1207,7 @@ mod conflict {
                         .await;
                         yorishiro::workers::embedding_sync::enqueue_for_class(
                             &ctx,
-                            EmbeddingSyncArgs {
-                                lifecycle_id: None,
-                                workspace_id,
-                                entity_id,
-                                worker_class: WorkerClass::Shared,
-                            },
+                            crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
                         )
                         .await
                         .unwrap();
@@ -1414,15 +1344,11 @@ mod conflict {
         provider: Arc<GatedProvider>,
     ) {
         let (workspace_id, first) = seed(request, &harness.ctx).await;
-        let second = entity_entities::create(
+        let second = crate::requests::fixtures::insert_entity(
             &harness.ctx.db,
             workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: serde_json::json!({"title":"second"}),
-            },
-            None,
+            "note",
+            serde_json::json!({"title":"second"}),
         )
         .await
         .unwrap();
@@ -1699,12 +1625,7 @@ mod conflict {
                 let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
                 yorishiro::workers::embedding_sync::enqueue_for_class(
                     &ctx,
-                    EmbeddingSyncArgs {
-                        lifecycle_id: None,
-                        workspace_id,
-                        entity_id,
-                        worker_class: WorkerClass::Shared,
-                    },
+                    crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
                 )
                 .await
                 .unwrap();
@@ -1806,12 +1727,7 @@ mod conflict {
             let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
             yorishiro::workers::embedding_sync::enqueue_for_class(
                 &ctx,
-                EmbeddingSyncArgs {
-                    lifecycle_id: None,
-                    workspace_id,
-                    entity_id,
-                    worker_class: WorkerClass::Shared,
-                },
+                crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
             )
             .await
             .unwrap();
@@ -1934,12 +1850,7 @@ mod conflict {
             let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
             yorishiro::workers::embedding_sync::enqueue_for_class(
                 &ctx,
-                EmbeddingSyncArgs {
-                    lifecycle_id: None,
-                    workspace_id,
-                    entity_id,
-                    worker_class: WorkerClass::Shared,
-                },
+                crate::requests::fixtures::shared_sync_args(workspace_id, entity_id),
             )
             .await
             .unwrap();
@@ -2022,12 +1933,7 @@ mod conflict {
             let running = queue.clone();
             let worker =
                 tokio::spawn(async move { running.run(vec![WorkerTarget::Shared.tag()]).await });
-            let job = || EmbeddingSyncArgs {
-                lifecycle_id: None,
-                workspace_id,
-                entity_id,
-                worker_class: WorkerClass::Shared,
-            };
+            let job = || crate::requests::fixtures::shared_sync_args(workspace_id, entity_id);
             // The real worker persists the original vector and stamps the workspace.
             yorishiro::workers::embedding_sync::enqueue_for_class(&ctx, job())
                 .await
