@@ -295,10 +295,7 @@ async fn assert_reindex_crossing_expiry(entities: usize) {
                         late_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         expire(&ctx);
                     }
-                    let data: Vec<_> = (0..body["input"].as_array().unwrap().len())
-                        .map(|index| json!({"index": index, "embedding": vec![1.0_f32; 16]}))
-                        .collect();
-                    axum::Json(json!({"data": data}))
+                    crate::http_stub::embeddings(&body, |_| vec![1.0; 16])
                 }
             }),
         ))

@@ -108,13 +108,8 @@ async fn resync_queues_a_job_for_each_entity_without_an_embedding() {
         ))
         .await;
         let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: server.url.clone(),
-            api_key: "test-key".into(),
-            model: "task-test-model".into(),
-            dimensions: 768,
             send_dimensions_param: true,
-            query_instruction: String::new(),
-            document_prefix: String::new(),
+            ..crate::http_stub::openai_config(&server.url, "task-test-model", 768)
         });
         // The real worker embeds the first note; the task must then queue only the others.
         ctx.shared_store

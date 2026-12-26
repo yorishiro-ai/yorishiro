@@ -11,7 +11,7 @@ use yorishiro::models::_entities::{
 };
 use yorishiro::models::entity_embeddings;
 use yorishiro::models::{entity_entities, schema_schemas, search};
-use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+use yorishiro::services::embedding::OpenAiCompatibleProvider;
 
 fn note_definition() -> serde_json::Value {
     crate::requests::fixtures::note_schema("note", true)
@@ -525,21 +525,13 @@ async fn fixed_width_provider(
 ) -> (OpenAiCompatibleProvider, crate::http_stub::HttpStub) {
     let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
         "/embeddings",
-        axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| async move {
-            let data = body["input"].as_array().unwrap().iter().enumerate()
-                .map(|(index, _)| serde_json::json!({"index": index, "embedding": vec![1.0_f32; width]}))
-                .collect::<Vec<_>>();
-            axum::Json(serde_json::json!({"data": data}))
-        }),
-    )).await;
-    let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "fixed-width".into(),
-        dimensions: width,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    });
+        axum::routing::post(
+            move |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                crate::http_stub::embeddings(&body, |_| vec![1.0_f32; width])
+            },
+        ),
+    ))
+    .await;
+    let provider = crate::http_stub::openai_provider(&server.url, "fixed-width", width);
     (provider, server)
 }

@@ -10,7 +10,7 @@ use yorishiro::App;
 use yorishiro::models::_entities::workspace_workspaces;
 use yorishiro::models::entity_embeddings;
 use yorishiro::models::{entity_entities, schema_schemas};
-use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+use yorishiro::services::embedding::OpenAiCompatibleProvider;
 
 fn note_definition() -> serde_json::Value {
     crate::requests::fixtures::note_schema("note", true)
@@ -105,27 +105,12 @@ async fn http_provider(
                 if calls.fetch_add(1, Ordering::SeqCst) >= succeeds_before_failing {
                     return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
                 }
-                let data = body["input"]
-                    .as_array()
-                    .expect("embedding inputs")
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| serde_json::json!({"index": index, "embedding": vec![0.5_f32; 768]}))
-                    .collect::<Vec<_>>();
-                Ok(axum::Json(serde_json::json!({"data": data})))
+                Ok(crate::http_stub::embeddings(&body, |_| vec![0.5_f32; 768]))
             }
         }),
     ))
     .await;
-    let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: model.into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    });
+    let provider = crate::http_stub::openai_provider(&server.url, model, 768);
     (provider, server)
 }
 
@@ -165,27 +150,12 @@ async fn gated_provider(model: &str) -> GatedProvider {
                     started.notify_one();
                     gate.acquire().await.unwrap().forget();
                 }
-                let data = body["input"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| serde_json::json!({"index": index, "embedding": vec![0.5_f32; 768]}))
-                    .collect::<Vec<_>>();
-                axum::Json(serde_json::json!({"data": data}))
+                crate::http_stub::embeddings(&body, |_| vec![0.5_f32; 768])
             }
         }),
     ))
     .await;
-    let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: model.into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    });
+    let provider = crate::http_stub::openai_provider(&server.url, model, 768);
     GatedProvider {
         entered,
         release,

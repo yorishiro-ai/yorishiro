@@ -37,26 +37,16 @@ async fn scenario(
     ))
     .await;
     let previous = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: model.into(),
-        dimensions: 768,
         send_dimensions_param: true,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
+        ..crate::http_stub::openai_config(&server.url, model, 768)
     });
     yorishiro::models::entity_embeddings::reindex_workspace(&ctx.db, workspace, &previous)
         .await
         .expect("stamp the previous deployed model through reindex");
     ctx.shared_store.insert(
         Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: server.url.clone(),
-            api_key: "test-key".into(),
-            model: "startup-test-model".into(),
-            dimensions: 768,
             send_dimensions_param: true,
-            query_instruction: String::new(),
-            document_prefix: String::new(),
+            ..crate::http_stub::openai_config(&server.url, "startup-test-model", 768)
         })) as Arc<dyn EmbeddingProvider>,
     );
     (ctx.clone(), server, workspace)
@@ -257,36 +247,21 @@ async fn dimensions_only_mismatch_is_queued_and_matching_stamp_is_not() {
         .await
         .id;
         let old = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: "http://unused.invalid".into(),
             api_key: "key".into(),
-            model: "same-model".into(),
-            dimensions: 1536,
-            send_dimensions_param: false,
-            query_instruction: String::new(),
-            document_prefix: String::new(),
+            ..crate::http_stub::openai_config("http://unused.invalid", "same-model", 1536)
         });
         yorishiro::models::entity_embeddings::reindex_workspace(&ctx.db, workspace, &old)
             .await
             .unwrap();
         let current: Arc<dyn EmbeddingProvider> =
             Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-                base_url: "http://unused.invalid".into(),
                 api_key: "key".into(),
-                model: "same-model".into(),
-                dimensions: 768,
-                send_dimensions_param: false,
-                query_instruction: String::new(),
-                document_prefix: String::new(),
+                ..crate::http_stub::openai_config("http://unused.invalid", "same-model", 768)
             }));
         ctx.shared_store.insert(current);
         let matching = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: "http://unused.invalid".into(),
             api_key: "key".into(),
-            model: "same-model".into(),
-            dimensions: 768,
-            send_dimensions_param: false,
-            query_instruction: String::new(),
-            document_prefix: String::new(),
+            ..crate::http_stub::openai_config("http://unused.invalid", "same-model", 768)
         });
         yorishiro::models::entity_embeddings::reindex_workspace(
             &ctx.db,

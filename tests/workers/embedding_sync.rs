@@ -15,9 +15,7 @@ mod conflict {
     use yorishiro::models::_entities::{api_events, workspace_workspaces};
     use yorishiro::models::queue_job_lifecycles::{Entity, LifecycleStatus};
     use yorishiro::models::{entity_entities, schema_schemas};
-    use yorishiro::services::embedding::{
-        EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
-    };
+    use yorishiro::services::embedding::EmbeddingProvider;
     use yorishiro::workers::embedding_sync::{EmbeddingSyncArgs, EmbeddingSyncWorker, WorkerClass};
     use yorishiro::workers::target::WorkerTarget;
 
@@ -238,15 +236,11 @@ mod conflict {
                 .await
             }
         };
-        let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: server.url.clone(),
-            api_key: "test-key".into(),
-            model: "failure-http-test".into(),
-            dimensions: 768,
-            send_dimensions_param: false,
-            query_instruction: String::new(),
-            document_prefix: String::new(),
-        }));
+        let provider = Arc::new(crate::http_stub::openai_provider(
+            &server.url,
+            "failure-http-test",
+            768,
+        ));
         (provider, server)
     }
 
@@ -290,7 +284,8 @@ mod conflict {
         ) -> (Arc<dyn EmbeddingProvider>, crate::http_stub::HttpStub) {
             let observed = self.clone();
             let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
-                "/embeddings", axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                "/embeddings",
+                axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
                     let state = observed.clone();
                     async move {
                         let local = state.active.fetch_add(1, Ordering::SeqCst) + 1;
@@ -301,22 +296,16 @@ mod conflict {
                         let _local_guard = ActiveGuard(&state.active);
                         let _aggregate_guard = ActiveGuard(&state.aggregate);
                         state.release.acquire().await.unwrap().forget();
-                        let data = body["input"].as_array().unwrap().iter().enumerate()
-                            .map(|(index, _)| serde_json::json!({"index":index,"embedding":vec![1.0_f32;768]}))
-                            .collect::<Vec<_>>();
-                        axum::Json(serde_json::json!({"data":data}))
+                        crate::http_stub::embeddings(&body, |_| vec![1.0_f32; 768])
                     }
                 }),
-            )).await;
-            let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-                base_url: server.url.clone(),
-                api_key: "test-key".into(),
-                model: "aggregate-context-provider".into(),
-                dimensions: 768,
-                send_dimensions_param: false,
-                query_instruction: String::new(),
-                document_prefix: String::new(),
-            }));
+            ))
+            .await;
+            let provider = Arc::new(crate::http_stub::openai_provider(
+                &server.url,
+                "aggregate-context-provider",
+                768,
+            ));
             (provider, server)
         }
     }
@@ -361,24 +350,19 @@ mod conflict {
                                 axum::http::StatusCode::SERVICE_UNAVAILABLE,
                                 [("Retry-After", "1")],
                                 "private scripted provider failure",
-                            ).into_response();
+                            )
+                                .into_response();
                         }
-                        let data = body["input"].as_array().unwrap().iter().enumerate()
-                            .map(|(index, _)| serde_json::json!({"index": index, "embedding": vec![1.0_f32; 768]}))
-                            .collect::<Vec<_>>();
-                        axum::Json(serde_json::json!({"data": data})).into_response()
+                        crate::http_stub::embeddings(&body, |_| vec![1.0_f32; 768]).into_response()
                     }
                 }),
-            )).await;
-            let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-                base_url: server.url.clone(),
-                api_key: "test-key".into(),
-                model: "error-then-success-provider".into(),
-                dimensions: 768,
-                send_dimensions_param: false,
-                query_instruction: String::new(),
-                document_prefix: String::new(),
-            }));
+            ))
+            .await;
+            let provider = Arc::new(crate::http_stub::openai_provider(
+                &server.url,
+                "error-then-success-provider",
+                768,
+            ));
             (state, provider, server)
         }
     }
@@ -414,31 +398,31 @@ mod conflict {
             });
             let observed = state.clone();
             let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
-                "/embeddings", axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                "/embeddings",
+                axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
                     let state = observed.clone();
                     async move {
                         let inputs = body["input"].as_array().unwrap();
-                        state.order.lock().unwrap().extend(inputs.iter().map(|input| input.as_str().unwrap().to_owned()));
+                        state.order.lock().unwrap().extend(
+                            inputs
+                                .iter()
+                                .map(|input| input.as_str().unwrap().to_owned()),
+                        );
                         let active = state.active.fetch_add(1, Ordering::SeqCst) + 1;
                         state.max_active.fetch_max(active, Ordering::SeqCst);
                         let _guard = ActiveGuard(&state.active);
                         state.entered.notify_waiters();
                         state.release.acquire().await.unwrap().forget();
-                        let data = inputs.iter().enumerate().map(|(index, _)|
-                            serde_json::json!({"index":index,"embedding":vec![1.0_f32;768]})).collect::<Vec<_>>();
-                        axum::Json(serde_json::json!({"data":data}))
+                        crate::http_stub::embeddings(&body, |_| vec![1.0_f32; 768])
                     }
                 }),
-            )).await;
-            let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-                base_url: server.url.clone(),
-                api_key: "test-key".into(),
-                model: "mixed-test-provider".into(),
-                dimensions: 768,
-                send_dimensions_param: false,
-                query_instruction: String::new(),
-                document_prefix: String::new(),
-            }));
+            ))
+            .await;
+            let provider = Arc::new(crate::http_stub::openai_provider(
+                &server.url,
+                "mixed-test-provider",
+                768,
+            ));
             (state, provider, server)
         }
     }
@@ -461,7 +445,8 @@ mod conflict {
             });
             let observed = state.clone();
             let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
-                "/embeddings", axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                "/embeddings",
+                axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
                     let state = observed.clone();
                     async move {
                         state.calls.fetch_add(1, Ordering::SeqCst);
@@ -470,22 +455,16 @@ mod conflict {
                         let _guard = ActiveGuard(&state.active);
                         state.entered.notify_waiters();
                         state.release.acquire().await.unwrap().forget();
-                        let data = body["input"].as_array().unwrap().iter().enumerate()
-                            .map(|(index, _)| serde_json::json!({"index":index,"embedding":vec![1.0_f32;state.width]}))
-                            .collect::<Vec<_>>();
-                        axum::Json(serde_json::json!({"data":data}))
+                        crate::http_stub::embeddings(&body, |_| vec![1.0_f32; state.width])
                     }
                 }),
-            )).await;
-            let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-                base_url: server.url.clone(),
-                api_key: "test-key".into(),
-                model: "gated-test-provider".into(),
-                dimensions: 768,
-                send_dimensions_param: false,
-                query_instruction: String::new(),
-                document_prefix: String::new(),
-            }));
+            ))
+            .await;
+            let provider = Arc::new(crate::http_stub::openai_provider(
+                &server.url,
+                "gated-test-provider",
+                768,
+            ));
             (state, provider, server)
         }
     }
@@ -504,27 +483,23 @@ mod conflict {
         let observed = entered.clone();
         let gate = release.clone();
         let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
-            "/embeddings", axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+            "/embeddings",
+            axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
                 let entered = observed.clone();
                 let release = gate.clone();
                 async move {
                     entered.notify_one();
                     let _permit = release.acquire().await.unwrap();
-                    let data = body["input"].as_array().unwrap().iter().enumerate().map(|(index, _)|
-                        serde_json::json!({"index":index,"embedding":vec![1.0_f32;width]})).collect::<Vec<_>>();
-                    axum::Json(serde_json::json!({"data":data}))
+                    crate::http_stub::embeddings(&body, |_| vec![1.0_f32; width])
                 }
             }),
-        )).await;
-        let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: server.url.clone(),
-            api_key: "test-key".into(),
-            model: "snapshot-http-provider".into(),
-            dimensions: width,
-            send_dimensions_param: false,
-            query_instruction: String::new(),
-            document_prefix: String::new(),
-        }));
+        ))
+        .await;
+        let provider = Arc::new(crate::http_stub::openai_provider(
+            &server.url,
+            "snapshot-http-provider",
+            width,
+        ));
         (provider, server, entered, release)
     }
 

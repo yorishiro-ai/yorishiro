@@ -1,6 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use yorishiro::services::embedding::EmbeddingProvider;
+use yorishiro::services::embedding::{
+    EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+};
 
 use axum::Router;
 use tokio::{
@@ -107,6 +109,46 @@ impl Drop for HttpStub {
     }
 }
 
+/// The configuration of an OpenAI-compatible provider pointed at a stub.
+pub(crate) fn openai_config(
+    base_url: &str,
+    model: &str,
+    dimensions: usize,
+) -> OpenAiCompatibleConfig {
+    OpenAiCompatibleConfig {
+        base_url: base_url.into(),
+        api_key: "test-key".into(),
+        model: model.into(),
+        dimensions,
+        send_dimensions_param: false,
+        query_instruction: String::new(),
+        document_prefix: String::new(),
+    }
+}
+
+pub(crate) fn openai_provider(
+    base_url: &str,
+    model: &str,
+    dimensions: usize,
+) -> OpenAiCompatibleProvider {
+    OpenAiCompatibleProvider::new(openai_config(base_url, model, dimensions))
+}
+
+/// The embeddings response for the request `body`, with `vector` chosen for each input.
+pub(crate) fn embeddings(
+    body: &serde_json::Value,
+    mut vector: impl FnMut(&serde_json::Value) -> Vec<f32>,
+) -> axum::Json<serde_json::Value> {
+    let data = body["input"]
+        .as_array()
+        .expect("embedding inputs")
+        .iter()
+        .enumerate()
+        .map(|(index, input)| serde_json::json!({"index": index, "embedding": vector(input)}))
+        .collect::<Vec<_>>();
+    axum::Json(serde_json::json!({ "data": data }))
+}
+
 pub(crate) async fn keyword_provider(
     width: usize,
 ) -> (
@@ -114,8 +156,6 @@ pub(crate) async fn keyword_provider(
     HttpStub,
     Arc<Mutex<Vec<String>>>,
 ) {
-    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
-
     let inputs = Arc::new(Mutex::new(Vec::new()));
     let captured = inputs.clone();
     let server = HttpStub::start(Router::new().route(
@@ -123,43 +163,26 @@ pub(crate) async fn keyword_provider(
         axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
             let captured = captured.clone();
             async move {
-                let data = body["input"]
-                    .as_array()
-                    .expect("embedding input")
-                    .iter()
-                    .enumerate()
-                    .map(|(index, text)| {
-                        let text = text.as_str().expect("text input");
-                        captured.lock().unwrap().push(text.to_owned());
-                        let axis = ["alpha", "beta", "gamma"]
-                            .iter()
-                            .position(|word| text.contains(word))
-                            .unwrap_or(3);
-                        let mut vector = vec![0.0_f32; width];
-                        vector[axis] = 1.0;
-                        serde_json::json!({"index": index, "embedding": vector})
-                    })
-                    .collect::<Vec<_>>();
-                axum::Json(serde_json::json!({"data": data}))
+                embeddings(&body, |text| {
+                    let text = text.as_str().expect("text input");
+                    captured.lock().unwrap().push(text.to_owned());
+                    let axis = ["alpha", "beta", "gamma"]
+                        .iter()
+                        .position(|word| text.contains(word))
+                        .unwrap_or(3);
+                    let mut vector = vec![0.0_f32; width];
+                    vector[axis] = 1.0;
+                    vector
+                })
             }
         }),
     ))
     .await;
-    let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "keyword-test-provider".into(),
-        dimensions: width,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    });
+    let provider = openai_provider(&server.url, "keyword-test-provider", width);
     (Arc::new(provider), server, inputs)
 }
 
 pub(crate) async fn unavailable_provider() -> (Arc<dyn EmbeddingProvider>, HttpStub) {
-    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
-
     let server = HttpStub::start(Router::new().route(
         "/embeddings",
         axum::routing::post(|| async {
@@ -170,14 +193,6 @@ pub(crate) async fn unavailable_provider() -> (Arc<dyn EmbeddingProvider>, HttpS
         }),
     ))
     .await;
-    let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "unavailable-test-model".into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    });
+    let provider = openai_provider(&server.url, "unavailable-test-model", 768);
     (Arc::new(provider), server)
 }

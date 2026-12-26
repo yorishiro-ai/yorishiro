@@ -44,13 +44,9 @@ async fn prepare_workspace(
         .assert_status(StatusCode::CREATED);
     let provider: Arc<dyn EmbeddingProvider> =
         Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: "http://127.0.0.1:1".into(),
             api_key: "test".into(),
-            model: "private".into(),
-            dimensions: 2,
-            send_dimensions_param: false,
-            query_instruction: String::new(),
             document_prefix: "document: ".into(),
+            ..crate::http_stub::openai_config("http://127.0.0.1:1", "private", 2)
         }));
     ctx.shared_store.insert(provider);
     let mut configured = ctx.clone();
