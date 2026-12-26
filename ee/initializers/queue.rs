@@ -4,22 +4,43 @@ use std::sync::Arc;
 
 use loco_rs::{Result, app::AppContext};
 
+use crate::edition::ee::controllers::middleware::edition;
 use crate::edition::ee::{data, workers};
 
 pub(crate) fn install(ctx: &AppContext) -> Result<()> {
-    ctx.shared_store
-        .insert(data::compute_daily_limits::DailyTokenLimits::from_config(
-            &ctx.config,
-        )?);
+    let licensed = edition::is_active(ctx);
+    if let Some(limits) = unless_ignored(
+        data::compute_daily_limits::DailyTokenLimits::from_config(&ctx.config),
+        licensed,
+    )? {
+        ctx.shared_store.insert(limits);
+    }
+    let enabled = unless_ignored(data::plan::plan_policy_enabled(&ctx.config), licensed)?;
     ctx.shared_store
         .insert(Arc::new(data::plan::PlanPolicySetting {
-            enabled: data::plan::plan_policy_enabled(&ctx.config)?,
+            enabled: enabled.unwrap_or(false),
         }));
-    ctx.shared_store.insert(Arc::new(
-        data::worker_policy::WorkerClassLimits::from_config(&ctx.config)?,
-    ));
-    ctx.shared_store
-        .insert(Arc::new(workers::queue::PlanQueuePolicy)
-            as Arc<dyn crate::workers::queue::QueuePolicy>);
+    if let Some(limits) = unless_ignored(
+        data::worker_policy::WorkerClassLimits::from_config(&ctx.config),
+        licensed,
+    )? {
+        ctx.shared_store.insert(Arc::new(limits));
+    }
+    ctx.shared_store.insert(
+        Arc::new(workers::queue::PlanQueuePolicy(ctx.shared_store.clone()))
+            as Arc<dyn crate::workers::queue::QueuePolicy>,
+    );
     Ok(())
+}
+
+/// An invalid enterprise setting stops a licensed start only: without a licence the setting is ignored.
+fn unless_ignored<T, E>(
+    parsed: std::result::Result<T, E>,
+    licensed: bool,
+) -> std::result::Result<Option<T>, E> {
+    match parsed {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if licensed => Err(error),
+        Err(_) => Ok(None),
+    }
 }

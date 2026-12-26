@@ -25,6 +25,9 @@ impl ReindexStrategy for PartitionedReindex {
         ctx: &AppContext,
         args: &ReindexArgs,
     ) -> loco_rs::Result<Option<WorkStatus>> {
+        if !crate::edition::ee::controllers::middleware::edition::is_active(ctx) {
+            return Ok(None);
+        }
         perform_partitioned_reindex(ctx, args).await
     }
 }

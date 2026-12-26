@@ -9,6 +9,7 @@ use super::*;
 #[tokio::test]
 async fn entity_column_tools_match_rest_and_enforce_write_scope() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let saved = mcp_call(&request, &session, &tenant.api_key, 2, "tools/call", json!({"name":"update_workspace_entity_columns","arguments":{"entity_type":"note","columns":["title","body"]}})).await;

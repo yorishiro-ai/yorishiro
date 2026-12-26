@@ -99,7 +99,9 @@ async fn assert_node_slots(
     assert_eq!(state["available"], available);
 }
 
-async fn inspect_node(ctx: &AppContext, node_id: &str) -> Value {
+/// The task runs in its own process, which only a signed key can license.
+/// Without one it must refuse there, and the report is only checked to succeed in this process.
+async fn inspect_node(ctx: &AppContext, node_id: &str) -> Option<Value> {
     let directory = tempfile::tempdir().unwrap();
     let mut config = ctx.config.clone();
     config.logger.enable = false;
@@ -111,6 +113,15 @@ async fn inspect_node(ctx: &AppContext, node_id: &str) -> Value {
         serde_yaml::to_string(&config).unwrap(),
     )
     .unwrap();
+    let signed = !std::env::var("YORISHIRO_LICENSE_KEY")
+        .unwrap_or_default()
+        .is_empty();
+    if !signed {
+        let vars = loco_rs::task::Vars::from_cli_args(vec![("node_id".into(), node_id.to_owned())]);
+        loco_rs::boot::run_task::<App>(ctx, Some(&"inspect_compute_node".to_owned()), &vars)
+            .await
+            .unwrap();
+    }
     let node_id = format!("node_id:{node_id}");
     let output = tokio::task::spawn_blocking(move || {
         std::process::Command::new(env!("CARGO_BIN_EXE_yorishiro"))
@@ -123,12 +134,19 @@ async fn inspect_node(ctx: &AppContext, node_id: &str) -> Value {
     })
     .await
     .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !signed {
+        assert!(
+            !output.status.success() && stderr.contains("licence"),
+            "{stderr}"
+        );
+        return None;
+    }
     assert!(
         output.status.success(),
-        "inspect_compute_node failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        "inspect_compute_node failed: {stderr}"
     );
-    serde_json::from_slice(&output.stdout).unwrap()
+    Some(serde_json::from_slice(&output.stdout).unwrap())
 }
 
 #[tokio::test]
@@ -138,6 +156,7 @@ async fn inspect_node(ctx: &AppContext, node_id: &str) -> Value {
 )]
 async fn reindex_node_claim_replays_and_submits_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         prepare_workspace(&request, &ctx, &tenant, &auth).await;
@@ -202,7 +221,9 @@ async fn reindex_node_claim_replays_and_submits_once() {
         assert_eq!(replay.json::<Value>(), work);
         assert_node_slots(&request, &auth, &node_path, 1, 0).await;
         let inspected = inspect_node(&ctx, node["node_id"].as_str().unwrap()).await;
-        assert_eq!((inspected["occupied"].as_u64(), inspected["available"].as_u64()), (Some(1), Some(0)));
+        if let Some(inspected) = inspected {
+            assert_eq!((inspected["occupied"].as_u64(), inspected["available"].as_u64()), (Some(1), Some(0)));
+        }
 
         let replacement = request.post("/api/compute/nodes").add_header("Authorization", &auth)
             .json(&json!({"model": "private", "capacity": 1})).await;

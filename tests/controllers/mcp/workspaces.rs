@@ -167,6 +167,8 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
             assert_eq!(rest.status_code(), StatusCode::UNPROCESSABLE_ENTITY);
 
             #[cfg(feature = "enterprise")]
+            crate::requests::require_licence(&ctx);
+            #[cfg(feature = "enterprise")]
             request.get("/api/schemas/upstream-changes")
                 .add_header("Authorization", format!("Bearer {}", tenant.api_key))
                 .add_header(header, invalid.clone()).await

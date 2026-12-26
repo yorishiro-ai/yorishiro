@@ -1,5 +1,6 @@
 mod gate;
 mod licence;
+mod unlicensed;
 
 use yorishiro::edition::ee::controllers::middleware::edition::{LicenceClaims, LicenceState};
 use yorishiro::edition::ee::data::plan::Plan;

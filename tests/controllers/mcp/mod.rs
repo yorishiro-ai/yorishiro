@@ -46,6 +46,7 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
     invalid: (&str, Value),
 ) {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let tool = |action: &str| format!("{action}_workspace_{kind}_provider");

@@ -1,7 +1,6 @@
 //! `seed_official_templates` has no HTTP surface (it is a Loco task, `cargo loco task seed_official_templates`), so this calls the service function directly against `ctx.db`, matching how `tests/ee/controllers/stripe.rs` calls `tenant_billing::` functions directly alongside HTTP requests in the same suite.
 
 use crate::requests::boot_request;
-use loco_rs::app::Hooks;
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use yorishiro::App;
@@ -48,6 +47,13 @@ async fn sqlite_seed_rejects_publication_without_writing() {
     .await;
 }
 
+/// The test app boots unlicensed, so publication at start needs a second start.
+async fn start_again(ctx: &loco_rs::app::AppContext) {
+    loco_rs::boot::run_app::<App>(&loco_rs::boot::StartMode::ServerOnly, ctx.clone())
+        .await
+        .expect("start again with a licence");
+}
+
 /// Starting a process publishes every built-in template and creates the official tenant; a seed run afterwards republishes nothing.
 #[tokio::test]
 async fn seeding_is_idempotent_and_creates_the_official_tenant() {
@@ -56,10 +62,11 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
         return;
     }
     boot_request::<App, _, _>(|_request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let built_in_count = 8;
 
         // A starting process publishes the official templates itself, so a fresh deployment's marketplace is not empty.
-        App::before_run(&ctx).await.expect("Hooks::before_run");
+        start_again(&ctx).await;
 
         let tenant =
             yorishiro::models::tenant_tenants::Model::find_by_id(&ctx.db, OFFICIAL_TENANT_ID)

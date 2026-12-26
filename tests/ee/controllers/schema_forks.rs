@@ -42,6 +42,7 @@ async fn insert_reference(
 )]
 async fn schema_fork_crud_copy_follow_and_history_guards() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let TestTenant {
             tenant_id,
             workspace_id: source_workspace_id,
@@ -607,6 +608,7 @@ async fn schema_fork_http_routes_use_rls_for_cross_tenant_isolation() {
 #[tokio::test]
 async fn schema_forks_reject_transitive_workspace_cycles() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let TestTenant {
             tenant_id,
             workspace_id: workspace_a,
@@ -832,6 +834,7 @@ async fn schema_fork_rls_and_integrity_reject_cross_tenant_rows() {
 #[tokio::test]
 async fn a_fork_needs_permission_to_read_the_source_schema() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let TestTenant {
             tenant_id,
             workspace_id: source_workspace_id,
@@ -900,6 +903,7 @@ async fn a_fork_needs_permission_to_read_the_source_schema() {
 #[tokio::test]
 async fn a_fork_follows_a_source_whose_schema_was_renamed() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let TestTenant {
             tenant_id,
             workspace_id: source_workspace_id,

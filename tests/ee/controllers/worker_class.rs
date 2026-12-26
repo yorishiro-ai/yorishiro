@@ -7,6 +7,7 @@ use yorishiro::App;
 #[tokio::test]
 async fn worker_class_set_get_and_clear_round_trip() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         let missing = request
@@ -69,6 +70,7 @@ async fn worker_class_set_get_and_clear_round_trip() {
 #[tokio::test]
 async fn an_unconfigured_target_preserves_the_old_assignment() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         let first = request

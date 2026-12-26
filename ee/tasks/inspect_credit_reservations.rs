@@ -16,6 +16,8 @@ impl Task for InspectCreditReservations {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
+        crate::edition::ee::controllers::middleware::edition::require_active(ctx)
+            .map_err(Error::wrap)?;
         let workspace_id = crate::tasks::uuid_arg(vars, "workspace_id")?;
         let offset = vars
             .cli_arg("offset")
