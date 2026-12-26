@@ -33,15 +33,13 @@ async fn prepare_workspace(
     tenant: &TestTenant,
     auth: &str,
 ) {
-    request.post("/api/schemas").add_header("Authorization", auth)
-            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
-            .await.assert_status(StatusCode::CREATED);
-    request
-        .post("/api/entities")
-        .add_header("Authorization", auth)
-        .json(&json!({"entity_type":"note","data":{"title":"example"}}))
-        .await
-        .assert_status(StatusCode::CREATED);
+    crate::requests::fixtures::create_schema(request, auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
+    crate::requests::fixtures::create_entity(
+        request,
+        auth,
+        &json!({"entity_type":"note","data":{"title":"example"}}),
+    )
+    .await;
     let provider: Arc<dyn EmbeddingProvider> =
         Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
             api_key: "test".into(),

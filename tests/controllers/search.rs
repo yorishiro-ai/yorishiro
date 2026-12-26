@@ -97,15 +97,12 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
             super::mcp::tool_result_json(&response)
         };
         assert_eq!(search().await["index"]["has_failed_embeddings"], false);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&crate::requests::fixtures::note_schema(
-                "bounded-input",
-                true,
-            ))
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &crate::requests::fixtures::note_schema("bounded-input", true),
+        )
+        .await;
         let created = request
             .post("/api/entities")
             .add_header("Authorization", &auth)
@@ -228,12 +225,12 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
         updated.assert_status_ok();
         wait_for_failures(3).await;
 
-        request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"gamma ".repeat(64)}}))
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type":"note","data":{"title":"gamma ".repeat(64)}}),
+        )
+        .await;
         wait_for_failures(4).await;
 
         // The harness serves only Shared deliveries; this real queue job stays pending.
@@ -287,12 +284,7 @@ async fn postgres_search_and_listing_match_equivalent_numeric_filters() {
         let mut definition = crate::requests::fixtures::note_schema("scores", true);
         definition["entity_types"]["note"]["fields"]["score"] =
             serde_json::json!({"type":"number"});
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&definition)
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &definition).await;
         let created = request
             .post("/api/entities")
             .add_header("Authorization", &auth)
@@ -474,15 +466,15 @@ async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pend
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
             embedded_notes(&request, &ctx, &tenant, &["indexed note"]).await;
             let authorization = format!("Bearer {}", tenant.api_key);
-            request
-                .post("/api/entities")
-                .add_header("Authorization", &authorization)
-                .json(&serde_json::json!({
+            crate::requests::fixtures::create_entity(
+                &request,
+                &authorization,
+                &serde_json::json!({
                     "entity_type": "note",
                     "data": {"title": "pending note"},
-                }))
-                .await
-                .assert_status(StatusCode::CREATED);
+                }),
+            )
+            .await;
             let response = request
                 .get("/api/search?query_text=note")
                 .add_header("Authorization", &authorization)
@@ -672,15 +664,10 @@ async fn an_unavailable_workspace_does_not_spend_the_search_budget() {
     reason = "test harness supports thread-local HTTP futures"
 )]
 async fn keyword_note_schema(request: &loco_rs::TestServer, auth: &str) {
-    request
-        .post("/api/schemas")
-        .add_header("Authorization", auth)
-        .json(&serde_json::json!({
+    crate::requests::fixtures::create_schema(request, auth, &serde_json::json!({
             "name": "note",
             "entity_types": { "note": { "fields": { "title": { "type": "string", "required": true } } } }
-        }))
-        .await
-        .assert_status(StatusCode::CREATED);
+        })).await;
 }
 
 #[tokio::test]
@@ -690,12 +677,12 @@ async fn keyword_search_matches_words_without_embeddings() {
         let auth = format!("Bearer {}", tenant.api_key);
         keyword_note_schema(&request, &auth).await;
         for title in ["Alpha report", "beta report", "100% done", "100 done"] {
-            request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&serde_json::json!({"entity_type": "note", "data": {"title": title}}))
-                .await
-                .assert_status(StatusCode::CREATED);
+            crate::requests::fixtures::create_entity(
+                &request,
+                &auth,
+                &serde_json::json!({"entity_type": "note", "data": {"title": title}}),
+            )
+            .await;
         }
         let search = |query: &'static str| {
             let request = &request;
@@ -736,12 +723,12 @@ async fn keyword_search_matches_words_without_embeddings() {
             ("say \"hello\" now", "%22hello%22"),
             ("\u{c9}cole du soir", "%C3%A9cole"),
         ] {
-            request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&serde_json::json!({"entity_type": "note", "data": {"title": title}}))
-                .await
-                .assert_status(StatusCode::CREATED);
+            crate::requests::fixtures::create_entity(
+                &request,
+                &auth,
+                &serde_json::json!({"entity_type": "note", "data": {"title": title}}),
+            )
+            .await;
             assert_eq!(titles(&search(query).await), [title], "{query}");
         }
         request
@@ -766,12 +753,12 @@ async fn auto_search_falls_back_to_keywords_while_embeddings_change() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         keyword_note_schema(&request, &auth).await;
-        request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"entity_type": "note", "data": {"title": "gamma note"}}))
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &serde_json::json!({"entity_type": "note", "data": {"title": "gamma note"}}),
+        )
+        .await;
         // Direct write: holds the workspace in the reindexing state, which a real reindex leaves as soon as it finishes.
         yorishiro::models::workspace_workspaces::ActiveModel {
             id: Set(tenant.workspace_id),
@@ -944,10 +931,10 @@ async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", setup.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&serde_json::json!({
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &serde_json::json!({
                 "name": "note",
                 "entity_types": { "note": {
                     "fields": {
@@ -956,22 +943,22 @@ async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
                     },
                     "x-search-default-filter": { "status": "active" }
                 } }
-            }))
-            .await
-            .assert_status(StatusCode::CREATED);
+            }),
+        )
+        .await;
         for (title, status) in [
             ("alpha plan", "active"),
             ("beta plan", "archived"),
             ("gamma plan", "active"),
         ] {
-            request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&serde_json::json!({
+            crate::requests::fixtures::create_entity(
+                &request,
+                &auth,
+                &serde_json::json!({
                     "entity_type": "note", "data": { "title": title, "status": status }
-                }))
-                .await
-                .assert_status(StatusCode::CREATED);
+                }),
+            )
+            .await;
         }
         wait_embedded(&ctx, setup.workspace_id, 3).await;
 
@@ -1280,15 +1267,15 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({
                 "name": "optional-embed",
                 "entity_types": {"note": {"fields": {"title": {"type": "string", "x-embed": true}}}}
-            }))
-            .await
-            .assert_status(StatusCode::CREATED);
+            }),
+        )
+        .await;
         let created = request
             .post("/api/entities")
             .add_header("Authorization", &auth)
@@ -1426,16 +1413,16 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
         |request, ctx| async move {
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
             let auth = format!("Bearer {}", tenant.api_key);
-            request
-                .post("/api/schemas")
-                .add_header("Authorization", &auth)
-                .json(&json!({
+            crate::requests::fixtures::create_schema(
+                &request,
+                &auth,
+                &json!({
                     "name": "optional-embed", "entity_types": {"note": {"fields": {
                         "title": {"type": "string", "x-embed": true}
                     }}}
-                }))
-                .await
-                .assert_status(StatusCode::CREATED);
+                }),
+            )
+            .await;
             let created = request
                 .post("/api/entities")
                 .add_header("Authorization", &auth)
@@ -1542,16 +1529,14 @@ async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
         |request, ctx| async move {
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
             let auth = format!("Bearer {}", tenant.api_key);
-            request
-                .post("/api/schemas")
-                .add_header("Authorization", &auth)
-                .json(
-                    &json!({"name": "note", "entity_types": {"note": {"fields": {
-                        "title": {"type": "string", "x-embed": true}
-                    }}}}),
-                )
-                .await
-                .assert_status(StatusCode::CREATED);
+            crate::requests::fixtures::create_schema(
+                &request,
+                &auth,
+                &json!({"name": "note", "entity_types": {"note": {"fields": {
+                    "title": {"type": "string", "x-embed": true}
+                }}}}),
+            )
+            .await;
             let created = request
                 .post("/api/entities")
                 .add_header("Authorization", &auth)
@@ -1693,25 +1678,22 @@ async fn search_results_include_entity_provenance_over_rest_and_mcp() {
     boot_with_query_worker(provider, |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", setup.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&crate::requests::fixtures::note_schema(
-                "provenance-search",
-                true,
-            ))
-            .await
-            .assert_status(StatusCode::CREATED);
-        request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &crate::requests::fixtures::note_schema("provenance-search", true),
+        )
+        .await;
+        crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({
                 "entity_type": "note",
                 "data": {"title": "alpha provenance"},
                 "provenance": provenance
-            }))
-            .await
-            .assert_status(StatusCode::CREATED);
+            }),
+        )
+        .await;
         wait_embedded(&ctx, setup.workspace_id, 1).await;
 
         let response = request
@@ -1800,15 +1782,12 @@ async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
 
         // Checked before the entity exists: the queue worker is already running and may record the failure at once.
         assert_eq!(get("/api/entities/embedding-failures").await["total"], 0);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&crate::requests::fixtures::note_schema(
-                "bounded-input",
-                true,
-            ))
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &crate::requests::fixtures::note_schema("bounded-input", true),
+        )
+        .await;
         let created = request
             .post("/api/entities")
             .add_header("Authorization", &auth)

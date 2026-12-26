@@ -58,7 +58,7 @@ async fn schema_fixed_names_are_immutable_and_unique_in_the_tenant() {
 
 #[tokio::test]
 async fn introducing_an_enum_is_reported_as_breaking() {
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -68,13 +68,13 @@ async fn introducing_an_enum_is_reported_as_breaking() {
         });
         create_schema_version(&request, &tenant.api_key, &schema).await;
         schema["entity_types"]["note"]["fields"]["status"]["enum"] = json!(["open"]);
-        let response = request
-            .post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .json(&schema)
-            .await;
-        response.assert_status(StatusCode::CREATED);
-        assert_eq!(response.json::<Value>()["diff"]["is_breaking"], true);
+        let response = crate::requests::fixtures::create_schema(
+            &request,
+            &format!("Bearer {}", tenant.api_key),
+            &schema,
+        )
+        .await;
+        assert_eq!(response["diff"]["is_breaking"], true);
     })
     .await;
 }
@@ -89,16 +89,10 @@ async fn create_schema_version(
     key: &str,
     definition: &serde_json::Value,
 ) -> String {
-    let response = request
-        .post("/api/schemas")
-        .add_header("Authorization", format!("Bearer {key}"))
-        .json(definition)
-        .await;
-    response.assert_status(StatusCode::CREATED);
-    response.json::<serde_json::Value>()["schema"]["schema_id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    let response =
+        crate::requests::fixtures::create_schema(request, &format!("Bearer {key}"), definition)
+            .await;
+    response["schema"]["schema_id"].as_str().unwrap().to_owned()
 }
 
 #[tokio::test]
@@ -181,16 +175,15 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             .assert_status(StatusCode::NOT_FOUND);
 
         // Entities referencing a version block its deletion after it is archived.
-        let entity = request
-            .post("/api/entities")
-            .add_header("Authorization", format!("Bearer {key}"))
-            .json(&serde_json::json!({
+        let entity_id = crate::requests::fixtures::create_entity(
+            &request,
+            &format!("Bearer {key}"),
+            &serde_json::json!({
                 "entity_type": "note",
                 "data": { "title": "kept" }
-            }))
-            .await;
-        entity.assert_status(StatusCode::CREATED);
-        let entity_id = entity.json::<serde_json::Value>()["entity_id"]
+            }),
+        )
+        .await["entity_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -375,19 +368,18 @@ async fn a_workspace_keeps_one_schema_whatever_a_new_definition_is_called() {
         let TestTenant { api_key: key, .. } =
             TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {key}");
-        let first = request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&crate::requests::fixtures::note_schema("first", false))
-            .await;
-        first.assert_status(StatusCode::CREATED);
-        let second = request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&crate::requests::fixtures::note_schema("second", false))
-            .await;
-        second.assert_status(StatusCode::CREATED);
-        let second = second.json::<serde_json::Value>();
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &crate::requests::fixtures::note_schema("first", false),
+        )
+        .await;
+        let second = crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &crate::requests::fixtures::note_schema("second", false),
+        )
+        .await;
         assert_eq!(second["schema"]["name"], "second");
         assert_eq!(second["schema"]["version"], 2);
 

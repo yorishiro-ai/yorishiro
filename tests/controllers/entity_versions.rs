@@ -33,14 +33,12 @@ async fn enabled_versioned_entity(
     read.assert_status_ok();
     assert_eq!(read.json::<Value>()["versioning"], "enabled");
 
-    request
-        .post("/api/schemas")
-        .add_header("Authorization", auth)
-        .json(
-            &json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"string"}}}}}),
-        )
-        .await
-        .assert_status(StatusCode::CREATED);
+    crate::requests::fixtures::create_schema(
+        request,
+        auth,
+        &json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"string"}}}}}),
+    )
+    .await;
     let created = request
         .post("/api/entities")
         .add_header("Authorization", auth)
@@ -429,19 +427,8 @@ async fn restoring_a_version_keeps_the_schema_version_it_was_written_against() {
             .json(&json!({"versioning": "enabled"}))
             .await
             .assert_status_ok();
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"string"}}}}}))
-            .await
-            .assert_status(StatusCode::CREATED);
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"value":"one"}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let id = created.json::<Value>()["entity_id"]
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"string"}}}}})).await;
+        let id = crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"value":"one"}})).await["entity_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -452,12 +439,7 @@ async fn restoring_a_version_keeps_the_schema_version_it_was_written_against() {
             .await
             .assert_status_ok();
         // The active definition changes the field's type. The entity and both of its versions stay on version 1.
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"integer"}}}}}))
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"integer"}}}}})).await;
 
         let restored = request
             .post(&format!("/api/entities/{id}/versions/1/restore"))

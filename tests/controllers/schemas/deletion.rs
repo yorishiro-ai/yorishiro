@@ -21,13 +21,9 @@ async fn deleting_the_latest_archived_schema_version_does_not_reuse_its_number()
         let definition =
             json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let create = async || {
-            let response = request
-                .post("/api/schemas")
-                .add_header("Authorization", &auth)
-                .json(&definition)
-                .await;
-            response.assert_status(StatusCode::CREATED);
-            response.json::<serde_json::Value>()["schema"].clone()
+            let response =
+                crate::requests::fixtures::create_schema(&request, &auth, &definition).await;
+            response["schema"].clone()
         };
         let first = create().await;
         let schema_id = first["schema_id"].as_str().unwrap();

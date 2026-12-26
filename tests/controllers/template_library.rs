@@ -162,13 +162,12 @@ async fn official_templates_are_listed_and_usable_from_the_start() {
         assert_eq!(official["author"], "Yorishiro");
         assert_eq!(official["visibility"], "community");
 
-        let created = request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&serde_json::json!({"template_id": official["template_id"]}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let created = created.json::<serde_json::Value>();
+        let created = fixtures::create_schema(
+            &request,
+            &auth,
+            &serde_json::json!({"template_id": official["template_id"]}),
+        )
+        .await;
         assert_eq!(created["schema"]["name"], "general-notes");
         assert_eq!(
             created["schema"]["origin_template_id"],
@@ -240,27 +239,23 @@ async fn an_archived_memory_card_is_left_out_of_an_ordinary_search() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let workspace = tenant.workspace_id.to_string();
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(
-                &serde_json::from_str::<Value>(include_str!(
-                    "../../src/templates/agent-memory.json"
-                ))
+        fixtures::create_schema(
+            &request,
+            &auth,
+            &serde_json::from_str::<Value>(include_str!("../../src/templates/agent-memory.json"))
                 .unwrap(),
-            )
-            .await
-            .assert_status(StatusCode::CREATED);
+        )
+        .await;
         for data in [
             json!({"title":"kept", "body":"lesson", "status":"active"}),
             json!({"title":"retired", "body":"lesson", "status":"archived"}),
         ] {
-            request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"memory_card", "data":data}))
-                .await
-                .assert_status(StatusCode::CREATED);
+            fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({"entity_type":"memory_card", "data":data}),
+            )
+            .await;
         }
         let found = request
             .get("/api/search?query_text=lesson&mode=keyword&entity_type=memory_card")

@@ -36,11 +36,8 @@ async fn populated_tenant_cleanup_removes_schema_forks_entities_and_templates() 
         let template_id: uuid::Uuid = created.json::<Value>()["template_id"].as_str().unwrap().parse().unwrap();
         let mut schemas = Vec::new();
         for tenant in [&target, &other] {
-            let created = request.post("/api/schemas")
-                .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-                .json(&crate::requests::fixtures::task_management()).await;
-            assert_eq!(created.status_code(), StatusCode::CREATED, "{}", created.text());
-            schemas.push(created.json::<Value>()["schema"]["schema_id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap());
+            let created = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &crate::requests::fixtures::task_management()).await;
+            schemas.push(created["schema"]["schema_id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap());
         }
         let workspace = request.post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))

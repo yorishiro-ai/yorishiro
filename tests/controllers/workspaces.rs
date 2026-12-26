@@ -505,13 +505,12 @@ async fn a_new_workspace_becomes_active_on_first_schema() {
                 "note": { "fields": { "title": { "type": "string" } } }
             }
         });
-        let created = request
-            .post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .json(&definition)
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let schema_id = created.json::<Value>()["schema"]["schema_id"]
+        let schema_id = crate::requests::fixtures::create_schema(
+            &request,
+            &format!("Bearer {}", tenant.api_key),
+            &definition,
+        )
+        .await["schema"]["schema_id"]
             .as_str()
             .unwrap()
             .to_owned();

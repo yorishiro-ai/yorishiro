@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use loco_rs::task::Vars;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait};
 use sea_orm::{ColumnTrait, DatabaseBackend, EntityTrait, QueryFilter};
-use serde_json::{Value, json};
+use serde_json::json;
 use yorishiro::App;
 use yorishiro::models::_entities::entity_entities::{Column, Entity};
 use yorishiro::models::system_maintenance::{self, MaintenanceMode};
@@ -15,19 +15,14 @@ async fn cutover_verification_requires_maintenance_and_rejects_changed_entities(
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&note_schema("cutover", false))
-            .await
-            .assert_status(StatusCode::CREATED);
-        let record = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"before"}}))
+        crate::requests::fixtures::create_schema(&request, &auth, &note_schema("cutover", false))
             .await;
-        record.assert_status(StatusCode::CREATED);
-        let record = record.json::<Value>();
+        let record = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type":"note","data":{"title":"before"}}),
+        )
+        .await;
         let id = record["entity_id"].as_str().unwrap();
         let entity_id = uuid::Uuid::parse_str(id).unwrap();
         // A transfer tool may write JSON directly and preserve more digits than a JSON float can represent.

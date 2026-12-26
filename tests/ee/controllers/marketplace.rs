@@ -831,14 +831,8 @@ async fn create_source_schema(
     auth: &str,
     definition: &serde_json::Value,
 ) -> Uuid {
-    let created = request
-        .post("/api/schemas")
-        .add_header("Authorization", auth)
-        .json(definition)
-        .await;
-    created.assert_status(StatusCode::CREATED);
-    serde_json::from_value(created.json::<serde_json::Value>()["schema"]["schema_id"].clone())
-        .unwrap()
+    let created = crate::requests::fixtures::create_schema(request, auth, definition).await;
+    serde_json::from_value(created["schema"]["schema_id"].clone()).unwrap()
 }
 
 #[expect(

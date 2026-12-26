@@ -20,16 +20,14 @@ async fn delete_previews_report_the_effect_and_change_nothing() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(
-                &json!({"name": "note", "entity_types": {"note": {"fields": {
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"name": "note", "entity_types": {"note": {"fields": {
                     "title": {"type": "string"}
                 }}}, "relation_types": {"links": {"source": "note", "target": "note"}}}),
-            )
-            .await
-            .assert_status(StatusCode::CREATED);
+        )
+        .await;
         request
             .put(&format!(
                 "/api/workspaces/{}/versioning",
@@ -39,13 +37,12 @@ async fn delete_previews_report_the_effect_and_change_nothing() {
             .json(&json!({"versioning": "enabled"}))
             .await
             .assert_status_ok();
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type": "note", "data": {"title": "a"}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let id = created.json::<Value>()["entity_id"]
+        let id = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type": "note", "data": {"title": "a"}}),
+        )
+        .await["entity_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -151,35 +148,25 @@ async fn delete_previews_report_the_effect_and_change_nothing() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one job is previewed and then refused to callers in one workspace and in two"
-)]
 async fn an_undo_preview_names_what_would_be_restored_and_restores_nothing() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(
-                &json!({"name": "note", "entity_types": {"note": {"fields": {
-                    "title": {"type": "string"}
-                }}}}),
-            )
-            .await
-            .assert_status(StatusCode::CREATED);
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type": "note", "data": {"title": "before"}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let id: uuid::Uuid = created.json::<Value>()["entity_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"name": "note", "entity_types": {"note": {"fields": {
+                "title": {"type": "string"}
+            }}}}),
+        )
+        .await;
+        let created = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type": "note", "data": {"title": "before"}}),
+        )
+        .await;
+        let id: uuid::Uuid = created["entity_id"].as_str().unwrap().parse().unwrap();
         let job_id = uuid::Uuid::new_v4();
         entity_entities::snapshot(&ctx.db, tenant.workspace_id, id, job_id)
             .await

@@ -7,33 +7,19 @@ use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one flow declares, repeats, refuses and reads back the evidence"
-)]
 async fn declarations_count_per_outcome_and_summarize_by_record() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema =
             json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&schema)
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
 
         let mut created = Vec::new();
         for title in ["first", "second", "unrecorded"] {
-            let response = request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"note","data":{"title":title}}))
-                .await;
-            response.assert_status(StatusCode::CREATED);
+            let response = crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":title}})).await;
             created.push(
-                response.json::<Value>()["entity_id"]
+                response["entity_id"]
                     .as_str()
                     .unwrap()
                     .to_owned(),
@@ -197,31 +183,17 @@ async fn summaries_stay_inside_the_selected_workspace() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one workspace is declared against once, then inventoried under each filter"
-)]
 async fn an_inventory_finds_records_by_what_was_declared_about_them() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}))
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
         let mut ids = std::collections::BTreeMap::new();
         for title in ["used", "decided", "untouched", "ignored"] {
-            let response = request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"note","data":{"title":title}}))
-                .await;
-            response.assert_status(StatusCode::CREATED);
+            let response = crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":title}})).await;
             ids.insert(
                 title,
-                response.json::<Value>()["entity_id"].as_str().unwrap().to_owned(),
+                response["entity_id"].as_str().unwrap().to_owned(),
             );
         }
         request
