@@ -174,7 +174,7 @@ pub async fn publish_reindex(
             || chunk.model_version != metadata.model
             || split.revision != first_split.revision
             || split.content_revision != first_split.content_revision
-            || !metadata.source.accepts(split.source.as_deref())
+            || !split.issued_for(&metadata.source)
             || split.start != end
         {
             return Err(YorishiroError::conflict(
