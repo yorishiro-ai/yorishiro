@@ -114,11 +114,8 @@ async fn export_orders_schema_history_by_version_across_pages_despite_renames() 
 async fn export_pages_all_rows_and_rejects_byte_and_record_overflow() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let response = request.post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .json(&json!({"name":"bounded-export","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
-        response.assert_status(StatusCode::CREATED);
-        let schema_id: Uuid = serde_json::from_value(response.json::<Value>()["schema"]["schema_id"].clone()).unwrap();
+        let response = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &json!({"name":"bounded-export","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
+        let schema_id: Uuid = serde_json::from_value(response["schema"]["schema_id"].clone()).unwrap();
         // Direct write (a): bulk rows with chosen IDs, which no operation allows; the request exercises the normal export endpoint.
         let make_row = |id| entity_entities::ActiveModel {
             id: Set(id), workspace_id: Set(tenant.workspace_id), schema_id: Set(schema_id),

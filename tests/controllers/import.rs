@@ -76,24 +76,19 @@ async fn importing_an_export_preserves_relation_status_and_remaps_endpoints() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", source.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&fixtures::general_notes())
-            .await
-            .assert_status(StatusCode::CREATED);
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
 
         let mut original_ids = std::collections::HashMap::new();
         for title in ["source", "archived target", "active target"] {
-            let response = request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({
+            let response = fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({
                     "entity_type": "note", "data": {"title": title}
-                }))
-                .await;
-            response.assert_status(StatusCode::CREATED);
-            original_ids.insert(title, response.json::<Value>()["entity_id"].clone());
+                }),
+            )
+            .await;
+            original_ids.insert(title, response["entity_id"].clone());
         }
         for target in ["archived target", "active target"] {
             let response = request
@@ -224,20 +219,19 @@ async fn assert_import_preserves_schema_versions(required: bool, archive_head: b
             if version == 2 {
                 fields["body"] = json!({"type": "string", "required": required});
             }
-            let schema = request
-                .post("/api/schemas")
-                .add_header("Authorization", &auth)
-                .json(&json!({"name": "note", "entity_types": {"note": {"fields": fields}}}))
-                .await;
-            schema.assert_status(StatusCode::CREATED);
-            request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({"entity_type": "note", "data": data}))
-                .await
-                .assert_status(StatusCode::CREATED);
+            let schema = fixtures::create_schema(
+                &request,
+                &auth,
+                &json!({"name": "note", "entity_types": {"note": {"fields": fields}}}),
+            )
+            .await;
+            fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({"entity_type": "note", "data": data}),
+            )
+            .await;
             if version == 2 && archive_head {
-                let schema = schema.json::<Value>();
                 let id = schema["schema"]["schema_id"].as_str().unwrap();
                 request
                     .post(&format!("/api/schemas/{id}/versions/{version}/archive"))
@@ -322,36 +316,71 @@ async fn rest_import_accepts_a_large_workspace_export() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", source.api_key);
-        request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}))
-            .await.assert_status(StatusCode::CREATED);
+        fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}),
+        )
+        .await;
         for _ in 0..3 {
-            request.post("/api/entities").add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"note","data":{"title":"x".repeat(700_000)}}))
-                .await.assert_status(StatusCode::CREATED);
+            fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({"entity_type":"note","data":{"title":"x".repeat(700_000)}}),
+            )
+            .await;
         }
-        let export = request.get("/api/export").add_header("Authorization", &auth).await;
+        let export = request
+            .get("/api/export")
+            .add_header("Authorization", &auth)
+            .await;
         export.assert_status_ok();
         let export = export.text();
         assert!((2_000_001..=8 * 1024 * 1024).contains(&export.len()));
         let txn = ctx.db.begin().await.unwrap();
-        let destination = yorishiro::models::tenancy::create_workspace(&txn, source.tenant_id, "restored", None).await.unwrap();
+        let destination =
+            yorishiro::models::tenancy::create_workspace(&txn, source.tenant_id, "restored", None)
+                .await
+                .unwrap();
         txn.commit().await.unwrap();
         let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
         let auth = format!("Bearer {key}");
-        let accepted = request.post("/api/import-jobs").add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string()).text(export).await;
+        let accepted = request
+            .post("/api/import-jobs")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string())
+            .text(export)
+            .await;
         accepted.assert_status(StatusCode::ACCEPTED);
-        let id = accepted.json::<Value>()["import_job_id"].as_str().unwrap().parse().unwrap();
-        crate::requests::jobs::finish_via_api(&request, &ctx, id, &key, &format!("/api/import-jobs/{id}")).await;
-        let restored = request.get("/api/entities?entity_type=note").add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string()).await;
+        let id = accepted.json::<Value>()["import_job_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        crate::requests::jobs::finish_via_api(
+            &request,
+            &ctx,
+            id,
+            &key,
+            &format!("/api/import-jobs/{id}"),
+        )
+        .await;
+        let restored = request
+            .get("/api/entities?entity_type=note")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string())
+            .await;
         restored.assert_status_ok();
         assert_eq!(restored.json::<Vec<Value>>().len(), 3);
-        request.post("/api/import-jobs").add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string()).text(" ".repeat(8 * 1024 * 1024 + 1))
-            .await.assert_status(StatusCode::PAYLOAD_TOO_LARGE);
-    }).await;
+        request
+            .post("/api/import-jobs")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", destination.id.to_string())
+            .text(" ".repeat(8 * 1024 * 1024 + 1))
+            .await
+            .assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -694,17 +723,16 @@ async fn importing_an_export_reuses_the_source_schema_name_when_it_is_free() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", source.api_key);
-        let created = request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({
+        let body_id = fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({
                 "name": "note",
                 "schema_name": "inventory",
                 "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
-            }))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let body_id = created.json::<Value>()["schema"]["schema_id"]
+            }),
+        )
+        .await["schema"]["schema_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -774,16 +802,16 @@ async fn importing_an_export_keeps_a_generated_name_when_the_source_name_is_take
     boot_request::<App, _, _>(|request, ctx| async move {
         let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", source.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({
+        fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({
                 "name": "note",
                 "schema_name": "inventory",
                 "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
-            }))
-            .await
-            .assert_status(StatusCode::CREATED);
+            }),
+        )
+        .await;
         let export = request
             .get("/api/export")
             .add_header("Authorization", &auth)

@@ -62,12 +62,8 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
             &request, &ctx, crate::requests::fixtures::TenantArgs::default(),
         ).await;
         let auth = format!("Bearer {}", setup.api_key);
-        request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
-            .await.assert_status(StatusCode::CREATED);
-        request.post("/api/entities").add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"example"}}))
-            .await.assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
+        crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"example"}})).await;
         let mut configured = ctx.clone();
         let mut settings = configured.config.settings::<Value>().unwrap();
         settings["worker_targets"] = json!([WorkerTarget::Tenant(setup.tenant_id).tag()]);
@@ -146,13 +142,10 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
             crate::requests::fixtures::TenantArgs::default(),
         ).await;
         let auth = format!("Bearer {}", setup.api_key);
-        request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&json!({"name":"reindex-test","entity_types":{"note":{"fields":{
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"reindex-test","entity_types":{"note":{"fields":{
                 "title":{"type":"string","x-embed":true}
-            }}}})).await.assert_status(StatusCode::CREATED);
-        request.post("/api/entities").add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"original"}}))
-            .await.assert_status(StatusCode::CREATED);
+            }}}})).await;
+        crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"original"}})).await;
 
         let started = Arc::new(Notify::new());
         let removed = Arc::new(Notify::new());
@@ -363,13 +356,10 @@ async fn workspace_provider_honors_the_configured_embedding_timeout() {
                 crate::requests::fixtures::TenantArgs::default(),
             ).await;
             let auth = format!("Bearer {}", setup.api_key);
-            request.post("/api/schemas").add_header("Authorization", &auth)
-                .json(&json!({"name":"timeout-test","entity_types":{"note":{"fields":{
+            crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"timeout-test","entity_types":{"note":{"fields":{
                     "title":{"type":"string","x-embed":true}
-                }}}})).await.assert_status(axum::http::StatusCode::CREATED);
-            request.post("/api/entities").add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"note","data":{"title":"slow"}}))
-                .await.assert_status(axum::http::StatusCode::CREATED);
+                }}}})).await;
+            crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"slow"}})).await;
             let endpoint = crate::http_stub::HttpStub::start(Router::new().route("/embeddings", post(
                 |Json(body): Json<Value>| async move {
                     if body["input"][0] != "Provider check" {
@@ -410,17 +400,13 @@ async fn a_failed_reindex_names_every_entity_it_could_not_prepare_in_the_trail()
             crate::requests::fixtures::TenantArgs::default(),
         ).await;
         let auth = format!("Bearer {}", setup.api_key);
-        request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&json!({"name":"failing","entity_types":{"note":{"fields":{
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"failing","entity_types":{"note":{"fields":{
                 "title":{"type":"string","x-embed":true}
-            }}}})).await.assert_status(StatusCode::CREATED);
+            }}}})).await;
         let mut entities = Vec::new();
         for title in ["fine", "too long"] {
-            let created = request.post("/api/entities").add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"note","data":{"title":title}}))
-                .await;
-            created.assert_status(StatusCode::CREATED);
-            entities.push((title, created.json::<Value>()["entity_id"].as_str().unwrap().to_owned()));
+            let created = crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":title}})).await;
+            entities.push((title, created["entity_id"].as_str().unwrap().to_owned()));
         }
         let endpoint = crate::http_stub::HttpStub::start(Router::new().route("/embeddings", post(
             |Json(body): Json<Value>| async move {

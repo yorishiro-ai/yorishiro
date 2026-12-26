@@ -22,24 +22,19 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
             "entity_types": {"note": {"fields": {"title": {"type": "string"}}}}
         });
         let create = async || {
-            let response = request
-                .post("/api/schemas")
-                .add_header("Authorization", &auth)
-                .json(&definition)
-                .await;
-            response.assert_status(StatusCode::CREATED);
-            response.json::<Value>()["schema"].clone()
+            let response =
+                crate::requests::fixtures::create_schema(&request, &auth, &definition).await;
+            response["schema"].clone()
         };
         let first = create().await;
         let body = &first["schema_id"];
         let path = format!("/api/schemas/{}", body.as_str().unwrap());
-        let entity = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"keep"}}))
-            .await;
-        entity.assert_status(StatusCode::CREATED);
-        let entity_id = entity.json::<Value>()["entity_id"]
+        let entity_id = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type":"note","data":{"title":"keep"}}),
+        )
+        .await["entity_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -162,10 +157,7 @@ async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
         let auth = format!("Bearer {}", tenant.api_key);
         let session = initialize(&request).await;
         let definition = |name| json!({"name":name,"entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
-        let created = request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&definition("first")).await;
-        created.assert_status(StatusCode::CREATED);
-        let body = created.json::<Value>()["schema"]["schema_id"].clone();
+        let body = crate::requests::fixtures::create_schema(&request, &auth, &definition("first")).await["schema"]["schema_id"].clone();
         let created = call_tool(&request, &session, &tenant.api_key, "create_schema",
             definition("second")).await;
         let second = &created["result"]["structuredContent"]["schema"];
@@ -294,7 +286,7 @@ async fn workspace_reads_record_access_key_usage_once_per_minute() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let definition = json!({"name":"usage","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
-        request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await.assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;
         let key = crate::requests::fixtures::create_key(&ctx.db, tenant.workspace_id, Some(tenant.owner_id)).await.unwrap();
         let postgres = ctx.db.get_database_backend() == sea_orm::DbBackend::Postgres;
         let trigger = if postgres {
@@ -328,13 +320,9 @@ async fn schema_archive_preserves_history_and_version_sequence() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let definition = json!({"name":"archive-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
-        let created = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await;
-        created.assert_status(StatusCode::CREATED);
-        let schema = created.json::<Value>()["schema"].clone();
+        let schema = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await["schema"].clone();
         let id = schema["schema_id"].as_str().unwrap();
-        let entity = request.post("/api/entities").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&json!({"entity_type":"note","data":{"title":"retained"}})).await;
-        entity.assert_status(StatusCode::CREATED);
-        let entity_id = entity.json::<Value>()["entity_id"].as_str().unwrap().to_owned();
+        let entity_id = crate::requests::fixtures::create_entity(&request, &format!("Bearer {}", tenant.api_key), &json!({"entity_type":"note","data":{"title":"retained"}})).await["entity_id"].as_str().unwrap().to_owned();
         let read_key = issue_access_key(&ctx, tenant.workspace_id, crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await).await;
         let denied = mcp_call(&request, &session, &read_key, 2, "tools/call", json!({"name":"archive_schema","arguments":{"schema_id":id,"version":1}})).await;
         assert_eq!(denied["result"]["isError"], true);
@@ -348,9 +336,8 @@ async fn schema_archive_preserves_history_and_version_sequence() {
         assert_eq!(again.json::<Value>(), tool_result_json(&archived));
         request.get("/api/schemas/active").add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::NOT_FOUND);
         request.get(&format!("/api/schemas/{id}")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status_ok();
-        let next = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await;
-        next.assert_status(StatusCode::CREATED);
-        assert_eq!(next.json::<Value>()["schema"]["version"], 2);
+        let next = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;
+        assert_eq!(next["schema"]["version"], 2);
         let missing = mcp_call(&request, &session, &tenant.api_key, 4, "tools/call", json!({"name":"archive_schema","arguments":{"schema_id":Uuid::new_v4(),"version":1}})).await;
         assert_eq!(missing["result"]["isError"], true);
     }).await;
@@ -362,11 +349,8 @@ async fn delete_schema_tool_enforces_scope_and_removes_an_archived_version() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let definition = json!({"name":"delete-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
-        let v1 = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await;
-        v1.assert_status(StatusCode::CREATED);
-        let v1_id = v1.json::<Value>()["schema"]["schema_id"].as_str().unwrap().to_owned();
-        let v2 = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await;
-        v2.assert_status(StatusCode::CREATED);
+        let v1_id = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await["schema"]["schema_id"].as_str().unwrap().to_owned();
+        crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;
         let read_key = issue_access_key(&ctx, tenant.workspace_id, crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await).await;
         let denied = mcp_call(&request, &session, &read_key, 2, "tools/call", json!({"name":"delete_schema","arguments":{"schema_id":v1_id}})).await;
         assert_eq!(denied["result"]["isError"], true);

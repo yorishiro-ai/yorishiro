@@ -78,13 +78,12 @@ async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused(
         let mut definition = note_definition();
         definition["entity_types"]["topic"] = definition["entity_types"]["note"].clone();
         let template = create_template(&request, &library_key, definition.clone()).await;
-        let created = request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"template_id": template}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let schema = created.json::<Value>()["schema"]["schema_id"]
+        let schema = crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"template_id": template}),
+        )
+        .await["schema"]["schema_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -146,13 +145,7 @@ async fn accepting_upstream_writes_the_template_definition_over_local_edits() {
         let mut definition = note_definition();
         definition["entity_types"]["topic"] = definition["entity_types"]["note"].clone();
         let template = create_template(&request, &library_key, definition.clone()).await;
-        let created = request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"template_id": template}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let schema = created.json::<Value>()["schema"]["schema_id"]
+        let schema = crate::requests::fixtures::create_schema(&request, &auth, &json!({"template_id": template})).await["schema"]["schema_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -160,12 +153,7 @@ async fn accepting_upstream_writes_the_template_definition_over_local_edits() {
         // The workspace adds a field of its own.
         let mut local = definition.clone();
         local["entity_types"]["note"]["fields"]["local_only"] = json!({"type": "string"});
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&local)
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &local).await;
 
         // The template revision changes relation types.
         definition["relation_types"] = json!({"about": {"source": "note", "target": "topic"}});
@@ -561,12 +549,12 @@ async fn merging_a_conflicting_field_is_refused() {
                 .await;
         let template = create_template(&request, &library_key, base_def.clone()).await;
 
-        let create = request
-            .post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .json(&json!({ "template_id": template.to_string() }))
-            .await;
-        create.assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(
+            &request,
+            &format!("Bearer {}", setup.api_key),
+            &json!({ "template_id": template.to_string() }),
+        )
+        .await;
 
         let local = request
             .post("/api/schemas")
@@ -639,13 +627,13 @@ async fn a_merge_refuses_when_a_newer_version_lands_while_it_waits() {
             crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
                 .await;
         let template = create_template(&request, &library_key, note_definition()).await;
-        let create = request
-            .post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .json(&json!({ "template_id": template.to_string() }))
-            .await;
-        create.assert_status(StatusCode::CREATED);
-        let schema_id: Uuid = create.json::<serde_json::Value>()["schema"]["schema_id"]
+        let create = crate::requests::fixtures::create_schema(
+            &request,
+            &format!("Bearer {}", setup.api_key),
+            &json!({ "template_id": template.to_string() }),
+        )
+        .await;
+        let schema_id: Uuid = create["schema"]["schema_id"]
             .as_str()
             .unwrap()
             .parse()
@@ -680,17 +668,15 @@ async fn a_merge_refuses_when_a_newer_version_lands_while_it_waits() {
             wait_for_advisory_lock(&ctx, &format!("template-origin:{template}")).await;
 
             // A local version lands while the merge waits.
-            request
-                .post("/api/schemas")
-                .add_header("Authorization", format!("Bearer {}", setup.api_key))
-                .json(
-                    &json!({ "name": "library-note", "entity_types": { "note": { "fields": {
+            crate::requests::fixtures::create_schema(
+                &request,
+                &format!("Bearer {}", setup.api_key),
+                &json!({ "name": "library-note", "entity_types": { "note": { "fields": {
                     "title": { "type": "string", "required": true },
                     "local_only": { "type": "string" }
                 } } } }),
-                )
-                .await
-                .assert_status(StatusCode::CREATED);
+            )
+            .await;
 
             blocker.rollback().await.expect("release origin lock");
         };

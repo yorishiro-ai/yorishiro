@@ -110,12 +110,8 @@ async fn expiry_stops_applying_stored_settings_and_keeps_them() {
         install_licence(&ctx, "pro");
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
-            .await.assert_status(axum::http::StatusCode::CREATED);
-        request.post("/api/entities").add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"example"}}))
-            .await.assert_status(axum::http::StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
+        crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"example"}})).await;
         let latest_reindex = async || {
             use sea_orm::QueryOrder;
             queue_job_lifecycles::Entity::find()
@@ -268,9 +264,7 @@ async fn assert_reindex_crossing_expiry(entities: usize) {
         install_licence(&ctx, "pro");
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}}))
-            .await.assert_status(axum::http::StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
         let latest_reindex = async || {
             use sea_orm::QueryOrder;
             queue_job_lifecycles::Entity::find()
@@ -306,9 +300,7 @@ async fn assert_reindex_crossing_expiry(entities: usize) {
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         finish_job(&ctx, latest_reindex().await.id, "completed", None).await;
         for _ in 0..entities {
-            request.post("/api/entities").add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"note","data":{"title":"example"}}))
-                .await.assert_status(axum::http::StatusCode::CREATED);
+            crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"example"}})).await;
         }
         // The entities' own embedding jobs must not be what lets the licence lapse.
         let syncs = queue_job_lifecycles::Entity::find()

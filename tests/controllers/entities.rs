@@ -25,12 +25,7 @@ async fn lists_due_entities_without_data_over_rest_and_mcp() {
                     "required_when":{"field":"status","equals":"pending"}}
             }}}
         });
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&schema)
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
         let create = |data| {
             request
                 .post("/api/entities")
@@ -104,9 +99,8 @@ async fn lists_due_entities_without_data_over_rest_and_mcp() {
 
 #[tokio::test]
 async fn entity_update_uses_its_exact_schema_version_after_a_new_version_is_created() {
-    use axum::http::StatusCode;
     use sea_orm::EntityTrait;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -117,29 +111,17 @@ async fn entity_update_uses_its_exact_schema_version_after_a_new_version_is_crea
                 "entity_types": {"note": {"fields": {"value": {"type": field_type}}}}
             })
         };
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&schema("original", "string"))
-            .await
-            .assert_status(StatusCode::CREATED);
-        let response = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"value":"before"}}))
+        crate::requests::fixtures::create_schema(&request, &auth, &schema("original", "string"))
             .await;
-        response.assert_status(StatusCode::CREATED);
-        let id: Uuid = response.json::<Value>()["entity_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&schema("revised", "integer"))
-            .await
-            .assert_status(StatusCode::CREATED);
+        let response = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type":"note","data":{"value":"before"}}),
+        )
+        .await;
+        let id: Uuid = response["entity_id"].as_str().unwrap().parse().unwrap();
+        crate::requests::fixtures::create_schema(&request, &auth, &schema("revised", "integer"))
+            .await;
 
         request
             .put(&format!("/api/entities/{id}"))
@@ -204,11 +186,9 @@ async fn entity_plan_quota_expires_but_manual_limit_remains() {
         crate::requests::jobs::fail_via_api(&request, &ctx, id, &tenant.api_key, &format!("/api/import-jobs/{id}")).await;
         assert_eq!(entity_entities::count(&ctx.db, tenant.workspace_id).await.unwrap(), 500);
         licence(chrono::Utc::now().timestamp() - 1);
-        request.post("/api/entities").add_header("Authorization", format!("Bearer {}",tenant.api_key))
-            .json(&body).await.assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_entity(&request, &format!("Bearer {}",tenant.api_key), &body).await;
         let _ = ctx.shared_store.remove::<Arc<LicenceState>>();
-        request.post("/api/entities").add_header("Authorization", format!("Bearer {}",tenant.api_key))
-            .json(&body).await.assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_entity(&request, &format!("Bearer {}",tenant.api_key), &body).await;
         // Direct write (a): no operation sets a manual entity limit.
         yorishiro::models::workspace_workspaces::ActiveModel {
             id:Set(tenant.workspace_id), max_entities:Set(Some(0)), ..Default::default()
@@ -381,7 +361,6 @@ async fn undo_an_unknown_job_is_refused() {
 
 #[tokio::test]
 async fn rest_and_mcp_list_entities_apply_json_filter_before_pagination() {
-    use axum::http::StatusCode;
     use serde_json::{Value, json};
 
     use super::mcp::{call_tool, initialize, tool_result_json};
@@ -389,10 +368,10 @@ async fn rest_and_mcp_list_entities_apply_json_filter_before_pagination() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", setup.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"note","entity_types":{"note":{"fields":{
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"name":"note","entity_types":{"note":{"fields":{
                 "title":{"type":"string"},
                 "scores":{"type":"array","items":{"type":"object","properties":{
                     "score":{"type":"number"}
@@ -401,24 +380,24 @@ async fn rest_and_mcp_list_entities_apply_json_filter_before_pagination() {
                     "labels":{"type":"array","items":{"type":"string"}}
                 }}},
                 "number":{"type":"number"}
-            }}}}))
-            .await
-            .assert_status(StatusCode::CREATED);
+            }}}}),
+        )
+        .await;
         for (title, scores) in [
             ("oldest match", json!([{"score":2},{"score":1}])),
             ("between matches", json!([{"score":1}])),
             ("newest match", json!([{"score":1},{"score":2}])),
             ("newest row", json!([{"score":2}])),
         ] {
-            request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"note","data":{
+            crate::requests::fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({"entity_type":"note","data":{
                     "title":title, "scores":scores, "groups":[{"labels":["a","b"]}],
                     "number":9_007_199_254_740_993_u64
-                }}))
-                .await
-                .assert_status(StatusCode::CREATED);
+                }}),
+            )
+            .await;
         }
 
         let session = initialize(&request).await;
@@ -477,17 +456,17 @@ async fn entity_writes_enforce_date_format_and_allow_legacy_correction() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", auth.clone())
-            .json(&json!({
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth.clone(),
+            &json!({
                 "name": "calendar",
                 "entity_types": { "note": { "fields": {
                     "day": { "type": "string", "format": "date", "required": true }
                 } } }
-            }))
-            .await
-            .assert_status(StatusCode::CREATED);
+            }),
+        )
+        .await;
 
         let create = async |day: &str| {
             request
@@ -567,13 +546,7 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
         .await
         .expect("create schema");
 
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", format!("Bearer {}", setup.api_key))
-            .json(&serde_json::json!({ "entity_type": "note", "data": { "title": "first" } }))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let record = created.json::<serde_json::Value>();
+        let record = crate::requests::fixtures::create_entity(&request, &format!("Bearer {}", setup.api_key), &serde_json::json!({ "entity_type": "note", "data": { "title": "first" } })).await;
         let id = record["entity_id"].as_str().unwrap().to_owned();
         let first_updated = record["updated_at"].as_str().unwrap().to_owned();
 
@@ -648,22 +621,33 @@ async fn sqlite_write_contention_is_a_retryable_service_unavailable() {
         }
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", setup.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}))
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}),
+        )
+        .await;
+        let mut blocker = SqliteConnection::connect(&ctx.config.database.uri)
             .await
-            .assert_status(StatusCode::CREATED);
-        let mut blocker = SqliteConnection::connect(&ctx.config.database.uri).await.unwrap();
-        sea_orm::sqlx::query("BEGIN IMMEDIATE").execute(&mut blocker).await.unwrap();
+            .unwrap();
+        sea_orm::sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut blocker)
+            .await
+            .unwrap();
         let response = request
             .post("/api/entities")
             .add_header("Authorization", &auth)
             .json(&json!({"entity_type":"note","data":{"title":"x"}}))
             .await;
         response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(response.json::<serde_json::Value>()["error"]["code"], "backend_unavailable");
-        sea_orm::sqlx::query("ROLLBACK").execute(&mut blocker).await.unwrap();
+        assert_eq!(
+            response.json::<serde_json::Value>()["error"]["code"],
+            "backend_unavailable"
+        );
+        sea_orm::sqlx::query("ROLLBACK")
+            .execute(&mut blocker)
+            .await
+            .unwrap();
         blocker.close().await.unwrap();
     })
     .await;
@@ -708,13 +692,12 @@ async fn update_keeps_stored_undeclared_keys_but_rejects_new_ones() {
         )
         .await
         .expect("create schema");
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({ "entity_type": "note", "data": { "title": "first" } }))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let id = created.json::<serde_json::Value>()["entity_id"]
+        let id = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({ "entity_type": "note", "data": { "title": "first" } }),
+        )
+        .await["entity_id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -753,22 +736,12 @@ async fn a_bulk_patch_writes_every_selected_record() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema = json!({"name":"bulk","entity_types":{"note":{"fields":{"title":{"type":"string"},"tag":{"type":"string"}}}}});
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&schema)
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
         let mut ids = Vec::new();
         for title in ["a", "b", "c"] {
-            let created = request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({"entity_type":"note","data":{"title":title}}))
-                .await;
-            created.assert_status(StatusCode::CREATED);
+            let created = crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":title}})).await;
             ids.push(
-                created.json::<Value>()["entity_id"]
+                created["entity_id"]
                     .as_str()
                     .unwrap()
                     .to_owned(),
@@ -846,38 +819,33 @@ async fn list_entity_page_reads_in_cursor_order_with_an_optional_total() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({
                 "name": "note",
                 "entity_types": { "note": { "fields": {
                     "title": { "type": "string", "required": true },
                     "status": { "type": "string" }
                 } } }
-            }))
-            .await
-            .assert_status(StatusCode::CREATED);
+            }),
+        )
+        .await;
         let mut ids = Vec::new();
         for (index, status) in ["active", "archived", "active", "archived", "active"]
             .into_iter()
             .enumerate()
         {
-            let created = request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({
+            let created = crate::requests::fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({
                     "entity_type": "note",
                     "data": {"title": format!("note {index}"), "status": status}
-                }))
-                .await;
-            created.assert_status(StatusCode::CREATED);
-            ids.push(
-                created.json::<Value>()["entity_id"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            );
+                }),
+            )
+            .await;
+            ids.push(created["entity_id"].as_str().unwrap().to_owned());
         }
         let titles_of = |page: &Value| -> Vec<String> {
             page["items"]
@@ -989,32 +957,27 @@ async fn patch_each_entity_writes_every_record_it_can_and_reports_the_rest() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({
                 "name": "note",
                 "entity_types": { "note": { "fields": {
                     "title": { "type": "string", "required": true },
                     "count": { "type": "integer" }
                 } } }
-            }))
-            .await
-            .assert_status(StatusCode::CREATED);
+            }),
+        )
+        .await;
         let mut ids = Vec::new();
         for title in ["a", "b", "c"] {
-            let created = request
-                .post("/api/entities")
-                .add_header("Authorization", &auth)
-                .json(&json!({"entity_type": "note", "data": {"title": title}}))
-                .await;
-            created.assert_status(StatusCode::CREATED);
-            ids.push(
-                created.json::<Value>()["entity_id"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            );
+            let created = crate::requests::fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({"entity_type": "note", "data": {"title": title}}),
+            )
+            .await;
+            ids.push(created["entity_id"].as_str().unwrap().to_owned());
         }
         let missing = Uuid::new_v4().to_string();
         let patched = request
@@ -1114,7 +1077,7 @@ async fn patch_each_entity_writes_every_record_it_can_and_reports_the_rest() {
 #[tokio::test]
 async fn a_record_the_caller_may_not_read_is_indistinguishable_from_a_missing_one() {
     use axum::http::StatusCode;
-    use serde_json::{Value, json};
+    use serde_json::json;
     use yorishiro::models::iam::policy::Action;
 
     use crate::requests::fixtures::{
@@ -1125,27 +1088,21 @@ async fn a_record_the_caller_may_not_read_is_indistinguishable_from_a_missing_on
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(
-                &json!({"name": "note", "entity_types": {"note": {"fields": {
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"name": "note", "entity_types": {"note": {"fields": {
                     "title": {"type": "string"}
                 }}}, "relation_types": {"links": {"source": "note", "target": "note"}}}),
-            )
-            .await
-            .assert_status(StatusCode::CREATED);
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type": "note", "data": {"title": "a"}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let id: Uuid = created.json::<Value>()["entity_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        )
+        .await;
+        let created = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type": "note", "data": {"title": "a"}}),
+        )
+        .await;
+        let id: Uuid = created["entity_id"].as_str().unwrap().parse().unwrap();
         // A key of a tenant with one workspace has it selected, so nothing would be inferred.
         rest_create_workspace(&request, &tenant.api_key).await;
 

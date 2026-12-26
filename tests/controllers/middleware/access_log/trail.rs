@@ -272,12 +272,12 @@ async fn mcp_entity_access_can_be_filtered_by_entity_id() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = root_key(&ctx, &tenant).await;
         let bearer = format!("Bearer {key}");
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &bearer)
-            .json(&crate::requests::fixtures::general_notes())
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(
+            &request,
+            &bearer,
+            &crate::requests::fixtures::general_notes(),
+        )
+        .await;
         let session = initialize(&request).await;
         let created = call_tool(
             &request,

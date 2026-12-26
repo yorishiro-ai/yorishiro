@@ -88,12 +88,12 @@ async fn entity_creation_selects_the_only_authorized_workspace() {
             crate::requests::fixtures::TenantArgs::default(),
         )
         .await;
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .json(&crate::requests::fixtures::general_notes())
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(
+            &request,
+            &format!("Bearer {}", tenant.api_key),
+            &crate::requests::fixtures::general_notes(),
+        )
+        .await;
         let administrator =
             crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
                 .await;
@@ -101,16 +101,10 @@ async fn entity_creation_selects_the_only_authorized_workspace() {
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator)
                 .await;
         let input = serde_json::json!({"entity_type":"note","data":{"title":"implicit"}});
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", format!("Bearer {key}"))
-            .json(&input)
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        assert_eq!(
-            created.json::<serde_json::Value>()["workspace_id"],
-            tenant.workspace_id.to_string()
-        );
+        let created =
+            crate::requests::fixtures::create_entity(&request, &format!("Bearer {key}"), &input)
+                .await;
+        assert_eq!(created["workspace_id"], tenant.workspace_id.to_string());
         crate::requests::fixtures::rest_create_workspace(&request, &key).await;
         request
             .post("/api/entities")
@@ -129,14 +123,11 @@ async fn relation_operations_resolve_the_source_and_relation_workspaces() {
         let tenant = fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
         let administrator = fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
-        request.post("/api/schemas").add_header("Authorization", format!("Bearer {key}"))
-            .json(&fixtures::general_notes()).await.assert_status(StatusCode::CREATED);
+        fixtures::create_schema(&request, &format!("Bearer {key}"), &fixtures::general_notes()).await;
         let mut ids = Vec::new();
         for title in ["source", "target"] {
-            let response = request.post("/api/entities").add_header("Authorization", format!("Bearer {key}"))
-                .json(&serde_json::json!({"entity_type":"note","data":{"title":title}})).await;
-            response.assert_status(StatusCode::CREATED);
-            ids.push(response.json::<serde_json::Value>()["entity_id"].clone());
+            let response = fixtures::create_entity(&request, &format!("Bearer {key}"), &serde_json::json!({"entity_type":"note","data":{"title":title}})).await;
+            ids.push(response["entity_id"].clone());
         }
         fixtures::rest_create_workspace(&request, &key).await;
         request.post("/api/relations").add_header("Authorization", format!("Bearer {key}"))
@@ -167,13 +158,12 @@ async fn schema_ids_resolve_the_workspace_and_creation_refuses_ambiguity() {
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
-        let created = request
-            .post("/api/schemas")
-            .add_header("Authorization", format!("Bearer {key}"))
-            .json(&fixtures::general_notes())
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let id = created.json::<serde_json::Value>()["schema"]["schema_id"]
+        let id = fixtures::create_schema(
+            &request,
+            &format!("Bearer {key}"),
+            &fixtures::general_notes(),
+        )
+        .await["schema"]["schema_id"]
             .as_str()
             .unwrap()
             .to_owned();

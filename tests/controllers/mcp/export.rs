@@ -16,11 +16,8 @@ async fn export_jsonl_tool_matches_the_rest_export() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let definition = json!({"name":"export-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
-        let created_schema = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&definition).await;
-        created_schema.assert_status(StatusCode::CREATED);
-        let created = request.post("/api/entities").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&json!({"entity_type":"note","data":{"title":"exported"}})).await;
-        created.assert_status(StatusCode::CREATED);
-        let entity_id = created.json::<Value>()["entity_id"].as_str().unwrap().to_owned();
+        crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;
+        let entity_id = crate::requests::fixtures::create_entity(&request, &format!("Bearer {}", tenant.api_key), &json!({"entity_type":"note","data":{"title":"exported"}})).await["entity_id"].as_str().unwrap().to_owned();
 
         let exported = mcp_call(&request, &session, &tenant.api_key, 2, "tools/call", json!({"name":"export_workspace","arguments":{}})).await;
         let text = exported["result"]["content"][0]["text"].as_str().unwrap().to_owned();

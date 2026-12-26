@@ -65,19 +65,14 @@ async fn merge_patch_shares_validation_and_concurrency_across_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request.post("/api/schemas").add_header("Authorization", &auth)
-            .json(&json!({"name":"merge","entity_types":{"note":{"fields":{
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"merge","entity_types":{"note":{"fields":{
                 "title":{"type":"string","required":true},
                 "details":{"type":"object","properties":{"keep":{"type":"string"},"drop":{"type":"string"}}},
                 "tags":{"type":"array","items":{"type":"string"}}
-            }}}}))
-            .await.assert_status(StatusCode::CREATED);
-        let created = request.post("/api/entities").add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{
+            }}}})).await;
+        let initial = crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{
                 "title":"original","details":{"keep":"a","drop":"b"},"tags":["x","y"]
             },"provenance":{"origin_kind":"researched","usable_scope":"test"}})).await;
-        created.assert_status(StatusCode::CREATED);
-        let initial = created.json::<Value>();
         let id = &initial["entity_id"];
         let path = format!("/api/entities/{}", id.as_str().unwrap());
         let media_type = "application/merge-patch+json";
@@ -123,22 +118,11 @@ async fn update_entity_rejects_fields_not_declared_in_entity_data() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"note","entity_types":{"note":{"fields":{
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"note","entity_types":{"note":{"fields":{
                 "details":{"type":"object","properties":{"text":{"type":"string"}}},
                 "items":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"}}}}
-            }}}}))
-            .await
-            .assert_status(StatusCode::CREATED);
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let id = created.json::<Value>()["entity_id"].clone();
+            }}}})).await;
+        let id = crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{}})).await["entity_id"].clone();
         let session = initialize(&request).await;
         for data in [
             json!({"bogus_field": true}),
@@ -199,32 +183,21 @@ async fn migration_previews_and_fills_required_array_item_fields() {
             }}}
         }}}});
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&schema)
-            .await
-            .assert_status(StatusCode::CREATED);
-        let response = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"order", "data": {
+        crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
+        let id = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type":"order", "data": {
                 "lines": [{"sku":"A"}, {"sku":"B", "qty":3}, {"sku":"C"}]
-            }}))
-            .await;
-        response.assert_status(StatusCode::CREATED);
-        let id = response.json::<Value>()["entity_id"]
+            }}),
+        )
+        .await["entity_id"]
             .as_str()
             .unwrap()
             .to_owned();
         schema["entity_types"]["order"]["fields"]["lines"]["items"]["properties"]["qty"] =
             json!({"type":"integer", "required":true, "default":1});
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&schema)
-            .await
-            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
 
         let session = initialize(&request).await;
         let preview = call_tool(
@@ -579,23 +552,19 @@ async fn entity_version_tools_list_and_restore_history() {
             .json(&json!({"versioning": "enabled"}))
             .await
             .assert_status_ok();
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"string"}}}}}))
-            .await
-            .assert_status(StatusCode::CREATED);
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"value":"one"}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let id: Uuid = created.json::<Value>()["entity_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        crate::requests::fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"name":"notes","entity_types":{"note":{"fields":{"value":{"type":"string"}}}}}),
+        )
+        .await;
+        let created = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type":"note","data":{"value":"one"}}),
+        )
+        .await;
+        let id: Uuid = created["entity_id"].as_str().unwrap().parse().unwrap();
         request
             .put(&format!("/api/entities/{id}"))
             .add_header("Authorization", &auth)

@@ -390,6 +390,51 @@ pub(crate) async fn rest_create_workspace(request: &loco_rs::TestServer, api_key
         .unwrap()
 }
 
+/// Creates a schema through `POST /api/schemas` and returns the response body.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn create_schema(
+    request: &loco_rs::TestServer,
+    authorization: &str,
+    definition: &serde_json::Value,
+) -> serde_json::Value {
+    create(request, "/api/schemas", authorization, definition).await
+}
+
+/// Creates an entity through `POST /api/entities` and returns the response body.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn create_entity(
+    request: &loco_rs::TestServer,
+    authorization: &str,
+    record: &serde_json::Value,
+) -> serde_json::Value {
+    create(request, "/api/entities", authorization, record).await
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn create(
+    request: &loco_rs::TestServer,
+    path: &str,
+    authorization: &str,
+    body: &serde_json::Value,
+) -> serde_json::Value {
+    let response = request
+        .post(path)
+        .add_header("Authorization", authorization)
+        .json(body)
+        .await;
+    response.assert_status(StatusCode::CREATED);
+    response.json()
+}
+
 /// Renames a table, for tests that inject a fault by hiding it from the code under test.
 pub(crate) async fn rename_table(db: &sea_orm::DatabaseConnection, from: &str, to: &str) {
     use sea_orm::{

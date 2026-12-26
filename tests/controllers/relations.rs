@@ -12,13 +12,7 @@ use crate::requests::fixtures::{self, TenantArgs, TestTenant};
     reason = "the test server uses thread-local HTTP futures"
 )]
 async fn create_note(request: &loco_rs::TestServer, auth: &str, body: Value) -> Value {
-    let response = request
-        .post("/api/entities")
-        .add_header("Authorization", auth)
-        .json(&body)
-        .await;
-    response.assert_status(StatusCode::CREATED);
-    response.json::<Value>()
+    fixtures::create_entity(request, auth, &body).await
 }
 
 #[expect(
@@ -58,12 +52,7 @@ async fn relation_reference_snapshot_detects_target_changes_and_refreshes() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&fixtures::general_notes())
-            .await
-            .assert_status(StatusCode::CREATED);
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
         let source = create_note(
             &request,
             &auth,
@@ -222,12 +211,7 @@ async fn relation_verification_stamp_demotion_requires_reason_and_does_not_promo
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&fixtures::general_notes())
-            .await
-            .assert_status(StatusCode::CREATED);
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
         let source = create_note(
             &request,
             &auth,
@@ -356,12 +340,7 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
     boot_request::<App, _, _>(move |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&fixtures::general_notes())
-            .await
-            .assert_status(StatusCode::CREATED);
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
         let source = create_note(
             &request,
             &auth,
@@ -572,10 +551,6 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one target is edited in an exempt field, then in a counted field, across the filter and a refresh"
-)]
 async fn a_change_only_in_an_exempt_field_leaves_relations_fresh() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -583,12 +558,7 @@ async fn a_change_only_in_an_exempt_field_leaves_relations_fresh() {
         let mut schema = fixtures::general_notes();
         let note = &mut schema["entity_types"]["note"]["fields"];
         note["last_seen"] = json!({"type": "string", "x-stale": false});
-        request
-            .post("/api/schemas")
-            .add_header("Authorization", &auth)
-            .json(&schema)
-            .await
-            .assert_status(StatusCode::CREATED);
+        fixtures::create_schema(&request, &auth, &schema).await;
         let source = create_note(
             &request,
             &auth,
