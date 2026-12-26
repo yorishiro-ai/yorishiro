@@ -10,6 +10,7 @@ pub(crate) async fn restamp_workspace_embedding(
     model: String,
     dimensions: i32,
     document_prefix: &str,
+    source: &crate::services::embedding::VectorSource,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::workspace_workspaces::{Column, Entity};
     use sea_orm::sea_query::Expr;
@@ -24,6 +25,7 @@ pub(crate) async fn restamp_workspace_embedding(
             Column::EmbeddingDocumentPrefix,
             Expr::value(document_prefix),
         )
+        .col_expr(Column::EmbeddingSource, Expr::value(source.record()))
         .col_expr(Column::EmbeddingReindexing, Expr::value(false))
         .filter(Column::Id.eq(workspace_id))
         .exec(conn)

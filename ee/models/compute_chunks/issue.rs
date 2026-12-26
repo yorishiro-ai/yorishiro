@@ -189,6 +189,7 @@ pub async fn prepare_worker_reindex(
             metadata.model,
             i32::try_from(metadata.dimensions).internal()?,
             &metadata.document_prefix,
+            &metadata.source,
         )
         .await?;
         ReindexPreparation::Published

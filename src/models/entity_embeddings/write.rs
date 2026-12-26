@@ -79,6 +79,43 @@ async fn remove_embedding(
     Ok(())
 }
 
+/// Refuses a vector that could not be compared with the ones the workspace already holds.
+async fn check_stamp(
+    txn: &impl sea_orm::ConnectionTrait,
+    workspace_id: Uuid,
+    provider: &dyn EmbeddingProvider,
+) -> Result<(), YorishiroError> {
+    let stamp = Entity::find()
+        .select_only()
+        .columns([
+            Column::EmbeddingModel,
+            Column::EmbeddingDocumentPrefix,
+            Column::EmbeddingSource,
+        ])
+        .filter(Column::Id.eq(workspace_id))
+        .into_tuple::<(Option<String>, String, Option<String>)>()
+        .one(txn)
+        .await
+        .internal()?;
+    if let Some((Some(_), prefix, source)) = stamp {
+        let changed = if prefix != provider.document_prefix() {
+            Some("document prefix")
+        } else if provider.vector_source().accepts(source.as_deref()) {
+            None
+        } else {
+            Some("embedding endpoint")
+        };
+        if let Some(changed) = changed {
+            return Err(YorishiroError::Conflict {
+                message: format!(
+                    "{changed} changed; reindex the workspace before writing embeddings"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Generates and stores one entity's embedding, checking it against what the workspace already holds.
 async fn sync_embedding(
     conn: &DatabaseConnection,
@@ -115,21 +152,7 @@ async fn sync_embedding(
             message: "workspace reindex is in progress".into(),
         });
     }
-    let stamp = Entity::find()
-        .select_only()
-        .columns([Column::EmbeddingModel, Column::EmbeddingDocumentPrefix])
-        .filter(Column::Id.eq(workspace_id))
-        .into_tuple::<(Option<String>, String)>()
-        .one(&txn)
-        .await
-        .internal()?;
-    if stamp.is_some_and(|(model, prefix)| model.is_some() && prefix != provider.document_prefix())
-    {
-        return Err(YorishiroError::Conflict {
-            message: "document prefix changed; reindex the workspace before writing embeddings"
-                .into(),
-        });
-    }
+    check_stamp(&txn, workspace_id, provider).await?;
     let conn = &txn;
     let chain =
         super::resolution::resolve_embedding_chain(conn, workspace_id, provider.dimensions())
@@ -180,6 +203,7 @@ async fn sync_embedding(
             provider.model_name(),
             dimensions,
             provider.document_prefix(),
+            &provider.vector_source(),
         )
         .await?;
     }

@@ -134,6 +134,10 @@ struct EmbeddingDatum {
 
 #[async_trait]
 impl EmbeddingProvider for OpenAiCompatibleProvider {
+    fn vector_source(&self) -> super::VectorSource {
+        super::VectorSource::deployment(Some(&self.base_url))
+    }
+
     fn document_prefix(&self) -> &str {
         &self.document_prefix
     }

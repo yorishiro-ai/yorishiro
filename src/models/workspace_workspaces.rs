@@ -21,6 +21,9 @@ impl crate::services::embedding::EmbeddingProvider for AssignedEmbeddingProvider
     fn document_prefix(&self) -> &str {
         self.provider.document_prefix()
     }
+    fn vector_source(&self) -> crate::services::embedding::VectorSource {
+        self.provider.vector_source()
+    }
     fn workspace_revision(&self) -> Option<i64> {
         Some(self.revision)
     }
@@ -190,6 +193,17 @@ pub(crate) fn ids_for_tenant(tenant_id: Uuid) -> sea_orm::sea_query::SelectState
 
 crate::models::stamped::stamped_behavior!(id, created);
 
+/// The source the workspace's queries and writes embed with right now.
+pub(crate) async fn effective_vector_source(
+    ctx: &loco_rs::app::AppContext,
+    workspace_id: Uuid,
+) -> Result<crate::services::embedding::VectorSource, YorishiroError> {
+    let settings = crate::data::settings::configured(ctx).internal()?;
+    Ok(effective_embedding_metadata(ctx, workspace_id, &settings)
+        .await?
+        .map_or_else(Default::default, |metadata| metadata.source))
+}
+
 #[derive(Clone, sea_orm::FromQueryResult)]
 pub(crate) struct EmbeddingChainRow {
     pub(crate) embedding_model: Option<String>,
@@ -203,12 +217,26 @@ pub struct StartupReindexRow {
     pub embedding_dimensions: Option<i32>,
     pub embedding_reindexing: bool,
     pub embedding_document_prefix: String,
+    pub embedding_source: Option<String>,
 }
 
 impl StartupReindexRow {
-    pub(crate) fn needs_reindex(&self, model: &str, dimensions: usize, prefix: &str) -> bool {
+    pub(crate) fn needs_reindex(
+        &self,
+        model: &str,
+        dimensions: usize,
+        prefix: &str,
+        source: &crate::services::embedding::VectorSource,
+    ) -> bool {
         self.is_stamped_with_other_embedding(model, dimensions)
             || self.has_other_document_prefix(prefix)
+            || self.has_other_source(source)
+    }
+
+    /// Whether the stored vectors come from an endpoint `source` cannot be compared with.
+    #[must_use]
+    pub fn has_other_source(&self, source: &crate::services::embedding::VectorSource) -> bool {
+        self.embedding_model.is_some() && !source.accepts(self.embedding_source.as_deref())
     }
 
     /// Compares document preprocessing independently of query-only instructions.
@@ -350,6 +378,7 @@ pub(crate) async fn startup_reindex_needed(
         &provider.model_name(),
         provider.dimensions(),
         provider.document_prefix(),
+        &provider.vector_source(),
     ))
 }
 
@@ -362,6 +391,7 @@ fn startup_reindex_rows() -> Select<Entity> {
         Column::EmbeddingDimensions,
         Column::EmbeddingReindexing,
         Column::EmbeddingDocumentPrefix,
+        Column::EmbeddingSource,
     ])
 }
 
@@ -739,10 +769,15 @@ pub(crate) async fn stamp_embedding_if_missing(
     model: String,
     dimensions: i32,
     document_prefix: &str,
+    source: &crate::services::embedding::VectorSource,
 ) -> Result<(), YorishiroError> {
     use sea_orm::sea_query::Expr;
 
     Entity::update_many()
+        .col_expr(
+            crate::models::_entities::workspace_workspaces::Column::EmbeddingSource,
+            Expr::value(source.record()),
+        )
         .col_expr(
             crate::models::_entities::workspace_workspaces::Column::EmbeddingDocumentPrefix,
             Expr::value(document_prefix),

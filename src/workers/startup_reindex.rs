@@ -1,4 +1,4 @@
-//! Re-embeds workspaces whose stored vectors came from a different model than the one now configured.
+//! Re-embeds workspaces whose stored vectors came from a different model or endpoint than the one now in effect.
 //!
 //! Only a worker process knows the configured model: the API and MCP server holds no provider.
 //! So the scan runs once when a worker starts, after its provider is installed and its workers are registered, and it only enqueues durable reindex jobs.
@@ -88,6 +88,7 @@ async fn detect_startup_reindex(ctx: &AppContext) {
             &provider_model,
             provider.dimensions(),
             provider.document_prefix(),
+            &provider.vector_source(),
         ) {
             continue;
         }
@@ -95,7 +96,7 @@ async fn detect_startup_reindex(ctx: &AppContext) {
             workspace_id = %workspace.id,
             stamped_model = ?workspace.embedding_model,
             %provider_model,
-            "startup reindex: model mismatch, enqueueing reindex"
+            "startup reindex: embedding mismatch, enqueueing reindex"
         );
         enqueue_reindex(ctx, workspace.id).await;
     }
@@ -126,6 +127,7 @@ pub async fn run_metadata_scan(ctx: &AppContext) -> loco_rs::Result<()> {
             &metadata.model,
             metadata.dimensions,
             &metadata.document_prefix,
+            &metadata.source,
         ) && let Err(error) = enqueue_metadata_reindex(ctx, workspace.id).await
         {
             failures.push(format!("workspace {}: {error}", workspace.id));

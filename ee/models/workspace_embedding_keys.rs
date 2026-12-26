@@ -16,6 +16,7 @@ use crate::models::entity_embeddings::MAX_EMBEDDING_DIMENSIONS;
 use crate::models::iam::policy::Action;
 use crate::services::embedding::{
     EmbeddingMetadata, EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+    VectorSource,
 };
 use loco_rs::prelude::async_trait;
 use sea_orm::{ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
@@ -97,6 +98,7 @@ pub(crate) async fn resolve(
         return Ok(None);
     };
     let settings = crate::data::settings::configured(ctx).internal()?;
+    let source = VectorSource::endpoint(&config.base_url, deployment_endpoint(&settings));
     let provider = OpenAiCompatibleProvider::with_client(
         config,
         crate::edition::ee::services::outbound::tenant_client(
@@ -106,6 +108,7 @@ pub(crate) async fn resolve(
     );
     Ok(Some(Arc::new(StoredKeyProvider {
         provider,
+        source,
         store: Arc::downgrade(&ctx.shared_store),
     })))
 }
@@ -113,6 +116,7 @@ pub(crate) async fn resolve(
 /// The provider built from a workspace's stored key, held to that row when its vectors are published.
 struct StoredKeyProvider {
     provider: OpenAiCompatibleProvider,
+    source: VectorSource,
     store: std::sync::Weak<loco_rs::app::SharedStore>,
 }
 
@@ -146,6 +150,10 @@ impl EmbeddingProvider for StoredKeyProvider {
             ));
         }
         Ok(())
+    }
+
+    fn vector_source(&self) -> VectorSource {
+        self.source.clone()
     }
 
     fn document_prefix(&self) -> &str {
@@ -346,11 +354,13 @@ pub(crate) async fn describe(
 pub(crate) async fn metadata(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
+    deployment: Option<&str>,
 ) -> Result<Option<EmbeddingMetadata>, YorishiroError> {
     describe(conn, workspace_id)
         .await?
         .map(|description| {
             Ok(EmbeddingMetadata {
+                source: VectorSource::endpoint(&description.base_url, deployment),
                 model: description.model,
                 dimensions: usize::try_from(description.dimensions).internal()?,
                 document_prefix: description.document_prefix,
@@ -366,6 +376,7 @@ const METADATA_LOOKUP_CHUNK: usize = 500;
 pub(crate) async fn metadata_many(
     conn: &impl ConnectionTrait,
     workspace_ids: &[Uuid],
+    deployment: Option<&str>,
 ) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError> {
     let mut resolved = BTreeMap::new();
     for chunk in workspace_ids.chunks(METADATA_LOOKUP_CHUNK) {
@@ -376,6 +387,7 @@ pub(crate) async fn metadata_many(
                 Column::Model,
                 Column::Dimensions,
                 Column::DocumentPrefix,
+                Column::BaseUrl,
             ])
             .filter(Column::WorkspaceId.is_in(chunk.iter().copied()))
             .into_model::<EmbeddingMetadataRow>()
@@ -387,6 +399,7 @@ pub(crate) async fn metadata_many(
             resolved.insert(
                 row.workspace_id,
                 EmbeddingMetadata {
+                    source: VectorSource::endpoint(&row.base_url, deployment),
                     model: row.model,
                     dimensions,
                     document_prefix: row.document_prefix,
@@ -403,6 +416,13 @@ struct EmbeddingMetadataRow {
     model: String,
     dimensions: i32,
     document_prefix: String,
+    base_url: String,
+}
+
+/// The configured deployment endpoint, or `None` when embedding runs in process or not at all.
+pub(crate) fn deployment_endpoint(settings: &crate::data::settings::Settings) -> Option<&str> {
+    let config = &settings.embedding;
+    config.model.as_ref().and(config.base_url.as_deref())
 }
 
 /// The credentials themselves, for building a provider.
@@ -455,7 +475,8 @@ impl crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver for Sto
         if !edition::is_active(ctx) {
             return Ok(None);
         }
-        metadata(&ctx.db, workspace_id).await
+        let settings = crate::data::settings::configured(ctx).internal()?;
+        metadata(&ctx.db, workspace_id, deployment_endpoint(&settings)).await
     }
 
     async fn metadata_many(
@@ -466,6 +487,7 @@ impl crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver for Sto
         if !edition::is_active(ctx) {
             return Ok(BTreeMap::new());
         }
-        metadata_many(&ctx.db, workspace_ids).await
+        let settings = crate::data::settings::configured(ctx).internal()?;
+        metadata_many(&ctx.db, workspace_ids, deployment_endpoint(&settings)).await
     }
 }
