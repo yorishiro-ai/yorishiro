@@ -1,5 +1,7 @@
 //! Checks that a metaschema definition is internally consistent, with a bounded nesting depth.
 
+use std::collections::BTreeMap;
+
 use crate::error::{ValidationDetail, ValidationErrorCode, YorishiroError};
 
 use super::types::{ArrayItemType, FieldDef, FieldTypeName, MetaSchemaDefinition};
@@ -150,7 +152,7 @@ pub fn validate_definition(def: &MetaSchemaDefinition) -> Result<(), YorishiroEr
 }
 
 fn validate_fields(
-    fields: &std::collections::BTreeMap<String, FieldDef>,
+    fields: &BTreeMap<String, FieldDef>,
     path: &str,
     depth: usize,
     details: &mut Vec<ValidationDetail>,
@@ -203,35 +205,19 @@ fn validate_nested_fields(
         match &field.items {
             Some(items) => match items.r#type {
                 ArrayItemType::String => {}
-                ArrayItemType::Object => match &items.properties {
-                    Some(properties) if !properties.is_empty() => {
-                        if depth >= MAX_OBJECT_DEPTH {
-                            details.push(ValidationDetail {
-                                field: format!("{field_path}/items/properties"),
-                                problem: format!(
-                                    "object nesting exceeds max depth of {MAX_OBJECT_DEPTH}"
-                                ),
-                                code: ValidationErrorCode::DepthExceeded,
-                                expected: Some(MAX_OBJECT_DEPTH.to_string()),
-                                actual: Some(depth.to_string()),
-                            });
-                        } else {
-                            validate_fields(
-                                properties,
-                                &format!("{field_path}/items/properties"),
-                                depth + 1,
-                                details,
-                            );
-                        }
-                    }
-                    _ => details.push(ValidationDetail {
-                        field: format!("{field_path}/items/properties"),
-                        problem: "array items.type = 'object' requires non-empty properties".into(),
-                        code: ValidationErrorCode::EmptyObjectProperties,
-                        expected: Some("non-empty properties".into()),
-                        actual: None,
-                    }),
-                },
+                ArrayItemType::Object => {
+                    let path = format!("{field_path}/items/properties");
+                    validate_object_properties(
+                        items.properties.as_ref(),
+                        &path,
+                        (
+                            &path,
+                            "array items.type = 'object' requires non-empty properties",
+                        ),
+                        depth,
+                        details,
+                    );
+                }
             },
             None => details.push(ValidationDetail {
                 field: format!("{field_path}/items"),
@@ -244,33 +230,45 @@ fn validate_nested_fields(
     }
 
     if field.r#type == FieldTypeName::Object {
-        match &field.properties {
-            Some(properties) if !properties.is_empty() => {
-                if depth >= MAX_OBJECT_DEPTH {
-                    details.push(ValidationDetail {
-                        field: format!("{field_path}/properties"),
-                        problem: format!("object nesting exceeds max depth of {MAX_OBJECT_DEPTH}"),
-                        code: ValidationErrorCode::DepthExceeded,
-                        expected: Some(MAX_OBJECT_DEPTH.to_string()),
-                        actual: Some(depth.to_string()),
-                    });
-                } else {
-                    validate_fields(
-                        properties,
-                        &format!("{field_path}/properties"),
-                        depth + 1,
-                        details,
-                    );
-                }
+        validate_object_properties(
+            field.properties.as_ref(),
+            &format!("{field_path}/properties"),
+            (field_path, "object field requires non-empty properties"),
+            depth,
+            details,
+        );
+    }
+}
+
+/// Validates a nested object's fields; `empty` is the path and problem reported when it declares none.
+fn validate_object_properties(
+    properties: Option<&BTreeMap<String, FieldDef>>,
+    path: &str,
+    (empty_field, empty_problem): (&str, &str),
+    depth: usize,
+    details: &mut Vec<ValidationDetail>,
+) {
+    match properties {
+        Some(properties) if !properties.is_empty() => {
+            if depth >= MAX_OBJECT_DEPTH {
+                details.push(ValidationDetail {
+                    field: path.to_string(),
+                    problem: format!("object nesting exceeds max depth of {MAX_OBJECT_DEPTH}"),
+                    code: ValidationErrorCode::DepthExceeded,
+                    expected: Some(MAX_OBJECT_DEPTH.to_string()),
+                    actual: Some(depth.to_string()),
+                });
+            } else {
+                validate_fields(properties, path, depth + 1, details);
             }
-            _ => details.push(ValidationDetail {
-                field: field_path.to_string(),
-                problem: "object field requires non-empty properties".into(),
-                code: ValidationErrorCode::EmptyObjectProperties,
-                expected: Some("non-empty properties".into()),
-                actual: None,
-            }),
         }
+        _ => details.push(ValidationDetail {
+            field: empty_field.to_string(),
+            problem: empty_problem.into(),
+            code: ValidationErrorCode::EmptyObjectProperties,
+            expected: Some("non-empty properties".into()),
+            actual: None,
+        }),
     }
 }
 

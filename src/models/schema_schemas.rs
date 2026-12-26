@@ -442,28 +442,7 @@ impl From<Model> for SchemaSummary {
     }
 }
 
-/// Lists all of a workspace's schemas (every version, including archived) ordered by name and version.
-pub(crate) async fn list(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    page: crate::models::pagination::ListParams,
-) -> Result<Vec<SchemaSummary>, YorishiroError> {
-    use crate::models::_entities::schema_schemas::Column;
-
-    let rows = Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .order_by_asc(Column::Name)
-        .order_by_asc(Column::Version)
-        .order_by_asc(Column::Id)
-        .limit(page.limit())
-        .offset(page.offset())
-        .all(conn)
-        .await
-        .internal()?;
-
-    Ok(rows.into_iter().map(SchemaSummary::from).collect())
-}
-
+/// Lists the schemas of every workspace the caller may list (every version, including archived), ordered by name and version.
 pub(crate) async fn list_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
@@ -473,11 +452,6 @@ pub(crate) async fn list_for_actor(
     use crate::models::iam::{access::read_workspaces, policy::Action};
     let workspaces = read_workspaces(&ctx.db, actor, Action::ListSchemas).await?;
     let txn = crate::db::begin_workspace_list(ctx, actor.tenant_id, &workspaces).await?;
-    if let [workspace] = workspaces.as_slice() {
-        let records = list(&txn, *workspace, page).await?;
-        txn.commit().await.internal()?;
-        return Ok(records);
-    }
     let rows = Entity::find()
         .filter(Column::TenantId.eq(actor.tenant_id))
         .filter(Column::WorkspaceId.is_in(workspaces))
