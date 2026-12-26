@@ -11,6 +11,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::dtos::entity_references::ReferenceDeclaration;
 use crate::error::{ResultExt, YorishiroError};
 
 pub use crate::models::_entities::entity_reference_counts::{ActiveModel, Entity, Model};
@@ -61,16 +62,6 @@ pub struct OutcomeCount {
     pub last_at: DateTime<Utc>,
 }
 
-/// One declaration, as the model takes it.
-pub struct ReferenceInput {
-    pub entity_id: Uuid,
-    /// One word naming the scene, such as `chat` or `search`.
-    pub scene: String,
-    pub outcome: ReferenceOutcome,
-    /// The record version the caller saw, when it knows it.
-    pub version: Option<i32>,
-}
-
 /// The most declarations one call may carry.
 pub const MAX_REFERENCES: usize = 100;
 
@@ -80,7 +71,7 @@ pub const MAX_REFERENCES: usize = 100;
 pub(crate) async fn record_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
-    references: Vec<ReferenceInput>,
+    references: Vec<ReferenceDeclaration>,
 ) -> Result<(), YorishiroError> {
     use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 
@@ -173,7 +164,7 @@ async fn upsert(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     actor_id: Uuid,
-    reference: ReferenceInput,
+    reference: ReferenceDeclaration,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::entity_reference_counts::Column;
     use sea_orm::sea_query::{Expr, ExprTrait};

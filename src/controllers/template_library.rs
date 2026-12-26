@@ -38,7 +38,7 @@ async fn create_template(
     AuthContext(auth): AuthContext,
     Json(body): Json<CreateTemplateRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
-    let template = template_templates::create_as(&ctx.db, &auth, body.into()).await?;
+    let template = template_templates::create_as(&ctx.db, &auth, body).await?;
     Ok(Created(template))
 }
 

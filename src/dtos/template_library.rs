@@ -45,22 +45,6 @@ pub(crate) struct ForkTemplateRequest {
     pub(crate) title: String,
 }
 
-impl From<CreateTemplateRequest> for crate::models::template_templates::CreateTemplateInput {
-    fn from(request: CreateTemplateRequest) -> Self {
-        Self {
-            title: request.title,
-            description: request.description,
-            definition: request.definition,
-            categories: request.categories,
-            listing_description: request.listing_description,
-            listing_tags: request.listing_tags,
-            resource_tags: request.resource_tags,
-            locale: request.locale,
-            author: request.author,
-        }
-    }
-}
-
 impl From<UpdateTemplateRequest> for crate::models::template_templates::UpdateTemplateInput {
     fn from(request: UpdateTemplateRequest) -> Self {
         Self {
