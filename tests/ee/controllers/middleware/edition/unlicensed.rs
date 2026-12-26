@@ -124,13 +124,13 @@ async fn expiry_stops_applying_stored_settings_and_keeps_them() {
                 .order_by_desc(queue_job_lifecycles::Column::EnqueueAt)
                 .one(&ctx.db).await.unwrap().expect("a reindex job")
         };
-        // The override shares the deployment provider's identity: the base still compares stored vectors with the stored override row, so a differing one cannot publish.
+        // The override differs from the deployment provider in model and size, so expiry changes the vectors' identity.
         let (default, _default_server, default_inputs) = crate::http_stub::keyword_provider(8).await;
-        let (_, own_server, own_inputs) = crate::http_stub::keyword_provider(8).await;
+        let (_, own_server, own_inputs) = crate::http_stub::keyword_provider(16).await;
         ctx.shared_store.insert::<Arc<dyn EmbeddingProvider>>(default.clone());
         request.put("/api/workspace/embedding-provider").add_header("Authorization", &auth)
-            .json(&json!({"base_url": own_server.url, "model": default.model_name(), "api_key": "own-key",
-                "dimensions": 8, "send_dimensions_param": false}))
+            .json(&json!({"base_url": own_server.url, "model": "own-model", "api_key": "own-key",
+                "dimensions": 16, "send_dimensions_param": false}))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         finish_job(&ctx, latest_reindex().await.id, "completed", None).await;
         let calls = |inputs: &std::sync::Mutex<Vec<String>>| inputs.lock().unwrap().len();

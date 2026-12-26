@@ -24,6 +24,13 @@ impl crate::services::embedding::EmbeddingProvider for AssignedEmbeddingProvider
     fn workspace_revision(&self) -> Option<i64> {
         Some(self.revision)
     }
+    async fn check_assignment(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        workspace_id: Uuid,
+    ) -> Result<(), YorishiroError> {
+        self.provider.check_assignment(txn, workspace_id).await
+    }
     fn dimensions(&self) -> usize {
         self.provider.dimensions()
     }
@@ -49,31 +56,18 @@ impl crate::services::embedding::EmbeddingProvider for AssignedEmbeddingProvider
 }
 
 pub(crate) async fn check_embedding_assignment(
-    conn: &impl ConnectionTrait,
+    txn: &sea_orm::DatabaseTransaction,
     workspace_id: Uuid,
     provider: &dyn crate::services::embedding::EmbeddingProvider,
 ) -> Result<(), YorishiroError> {
     if let Some(expected) = provider.workspace_revision()
-        && embedding_revision(conn, workspace_id).await? != expected
+        && embedding_revision(txn, workspace_id).await? != expected
     {
         return Err(YorishiroError::Conflict {
             message: "workspace changed since provider resolution".into(),
         });
     }
-    if let Some(assignment) =
-        crate::models::workspace_embedding_keys::Entity::find_by_id(workspace_id)
-            .one(conn)
-            .await
-            .internal()?
-        && (assignment.model != provider.model_name()
-            || usize::try_from(assignment.dimensions).ok() != Some(provider.dimensions())
-            || assignment.document_prefix != provider.document_prefix())
-    {
-        return Err(YorishiroError::Conflict {
-            message: "embedding provider assignment changed; resolve the provider again".into(),
-        });
-    }
-    Ok(())
+    provider.check_assignment(txn, workspace_id).await
 }
 
 /// Reads the generation fencing embedding computation and publication.

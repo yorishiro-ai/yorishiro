@@ -82,8 +82,6 @@ Queued work and persisted worker targets are not rewritten; the job runs with th
 | Official template publishing, enterprise CLI tasks | Absent | Gated | Available |
 | Marketplace, Stripe, OAuth | Absent | Gated | Available |
 
-One gap remains: the base compares published vectors with the stored embedding override row, so without a licence a workspace whose override names a different model, dimension count or document prefix than the deployment provider cannot publish embeddings.
-
 SQLite limits both builds to one tenant.
 Gated REST routes return 404 without a licence, and gated MCP tools are omitted from listings and cannot be called.
 

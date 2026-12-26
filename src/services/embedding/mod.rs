@@ -104,6 +104,16 @@ pub trait EmbeddingProvider: Send + Sync {
         None
     }
 
+    /// Refuses publication, inside the publishing transaction, when the stored assignment this provider was built from no longer matches it.
+    /// A provider built from none has nothing to check.
+    async fn check_assignment(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _workspace_id: uuid::Uuid,
+    ) -> Result<(), YorishiroError> {
+        Ok(())
+    }
+
     fn availability(&self) -> EmbeddingProviderAvailability {
         EmbeddingProviderAvailability::Enabled
     }
