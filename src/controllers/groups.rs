@@ -97,7 +97,7 @@ async fn list_attached_group_policies(
         ListParams::from(&input),
     )
     .await?;
-    Ok(Json(rows.into_iter().map(Into::into).collect()))
+    Ok(Json(rows))
 }
 
 async fn attach_group_policy(

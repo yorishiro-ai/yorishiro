@@ -13,7 +13,8 @@ use loco_rs::app::AppContext;
 use serde_json::json;
 
 use crate::controllers::ApiError;
-use crate::controllers::middleware::access_log::{self, oauth_check};
+use crate::controllers::auth::{token_error, token_error_response};
+use crate::controllers::middleware::access_log::oauth_check;
 use crate::controllers::middleware::auth::{
     RequestAuth, approve_caller, header_pairs, web_session_actor,
 };
@@ -727,25 +728,6 @@ async fn exchange_client_credentials(
 
 /// Maps a failed exchange the way `/auth/token` does, keeping the token response envelope.
 fn token_failure(error: &YorishiroError) -> Response {
-    access_log::failed(error);
-    match error {
-        YorishiroError::ValidationFailed { .. } => {
-            token_error_response(StatusCode::BAD_REQUEST, "invalid_request")
-        }
-        YorishiroError::Internal(_) => {
-            token_error_response(StatusCode::INTERNAL_SERVER_ERROR, "server_error")
-        }
-        _ => token_error_response(StatusCode::UNAUTHORIZED, "invalid_client"),
-    }
-}
-
-fn token_error_response(status: StatusCode, error: &'static str) -> Response {
-    let mut headers = super::super::auth::credential_response_headers();
-    if status == StatusCode::UNAUTHORIZED {
-        headers.insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static("Basic realm=\"Yorishiro\""),
-        );
-    }
-    (status, headers, Json(json!({ "error": error }))).into_response()
+    let (status, code) = token_error(error);
+    token_error_response(status, code)
 }

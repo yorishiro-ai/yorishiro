@@ -41,7 +41,7 @@ async fn simulate_principal_policy(
         body.resource.as_deref(),
     )
     .await?;
-    Ok(Json(simulation.into()))
+    Ok(Json(simulation))
 }
 
 pub(crate) fn routes() -> Routes {

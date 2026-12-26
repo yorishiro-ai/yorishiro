@@ -83,7 +83,7 @@ async fn list_policy_versions(
 ) -> Result<Json<Vec<PolicyVersionRecord>>, ApiError> {
     let versions =
         crate::models::iam_policy_versions::Model::list_as(&ctx.db, &actor, policy_id).await?;
-    Ok(Json(versions.into_iter().map(Into::into).collect()))
+    Ok(Json(versions))
 }
 
 async fn create_policy_version(
@@ -100,7 +100,7 @@ async fn create_policy_version(
         body.set_as_default,
     )
     .await?;
-    Ok(Created(version.into()))
+    Ok(Created(version))
 }
 
 async fn get_policy_version(
@@ -113,8 +113,7 @@ async fn get_policy_version(
 ) -> Result<Json<PolicyVersionRecord>, ApiError> {
     Ok(Json(
         crate::models::iam_policy_versions::Model::get_as(&ctx.db, &actor, policy_id, version_id)
-            .await?
-            .into(),
+            .await?,
     ))
 }
 
@@ -131,8 +130,7 @@ async fn set_default_policy_version(
         crate::models::iam_policy_versions::Model::set_default_as(
             &ctx.db, &actor, policy_id, version_id,
         )
-        .await?
-        .into(),
+        .await?,
     ))
 }
 

@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use crate::error::OptionExt;
 pub use crate::models::_entities::iam_policy_versions::{ActiveModel, Column, Entity, Model};
 use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, entity::prelude::*};
-use serde::Serialize;
 
+use crate::dtos::policies::PolicyVersionRecord;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::workspace_workspaces;
 use crate::models::iam::policy::{Action, Policy, Resource};
@@ -18,30 +18,6 @@ use crate::models::iam_policies;
 pub(crate) const MAX_VERSIONS: u64 = 5;
 
 crate::models::stamped::stamped_behavior!(id, created);
-
-/// One version of a policy, stored or virtual.
-#[derive(Clone, Debug, Serialize)]
-pub struct PolicyVersion {
-    pub id: Uuid,
-    pub policy_id: Uuid,
-    pub version_number: i32,
-    pub is_default: bool,
-    pub document: serde_json::Value,
-    pub created_at: chrono::DateTime<chrono::FixedOffset>,
-}
-
-impl From<Model> for PolicyVersion {
-    fn from(row: Model) -> Self {
-        Self {
-            id: row.id,
-            policy_id: row.policy_id,
-            version_number: row.version_number,
-            is_default: row.is_default,
-            document: row.document,
-            created_at: row.created_at,
-        }
-    }
-}
 
 pub(crate) struct ValidatedDocument(serde_json::Value);
 
@@ -217,7 +193,7 @@ impl Model {
         policy_id: Uuid,
         document: serde_json::Value,
         set_as_default: bool,
-    ) -> Result<PolicyVersion, YorishiroError> {
+    ) -> Result<PolicyVersionRecord, YorishiroError> {
         crate::models::iam::access::run_tenant(
             db,
             actor,
@@ -248,7 +224,7 @@ impl Model {
         db: &DatabaseConnection,
         actor: &crate::models::access_keys::AuthContext,
         policy_id: Uuid,
-    ) -> Result<Vec<PolicyVersion>, YorishiroError> {
+    ) -> Result<Vec<PolicyVersionRecord>, YorishiroError> {
         crate::models::iam::access::run_tenant(db, actor, Action::ListPolicyVersions, async |txn| {
             let policy = iam_policies::Model::find(txn, actor.tenant_id, policy_id)
                 .await?
@@ -264,7 +240,7 @@ impl Model {
                     .await
                     .internal()?
                     .into_iter()
-                    .map(PolicyVersion::from)
+                    .map(PolicyVersionRecord::from)
                     .collect()
             };
             Ok(versions)
@@ -277,7 +253,7 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         policy_id: Uuid,
         version_id: Uuid,
-    ) -> Result<PolicyVersion, YorishiroError> {
+    ) -> Result<PolicyVersionRecord, YorishiroError> {
         crate::models::iam::access::run_tenant(db, actor, Action::GetPolicyVersion, async |txn| {
             let policy = iam_policies::Model::find(txn, actor.tenant_id, policy_id)
                 .await?
@@ -287,7 +263,7 @@ impl Model {
             } else {
                 Self::find(txn, actor.tenant_id, policy_id, version_id)
                     .await?
-                    .map(PolicyVersion::from)
+                    .map(PolicyVersionRecord::from)
             }
             .or_not_found("IAM policy version was not found")?;
             Ok(version)
@@ -300,7 +276,7 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         policy_id: Uuid,
         version_id: Uuid,
-    ) -> Result<PolicyVersion, YorishiroError> {
+    ) -> Result<PolicyVersionRecord, YorishiroError> {
         use sea_orm::sea_query::Expr;
         crate::models::iam::access::run_tenant(
             db,
@@ -389,10 +365,10 @@ impl Model {
 }
 
 /// The single version a managed policy exposes, or `None` for a tenant-owned policy.
-pub(crate) fn virtual_version(policy: &iam_policies::Model) -> Option<PolicyVersion> {
+pub(crate) fn virtual_version(policy: &iam_policies::Model) -> Option<PolicyVersionRecord> {
     let (name, version_id) = crate::models::iam::builtin::managed_policy_version(policy.id)?;
     let document = crate::models::iam::builtin::managed_document(name)?;
-    Some(PolicyVersion {
+    Some(PolicyVersionRecord {
         id: version_id,
         policy_id: policy.id,
         version_number: 1,

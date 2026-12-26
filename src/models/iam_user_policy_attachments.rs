@@ -16,7 +16,7 @@ impl Model {
         actor: &crate::models::access_keys::AuthContext,
         user_id: Uuid,
         params: crate::models::pagination::ListParams,
-    ) -> Result<Vec<crate::models::iam_policies::AttachedPolicy>, YorishiroError> {
+    ) -> Result<Vec<crate::dtos::policies::AttachedPolicyRecord>, YorishiroError> {
         use crate::models::iam::policy::Action;
         crate::models::iam::access::run_tenant(
             db,

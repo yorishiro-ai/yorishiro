@@ -134,13 +134,4 @@ pub(crate) struct SimulatePrincipalPolicyResponse {
     pub matched_policies: Vec<String>,
 }
 
-impl From<crate::models::iam::access::Simulation> for SimulatePrincipalPolicyResponse {
-    fn from(simulation: crate::models::iam::access::Simulation) -> Self {
-        Self {
-            decision: simulation.decision,
-            matched_policies: simulation.matched_policies,
-        }
-    }
-}
-
 crate::dtos::common::list_params_from!(ListIam, ListApiEvents);

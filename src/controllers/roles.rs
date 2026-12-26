@@ -65,7 +65,7 @@ async fn list_attached_role_policies(
         ListParams::from(&input),
     )
     .await?;
-    Ok(Json(policies.into_iter().map(Into::into).collect()))
+    Ok(Json(policies))
 }
 
 async fn attach_role_policy(
