@@ -1,4 +1,4 @@
-//! The enterprise MCP policy: which tools select a workspace and which need a licence.
+//! The enterprise MCP policy: which tools select a workspace, and that all of its own need a licence.
 
 use std::sync::Arc;
 
@@ -8,8 +8,8 @@ use crate::models::iam::policy::Service;
 
 struct ManagementToolPolicy;
 
-/// Enterprise tools that select a workspace like the community ones do.
-const ENTERPRISE_WORKSPACE_SELECTION_TOOLS: &[&str] = &[
+/// Enterprise tools outside the marketplace. They select a workspace like the community ones do.
+const ENTERPRISE_WORKSPACE_TOOLS: &[&str] = &[
     "apply_schema_merge",
     "create_schema_fork",
     "delete_schema_fork",
@@ -33,12 +33,12 @@ const ENTERPRISE_WORKSPACE_SELECTION_TOOLS: &[&str] = &[
 impl McpToolPolicy for ManagementToolPolicy {
     fn accepts_workspace_selection(&self, name: &str) -> bool {
         crate::controllers::mcp::policy::workspace_selection_tool(name)
-            || ENTERPRISE_WORKSPACE_SELECTION_TOOLS.contains(&name)
+            || ENTERPRISE_WORKSPACE_TOOLS.contains(&name)
     }
 
     fn allows(&self, ctx: &loco_rs::app::AppContext, name: &str) -> bool {
-        let gated =
-            action_for_tool(name).is_some_and(|action| action.service() == Service::Marketplace);
+        let gated = ENTERPRISE_WORKSPACE_TOOLS.contains(&name)
+            || action_for_tool(name).is_some_and(|action| action.service() == Service::Marketplace);
         !gated || crate::edition::ee::controllers::middleware::edition::is_active(ctx)
     }
 }

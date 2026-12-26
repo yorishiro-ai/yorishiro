@@ -147,10 +147,26 @@ impl LicenceState {
     }
 }
 
+/// Whether enterprise behaviour applies right now.
+/// Every enterprise contribution asks at the time it acts, so expiry takes effect without a restart.
 pub(crate) fn is_active(ctx: &loco_rs::app::AppContext) -> bool {
-    ctx.shared_store
+    active_in(&ctx.shared_store)
+}
+
+/// [`is_active`] for a seam that is handed no context and keeps the shared store instead.
+pub(crate) fn active_in(store: &loco_rs::app::SharedStore) -> bool {
+    store
         .get::<Arc<LicenceState>>()
         .is_some_and(|state| state.is_active())
+}
+
+pub(crate) fn require_active(ctx: &loco_rs::app::AppContext) -> Result<(), YorishiroError> {
+    if is_active(ctx) {
+        return Ok(());
+    }
+    Err(YorishiroError::not_found(
+        "this feature requires a licence key (set YORISHIRO_LICENSE_KEY)",
+    ))
 }
 
 pub(crate) async fn licence_gate(
@@ -160,12 +176,8 @@ pub(crate) async fn licence_gate(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
 
-    if is_active(&ctx) {
-        return next.run(request).await;
+    match require_active(&ctx) {
+        Ok(()) => next.run(request).await,
+        Err(error) => crate::controllers::error::ApiError(error).into_response(),
     }
-
-    crate::controllers::error::ApiError(YorishiroError::not_found(
-        "this feature requires a licence key (set YORISHIRO_LICENSE_KEY)",
-    ))
-    .into_response()
 }

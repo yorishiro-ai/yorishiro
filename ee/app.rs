@@ -36,6 +36,8 @@ impl crate::data::quotas::QuotaPolicy for PlanQuotas {
 }
 
 pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
+    // First, since what follows depends on whether a licence is active.
+    crate::edition::ee::initializers::licence::install(ctx);
     let reindex: Arc<dyn crate::workers::reindex::ReindexStrategy> =
         Arc::new(crate::edition::ee::workers::reindex::PartitionedReindex);
     ctx.shared_store.insert(reindex);
@@ -44,11 +46,13 @@ pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
     let embedding: Arc<dyn crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver> =
         Arc::new(crate::edition::ee::models::workspace_embedding_keys::StoredEmbeddingKeys);
     ctx.shared_store.insert(embedding);
-    let worker_class: Arc<dyn crate::workers::target::WorkerClassResolver> =
-        Arc::new(crate::edition::ee::models::workspace_worker_classes::AssignedWorkerClass);
+    let worker_class: Arc<dyn crate::workers::target::WorkerClassResolver> = Arc::new(
+        crate::edition::ee::models::workspace_worker_classes::AssignedWorkerClass(
+            ctx.shared_store.clone(),
+        ),
+    );
     ctx.shared_store.insert(worker_class);
     crate::edition::ee::initializers::queue::install(ctx)?;
-    crate::edition::ee::initializers::licence::install(ctx);
     let settings = crate::data::settings::configured(ctx)?;
     let cap = tenant_creation_cap(settings.max_tenants, ctx);
     ctx.shared_store
@@ -62,11 +66,7 @@ fn tenant_creation_cap(
     ctx: &AppContext,
 ) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
     let store = ctx.shared_store.clone();
-    let licensed = move || {
-        store
-            .get::<Arc<edition::LicenceState>>()
-            .is_some_and(|state| state.is_active())
-    };
+    let licensed = move || edition::active_in(&store);
     if !licensed() && configured != DEFAULT_TENANT_CAP {
         tracing::warn!(
             "YORISHIRO_MAX_TENANTS is ignored without a valid enterprise licence; enforcing one tenant"
@@ -90,10 +90,13 @@ pub(crate) fn initializers(
     base.push(Box::new(
         crate::edition::ee::initializers::official_templates::PublishOfficialTemplates,
     ));
+    base.push(Box::new(
+        crate::edition::ee::initializers::openapi::LicensedOpenApi,
+    ));
     base
 }
 
-/// Adds route groups after the base routes and applies the licence requirement declared by each group.
+/// Adds the enterprise route groups after the base routes, every one behind the licence gate.
 pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
     let gate = axum::middleware::from_fn_with_state(ctx.clone(), edition::licence_gate);
     for routes in [
@@ -107,12 +110,7 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
         controllers::stripe::routes(),
         controllers::worker_class::routes(),
     ] {
-        let routes = if routes.requires_licence() {
-            routes.layer(gate.clone())
-        } else {
-            routes
-        };
-        mounts.mount(routes);
+        mounts.mount(routes.layer(gate.clone()));
     }
     mounts
         .guard_credentials("/auth/oauth/authorize")

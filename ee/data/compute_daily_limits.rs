@@ -12,8 +12,10 @@ impl DailyTokenLimits {
             .initializers
             .as_ref()
             .and_then(|values| values.get("compute_daily_token_limits"))
-            .cloned()
-            .map(serde_json::from_value)
+            .map(|value| match value {
+                serde_json::Value::String(text) => serde_json::from_str(text),
+                value => serde_json::from_value(value.clone()),
+            })
             .transpose()?
             .unwrap_or_default();
         if limits.values().any(|&limit| limit < 0) {

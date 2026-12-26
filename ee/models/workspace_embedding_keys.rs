@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::super::controllers::middleware::edition;
 use super::super::data::provider::{check_client, check_error, validate_credentials};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::workspace_embedding_keys::{ActiveModel, Column, Entity};
@@ -353,7 +354,7 @@ pub(crate) async fn get(
     .transpose()
 }
 
-/// The enterprise resolver: a workspace's stored key overrides the deployment provider.
+/// The enterprise resolver: while licensed, a workspace's stored key overrides the deployment provider.
 pub(crate) struct StoredEmbeddingKeys;
 
 #[async_trait]
@@ -363,6 +364,9 @@ impl crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver for Sto
         ctx: &loco_rs::app::AppContext,
         workspace_id: Uuid,
     ) -> Result<Option<Arc<dyn EmbeddingProvider>>, YorishiroError> {
+        if !edition::is_active(ctx) {
+            return Ok(None);
+        }
         resolve(ctx, workspace_id).await
     }
 
@@ -371,6 +375,9 @@ impl crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver for Sto
         ctx: &loco_rs::app::AppContext,
         workspace_id: Uuid,
     ) -> Result<Option<EmbeddingMetadata>, YorishiroError> {
+        if !edition::is_active(ctx) {
+            return Ok(None);
+        }
         metadata(&ctx.db, workspace_id).await
     }
 
@@ -379,6 +386,9 @@ impl crate::models::workspace_embedding_keys::WorkspaceEmbeddingResolver for Sto
         ctx: &loco_rs::app::AppContext,
         workspace_ids: &[Uuid],
     ) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError> {
+        if !edition::is_active(ctx) {
+            return Ok(BTreeMap::new());
+        }
         metadata_many(&ctx.db, workspace_ids).await
     }
 }

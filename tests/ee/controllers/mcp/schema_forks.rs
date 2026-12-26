@@ -10,6 +10,7 @@ use super::*;
 #[tokio::test]
 async fn schema_fork_tools_match_rest_and_enforce_workspace_scope() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let tenant_admin_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let session = initialize(&request).await;

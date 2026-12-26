@@ -7,6 +7,7 @@ use yorishiro::App;
 #[tokio::test]
 async fn set_get_and_reset_round_trip_in_display_order() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         let before = request
@@ -103,6 +104,7 @@ async fn set_get_and_reset_round_trip_in_display_order() {
 #[tokio::test]
 async fn a_duplicate_or_over_limit_selection_is_refused_and_leaves_no_row() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         let duplicate = request
@@ -149,6 +151,7 @@ async fn a_duplicate_or_over_limit_selection_is_refused_and_leaves_no_row() {
 #[tokio::test]
 async fn an_empty_selection_is_stored_as_a_choice() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         let put = request

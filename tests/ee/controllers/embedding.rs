@@ -6,6 +6,7 @@ async fn provider_settings_reject_invalid_base_urls_before_saving() {
     crate::requests::boot_request_with::<App, _, _>(
         &[("settings.http_timeouts.provider_check_seconds", 1.into())],
         |request, ctx| async move {
+            crate::requests::require_licence(&ctx);
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
             let auth = format!("Bearer {}", tenant.api_key);
             for (path, mut body) in [(
@@ -65,6 +66,7 @@ async fn document_prefix_revision_contract() {
     use sea_orm::EntityTrait;
     use yorishiro::models::workspace_workspaces;
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let read = || workspace_workspaces::Entity::find_by_id(setup.workspace_id).one(&ctx.db);
         let initial = read().await.unwrap().unwrap();
@@ -128,6 +130,7 @@ async fn document_prefix_revision_contract() {
 #[tokio::test]
 async fn embedding_key_set_get_and_clear_round_trip() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let (_, provider, _) = crate::http_stub::keyword_provider(1536).await;
 
@@ -206,6 +209,7 @@ async fn embedding_key_set_get_and_clear_round_trip() {
 #[tokio::test]
 async fn a_non_http_base_url_is_refused() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         for bad_url in [
@@ -241,6 +245,7 @@ async fn a_dimension_mismatch_against_the_workspace_stamp_stores_and_triggers_re
     crate::workers::query_embedding::harness::boot_with_query_worker(
         stamp_provider,
         |request, ctx| async move {
+            crate::requests::require_licence(&ctx);
             let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
             crate::requests::jobs::embedded_notes(&request, &ctx, &setup, &["alpha"]).await;
 
@@ -292,6 +297,7 @@ async fn set_accepts_arbitrary_positive_widths_without_creating_tables() {
     use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, Query};
 
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let (_, provider, _) = crate::http_stub::keyword_provider(3072).await;
 

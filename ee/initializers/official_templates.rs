@@ -15,7 +15,9 @@ impl Initializer for PublishOfficialTemplates {
     }
 
     async fn before_run(&self, ctx: &AppContext) -> Result<()> {
-        if !crate::db::is_postgres(&ctx.db) {
+        if !crate::edition::ee::controllers::middleware::edition::is_active(ctx)
+            || !crate::db::is_postgres(&ctx.db)
+        {
             return Ok(());
         }
         match crate::edition::ee::models::template_templates::publish_official_templates(ctx).await

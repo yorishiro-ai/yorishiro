@@ -65,6 +65,7 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
     use yorishiro::workers::{embedding_sync::WorkerClass, target::WorkerTarget};
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = crate::requests::fixtures::TestTenant::create(
             &request, &ctx, crate::requests::fixtures::TenantArgs::default(),
         ).await;
@@ -146,6 +147,7 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
     use yorishiro::workers::reindex::{ReindexArgs, ReindexWorker};
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = crate::requests::fixtures::TestTenant::create(
             &request,
             &ctx,
@@ -214,6 +216,7 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
 #[tokio::test]
 async fn worker_uses_workspace_provider_and_keeps_key_out_of_payload() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
     let crate::requests::fixtures::TestTenant { tenant_id, workspace_id, api_key, .. } = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
     let default_calls = Arc::new(Mutex::new(0));
     let workspace_calls = Arc::new(Mutex::new(0));
@@ -361,6 +364,7 @@ async fn workspace_provider_honors_the_configured_embedding_timeout() {
     crate::requests::boot_request_with::<yorishiro::App, _, _>(
         &[("settings.http_timeouts.embedding_request_seconds", 1.into())],
         |request, ctx| async move {
+        crate::requests::require_licence(&ctx);
             let setup = crate::requests::fixtures::TestTenant::create(
                 &request,
                 &ctx,
@@ -407,6 +411,7 @@ async fn a_failed_reindex_names_every_entity_it_could_not_prepare_in_the_trail()
     use yorishiro::workers::reindex::{ReindexArgs, ReindexWorker};
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = crate::requests::fixtures::TestTenant::create(
             &request,
             &ctx,

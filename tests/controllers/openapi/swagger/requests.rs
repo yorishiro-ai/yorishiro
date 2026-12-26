@@ -6,7 +6,8 @@ use crate::requests::boot_request;
 
 #[tokio::test]
 async fn openapi_document_is_mounted_with_enterprise_routes() {
-    boot_request::<App, _, _>(|request, _ctx| async move {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let response = request.get("/docs/openapi.json").await;
         assert_eq!(response.status_code(), StatusCode::OK);
 

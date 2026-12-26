@@ -59,12 +59,17 @@ Enterprise-specific behaviour lives in `ee/models/`.
 ## Licence gate
 
 `ee/controllers/middleware/edition.rs` verifies licence signatures against `ee/keys/licence-public.pem`.
-Call `Routes::licensed()` before registering routes that require an active licence.
-The EE mount applies `licence_gate` and the OpenAPI generator uses the same declaration.
+Without an active licence an Enterprise build behaves like the CE build: no enterprise feature, setting or configuration applies.
+`ee/app.rs` puts every enterprise route group behind `licence_gate`, and `ee/initializers/openapi.rs` leaves the `enterprise`-tagged operations out of the served OpenAPI document.
+`Routes::licensed()` additionally marks operations in the document and makes their tools require the Marketplace gate.
+Anything else the overlay contributes (resolvers, queue policy, reindex strategy, MCP tools, initializers, tasks) asks `edition::is_active` each time it acts.
+An invalid enterprise setting stops a licensed start only.
 
 `LicenceState::is_active` compares `exp` against the current clock so enterprise access ends at expiry without a restart.
 
-Booting without `YORISHIRO_LICENSE_KEY` serves the shared baseline and the ungated features included in the Enterprise build.
+A missing, invalid or expired `YORISHIRO_LICENSE_KEY` does not stop an Enterprise start.
+Stored enterprise data is kept and applies again once a licence is active.
+Queued work and persisted worker targets are not rewritten; the job runs with the base behaviour.
 
 | Capability | CE build | EE without a licence | EE with a licence |
 |---|---|---|---|
@@ -72,8 +77,12 @@ Booting without `YORISHIRO_LICENSE_KEY` serves the shared baseline and the ungat
 | Tenant cap on PostgreSQL | One tenant | One tenant | Configurable |
 | Plan-based quotas and queue policy | Use base limits and queue policy | Use base limits and queue policy | Apply plan rules when enabled |
 | Automatic embedding reindex | Check at startup and every minute by default | Same | Same |
-| Workspace embedding override, entity columns, origin and schema forks, worker class | Absent | Available | Available |
+| Workspace embedding override, entity columns, origin and schema forks, worker class | Absent | Gated; stored settings not applied | Available |
+| Compute nodes, partitioned reindex, start objective | Absent | Gated | Available |
+| Official template publishing, enterprise CLI tasks | Absent | Gated | Available |
 | Marketplace, Stripe, OAuth | Absent | Gated | Available |
+
+One gap remains: the base compares published vectors with the stored embedding override row, so without a licence a workspace whose override names a different model, dimension count or document prefix than the deployment provider cannot publish embeddings.
 
 SQLite limits both builds to one tenant.
 Gated REST routes return 404 without a licence, and gated MCP tools are omitted from listings and cannot be called.

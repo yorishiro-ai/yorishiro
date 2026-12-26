@@ -12,7 +12,7 @@ use super::*;
 
 /// A server instance is retained by rmcp for the whole session.
 #[tokio::test]
-async fn mcp_origin_tools_match_ungated_rest_when_same_session_licence_state_is_missing() {
+async fn mcp_origin_tools_disappear_with_rest_when_same_session_licence_state_is_missing() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
         let TestTenant {
@@ -49,13 +49,13 @@ async fn mcp_origin_tools_match_ungated_rest_when_same_session_licence_state_is_
             "preview_schema_merge",
             "apply_schema_merge",
         ] {
-            assert!(community_tools.iter().any(|tool| tool["name"] == name));
+            assert!(!community_tools.iter().any(|tool| tool["name"] == name));
         }
-        let rest = request
+        request
             .get("/api/schemas/upstream-changes")
             .add_header("Authorization", format!("Bearer {key}"))
-            .await;
-        rest.assert_status(StatusCode::OK);
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
         let result = mcp_call(
             &request,
             &session,
@@ -65,8 +65,7 @@ async fn mcp_origin_tools_match_ungated_rest_when_same_session_licence_state_is_
             json!({"name":"list_schema_upstream_changes","arguments":{}}),
         )
         .await;
-        assert_ne!(result["result"]["isError"], true, "{result}");
-        assert_eq!(tool_result_json(&result), rest.json::<Value>());
+        assert!(result.get("error").is_some(), "{result}");
     })
     .await;
 }

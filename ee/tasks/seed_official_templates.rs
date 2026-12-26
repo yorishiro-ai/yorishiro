@@ -19,6 +19,8 @@ impl Task for SeedOfficialTemplates {
     }
 
     async fn run(&self, app_context: &AppContext, _vars: &Vars) -> Result<()> {
+        crate::edition::ee::controllers::middleware::edition::require_active(app_context)
+            .map_err(Error::wrap)?;
         let outcome = official_templates::seed_official_templates(app_context)
             .await
             .map_err(Error::wrap)?;

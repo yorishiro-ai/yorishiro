@@ -7,10 +7,14 @@ use yorishiro::App;
 use yorishiro::edition::ee::controllers::middleware::edition::LicenceState;
 
 /// One representative gated route, with a method that reaches the layer: 404 rather than 401 pins the gate's ordering (see `ee::controllers::middleware::edition::licence_gate` for why that ordering matters).
-const GATED: &[&str] = &["/api/marketplace", "/auth/oauth/status"];
+const GATED: &[&str] = &[
+    "/api/marketplace",
+    "/auth/oauth/status",
+    "/api/schemas/upstream-changes",
+];
 
-/// One per ungated controller. These must be served in both boots.
-const UNGATED: &[&str] = &["/api/schemas/upstream-changes"];
+/// Community routes sharing a prefix with enterprise ones. These must be served in both boots.
+const UNGATED: &[&str] = &["/api/schemas", "/api/workspaces"];
 
 #[tokio::test]
 async fn gated_routes_are_absent_without_a_licence() {
@@ -31,7 +35,7 @@ async fn gated_routes_are_absent_without_a_licence() {
             assert_ne!(
                 response.status_code(),
                 404,
-                "{path} carries no licence gate and must stay reachable without a licence"
+                "{path} is a community route and must stay reachable without a licence"
             );
         }
     })
@@ -89,6 +93,24 @@ async fn missing_licence_state_closes_the_gate_again() {
             "publish_marketplace_version",
             "update_marketplace_visibility",
             "create_marketplace_review",
+            "apply_schema_merge",
+            "create_schema_fork",
+            "delete_schema_fork",
+            "delete_workspace_embedding_provider",
+            "delete_workspace_entity_columns",
+            "delete_workspace_worker_class",
+            "follow_schema_fork",
+            "get_schema_fork",
+            "get_workspace_embedding_provider",
+            "get_workspace_worker_class",
+            "list_schema_forks",
+            "list_schema_upstream_changes",
+            "list_workspace_entity_columns",
+            "preview_schema_merge",
+            "update_schema_fork",
+            "update_workspace_embedding_provider",
+            "update_workspace_entity_columns",
+            "update_workspace_worker_class",
         ];
         for name in licensed_tools {
             assert!(

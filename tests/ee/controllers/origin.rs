@@ -69,6 +69,7 @@ async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused(
     use serde_json::Value;
 
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", setup.api_key);
         let library_key =
@@ -136,6 +137,7 @@ async fn accepting_upstream_writes_the_template_definition_over_local_edits() {
     use serde_json::Value;
 
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", setup.api_key);
         let library_key =
@@ -215,6 +217,7 @@ async fn accepting_upstream_writes_the_template_definition_over_local_edits() {
 #[tokio::test]
 async fn a_schema_with_no_origin_is_never_reported_or_mergeable() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
         let create = request
@@ -275,6 +278,7 @@ async fn a_schema_with_no_origin_is_never_reported_or_mergeable() {
 )]
 async fn upstream_changes_preview_and_merge_round_trip() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let library_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
         let template = create_template(&request, &library_key, note_definition()).await;
@@ -451,6 +455,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
         return;
     }
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let request = std::sync::Arc::new(request);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let library_key =
@@ -543,6 +548,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
 #[tokio::test]
 async fn merging_a_conflicting_field_is_refused() {
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let base_def = json!({
             "name": "library-note",
@@ -626,6 +632,7 @@ async fn a_merge_refuses_when_a_newer_version_lands_while_it_waits() {
         return;
     }
     boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
         let request = std::sync::Arc::new(request);
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let library_key =

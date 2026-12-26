@@ -15,6 +15,8 @@ impl Task for InspectComputeNode {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
+        crate::edition::ee::controllers::middleware::edition::require_active(ctx)
+            .map_err(Error::wrap)?;
         let node_id = crate::tasks::uuid_arg(vars, "node_id")?;
         let stats = inspect_node(&ctx.db, node_id, chrono::Utc::now().fixed_offset()).await?;
         let report = NodeAvailability {
