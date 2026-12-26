@@ -1,6 +1,7 @@
 //! Cross-table authorization decisions shared by every transport.
 //! Credential verification and table mutations remain in their owning models.
 
+use crate::dtos::iam::SimulatePrincipalPolicyResponse;
 use crate::error::OptionExt;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
@@ -338,12 +339,6 @@ pub(crate) async fn require_administrator(
     }
 }
 
-/// The result of asking whether a user's policies allow an action on a resource.
-pub struct Simulation {
-    pub decision: crate::models::iam::policy::Decision,
-    pub matched_policies: Vec<String>,
-}
-
 /// Evaluates a hypothetical request for `user_id`, or for the caller when it is absent, with the code real requests use.
 pub(crate) async fn simulate_principal_policy(
     db: &sea_orm::DatabaseConnection,
@@ -351,7 +346,7 @@ pub(crate) async fn simulate_principal_policy(
     user_id: Option<Uuid>,
     action: crate::models::iam::policy::Action,
     resource: Option<&str>,
-) -> Result<Simulation, YorishiroError> {
+) -> Result<SimulatePrincipalPolicyResponse, YorishiroError> {
     use crate::models::iam::policy::{Action, Decision, Policy, Resource};
     let txn = crate::db::begin_write(db).await.internal()?;
     require_iam_action(
@@ -402,7 +397,7 @@ pub(crate) async fn simulate_principal_policy(
     };
     if crate::models::iam_tenant_roots::Model::contains(&txn, tenant_id, user_id).await? {
         txn.commit().await.internal()?;
-        return Ok(Simulation {
+        return Ok(SimulatePrincipalPolicyResponse {
             decision: Decision::Allowed,
             matched_policies: Vec::new(),
         });
@@ -415,7 +410,7 @@ pub(crate) async fn simulate_principal_policy(
         .collect::<Result<Vec<Policy>, _>>()?;
     let evaluation = Policy::simulate(&policies, tenant_id, action, target);
     txn.commit().await.internal()?;
-    Ok(Simulation {
+    Ok(SimulatePrincipalPolicyResponse {
         decision: evaluation.decision,
         matched_policies: evaluation
             .matched

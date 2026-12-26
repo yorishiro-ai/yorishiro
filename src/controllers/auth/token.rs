@@ -34,16 +34,7 @@ pub(super) async fn exchange(
 ) -> Response {
     match exchange_token(&ctx, &headers, form).await {
         Ok(token) => (super::credential_response_headers(), Json(token)).into_response(),
-        Err((status, code)) => {
-            let mut headers = super::credential_response_headers();
-            if status == StatusCode::UNAUTHORIZED {
-                headers.insert(
-                    header::WWW_AUTHENTICATE,
-                    HeaderValue::from_static("Basic realm=\"Yorishiro\""),
-                );
-            }
-            (status, headers, Json(serde_json::json!({"error":code}))).into_response()
-        }
+        Err((status, code)) => token_error_response(status, code),
     }
 }
 
@@ -77,11 +68,23 @@ async fn exchange_token(
     })
 }
 
-fn token_error(error: &YorishiroError) -> (StatusCode, &'static str) {
+pub(crate) fn token_error(error: &YorishiroError) -> (StatusCode, &'static str) {
     crate::controllers::middleware::access_log::failed(error);
     match error {
         YorishiroError::ValidationFailed { .. } => (StatusCode::BAD_REQUEST, "invalid_request"),
         YorishiroError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "server_error"),
         _ => (StatusCode::UNAUTHORIZED, "invalid_client"),
     }
+}
+
+/// The RFC 6749 error envelope, shared with the OAuth token endpoint.
+pub(crate) fn token_error_response(status: StatusCode, error: &'static str) -> Response {
+    let mut headers = super::credential_response_headers();
+    if status == StatusCode::UNAUTHORIZED {
+        headers.insert(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"Yorishiro\""),
+        );
+    }
+    (status, headers, Json(serde_json::json!({ "error": error }))).into_response()
 }

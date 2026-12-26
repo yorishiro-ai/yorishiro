@@ -124,7 +124,7 @@ async fn list_attached_user_policies(
         ListParams::from(&input),
     )
     .await?;
-    Ok(Json(policies.into_iter().map(Into::into).collect()))
+    Ok(Json(policies))
 }
 
 async fn attach_user_policy(

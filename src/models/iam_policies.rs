@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, QuerySelect, entity::prelude::*};
 
+use crate::dtos::policies::AttachedPolicyRecord;
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 pub use crate::models::_entities::iam_policies::{ActiveModel, Column, Entity, Model};
 use crate::models::iam::policy::{Action, Policy};
@@ -25,14 +26,6 @@ pub struct PolicyView {
     pub document: serde_json::Value,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
     pub updated_at: chrono::DateTime<chrono::FixedOffset>,
-}
-
-/// A policy attached to a user or a group.
-#[derive(Clone, Debug)]
-pub struct AttachedPolicy {
-    pub policy_id: Uuid,
-    pub name: String,
-    pub yrn: String,
 }
 
 /// The document that decides requests for one policy a user holds.
@@ -278,12 +271,12 @@ impl Model {
         conn: &impl ConnectionTrait,
         tenant_id: Uuid,
         ids: Vec<Uuid>,
-    ) -> Result<Vec<AttachedPolicy>, YorishiroError> {
+    ) -> Result<Vec<AttachedPolicyRecord>, YorishiroError> {
         let rows = Self::stored_or_managed(conn, tenant_id, &ids).await?;
         Ok(ids
             .iter()
             .filter_map(|id| rows.iter().find(|row| row.id == *id))
-            .map(|row| AttachedPolicy {
+            .map(|row| AttachedPolicyRecord {
                 policy_id: row.id,
                 yrn: crate::models::iam::builtin::policy_yrn(tenant_id, row.id, &row.name),
                 name: row.name.clone(),

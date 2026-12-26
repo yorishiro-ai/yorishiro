@@ -85,8 +85,8 @@ pub(crate) struct PolicyVersionRecord {
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
-impl From<crate::models::iam_policy_versions::PolicyVersion> for PolicyVersionRecord {
-    fn from(version: crate::models::iam_policy_versions::PolicyVersion) -> Self {
+impl From<crate::models::iam_policy_versions::Model> for PolicyVersionRecord {
+    fn from(version: crate::models::iam_policy_versions::Model) -> Self {
         Self {
             id: version.id,
             policy_id: version.policy_id,
@@ -103,14 +103,4 @@ pub(crate) struct AttachedPolicyRecord {
     pub policy_id: Uuid,
     pub name: String,
     pub yrn: String,
-}
-
-impl From<crate::models::iam_policies::AttachedPolicy> for AttachedPolicyRecord {
-    fn from(policy: crate::models::iam_policies::AttachedPolicy) -> Self {
-        Self {
-            policy_id: policy.policy_id,
-            name: policy.name,
-            yrn: policy.yrn,
-        }
-    }
 }
