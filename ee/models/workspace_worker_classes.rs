@@ -55,17 +55,16 @@ async fn set_on(
     let target = WorkerTarget::for_job(conn, worker_class, workspace_id).await?;
     let settings = crate::data::settings::configured(ctx).internal()?;
     if !settings.worker_targets.contains(&target.tag()) {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!(
+        return Err(YorishiroError::invalid_input(
+            format!(
                 "worker target {} is not configured for this deployment",
                 target.tag()
             ),
-            details: vec![],
-            hint: format!(
+            format!(
                 "Run a worker with `start --worker={}` and include that tag in settings.worker_targets on the server; this setting declares routing availability, not worker health",
                 target.tag()
             ),
-        });
+        ));
     }
     let active = ActiveModel {
         workspace_id: ActiveValue::Set(workspace_id),

@@ -20,11 +20,10 @@ impl Task for CutoverEntities {
         let path = Path::new(vars.cli_arg("manifest")?);
         let mode = vars.cli_arg("mode")?;
         if !matches!(mode, "snapshot" | "verify") {
-            return Err(YorishiroError::ValidationFailed {
-                message: "unknown entity verification mode".into(),
-                details: vec![],
-                hint: "use mode:snapshot or mode:verify".into(),
-            }
+            return Err(YorishiroError::invalid_input(
+                "unknown entity verification mode",
+                "use mode:snapshot or mode:verify",
+            )
             .into());
         }
         let current = EntityManifest::read(&ctx.db).await?;

@@ -96,11 +96,7 @@ impl CreateSchemaSource {
                         definition,
                         schema_name,
                     })
-                    .map_err(|err| YorishiroError::ValidationFailed {
-                        message: format!("invalid schema definition: {err}"),
-                        details: vec![],
-                        hint: "Check the structure of MetaSchemaDefinition (name/description/entity_types/relation_types)".into(),
-                    });
+                    .map_err(|err| YorishiroError::invalid_input(format!("invalid schema definition: {err}"), "Check the structure of MetaSchemaDefinition (name/description/entity_types/relation_types)"));
             }
             (None, Some(template_id)) => {
                 return Ok(Self::Template {
@@ -109,10 +105,9 @@ impl CreateSchemaSource {
                 });
             }
         };
-        Err(YorishiroError::ValidationFailed {
-            message: message.into(),
-            details: vec![],
-            hint: "Set exactly one of `definition` or `template_id`".into(),
-        })
+        Err(YorishiroError::invalid_input(
+            message,
+            "Set exactly one of `definition` or `template_id`",
+        ))
     }
 }

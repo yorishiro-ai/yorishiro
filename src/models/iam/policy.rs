@@ -557,11 +557,7 @@ pub struct Policy {
 }
 
 fn invalid(message: &'static str) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: vec![],
-        hint: "Provide a valid policy document for this tenant".into(),
-    }
+    YorishiroError::invalid_input(message, "Provide a valid policy document for this tenant")
 }
 
 fn raw_document(document: &str) -> Result<RawDocument, YorishiroError> {

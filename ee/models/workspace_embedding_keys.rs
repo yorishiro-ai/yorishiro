@@ -126,10 +126,11 @@ fn dimension_count(dimensions: i32) -> Result<usize, YorishiroError> {
     usize::try_from(dimensions)
         .ok()
         .filter(|width| (1..=MAX_EMBEDDING_DIMENSIONS).contains(width))
-        .ok_or_else(|| YorishiroError::ValidationFailed {
-            message: format!("dimensions must be between 1 and {MAX_EMBEDDING_DIMENSIONS}"),
-            details: vec![],
-            hint: "set it to the embedding model's own output width".into(),
+        .ok_or_else(|| {
+            YorishiroError::invalid_input(
+                format!("dimensions must be between 1 and {MAX_EMBEDDING_DIMENSIONS}"),
+                "set it to the embedding model's own output width",
+            )
         })
 }
 

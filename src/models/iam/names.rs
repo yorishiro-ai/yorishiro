@@ -21,11 +21,10 @@ pub(crate) fn validate_name(kind: &str, name: &str, max: usize) -> Result<(), Yo
     if valid {
         Ok(())
     } else {
-        Err(YorishiroError::ValidationFailed {
-            message: format!("{kind} name must contain 1 to {max} characters: {NAME_CHARSET}"),
-            details: vec![],
-            hint: format!("use only {NAME_CHARSET}"),
-        })
+        Err(YorishiroError::invalid_input(
+            format!("{kind} name must contain 1 to {max} characters: {NAME_CHARSET}"),
+            format!("use only {NAME_CHARSET}"),
+        ))
     }
 }
 

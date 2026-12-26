@@ -109,11 +109,7 @@ db_enum! {
 
 impl TemplateVisibility {
     pub fn parse_input(value: &str) -> Result<Self, YorishiroError> {
-        Self::from_db_str(value).ok_or_else(|| YorishiroError::ValidationFailed {
-            message: format!("unknown visibility '{value}'"),
-            details: Vec::new(),
-            hint: "use 'tenant' to keep it private, 'unlisted' to share it by link, or 'community' to list it".into(),
-        })
+        Self::from_db_str(value).ok_or_else(|| YorishiroError::invalid_input(format!("unknown visibility '{value}'"), "use 'tenant' to keep it private, 'unlisted' to share it by link, or 'community' to list it"))
     }
 }
 

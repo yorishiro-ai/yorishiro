@@ -33,14 +33,6 @@ pub struct EntityPatchOutcome {
     pub error: Option<EntityPatchFailure>,
 }
 
-fn refuse(message: impl Into<String>, hint: impl Into<String>) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: vec![],
-        hint: hint.into(),
-    }
-}
-
 fn failure(error: &YorishiroError) -> EntityPatchFailure {
     // The detail of an internal error is logged here and stays out of the reply.
     error.code().map_or_else(
@@ -91,20 +83,20 @@ pub(crate) async fn patch_each_for_actor(
     patches: Vec<EntityPatch>,
 ) -> Result<Vec<EntityPatchOutcome>, YorishiroError> {
     if patches.is_empty() {
-        return Err(refuse(
+        return Err(YorishiroError::invalid_input(
             "patches must name at least one record",
             "send [{entity_id, patch}, ...]",
         ));
     }
     if patches.len() > MAX_BULK_PATCH {
-        return Err(refuse(
+        return Err(YorishiroError::invalid_input(
             format!("a request patches at most {MAX_BULK_PATCH} records"),
             "split the request",
         ));
     }
     let mut seen = std::collections::HashSet::new();
     if let Some(duplicate) = patches.iter().find(|item| !seen.insert(item.entity_id)) {
-        return Err(refuse(
+        return Err(YorishiroError::invalid_input(
             format!("entity '{}' appears more than once", duplicate.entity_id),
             "merge its patches into one",
         ));

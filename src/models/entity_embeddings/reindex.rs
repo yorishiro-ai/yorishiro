@@ -173,11 +173,10 @@ pub(crate) async fn reindex_workspace_as(
     use crate::models::workspace_workspaces;
 
     if provider.dimensions() == 0 || i32::try_from(provider.dimensions()).is_err() {
-        return Err(YorishiroError::ValidationFailed {
-            message: "provider dimensions must be a positive i32".into(),
-            details: vec![],
-            hint: "configure the provider output width".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "provider dimensions must be a positive i32",
+            "configure the provider output width",
+        ));
     }
 
     let Some((revision, content_revision)) =

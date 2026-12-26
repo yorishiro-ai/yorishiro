@@ -93,23 +93,21 @@ pub(crate) async fn set(
     columns: &[String],
 ) -> Result<ColumnPreference, YorishiroError> {
     if columns.len() > MAX_VISIBLE_COLUMNS {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!(
+        return Err(YorishiroError::invalid_input(
+            format!(
                 "at most {MAX_VISIBLE_COLUMNS} columns can be shown at once, got {}",
                 columns.len()
             ),
-            details: vec![],
-            hint: "turn some columns off before turning others on".into(),
-        });
+            "turn some columns off before turning others on",
+        ));
     }
 
     let mut seen = std::collections::HashSet::new();
     if let Some(dup) = columns.iter().find(|c| !seen.insert(*c)) {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("column '{dup}' is listed more than once"),
-            details: vec![],
-            hint: "each field can appear at most once".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("column '{dup}' is listed more than once"),
+            "each field can appear at most once",
+        ));
     }
 
     let encoded = serde_json::to_value(columns).internal()?;

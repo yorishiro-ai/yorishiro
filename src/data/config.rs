@@ -232,11 +232,10 @@ pub fn validate_queue_policy(config: &Config) -> Result<()> {
         _ => None,
     };
     if let Some(message) = mismatch {
-        return Err(YorishiroError::ValidationFailed {
-            message: message.into(),
-            details: vec![],
-            hint: "Use a SQL queue matching the database, or a Redis-compatible queue".into(),
-        }
+        return Err(YorishiroError::invalid_input(
+            message,
+            "Use a SQL queue matching the database, or a Redis-compatible queue",
+        )
         .into());
     }
     let workers = queue_workers(queue)

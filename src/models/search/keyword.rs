@@ -128,18 +128,16 @@ pub(super) async fn search(
 ) -> Result<(Vec<SearchHit>, Option<Excluded>), YorishiroError> {
     let terms: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
     if terms.is_empty() {
-        return Err(YorishiroError::ValidationFailed {
-            message: "query_text must contain a word to search for".into(),
-            details: vec![],
-            hint: "pass at least one non-blank word".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "query_text must contain a word to search for",
+            "pass at least one non-blank word",
+        ));
     }
     if terms.len() > MAX_TERMS {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("query_text may have at most {MAX_TERMS} words"),
-            details: vec![],
-            hint: "search for fewer words".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("query_text may have at most {MAX_TERMS} words"),
+            "search for fewer words",
+        ));
     }
     let backend = conn.get_database_backend();
     let prefilter_in_sql = backend == sea_orm::DatabaseBackend::Postgres;

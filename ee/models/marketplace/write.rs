@@ -40,11 +40,10 @@ pub(crate) async fn publish_version(
         (Some(_), None) => None,
         (None, Some(name)) => Some(super::source::resolve(&txn, actor, name).await?),
         _ => {
-            return Err(YorishiroError::ValidationFailed {
-                message: "provide exactly one version definition or source schema name".into(),
-                details: Vec::new(),
-                hint: "use either definition or source_schema_name".into(),
-            });
+            return Err(YorishiroError::invalid_input(
+                "provide exactly one version definition or source schema name",
+                "use either definition or source_schema_name",
+            ));
         }
     };
     let record =
@@ -69,11 +68,10 @@ pub(crate) async fn submit_review(
     let tenant_id = actor.tenant_id;
     let user_id = actor.user_id;
     if !(1..=5).contains(&request.rating) {
-        return Err(YorishiroError::ValidationFailed {
-            message: "rating must be between 1 and 5".into(),
-            details: Vec::new(),
-            hint: "send an integer rating from 1 (worst) to 5 (best)".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "rating must be between 1 and 5",
+            "send an integer rating from 1 (worst) to 5 (best)",
+        ));
     }
 
     // Not-found rather than forbidden, so a hidden template does not reveal that it exists.

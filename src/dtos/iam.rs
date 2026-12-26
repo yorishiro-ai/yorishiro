@@ -119,11 +119,10 @@ impl SimulatePrincipalPolicyRequest {
         &self,
     ) -> Result<crate::models::iam::policy::Action, crate::YorishiroError> {
         crate::models::iam::policy::Action::parse(&self.action).ok_or_else(|| {
-            crate::YorishiroError::ValidationFailed {
-                message: "action is not a known qualified action name".into(),
-                details: vec![],
-                hint: "use a name such as iam:CreateGroup".into(),
-            }
+            crate::YorishiroError::invalid_input(
+                "action is not a known qualified action name",
+                "use a name such as iam:CreateGroup",
+            )
         })
     }
 }

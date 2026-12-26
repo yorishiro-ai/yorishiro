@@ -503,14 +503,6 @@ pub(crate) async fn get(
     into_record(row, target)
 }
 
-fn validation_error(message: impl Into<String>, hint: impl Into<String>) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: vec![],
-        hint: hint.into(),
-    }
-}
-
 /// Updates a relation's status, verification stamp, doubt date, reference snapshot, or demotion to reference.
 /// Retiring a relation keeps the record that it existed, which deleting it does not; traversal stops following non-active relations either way.
 pub(crate) async fn set_status(
@@ -527,7 +519,7 @@ pub(crate) async fn set_status(
         && input.demotion_reason.is_none()
         && input.refresh_reference != Some(true)
     {
-        return Err(validation_error(
+        return Err(YorishiroError::invalid_input(
             "provide at least one relation update",
             "send status, verification_method, doubt_after, demotion_reason, or refresh_reference",
         ));
@@ -547,7 +539,7 @@ pub(crate) async fn set_status(
     let effective_status = input.status.unwrap_or(existing_record.status);
 
     if input.demotion_reason.is_some() && effective_status != RelationStatus::Reference {
-        return Err(validation_error(
+        return Err(YorishiroError::invalid_input(
             "demotion_reason is only recorded when status is 'reference'",
             "set status to 'reference' with a demotion_reason kind",
         ));
@@ -557,7 +549,7 @@ pub(crate) async fn set_status(
         && input.demotion_reason.is_none()
         && existing_reason.is_none()
     {
-        return Err(validation_error(
+        return Err(YorishiroError::invalid_input(
             "demoting a relation to reference requires a demotion_reason kind",
             "provide evidence_unavailable, source_changed, verification_failed, or other",
         ));
@@ -574,7 +566,7 @@ pub(crate) async fn set_status(
     if let Some(method) = input.verification_method {
         let method = method.trim();
         if method.is_empty() {
-            return Err(validation_error(
+            return Err(YorishiroError::invalid_input(
                 "verification_method must not be empty",
                 "pass how the relation was checked, or omit it to leave the verification stamp unchanged",
             ));

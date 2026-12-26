@@ -208,6 +208,15 @@ impl YorishiroError {
         }
     }
 
+    /// A refused input with no per-field details.
+    pub fn invalid_input(message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self::ValidationFailed {
+            message: message.into(),
+            details: Vec::new(),
+            hint: hint.into(),
+        }
+    }
+
     #[must_use]
     pub const fn trail_code(&self) -> &'static str {
         match self.code() {

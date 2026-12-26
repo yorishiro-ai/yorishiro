@@ -55,11 +55,10 @@ pub(crate) fn require_public_host(url: &str, allowed: &[IpNet]) -> Result<(), Yo
             .and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok())
     });
     if literal.is_some_and(|address| !is_permitted(address, allowed)) {
-        return Err(YorishiroError::ValidationFailed {
-            message: "base_url must name a public address".into(),
-            details: vec![],
-            hint: "a private, loopback or link-local address is not reachable; ask an administrator to allow its network".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "base_url must name a public address",
+            "a private, loopback or link-local address is not reachable; ask an administrator to allow its network",
+        ));
     }
     Ok(())
 }

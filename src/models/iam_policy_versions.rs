@@ -82,11 +82,10 @@ pub(crate) async fn validate_document(
         .collect();
     for (selector, key) in named {
         let workspace_id = ids_by_name.get(key.as_str()).copied().ok_or_else(|| {
-            YorishiroError::ValidationFailed {
-                message: "resource workspace name was not found in this tenant".into(),
-                details: vec![],
-                hint: "Use the workspace's fixed name".into(),
-            }
+            YorishiroError::invalid_input(
+                "resource workspace name was not found in this tenant",
+                "Use the workspace's fixed name",
+            )
         })?;
         *selector = Resource::Workspace {
             tenant_id,

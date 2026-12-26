@@ -175,10 +175,8 @@ fn validate_issuer(issuer: &str) -> Result<(), YorishiroError> {
 }
 
 fn invalid(message: &str) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: Vec::new(),
-        hint: "provide an OIDC trust policy with a Federated principal and StringEquals conditions"
-            .into(),
-    }
+    YorishiroError::invalid_input(
+        message,
+        "provide an OIDC trust policy with a Federated principal and StringEquals conditions",
+    )
 }

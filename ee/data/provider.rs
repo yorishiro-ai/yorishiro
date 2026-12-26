@@ -28,11 +28,10 @@ pub(crate) fn validate_credentials<'a>(
     api_key: &str,
 ) -> Result<&'a str, YorishiroError> {
     if api_key.trim().is_empty() {
-        return Err(YorishiroError::ValidationFailed {
-            message: "api_key must not be empty".into(),
-            details: vec![],
-            hint: "remove the configuration instead of storing an empty key".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "api_key must not be empty",
+            "remove the configuration instead of storing an empty key",
+        ));
     }
     let base_url = base_url.trim().trim_end_matches('/');
     if !(base_url.starts_with("http://") || base_url.starts_with("https://"))
@@ -44,11 +43,10 @@ pub(crate) fn validate_credentials<'a>(
                 && url.fragment().is_none()
         })
     {
-        return Err(YorishiroError::ValidationFailed {
-            message: "base_url must be an HTTP or HTTPS URL with a host and no credentials, query, or fragment".into(),
-            details: vec![],
-            hint: "for example https://api.openai.com/v1".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "base_url must be an HTTP or HTTPS URL with a host and no credentials, query, or fragment",
+            "for example https://api.openai.com/v1",
+        ));
     }
     let settings = crate::data::settings::configured(ctx).internal()?;
     crate::edition::ee::services::outbound::require_public_host(

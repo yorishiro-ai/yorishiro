@@ -30,11 +30,10 @@ pub(crate) mod maintenance_status;
 /// A required UUID argument, with one error shape for every task.
 pub(crate) fn uuid_arg(vars: &loco_rs::task::Vars, name: &str) -> loco_rs::Result<uuid::Uuid> {
     vars.cli_arg(name)?.parse().map_err(|_| {
-        crate::YorishiroError::ValidationFailed {
-            message: format!("{name} is not a valid UUID"),
-            details: vec![],
-            hint: format!("{name} must be a UUID"),
-        }
+        crate::YorishiroError::invalid_input(
+            format!("{name} is not a valid UUID"),
+            format!("{name} must be a UUID"),
+        )
         .into()
     })
 }

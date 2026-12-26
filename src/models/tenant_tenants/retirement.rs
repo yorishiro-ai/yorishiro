@@ -67,11 +67,10 @@ pub async fn disable_as(
     if confirmed_tenant_id != actor.tenant_id
         || confirmed_tenant_id == super::INFRASTRUCTURE_TENANT_ID
     {
-        return Err(YorishiroError::ValidationFailed {
-            message: "tenant retirement confirmation does not match the target".into(),
-            details: vec![],
-            hint: "confirm the non-infrastructure tenant UUID explicitly".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "tenant retirement confirmation does not match the target",
+            "confirm the non-infrastructure tenant UUID explicitly",
+        ));
     }
     let txn = crate::models::iam::access::begin_tenant(
         db,
@@ -94,11 +93,10 @@ pub async fn disable_by_operator(
     confirmed_tenant_id: Uuid,
 ) -> Result<(), YorishiroError> {
     if tenant_id != confirmed_tenant_id || tenant_id == super::INFRASTRUCTURE_TENANT_ID {
-        return Err(YorishiroError::ValidationFailed {
-            message: "tenant retirement confirmation does not match the target".into(),
-            details: vec![],
-            hint: "confirm the non-infrastructure tenant UUID explicitly".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "tenant retirement confirmation does not match the target",
+            "confirm the non-infrastructure tenant UUID explicitly",
+        ));
     }
     let txn = crate::db::begin_write(db).await.internal()?;
     crate::db::lock_tenant_membership(&txn, tenant_id)
@@ -160,11 +158,10 @@ pub async fn delete_by_operator(
     use crate::models::_entities::tenant_retirement_events;
 
     if tenant_id != confirmed_tenant_id || tenant_id == super::INFRASTRUCTURE_TENANT_ID {
-        return Err(YorishiroError::ValidationFailed {
-            message: "tenant deletion confirmation does not match the target".into(),
-            details: vec![],
-            hint: "confirm the non-infrastructure tenant UUID explicitly".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "tenant deletion confirmation does not match the target",
+            "confirm the non-infrastructure tenant UUID explicitly",
+        ));
     }
     let txn = crate::db::begin_write(db).await.internal()?;
     // Serializes quota release with tenant creation, and cleanup with membership and publication writes.
@@ -510,11 +507,10 @@ pub async fn inventory(
     tenant_id: Uuid,
 ) -> Result<RetirementInventory, YorishiroError> {
     if tenant_id == super::INFRASTRUCTURE_TENANT_ID {
-        return Err(YorishiroError::ValidationFailed {
-            message: "the infrastructure tenant cannot be retired".into(),
-            details: vec![],
-            hint: "select a non-infrastructure tenant UUID".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "the infrastructure tenant cannot be retired",
+            "select a non-infrastructure tenant UUID",
+        ));
     }
     let tenant = super::Model::find_by_id(conn, tenant_id).await?;
     let (workspace_ids, external_workspace_forks) = workspace_scope(conn, tenant_id).await?;

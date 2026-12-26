@@ -23,17 +23,14 @@ impl Task for Maintenance {
     async fn run(&self, app_context: &AppContext, vars: &Vars) -> Result<()> {
         let mode_str = vars.cli_arg("mode")?;
         let mode = MaintenanceMode::from_db_str(mode_str).ok_or_else(|| {
-            YorishiroError::ValidationFailed {
-                message: format!("'{mode_str}' is not a maintenance mode"),
-                details: vec![],
-                hint: String::new(),
-            }
+            YorishiroError::invalid_input(
+                format!("'{mode_str}' is not a maintenance mode"),
+                String::new(),
+            )
         })?;
         let retry_after: u32 = match vars.cli_arg("retry_after") {
-            Ok(raw) => raw.parse().map_err(|_| YorishiroError::ValidationFailed {
-                message: "retry_after is not a number".into(),
-                details: vec![],
-                hint: String::new(),
+            Ok(raw) => raw.parse().map_err(|_| {
+                YorishiroError::invalid_input("retry_after is not a number", String::new())
             })?,
             Err(_) => {
                 crate::data::settings::configured(app_context)?

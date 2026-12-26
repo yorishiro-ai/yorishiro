@@ -107,14 +107,6 @@ pub struct CandidateQuery {
     pub page: crate::models::pagination::ListParams,
 }
 
-fn refuse(message: impl Into<String>, hint: impl Into<String>) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: vec![],
-        hint: hint.into(),
-    }
-}
-
 fn state_of(history: &[Model]) -> RetentionState {
     history
         .iter()
@@ -278,14 +270,14 @@ pub(crate) async fn record_for_actor(
         if value.is_some_and(|value| {
             value.trim().is_empty() || value.chars().count() > MAX_REASON_CHARS
         }) {
-            return Err(refuse(
+            return Err(YorishiroError::invalid_input(
                 format!("{name} must hold 1 to {MAX_REASON_CHARS} characters"),
                 format!("shorten or fill in {name}"),
             ));
         }
     }
     if revisit_when.is_some() && event != RetentionEvent::Demoted {
-        return Err(refuse(
+        return Err(YorishiroError::invalid_input(
             "revisit_when belongs to a demotion",
             "pass it with event=demoted",
         ));
@@ -343,7 +335,7 @@ pub(crate) async fn candidates_for_actor(
 ) -> Result<Vec<RetentionCandidate>, YorishiroError> {
     let quiet_days = query.quiet_days.unwrap_or(DEFAULT_QUIET_DAYS);
     if !(1..=MAX_QUIET_DAYS).contains(&quiet_days) {
-        return Err(refuse(
+        return Err(YorishiroError::invalid_input(
             format!("quiet_days must be 1 to {MAX_QUIET_DAYS}"),
             "ask for another period",
         ));
