@@ -171,10 +171,10 @@ pub(crate) async fn import_with_quota(
 
                 let source = (entity.schema_id, entity.schema_version);
                 let schema = schema_versions.get(&source).copied().unwrap_or(source);
-                let created = entity_entities::create_at_schema_version(
+                let created = entity_entities::insert_entity(
                     conn,
                     workspace_id,
-                    schema,
+                    entity_entities::SchemaVersion::Exact(schema),
                     entity_entities::CreateEntityInput {
                         entity_type: entity.entity_type,
                         data: entity.data,

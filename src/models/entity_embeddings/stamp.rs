@@ -3,24 +3,6 @@ use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
 
-/// Stamps the workspace only when it does not have a model of its own yet.
-pub(super) async fn stamp_workspace_embedding(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    model: String,
-    dimensions: i32,
-    document_prefix: &str,
-) -> Result<(), YorishiroError> {
-    crate::models::workspace_workspaces::stamp_embedding_if_missing(
-        conn,
-        workspace_id,
-        model,
-        dimensions,
-        document_prefix,
-    )
-    .await
-}
-
 /// Restamps the workspace after every candidate has been reindexed successfully.
 pub(crate) async fn restamp_workspace_embedding(
     conn: &impl ConnectionTrait,

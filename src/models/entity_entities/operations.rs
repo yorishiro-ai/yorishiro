@@ -96,52 +96,23 @@ pub async fn create(
     input: CreateEntityInput,
     created_by: Option<Uuid>,
 ) -> Result<EntityRecord, YorishiroError> {
-    create_with_quota(conn, workspace_id, input, created_by, None).await
-}
-
-async fn create_with_quota(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    input: CreateEntityInput,
-    created_by: Option<Uuid>,
-    quota: Option<i32>,
-) -> Result<EntityRecord, YorishiroError> {
     insert_entity(
         conn,
         workspace_id,
         SchemaVersion::Active,
         input,
         created_by,
-        quota,
+        None,
     )
     .await
 }
 
-pub(crate) async fn create_at_schema_version(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    schema: (Uuid, i32),
-    input: CreateEntityInput,
-    created_by: Option<Uuid>,
-    quota: Option<i32>,
-) -> Result<EntityRecord, YorishiroError> {
-    insert_entity(
-        conn,
-        workspace_id,
-        SchemaVersion::Exact(schema),
-        input,
-        created_by,
-        quota,
-    )
-    .await
-}
-
-enum SchemaVersion {
+pub(crate) enum SchemaVersion {
     Active,
     Exact((Uuid, i32)),
 }
 
-async fn insert_entity(
+pub(crate) async fn insert_entity(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     version: SchemaVersion,
@@ -657,10 +628,22 @@ pub(crate) async fn create_for_actor(
         async |session| {
             let txn = session.txn();
             let user_id = session.ctx.user_id;
-            let record =
-                create_with_quota(txn, workspace_id, input, user_id, quotas.entities).await?;
-            crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, txn)
-                .await?;
+            let record = insert_entity(
+                txn,
+                workspace_id,
+                SchemaVersion::Active,
+                input,
+                user_id,
+                quotas.entities,
+            )
+            .await?;
+            crate::workers::embedding_sync::enqueue_many_after_write(
+                ctx,
+                workspace_id,
+                vec![record.id],
+                txn,
+            )
+            .await?;
             Ok(record)
         },
     )
@@ -698,8 +681,13 @@ pub(crate) async fn update_for_actor(
                 expected_updated_at,
             )
             .await?;
-            crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, record.id, txn)
-                .await?;
+            crate::workers::embedding_sync::enqueue_many_after_write(
+                ctx,
+                workspace_id,
+                vec![record.id],
+                txn,
+            )
+            .await?;
             Ok(record)
         },
     )
@@ -768,10 +756,10 @@ pub(crate) async fn bulk_patch_for_actor(
                     None,
                 )
                 .await?;
-                crate::workers::embedding_sync::enqueue_after_write(
+                crate::workers::embedding_sync::enqueue_many_after_write(
                     ctx,
                     workspace_id,
-                    record.id,
+                    vec![record.id],
                     txn,
                 )
                 .await?;
