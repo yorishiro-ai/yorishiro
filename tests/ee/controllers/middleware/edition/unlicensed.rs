@@ -537,11 +537,11 @@ async fn assert_vector_source_follows_the_licence(same_endpoint: bool) {
         }
         let sent = deployment_inputs.lock().unwrap().len();
         assert_eq!(scan().await, !same_endpoint);
-        assert_eq!(stamp().await.embedding_source, None);
-        search().await.assert_status_ok();
         if !same_endpoint {
             assert!(deployment_inputs.lock().unwrap().len() > sent);
         }
+        assert_eq!(stamp().await.embedding_source, None);
+        search().await.assert_status_ok();
         assert!(!scan().await);
 
         install_licence(&ctx, "pro");
@@ -555,6 +555,65 @@ async fn assert_vector_source_follows_the_licence(same_endpoint: bool) {
         queue.shutdown().unwrap();
         worker.await.unwrap().unwrap();
         queue.close().await.unwrap();
+    })
+    .await;
+}
+
+/// Chunks computed for one endpoint are never published once another is in effect.
+#[tokio::test]
+async fn a_partitioned_reindex_crossing_a_lapse_does_not_publish_the_other_endpoint() {
+    use yorishiro::edition::ee::models::compute_chunks::{
+        ReindexPreparation, prepare_worker_reindex, publish_reindex, try_reindex_fallback,
+    };
+
+    boot_request_with::<App, _, _>(&[unlicensed()], |request, ctx| async move {
+        install_licence(&ctx, "pro");
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
+        crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"example"}})).await;
+        let mut configured = ctx.clone();
+        let mut settings = configured.config.settings::<Value>().unwrap();
+        settings["worker_targets"] = json!([WorkerTarget::Tenant(tenant.tenant_id).tag()]);
+        configured.config.settings = Some(settings);
+        let tag = WorkerTarget::Tenant(tenant.tenant_id).queue();
+        let mode = loco_rs::boot::StartMode::WorkerOnly { tags: vec![tag] };
+        yorishiro::workers::start::configure(&mut configured.config, &mode).unwrap();
+        yorishiro::edition::ee::models::workspace_worker_classes::set(
+            &configured, tenant.workspace_id, WorkerClass::TenantPrivate,
+        ).await.unwrap();
+        // Same model and width, so only the endpoint tells the two providers apart.
+        let (deployment, _deployment_server, _) = crate::http_stub::keyword_provider(8).await;
+        let (_, own_server, _) = crate::http_stub::keyword_provider(8).await;
+        let model = deployment.model_name();
+        ctx.shared_store.insert::<Arc<dyn EmbeddingProvider>>(deployment);
+        request.put("/api/workspace/embedding-provider").add_header("Authorization", &auth)
+            .json(&json!({"base_url": own_server.url, "model": model, "api_key": "own-key",
+                "dimensions": 8, "send_dimensions_param": false}))
+            .await.assert_status(axum::http::StatusCode::NO_CONTENT);
+        let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
+        job.assert_status(axum::http::StatusCode::ACCEPTED);
+        let parent = crate::requests::fixtures::uuid(&job.json::<Value>()["migration_job_id"]);
+        let dispatch = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(parent)
+            .one(&ctx.db).await.unwrap().unwrap();
+        let args: yorishiro::workers::reindex::ReindexArgs = serde_json::from_value(dispatch.payload).unwrap();
+        let invoker = args.actor.unwrap();
+        let actor = yorishiro::models::access_keys::AuthContext {
+            access_key_id: invoker.access_key_id,
+            tenant_id: invoker.tenant_id,
+            workspace_id: Some(args.workspace_id),
+            user_id: invoker.user_id,
+        };
+        let prepare = async || match prepare_worker_reindex(&configured, &actor, parent).await.unwrap() {
+            ReindexPreparation::Ready(chunks) => chunks,
+            other => panic!("expected chunks, got {other:?}"),
+        };
+
+        let own_chunks = prepare().await;
+        assert!(try_reindex_fallback(&configured, &actor, own_chunks[0]).await.unwrap());
+        expire(&ctx);
+        publish_reindex(&configured, &actor, parent).await.expect_err("chunks of the other endpoint");
+        assert_ne!(prepare().await, own_chunks, "the next attempt starts over");
     })
     .await;
 }

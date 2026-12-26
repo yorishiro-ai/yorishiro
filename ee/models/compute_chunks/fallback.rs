@@ -4,8 +4,8 @@ use super::{
     Action, AuthContext, Column, ColumnTrait, DatabaseTransaction, DateTime, Entity, EntityTrait,
     FixedOffset, Model, OptionExt, QueryFilter, ReindexVector, ResultExt, Uuid, WorkerTarget,
     YorishiroError, claim_is_available, compute_nodes, has_capacity, load_reindex_inputs,
-    lock_parent, parent_is_open, permits_node_attempt, reindex_metadata, reindex_split,
-    stage_vectors, workspace_transaction,
+    lock_parent, parent_is_open, permits_node_attempt, reindex_split, stage_vectors,
+    workspace_transaction,
 };
 
 pub(super) fn serves_fallback(
@@ -147,10 +147,9 @@ pub async fn try_reindex_fallback(
     let current = load_reindex_inputs(&txn, &chunk).await?;
     workspaces::check_embedding_assignment(&txn, chunk.workspace_id, provider.as_ref()).await?;
     // The provider can change without the revision moving, and one reindex holds one source's vectors.
-    if provider.vector_source()
-        != reindex_metadata(ctx, &txn, chunk.workspace_id)
-            .await?
-            .source
+    if !provider
+        .vector_source()
+        .accepts(reindex_split(&chunk)?.source.as_deref())
     {
         return Err(YorishiroError::conflict(
             "workspace embedding provider changed since chunk issuance",

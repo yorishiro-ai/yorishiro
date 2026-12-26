@@ -6,6 +6,14 @@ pub mod openai;
 
 pub(crate) const DEFAULT_EMBEDDING_DIMENSIONS: usize = 768;
 
+/// One spelling per endpoint: the scheme and host ignore case, and a trailing slash does not matter.
+fn identity(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .map_or_else(|_| url.to_owned(), String::from)
+        .trim_end_matches('/')
+        .to_owned()
+}
+
 /// Which endpoint a provider's vectors come from: what to record with them, and which recorded values they compare with.
 ///
 /// The deployment's own endpoint is recorded as nothing, so moving it does not by itself replace any vectors.
@@ -21,18 +29,18 @@ impl VectorSource {
     pub fn deployment(endpoint: Option<&str>) -> Self {
         Self {
             record: None,
-            endpoint: endpoint.map(|url| url.trim_end_matches('/').to_owned()),
+            endpoint: endpoint.map(identity),
         }
     }
 
     /// An endpoint other than the deployment's configuration, which is still the deployment's source when both name one URL.
     #[must_use]
     pub fn endpoint(url: &str, deployment: Option<&str>) -> Self {
-        let url = url.trim_end_matches('/');
-        let same = deployment.is_some_and(|other| other.trim_end_matches('/') == url);
+        let url = identity(url);
+        let same = deployment.is_some_and(|other| identity(other) == url);
         Self {
-            record: (!same).then(|| url.to_owned()),
-            endpoint: Some(url.to_owned()),
+            record: (!same).then(|| url.clone()),
+            endpoint: Some(url),
         }
     }
 
@@ -45,7 +53,8 @@ impl VectorSource {
     /// Whether vectors stored with `recorded` can be compared with this source's.
     #[must_use]
     pub fn accepts(&self, recorded: Option<&str>) -> bool {
-        recorded == self.record() || (recorded.is_some() && recorded == self.endpoint.as_deref())
+        let recorded = recorded.map(identity);
+        recorded == self.record || (recorded.is_some() && recorded == self.endpoint)
     }
 }
 

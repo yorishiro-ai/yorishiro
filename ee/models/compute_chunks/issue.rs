@@ -73,7 +73,7 @@ pub(super) async fn issue_reindex_ranges(
     model_version: &str,
     total: u64,
     chunk_size: u64,
-    (revision, content_revision): (i64, i64),
+    (revision, content_revision, source): (i64, i64, Option<&str>),
 ) -> Result<Vec<Uuid>, YorishiroError> {
     let split_count = i32::try_from(total.div_ceil(chunk_size))
         .map_err(|_| invalid("reindex splits into too many chunks"))?;
@@ -95,7 +95,7 @@ pub(super) async fn issue_reindex_ranges(
                 model_version,
                 range: start..end,
             },
-            serde_json::json!({"start": start, "end": end, "revision": revision, "content_revision": content_revision}),
+            serde_json::json!({"start": start, "end": end, "revision": revision, "content_revision": content_revision, "source": source}),
         )
         .await?;
         ids.push(id);
@@ -148,6 +148,7 @@ pub async fn prepare_worker_reindex(
         if split.revision == revision
             && split.content_revision == content
             && first.model_version == metadata.model
+            && metadata.source.accepts(split.source.as_deref())
         {
             let outcome = if !workspaces::embedding_reindexing(&txn, workspace).await?
                 && own.iter().all(|chunk| chunk.completed_at.is_some())
@@ -202,7 +203,7 @@ pub async fn prepare_worker_reindex(
                 &metadata.model,
                 total,
                 CHUNK_SIZE,
-                (next, content),
+                (next, content, metadata.source.record()),
             )
             .await?,
         )
@@ -282,6 +283,9 @@ pub(super) struct ReindexSplit {
     pub(super) end: u64,
     pub(super) revision: i64,
     pub(super) content_revision: i64,
+    /// The endpoint the chunk was issued for; absent means the deployment's.
+    #[serde(default)]
+    pub(super) source: Option<String>,
 }
 
 pub(super) fn reindex_split(chunk: &Model) -> Result<ReindexSplit, YorishiroError> {
