@@ -6,8 +6,52 @@ pub mod openai;
 
 pub(crate) const DEFAULT_EMBEDDING_DIMENSIONS: usize = 768;
 
+/// Which endpoint a provider's vectors come from: what to record with them, and which recorded values they compare with.
+///
+/// The deployment's own endpoint is recorded as nothing, so moving it does not by itself replace any vectors.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VectorSource {
+    record: Option<String>,
+    endpoint: Option<String>,
+}
+
+impl VectorSource {
+    /// The deployment's provider; `endpoint` is `None` for one that runs in process.
+    #[must_use]
+    pub fn deployment(endpoint: Option<&str>) -> Self {
+        Self {
+            record: None,
+            endpoint: endpoint.map(|url| url.trim_end_matches('/').to_owned()),
+        }
+    }
+
+    /// An endpoint other than the deployment's configuration, which is still the deployment's source when both name one URL.
+    #[must_use]
+    pub fn endpoint(url: &str, deployment: Option<&str>) -> Self {
+        let url = url.trim_end_matches('/');
+        let same = deployment.is_some_and(|other| other.trim_end_matches('/') == url);
+        Self {
+            record: (!same).then(|| url.to_owned()),
+            endpoint: Some(url.to_owned()),
+        }
+    }
+
+    /// What to store beside the vectors.
+    #[must_use]
+    pub fn record(&self) -> Option<&str> {
+        self.record.as_deref()
+    }
+
+    /// Whether vectors stored with `recorded` can be compared with this source's.
+    #[must_use]
+    pub fn accepts(&self, recorded: Option<&str>) -> bool {
+        recorded == self.record() || (recorded.is_some() && recorded == self.endpoint.as_deref())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmbeddingMetadata {
+    pub source: VectorSource,
     pub model: String,
     pub dimensions: usize,
     pub document_prefix: String,
@@ -48,12 +92,14 @@ pub fn deployment_embedding_metadata(
     let config = &settings.embedding;
     Ok(match resolve_provider(config)? {
         ResolvedProvider::Disabled => None,
-        ResolvedProvider::External { model, .. } => Some(EmbeddingMetadata {
+        ResolvedProvider::External { base_url, model } => Some(EmbeddingMetadata {
+            source: VectorSource::deployment(Some(base_url)),
             model: model.to_owned(),
             dimensions: config.dimensions,
             document_prefix: config.document_prefix.clone(),
         }),
         ResolvedProvider::Local(def) => Some(EmbeddingMetadata {
+            source: VectorSource::default(),
             model: def.id.to_owned(),
             dimensions: def.dimensions,
             document_prefix: def.document_prefix.to_owned(),
@@ -97,6 +143,11 @@ pub trait EmbeddingProvider: Send + Sync {
     )]
     fn document_prefix(&self) -> &str {
         ""
+    }
+
+    /// Where this provider's document vectors come from.
+    fn vector_source(&self) -> VectorSource {
+        VectorSource::default()
     }
 
     /// Generation captured when resolving a mutable workspace assignment.

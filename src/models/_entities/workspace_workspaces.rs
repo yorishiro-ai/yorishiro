@@ -37,6 +37,8 @@ pub struct Model {
     pub name_key: String,
     #[sea_orm(column_type = "Text")]
     pub versioning: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub embedding_source: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

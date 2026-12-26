@@ -210,14 +210,15 @@ pub(super) async fn reserve_reindex_tokens(
     else {
         return Ok(true);
     };
-    let provider = if super::super::workspace_embedding_keys::metadata(txn, chunk.workspace_id)
-        .await?
-        .is_some()
-    {
-        None
-    } else {
-        ctx.shared_store.get::<Arc<dyn EmbeddingProvider>>()
-    };
+    let provider =
+        if super::super::workspace_embedding_keys::metadata(txn, chunk.workspace_id, None)
+            .await?
+            .is_some()
+        {
+            None
+        } else {
+            ctx.shared_store.get::<Arc<dyn EmbeddingProvider>>()
+        };
     let tokens = inputs
         .iter()
         .map(|input| {

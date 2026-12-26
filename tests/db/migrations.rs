@@ -1766,3 +1766,108 @@ async fn iam_role_rollback_refuses_trust_policies_the_legacy_columns_cannot_hold
     })
     .await;
 }
+
+#[tokio::test]
+async fn vector_source_backfill_takes_only_vectors_the_assignment_produced() {
+    on_throwaway_database(async |uri| {
+        let db = migrate_through(uri, "m20261225_000038").await;
+        let tenant = uuid::Uuid::now_v7();
+        let now = chrono::Utc::now().fixed_offset();
+        db.execute(&insert(
+            "tenant_tenants",
+            &["id", "created_at"],
+            vec![tenant.into(), now.into()],
+        ))
+        .await
+        .unwrap();
+        // (stamped model, assigned model, expected source)
+        let cases: [(Option<&str>, Option<&str>, Option<&str>); 4] = [
+            (Some("own"), Some("own"), Some("https://own.example/v1")),
+            (Some("deployed"), Some("own"), None),
+            (Some("deployed"), None, None),
+            (None, Some("own"), None),
+        ];
+        let mut workspaces = Vec::new();
+        for (index, (stamped, assigned, expected)) in cases.into_iter().enumerate() {
+            let workspace = uuid::Uuid::now_v7();
+            let name = format!("workspace-{index}");
+            db.execute(&insert(
+                "workspace_workspaces",
+                &[
+                    "id",
+                    "tenant_id",
+                    "name",
+                    "name_key",
+                    "embedding_model",
+                    "embedding_dimensions",
+                    "created_at",
+                ],
+                vec![
+                    workspace.into(),
+                    tenant.into(),
+                    name.clone().into(),
+                    name.into(),
+                    stamped.into(),
+                    stamped.map(|_| 8).into(),
+                    now.into(),
+                ],
+            ))
+            .await
+            .unwrap();
+            if let Some(model) = assigned {
+                db.execute(&insert(
+                    "workspace_embedding_keys",
+                    &[
+                        "workspace_id",
+                        "base_url",
+                        "model",
+                        "api_key",
+                        "dimensions",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    vec![
+                        workspace.into(),
+                        "https://own.example/v1".into(),
+                        model.into(),
+                        "key".into(),
+                        8.into(),
+                        now.into(),
+                        now.into(),
+                    ],
+                ))
+                .await
+                .unwrap();
+            }
+            workspaces.push((workspace, expected));
+        }
+        let verify = async || {
+            Migrator::up(&db, Some(1)).await.unwrap();
+            for (workspace, expected) in &workspaces {
+                let row = db
+                    .query_one(
+                        Query::select()
+                            .column(Alias::new("embedding_source"))
+                            .from(Alias::new("workspace_workspaces"))
+                            .and_where(Expr::col(Alias::new("id")).eq(*workspace)),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let source: Option<String> = row.try_get("", "embedding_source").unwrap();
+                assert_eq!(source.as_deref(), *expected);
+            }
+        };
+        verify().await;
+        Migrator::down(&db, Some(1)).await.unwrap();
+        assert!(
+            !SchemaManager::new(&db)
+                .has_column("workspace_workspaces", "embedding_source")
+                .await
+                .unwrap()
+        );
+        verify().await;
+        db.close().await.unwrap();
+    })
+    .await;
+}

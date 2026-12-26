@@ -100,7 +100,10 @@ pub(super) async fn reindex_metadata(
 
     use crate::services::embedding::{EmbeddingMetadata, EmbeddingProvider};
 
-    if let Some(metadata) = super::super::workspace_embedding_keys::metadata(txn, workspace).await?
+    let settings = crate::data::settings::configured(ctx).internal()?;
+    let deployment = super::super::workspace_embedding_keys::deployment_endpoint(&settings);
+    if let Some(metadata) =
+        super::super::workspace_embedding_keys::metadata(txn, workspace, deployment).await?
     {
         return Ok(metadata);
     }
@@ -109,6 +112,7 @@ pub(super) async fn reindex_metadata(
         .get::<Arc<dyn EmbeddingProvider>>()
         .or_not_found("workspace embedding provider is not configured")?;
     Ok(EmbeddingMetadata {
+        source: provider.vector_source(),
         model: provider.model_name(),
         dimensions: provider.dimensions(),
         document_prefix: provider.document_prefix().to_owned(),
@@ -194,6 +198,7 @@ pub async fn publish_reindex(
         metadata.model,
         i32::try_from(metadata.dimensions).internal()?,
         &metadata.document_prefix,
+        &metadata.source,
     )
     .await?;
     txn.commit().await.internal()?;

@@ -91,6 +91,12 @@ Gated REST routes return 404 without a licence, and gated MCP tools are omitted 
 
 Set `scheduler.jobs.reindex_scheduler.schedule` to change the UTC cron for automatic reindexing across all tenants and workspaces.
 Provider changes can queue reindexes immediately, independent of this schedule.
+
+Each workspace records the endpoint its vectors came from, with `NULL` meaning the deployment's.
+A lapse or renewal can change the endpoint in effect without changing the model, dimensions or document prefix.
+Semantic search and embedding writes then refuse the workspace until the next `reindex_scheduler` run has reindexed it, which sends its documents to the endpoint now in effect.
+The stored override is kept, and nothing is reindexed when it names the deployment's endpoint.
+Changing `settings.embedding.base_url` alone does not reindex workspaces that use the deployment's provider.
 Stripe and OAuth SSO are EE-only and require their own configuration in addition to an active licence.
 The Stripe webhook verifies its signature.
 Without OAuth login, users need password credentials for `POST /auth/login`.

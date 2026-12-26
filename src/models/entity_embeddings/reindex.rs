@@ -285,6 +285,7 @@ async fn publish_attempt(
             provider.model_name(),
             dimensions,
             provider.document_prefix(),
+            &provider.vector_source(),
         )
         .await?;
         txn.commit().await.internal()?;

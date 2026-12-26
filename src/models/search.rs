@@ -120,7 +120,7 @@ fn search_generation_changed() -> YorishiroError {
 async fn search_revisions(
     db: &impl ConnectionTrait,
     workspace_id: Uuid,
-) -> Result<(i64, i64, Option<String>), YorishiroError> {
+) -> Result<(i64, i64, Option<String>, Option<String>), YorishiroError> {
     use super::_entities::workspace_workspaces::{Column, Entity};
     Entity::find_by_id(workspace_id)
         .select_only()
@@ -128,6 +128,7 @@ async fn search_revisions(
             Column::EmbeddingRevision,
             Column::EmbeddingContentRevision,
             Column::EmbeddingModel,
+            Column::EmbeddingSource,
         ])
         .into_tuple()
         .one(db)
@@ -156,6 +157,8 @@ async fn search_text(
     // Wait for the worker without holding a workspace connection.
     let embedded =
         crate::workers::query_embedding::embed_query(ctx, tenant_id, workspace_id, text).await;
+    // Stored vectors from another endpoint are not comparable with the query, even before the reindex replaces them.
+    let source = super::workspace_workspaces::effective_vector_source(ctx, workspace_id).await?;
     super::iam::session::WorkspaceSession::read(
         ctx,
         actor.clone(),
@@ -170,11 +173,9 @@ async fn search_text(
                 return Err(search_generation_changed());
             }
             let embedded = embedded?;
-            if revisions
-                .2
-                .as_ref()
-                .is_some_and(|expected| expected != &embedded.model)
-            {
+            if revisions.2.as_ref().is_some_and(|expected| {
+                expected != &embedded.model || !source.accepts(revisions.3.as_deref())
+            }) {
                 return Err(search_generation_changed());
             }
             let index = index_state(txn, workspace_id, revision).await?;

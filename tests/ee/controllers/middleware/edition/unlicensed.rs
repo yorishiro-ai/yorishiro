@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use loco_rs::app::AppContext;
+use loco_rs::app::{AppContext, Hooks};
 use loco_rs::{TestServer, task::Vars};
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::{Value, json};
@@ -433,6 +433,128 @@ async fn community_templates_of_other_tenants_are_shared_only_while_licensed() {
             .add_header("Authorization", &auth)
             .await
             .assert_status_ok();
+    })
+    .await;
+}
+
+/// Vectors from the workspace's own endpoint are not comparable with the deployment's, although model, width and prefix agree.
+#[tokio::test]
+async fn a_lapse_replaces_vectors_from_another_endpoint_and_a_new_licence_brings_them_back() {
+    assert_vector_source_follows_the_licence(false).await;
+}
+
+#[tokio::test]
+async fn an_own_endpoint_that_is_the_deployment_endpoint_is_not_reindexed() {
+    assert_vector_source_follows_the_licence(true).await;
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+async fn assert_vector_source_follows_the_licence(same_endpoint: bool) {
+    const MODEL: &str = "shared-model";
+    let (deployment, deployment_server, deployment_inputs) =
+        crate::http_stub::keyword_provider(8).await;
+    let (_, own_server, _) = crate::http_stub::keyword_provider(8).await;
+    let own_url = if same_endpoint {
+        deployment_server.url.clone()
+    } else {
+        own_server.url.clone()
+    };
+    drop(deployment);
+    let overrides = [
+        unlicensed(),
+        (
+            "settings.embedding.base_url",
+            deployment_server.url.clone().into(),
+        ),
+        ("settings.embedding.model", MODEL.into()),
+        ("settings.embedding.dimensions", 8.into()),
+    ];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        ctx.shared_store
+            .insert::<Arc<dyn EmbeddingProvider>>(Arc::new(crate::http_stub::openai_provider(
+                &deployment_server.url,
+                MODEL,
+                8,
+            )));
+        install_licence(&ctx, "pro");
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let workspace = tenant.workspace_id;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let mut worker_ctx = ctx.clone();
+        let tag = WorkerTarget::Shared.queue();
+        let queue = crate::requests::jobs::queue_for_tag(&mut worker_ctx, tag.clone()).await;
+        let running = queue.clone();
+        let worker = tokio::spawn(async move { running.run(vec![tag]).await });
+        let idle = async || {
+            crate::requests::jobs::wait_until("embedding jobs", std::time::Duration::from_secs(30), || async {
+                for job in ["reindex", "startup_reindex", "embedding_sync"] {
+                    if crate::has_active_job(&ctx.db, job, workspace).await.unwrap() {
+                        return None;
+                    }
+                }
+                Some(())
+            })
+            .await;
+        };
+        let stamp = async || {
+            workspace_workspaces::Entity::find_by_id(workspace)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        // A scan is what the scheduler runs; answers whether it queued a reindex.
+        let scan = async || {
+            let before = stamp().await.embedding_revision;
+            yorishiro::workers::startup_reindex::run_metadata_scan(&ctx)
+                .await
+                .unwrap();
+            idle().await;
+            stamp().await.embedding_revision != before
+        };
+        let search = async || request.get("/api/search?query_text=alpha").add_header("Authorization", &auth).await;
+
+        crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
+        request.put("/api/workspace/embedding-provider").add_header("Authorization", &auth)
+            .json(&json!({"base_url": own_url, "model": MODEL, "api_key": "own-key",
+                "dimensions": 8, "send_dimensions_param": false}))
+            .await.assert_status(axum::http::StatusCode::NO_CONTENT);
+        idle().await;
+        crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"alpha"}})).await;
+        idle().await;
+        let recorded = (!same_endpoint).then(|| own_url.clone());
+        assert_eq!(stamp().await.embedding_source, recorded);
+        search().await.assert_status_ok();
+        assert!(!scan().await, "nothing differs while licensed");
+
+        expire(&ctx);
+        if !same_endpoint {
+            // Before any reindex, the deployment's query vector must not rank the stored ones.
+            search().await.assert_status(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let sent = deployment_inputs.lock().unwrap().len();
+        assert_eq!(scan().await, !same_endpoint);
+        assert_eq!(stamp().await.embedding_source, None);
+        search().await.assert_status_ok();
+        if !same_endpoint {
+            assert!(deployment_inputs.lock().unwrap().len() > sent);
+        }
+        assert!(!scan().await);
+
+        install_licence(&ctx, "pro");
+        assert_eq!(scan().await, !same_endpoint);
+        assert_eq!(stamp().await.embedding_source, recorded);
+        search().await.assert_status_ok();
+        let kept = request.get("/api/workspace/embedding-provider").add_header("Authorization", &auth).await;
+        assert_eq!(kept.json::<Value>()["base_url"], own_url);
+
+        App::on_shutdown(&worker_ctx).await;
+        queue.shutdown().unwrap();
+        worker.await.unwrap().unwrap();
+        queue.close().await.unwrap();
     })
     .await;
 }
