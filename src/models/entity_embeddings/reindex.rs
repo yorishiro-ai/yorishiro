@@ -66,16 +66,10 @@ pub(crate) async fn reindex_document(
             .await?,
         ),
     };
-    let entity_type_def = schema
-        .definition
-        .entity_types
-        .get(&record.entity_type)
-        .ok_or_else(|| {
-            YorishiroError::not_found(format!(
-                "entity_type '{}' is not defined in schema '{}'",
-                record.entity_type, schema.definition.name
-            ))
-        })?;
+    let entity_type_def = crate::models::entity_entities::resolve_entity_type(
+        &schema.definition,
+        &record.entity_type,
+    )?;
 
     Ok(super::write::compose_embedding_text(
         entity_type_def,

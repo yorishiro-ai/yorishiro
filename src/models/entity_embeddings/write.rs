@@ -174,7 +174,7 @@ async fn sync_embedding(
                 .into(),
             )
         })?;
-        super::stamp::stamp_workspace_embedding(
+        crate::models::workspace_workspaces::stamp_embedding_if_missing(
             conn,
             workspace_id,
             provider.model_name(),
@@ -209,16 +209,10 @@ pub(crate) async fn sync_embedding_for_snapshot(
         record.schema_version,
     )
     .await?;
-    let entity_type_def = schema
-        .definition
-        .entity_types
-        .get(&record.entity_type)
-        .ok_or_else(|| {
-            YorishiroError::not_found(format!(
-                "entity_type '{}' is not defined in schema '{}'",
-                record.entity_type, schema.definition.name
-            ))
-        })?;
+    let entity_type_def = crate::models::entity_entities::resolve_entity_type(
+        &schema.definition,
+        &record.entity_type,
+    )?;
 
     sync_embedding(
         conn,

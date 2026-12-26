@@ -220,15 +220,6 @@ pub async fn enqueue_for_class(ctx: &AppContext, args: EmbeddingSyncArgs) -> loc
         .map(|_| ())
 }
 
-pub(crate) async fn enqueue_after_write(
-    ctx: &AppContext,
-    workspace_id: Uuid,
-    entity_id: Uuid,
-    txn: &sea_orm::DatabaseTransaction,
-) -> Result<(), YorishiroError> {
-    super::dispatch::dispatch_embeddings(ctx, workspace_id, [entity_id], txn).await
-}
-
 /// Routes once for the whole batch; each entity still gets its own outbox record in `txn`.
 pub(crate) async fn enqueue_many_after_write(
     ctx: &AppContext,

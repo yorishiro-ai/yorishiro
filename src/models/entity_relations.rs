@@ -208,22 +208,8 @@ async fn target_state(
     workspace_id: Uuid,
     target_id: Uuid,
 ) -> Result<Option<TargetState>, YorishiroError> {
-    use crate::models::_entities::entity_entities::{Column, Entity as Entities};
-    let row = Entities::find()
-        .select_only()
-        .columns([
-            Column::Id,
-            Column::Version,
-            Column::UpdatedAt,
-            Column::StaleBasis,
-        ])
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Id.eq(target_id))
-        .into_model::<TargetStateRow>()
-        .one(conn)
-        .await
-        .internal()?;
-    Ok(row.map(TargetState::from))
+    let mut states = target_states_for_workspaces(conn, &[workspace_id], &[target_id]).await?;
+    Ok(states.remove(&target_id))
 }
 
 async fn target_states_for_workspaces(

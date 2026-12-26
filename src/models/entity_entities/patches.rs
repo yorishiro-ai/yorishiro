@@ -130,10 +130,10 @@ pub(crate) async fn patch_each_for_actor(
                 )
                 .await;
                 let written = match written {
-                    Ok(record) => crate::workers::embedding_sync::enqueue_after_write(
+                    Ok(record) => crate::workers::embedding_sync::enqueue_many_after_write(
                         ctx,
                         workspace_id,
-                        record.id,
+                        vec![record.id],
                         &savepoint,
                     )
                     .await

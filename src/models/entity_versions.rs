@@ -426,8 +426,13 @@ pub(crate) async fn restore_for_actor(
                 quotas.entities,
             )
             .await?;
-            crate::workers::embedding_sync::enqueue_after_write(ctx, workspace_id, entity_id, txn)
-                .await?;
+            crate::workers::embedding_sync::enqueue_many_after_write(
+                ctx,
+                workspace_id,
+                vec![entity_id],
+                txn,
+            )
+            .await?;
             Ok(record)
         },
     )

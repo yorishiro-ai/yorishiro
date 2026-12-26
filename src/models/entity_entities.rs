@@ -48,13 +48,13 @@ pub(crate) use migration::fill_defaults;
 pub use migration::{drift, migration_dry_run};
 pub(crate) use migration::{drift_for_actor, migration_dry_run_for_actor};
 pub(crate) use operations::check_entity_quota;
-pub(crate) use operations::create_at_schema_version;
 pub(crate) use operations::create_for_actor;
 pub(crate) use operations::get_for_actor;
 pub(crate) use operations::list_for_actor;
 pub(crate) use operations::page_for_actor;
 pub(crate) use operations::update_if_token_matches;
 pub(crate) use operations::{BulkPatchInput, bulk_patch_for_actor};
+pub(crate) use operations::{SchemaVersion, insert_entity};
 pub(crate) use operations::{delete_counting, delete_for_actor, update_for_actor};
 
 pub(crate) async fn workspace_for_actor(
