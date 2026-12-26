@@ -74,7 +74,8 @@ fn legacy_columns(policy: &Json) -> Option<[String; 3]> {
     let [federated] = fields(principal, ["Federated"])?;
     let [equals] = fields(condition, ["StringEquals"])?;
     let issuer = one(federated)?.as_str()?;
-    // A key names the issuer's host, as the role validator requires, or everything after the scheme, as `up` writes it.
+    // A key names the issuer's host, as the role validator requires, or what `up` writes:
+    // everything after a lowercase scheme, or the whole issuer when the scheme is not lowercase.
     let rest = issuer.split_once("://").map_or(issuer, |(_, rest)| rest);
     let host = rest.split('/').next().unwrap_or(rest);
     let equals = equals.as_object().filter(|keys| keys.len() == 2)?;
@@ -82,7 +83,9 @@ fn legacy_columns(policy: &Json) -> Option<[String; 3]> {
         equals.iter().find_map(|(key, value)| {
             let (prefix, found) = key.rsplit_once(':')?;
             (found == name
-                && (prefix.eq_ignore_ascii_case(host) || prefix.eq_ignore_ascii_case(rest)))
+                && [host, rest, issuer]
+                    .iter()
+                    .any(|accepted| prefix.eq_ignore_ascii_case(accepted)))
             .then_some(value)
         })
     };

@@ -1698,6 +1698,8 @@ async fn iam_role_rollback_refuses_trust_policies_the_legacy_columns_cannot_hold
         let with_path = [
             ("https://Issuer.example/realm", "issuer.example"),
             ("https://issuer.example/other", "issuer.example/other"),
+            // `up` strips a lowercase scheme only, so an uppercase one stays in the key.
+            ("HTTPS://issuer.example/upper", "HTTPS://issuer.example/upper"),
         ]
         .map(|(issuer, prefix)| (uuid::Uuid::now_v7(), issuer, prefix));
         for (id, issuer, prefix) in with_path {
