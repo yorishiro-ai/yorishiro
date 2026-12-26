@@ -18,7 +18,7 @@ async fn record_references(
     AuthContext(actor): AuthContext,
     Json(body): Json<RecordReferencesRequest>,
 ) -> Result<StatusCode, ApiError> {
-    entity_reference_counts::record_for_actor(&ctx, &actor, body.into()).await?;
+    entity_reference_counts::record_for_actor(&ctx, &actor, body.references).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

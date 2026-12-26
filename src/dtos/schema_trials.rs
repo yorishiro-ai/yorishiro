@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::models::schema_trials::{TrialInput, TrialQuery, TrialStatus};
+use crate::models::schema_trials::{TrialQuery, TrialStatus};
 
 /// One time the existing types or choices did not fit.
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -21,20 +21,6 @@ pub(crate) struct RecordTrialRequest {
     pub(crate) reason: String,
     /// A record that showed the gap.
     pub(crate) entity_id: Option<Uuid>,
-}
-
-impl From<RecordTrialRequest> for TrialInput {
-    fn from(request: RecordTrialRequest) -> Self {
-        Self {
-            entity_type: request.entity_type,
-            field: request.field,
-            choice: request.choice,
-            description: request.description,
-            scene: request.scene,
-            reason: request.reason,
-            entity_id: request.entity_id,
-        }
-    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

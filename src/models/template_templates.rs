@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::dtos::template_library::CreateTemplateRequest;
 use crate::error::OptionExt;
 pub use crate::models::_entities::template_templates::{ActiveModel, Column, Entity, Model};
 use sea_orm::entity::prelude::*;
@@ -353,23 +354,6 @@ pub(crate) async fn resolve_template_definition(
     Ok((template.definition, template.id))
 }
 
-/// Input for creating a new template.
-/// `visibility` is not settable here: every template starts as tenant-private.
-#[derive(Clone, serde::Deserialize)]
-pub(crate) struct CreateTemplateInput {
-    pub title: String,
-    pub description: Option<String>,
-    pub definition: MetaSchemaDefinition,
-    #[serde(default)]
-    pub categories: Vec<String>,
-    pub listing_description: Option<String>,
-    #[serde(default)]
-    pub listing_tags: Vec<String>,
-    pub resource_tags: BTreeMap<String, String>,
-    pub locale: Option<String>,
-    pub author: Option<String>,
-}
-
 /// Input for updating an existing template.
 /// Omitted fields leave the existing value unchanged.
 #[derive(Clone, serde::Deserialize)]
@@ -387,11 +371,12 @@ pub struct UpdateTemplateInput {
     pub locale: crate::dtos::common::NullableUpdate<String>,
 }
 
+/// `visibility` is not an input: every template starts as tenant-private.
 pub(crate) async fn create_template(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
     created_by: Option<Uuid>,
-    input: CreateTemplateInput,
+    input: CreateTemplateRequest,
 ) -> Result<TemplateRecord, YorishiroError> {
     schema_schemas::metaschema::validate_definition(&input.definition)?;
     let definition = serde_json::to_value(&input.definition).internal()?;
@@ -451,7 +436,7 @@ pub(crate) async fn get_as(
 pub(crate) async fn create_as(
     db: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
-    input: CreateTemplateInput,
+    input: CreateTemplateRequest,
 ) -> Result<TemplateRecord, YorishiroError> {
     let txn = crate::models::iam::access::begin_tenant(
         db,

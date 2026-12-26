@@ -19,7 +19,7 @@ async fn record_schema_trial(
     Json(body): Json<RecordTrialRequest>,
 ) -> Result<Json<TrialSummary>, ApiError> {
     Ok(Json(
-        schema_trials::record_for_actor(&ctx, &actor, body.into()).await?,
+        schema_trials::record_for_actor(&ctx, &actor, body).await?,
     ))
 }
 

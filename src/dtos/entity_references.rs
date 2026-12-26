@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::models::entity_reference_counts::{ReferenceInput, ReferenceOutcome};
+use crate::models::entity_reference_counts::ReferenceOutcome;
 
 /// One declared reference outcome, for one record.
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -19,21 +19,6 @@ pub(crate) struct ReferenceDeclaration {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct RecordReferencesRequest {
     pub(crate) references: Vec<ReferenceDeclaration>,
-}
-
-impl From<RecordReferencesRequest> for Vec<ReferenceInput> {
-    fn from(request: RecordReferencesRequest) -> Self {
-        request
-            .references
-            .into_iter()
-            .map(|reference| ReferenceInput {
-                entity_id: reference.entity_id,
-                scene: reference.scene,
-                outcome: reference.outcome,
-                version: reference.version,
-            })
-            .collect()
-    }
 }
 
 /// Query of the batch summary: either `entity_ids`, or an inventory of the workspace's records.

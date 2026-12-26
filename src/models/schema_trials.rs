@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 use super::schema_trial_sightings as sightings;
+use crate::dtos::schema_trials::RecordTrialRequest;
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 
 pub use super::_entities::schema_trials::{ActiveModel, Column, Entity, Model};
@@ -39,18 +40,6 @@ db_enum! {
         /// Set aside and kept, so a later recurrence is visible.
         Shelved = "shelved",
     }
-}
-
-/// What is being tried: a type, a field of a type, or one choice of a field.
-pub struct TrialInput {
-    pub entity_type: String,
-    pub field: Option<String>,
-    pub choice: Option<String>,
-    pub description: Option<String>,
-    pub scene: String,
-    pub reason: String,
-    /// A record that showed the gap.
-    pub entity_id: Option<Uuid>,
 }
 
 /// One reason the existing classification did not fit, with how often and where it was given.
@@ -106,9 +95,9 @@ fn require_text(name: &str, value: &str, max: usize) -> Result<(), YorishiroErro
 }
 
 /// Drops surrounding whitespace, so one subject or scene is not counted twice for how it was typed.
-fn trimmed(input: TrialInput) -> TrialInput {
+fn trimmed(input: RecordTrialRequest) -> RecordTrialRequest {
     let trim = |value: String| value.trim().to_owned();
-    TrialInput {
+    RecordTrialRequest {
         entity_type: trim(input.entity_type),
         field: input.field.map(trim),
         choice: input.choice.map(trim),
@@ -119,7 +108,7 @@ fn trimmed(input: TrialInput) -> TrialInput {
     }
 }
 
-fn validate(input: &TrialInput) -> Result<(), YorishiroError> {
+fn validate(input: &RecordTrialRequest) -> Result<(), YorishiroError> {
     require_text("entity_type", &input.entity_type, MAX_NAME_CHARS)?;
     for (name, value) in [("field", &input.field), ("choice", &input.choice)] {
         if let Some(value) = value {
@@ -151,7 +140,7 @@ fn validate(input: &TrialInput) -> Result<(), YorishiroError> {
 pub(crate) async fn record_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
-    input: TrialInput,
+    input: RecordTrialRequest,
 ) -> Result<TrialSummary, YorishiroError> {
     let input = trimmed(input);
     validate(&input)?;
@@ -211,7 +200,7 @@ async fn require_record(
 async fn find_or_create(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    input: &TrialInput,
+    input: &RecordTrialRequest,
 ) -> Result<Model, YorishiroError> {
     let field = input.field.clone().unwrap_or_default();
     let choice = input.choice.clone().unwrap_or_default();
