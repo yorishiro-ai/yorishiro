@@ -156,6 +156,15 @@ async fn verify_history_adoption(uri: &str, later: usize) {
     Migrator::up(&db, None).await.unwrap();
     assert_eq!(recorded_versions(&db).await, names);
     Migrator::status(&db).await.unwrap();
+    // Recording a pending migration without running it would leave its schema missing.
+    for probe in [
+        "SELECT assume_role_policy FROM iam_roles",
+        "SELECT oauth_key_id FROM access_keys",
+        "SELECT listing_tags FROM template_templates",
+        "SELECT last_at FROM entity_reference_counts",
+    ] {
+        db.execute_unprepared(probe).await.unwrap();
+    }
     db.close().await.unwrap();
 }
 
