@@ -104,11 +104,17 @@ pub(crate) async fn resolve(
             &settings.provider_allowed_networks,
         ),
     );
-    Ok(Some(Arc::new(StoredKeyProvider(provider))))
+    Ok(Some(Arc::new(StoredKeyProvider {
+        provider,
+        store: Arc::downgrade(&ctx.shared_store),
+    })))
 }
 
 /// The provider built from a workspace's stored key, held to that row when its vectors are published.
-struct StoredKeyProvider(OpenAiCompatibleProvider);
+struct StoredKeyProvider {
+    provider: OpenAiCompatibleProvider,
+    store: std::sync::Weak<loco_rs::app::SharedStore>,
+}
 
 #[async_trait]
 impl EmbeddingProvider for StoredKeyProvider {
@@ -117,6 +123,11 @@ impl EmbeddingProvider for StoredKeyProvider {
         txn: &sea_orm::DatabaseTransaction,
         workspace_id: Uuid,
     ) -> Result<(), YorishiroError> {
+        if !edition::active_in_weak(&self.store) {
+            return Err(YorishiroError::conflict(
+                "the licence lapsed; resolve the embedding provider again",
+            ));
+        }
         if let Some(stored) = Entity::find_by_id(workspace_id).one(txn).await.internal()?
             && (stored.model != self.model_name()
                 || usize::try_from(stored.dimensions).ok() != Some(self.dimensions())
@@ -130,27 +141,27 @@ impl EmbeddingProvider for StoredKeyProvider {
     }
 
     fn document_prefix(&self) -> &str {
-        self.0.document_prefix()
+        self.provider.document_prefix()
     }
 
     fn availability(&self) -> crate::services::embedding::EmbeddingProviderAvailability {
-        self.0.availability()
+        self.provider.availability()
     }
 
     fn dimensions(&self) -> usize {
-        self.0.dimensions()
+        self.provider.dimensions()
     }
 
     fn model_name(&self) -> String {
-        self.0.model_name()
+        self.provider.model_name()
     }
 
     fn count_tokens(&self, text: &str) -> u32 {
-        self.0.count_tokens(text)
+        self.provider.count_tokens(text)
     }
 
     async fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, YorishiroError> {
-        self.0.embed_batch(texts).await
+        self.provider.embed_batch(texts).await
     }
 
     async fn embed_as(
@@ -158,7 +169,7 @@ impl EmbeddingProvider for StoredKeyProvider {
         kind: crate::services::embedding::EmbedKind,
         text: &str,
     ) -> Result<Vec<f32>, YorishiroError> {
-        self.0.embed_as(kind, text).await
+        self.provider.embed_as(kind, text).await
     }
 }
 

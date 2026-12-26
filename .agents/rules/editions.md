@@ -70,6 +70,7 @@ An invalid enterprise setting stops a licensed start only.
 A missing, invalid or expired `YORISHIRO_LICENSE_KEY` does not stop an Enterprise start.
 Stored enterprise data is kept and applies again once a licence is active.
 Queued work and persisted worker targets are not rewritten; the job runs with the base behaviour.
+Once the licence lapses, new work from every workspace targets shared compute, so a deployment serving only tenant or official targets then requires a shared worker.
 
 | Capability | CE build | EE without a licence | EE with a licence |
 |---|---|---|---|
