@@ -1,3 +1,4 @@
+mod previews;
 mod query_embedding_requests;
 mod queue_job_lifecycles;
 
