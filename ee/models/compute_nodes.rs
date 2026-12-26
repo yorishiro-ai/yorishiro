@@ -213,9 +213,5 @@ pub(super) fn validate_model(version: &str) -> Result<(), YorishiroError> {
 }
 
 pub(super) fn invalid(message: &str) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: Vec::new(),
-        hint: String::new(),
-    }
+    YorishiroError::invalid_input(message, String::new())
 }

@@ -385,11 +385,10 @@ pub(crate) async fn simulate_principal_policy(
                 return Err(YorishiroError::not_found("resource was not found"));
             }
             if !action.applies_to(target) {
-                return Err(YorishiroError::ValidationFailed {
-                    message: "the resource is not of the kind this action applies to".into(),
-                    details: vec![],
-                    hint: "use the tenant YRN or * for tenant actions, and a workspace YRN or * for workspace actions".into(),
-                });
+                return Err(YorishiroError::invalid_input(
+                    "the resource is not of the kind this action applies to",
+                    "use the tenant YRN or * for tenant actions, and a workspace YRN or * for workspace actions",
+                ));
             }
             if let Resource::Workspace { workspace_id, .. } = target
                 && crate::models::workspace_workspaces::get_workspace_tenant(&txn, workspace_id)

@@ -65,11 +65,10 @@ impl TryFrom<SummaryQuery> for crate::models::entity_reference_counts::SummarySe
             || query.page.limit.is_some()
             || query.page.offset.is_some();
         match query.entity_ids {
-            Some(_) if narrowed => Err(crate::YorishiroError::ValidationFailed {
-                message: "entity_ids cannot be combined with inventory filters".into(),
-                details: vec![],
-                hint: "pass entity_ids alone, or omit it and use the filters".into(),
-            }),
+            Some(_) if narrowed => Err(crate::YorishiroError::invalid_input(
+                "entity_ids cannot be combined with inventory filters",
+                "pass entity_ids alone, or omit it and use the filters",
+            )),
             Some(ids) => Ok(Self::Ids(ids)),
             None => Ok(Self::Inventory(
                 crate::models::entity_reference_counts::InventoryQuery {

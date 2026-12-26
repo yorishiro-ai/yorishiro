@@ -42,7 +42,7 @@ pub(crate) fn apply_changes(
         let mut seen = std::collections::BTreeSet::new();
         for key in changes.keys() {
             if !seen.insert(key.to_lowercase()) {
-                return Err(invalid(
+                return Err(YorishiroError::invalid_input(
                     format!("tag key '{key}' is given twice, differing only in case"),
                     "send each key once",
                 ));
@@ -69,7 +69,7 @@ pub(crate) fn apply_changes(
         }
     }
     if next.len() > MAX_TAGS {
-        return Err(invalid(
+        return Err(YorishiroError::invalid_input(
             format!("a resource can have at most {MAX_TAGS} tags"),
             "remove a tag first, or send null for a key to delete it",
         ));
@@ -94,14 +94,6 @@ pub(crate) fn from_map(
     Ok(value)
 }
 
-fn invalid(message: String, hint: &str) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message,
-        details: vec![],
-        hint: hint.into(),
-    }
-}
-
 fn allowed(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, ' ' | '_' | '.' | ':' | '/' | '=' | '+' | '-' | '@')
 }
@@ -109,7 +101,7 @@ fn allowed(c: char) -> bool {
 fn validate_key(key: &str) -> Result<(), YorishiroError> {
     let length = key.chars().count();
     if length == 0 || length > MAX_KEY_CHARS || !key.chars().all(allowed) {
-        return Err(invalid(
+        return Err(YorishiroError::invalid_input(
             format!("a tag key must contain 1 to {MAX_KEY_CHARS} characters: {CHARSET}"),
             "shorten the key or remove the other characters",
         ));
@@ -118,7 +110,7 @@ fn validate_key(key: &str) -> Result<(), YorishiroError> {
         .get(..RESERVED_PREFIX.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(RESERVED_PREFIX))
     {
-        return Err(invalid(
+        return Err(YorishiroError::invalid_input(
             format!("tag keys starting with '{RESERVED_PREFIX}' are reserved"),
             "choose another key",
         ));
@@ -128,7 +120,7 @@ fn validate_key(key: &str) -> Result<(), YorishiroError> {
 
 fn validate_value(key: &str, value: &str) -> Result<(), YorishiroError> {
     if value.chars().count() > MAX_VALUE_CHARS || !value.chars().all(allowed) {
-        return Err(invalid(
+        return Err(YorishiroError::invalid_input(
             format!(
                 "the value of tag '{key}' must contain 0 to {MAX_VALUE_CHARS} characters: {CHARSET}"
             ),

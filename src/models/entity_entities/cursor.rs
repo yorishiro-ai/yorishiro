@@ -66,11 +66,10 @@ impl EntityCursor {
         dir: SortDirection,
     ) -> Result<Self, YorishiroError> {
         let invalid = |problem: &str| {
-            YorishiroError::ValidationFailed {
-            message: format!("cursor is not valid: {problem}"),
-            details: vec![],
-            hint: "pass next_cursor from the previous page unchanged, with the same order_by and order".into(),
-        }
+            YorishiroError::invalid_input(
+                format!("cursor is not valid: {problem}"),
+                "pass next_cursor from the previous page unchanged, with the same order_by and order",
+            )
         };
         let bytes = URL_SAFE_NO_PAD
             .decode(text)

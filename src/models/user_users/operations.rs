@@ -215,15 +215,14 @@ pub(crate) async fn update_user(
         }
         let range = crate::models::access_keys::IAM_USER_SESSION_SECONDS_RANGE;
         if !range.contains(&seconds) {
-            return Err(YorishiroError::ValidationFailed {
-                message: format!(
+            return Err(YorishiroError::invalid_input(
+                format!(
                     "session_seconds must be between {} and {}",
                     range.start(),
                     range.end()
                 ),
-                details: vec![],
-                hint: "choose a lifetime between 1 hour and 90 days".into(),
-            });
+                "choose a lifetime between 1 hour and 90 days",
+            ));
         }
     }
     let mut active: ActiveModel = user.into();
@@ -356,13 +355,10 @@ fn validate_tenant_credentials(user_name: &str, password: &str) -> Result<(), Yo
 
 fn validate_password(password: &str) -> Result<(), YorishiroError> {
     if password.chars().count() < MIN_TENANT_PASSWORD_CHARS {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!(
-                "password must contain at least {MIN_TENANT_PASSWORD_CHARS} characters"
-            ),
-            details: vec![],
-            hint: "choose a longer password".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("password must contain at least {MIN_TENANT_PASSWORD_CHARS} characters"),
+            "choose a longer password",
+        ));
     }
     Ok(())
 }

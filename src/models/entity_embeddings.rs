@@ -52,22 +52,20 @@ pub(crate) fn validate_vector(
         || vector.len() != expected_dimensions
         || vector.iter().any(|value| !value.is_finite())
     {
-        return Err(crate::YorishiroError::ValidationFailed {
-            message: format!(
+        return Err(crate::YorishiroError::invalid_input(
+            format!(
                 "embedding vector must contain {expected_dimensions} finite values, got {} values",
                 vector.len()
             ),
-            details: vec![],
-            hint: "configure the provider to return its declared embedding dimensions".into(),
-        });
+            "configure the provider to return its declared embedding dimensions",
+        ));
     }
     // Cosine distance to a vector with no direction is undefined, so a search would silently drop every row it touches.
     if vector.iter().all(|value| *value == 0.0) {
-        return Err(crate::YorishiroError::ValidationFailed {
-            message: "embedding vector must not be all zeros".into(),
-            details: vec![],
-            hint: "the provider returned an empty embedding; check its model and input".into(),
-        });
+        return Err(crate::YorishiroError::invalid_input(
+            "embedding vector must not be all zeros",
+            "the provider returned an empty embedding; check its model and input",
+        ));
     }
     Ok(())
 }

@@ -153,16 +153,14 @@ async fn insert_entity(
 
     // Before resolving the schema, so an empty workspace is told it is empty rather than reporting the schema as not found.
     if crate::models::workspace_workspaces::is_schema_pending(conn, workspace_id).await? {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!(
+        return Err(YorishiroError::invalid_input(
+            format!(
                 "workspace '{workspace_id}' has no schema yet, so there is nothing to \
                  validate this entity against"
             ),
-            details: vec![],
-            hint: "create a schema first: POST /api/schemas, or the create_schema tool. \
-                   GET /api/template-library lists the templates, including the official ones."
-                .to_string(),
-        });
+            "create a schema first: POST /api/schemas, or the create_schema tool. \
+                   GET /api/template-library lists the templates, including the official ones.",
+        ));
     }
 
     let schema = match version {
@@ -733,13 +731,10 @@ pub(crate) async fn bulk_patch_for_actor(
     let target = match actor.workspace_id {
         Some(workspace_id) => WorkspaceTarget::Workspace(workspace_id),
         None => WorkspaceTarget::Entity(input.entity_ids.first().copied().ok_or_else(|| {
-            YorishiroError::ValidationFailed {
-                message: "no workspace is selected".into(),
-                details: vec![],
-                hint:
-                    "send the workspace id in the workspace header when the selection is a filter"
-                        .into(),
-            }
+            YorishiroError::invalid_input(
+                "no workspace is selected",
+                "send the workspace id in the workspace header when the selection is a filter",
+            )
         })?),
     };
     let updated = WorkspaceSession::run(
@@ -886,11 +881,10 @@ async fn bulk_targets(
             .internal()?,
     };
     if ids.len() > MAX_BULK_PATCH {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("a bulk patch writes at most {MAX_BULK_PATCH} records"),
-            details: vec![],
-            hint: "narrow the filter or split the patch into several calls".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("a bulk patch writes at most {MAX_BULK_PATCH} records"),
+            "narrow the filter or split the patch into several calls",
+        ));
     }
     Ok(ids)
 }

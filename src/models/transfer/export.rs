@@ -117,14 +117,12 @@ impl Write for ExportBuffer {
 }
 
 fn export_too_large() -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: format!(
+    YorishiroError::invalid_input(
+        format!(
             "workspace export exceeds the limit of {MAX_JSONL_MIB} MiB or {MAX_EXPORT_RECORDS} records"
         ),
-        details: vec![],
-        hint: "use the paginated schema, entity and relation list APIs for larger workspaces"
-            .into(),
-    }
+        "use the paginated schema, entity and relation list APIs for larger workspaces",
+    )
 }
 
 /// Opens the caller's read session and exports the workspace as JSON Lines.

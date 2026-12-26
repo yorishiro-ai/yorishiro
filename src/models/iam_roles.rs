@@ -126,9 +126,8 @@ impl Model {
 }
 
 fn invalid(message: &str) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: Vec::new(),
-        hint: "provide an OIDC trust policy and a tenant-local IAM policy".into(),
-    }
+    YorishiroError::invalid_input(
+        message,
+        "provide an OIDC trust policy and a tenant-local IAM policy",
+    )
 }

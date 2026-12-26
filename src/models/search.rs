@@ -581,18 +581,16 @@ pub(crate) async fn check_query_width(
     if let Some(expected) = dimensions
         && usize::try_from(expected).ok() != Some(vector_len)
     {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("workspace expects {expected} dimensions, query has {vector_len}"),
-            details: vec![],
-            hint: "reindex the workspace with the selected embedding provider".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("workspace expects {expected} dimensions, query has {vector_len}"),
+            "reindex the workspace with the selected embedding provider",
+        ));
     }
     if vector_len == 0 {
-        return Err(YorishiroError::ValidationFailed {
-            message: "query embedding must not be empty".into(),
-            details: vec![],
-            hint: "configure a provider that returns a nonempty vector".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "query embedding must not be empty",
+            "configure a provider that returns a nonempty vector",
+        ));
     }
     Ok(())
 }

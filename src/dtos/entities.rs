@@ -192,11 +192,10 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
             (None, None) => None,
             (Some(field), Some(date)) if !field.trim().is_empty() => Some((field, date)),
             _ => {
-                return Err(crate::YorishiroError::ValidationFailed {
-                    message: "provide both a non-empty due_date_field and due_on_or_before".into(),
-                    details: Vec::new(),
-                    hint: "due_on_or_before uses YYYY-MM-DD".into(),
-                });
+                return Err(crate::YorishiroError::invalid_input(
+                    "provide both a non-empty due_date_field and due_on_or_before",
+                    "due_on_or_before uses YYYY-MM-DD",
+                ));
             }
         };
         Ok(Self {

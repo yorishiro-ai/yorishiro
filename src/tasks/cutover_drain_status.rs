@@ -21,14 +21,12 @@ impl Task for CutoverDrainStatus {
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
         let timeout_seconds = vars.cli_arg("timeout_seconds").unwrap_or("0");
-        let timeout =
-            timeout_seconds
-                .parse::<u32>()
-                .map_err(|_| YorishiroError::ValidationFailed {
-                    message: "timeout_seconds is not an unsigned integer".into(),
-                    details: vec![],
-                    hint: "use 0 for a single check".into(),
-                })?;
+        let timeout = timeout_seconds.parse::<u32>().map_err(|_| {
+            YorishiroError::invalid_input(
+                "timeout_seconds is not an unsigned integer",
+                "use 0 for a single check",
+            )
+        })?;
         let timeout = Duration::from_secs(u64::from(timeout));
         let deadline = Instant::now() + timeout;
 

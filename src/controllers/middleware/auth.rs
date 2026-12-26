@@ -73,11 +73,10 @@ pub(crate) fn header_pairs(headers: &HeaderMap) -> Result<Vec<(String, String)>,
         match value.to_str() {
             Ok(value) => pairs.push((name.as_str().to_owned(), value.to_owned())),
             Err(_) if name == "x-tenant-id" || name == WORKSPACE_HEADER => {
-                return Err(YorishiroError::ValidationFailed {
-                    message: format!("{name} is not a valid UUID"),
-                    details: Vec::new(),
-                    hint: "send a UUID or omit the header".into(),
-                });
+                return Err(YorishiroError::invalid_input(
+                    format!("{name} is not a valid UUID"),
+                    "send a UUID or omit the header",
+                ));
             }
             Err(_) => {}
         }
@@ -195,18 +194,17 @@ pub(crate) struct DefaultAuthenticator;
 fn requested_workspace(headers: &[(String, String)]) -> Result<Option<Uuid>, YorishiroError> {
     let mut requested = None;
     for (_, value) in headers.iter().filter(|(name, _)| name == WORKSPACE_HEADER) {
-        let workspace =
-            Uuid::parse_str(value.trim()).map_err(|_| YorishiroError::ValidationFailed {
-                message: format!("{WORKSPACE_HEADER} is not a valid UUID"),
-                details: Vec::new(),
-                hint: "send one workspace UUID or omit the header".into(),
-            })?;
+        let workspace = Uuid::parse_str(value.trim()).map_err(|_| {
+            YorishiroError::invalid_input(
+                format!("{WORKSPACE_HEADER} is not a valid UUID"),
+                "send one workspace UUID or omit the header",
+            )
+        })?;
         if requested.is_some_and(|previous| previous != workspace) {
-            return Err(YorishiroError::ValidationFailed {
-                message: format!("conflicting {WORKSPACE_HEADER} values"),
-                details: Vec::new(),
-                hint: "send one workspace UUID".into(),
-            });
+            return Err(YorishiroError::invalid_input(
+                format!("conflicting {WORKSPACE_HEADER} values"),
+                "send one workspace UUID",
+            ));
         }
         requested = Some(workspace);
     }
@@ -277,12 +275,12 @@ impl<'a> RequestAuth<'a> {
             .or_internal("Authenticator missing")?;
         let ctx = authenticator.authenticate(self.app, key, request).await?;
         for (_, value) in headers.iter().filter(|(name, _)| name == "x-tenant-id") {
-            let tenant_id =
-                Uuid::parse_str(value.trim()).map_err(|_| YorishiroError::ValidationFailed {
-                    message: "x-tenant-id is not a valid UUID".into(),
-                    details: Vec::new(),
-                    hint: "send the tenant's UUID or omit the header".into(),
-                })?;
+            let tenant_id = Uuid::parse_str(value.trim()).map_err(|_| {
+                YorishiroError::invalid_input(
+                    "x-tenant-id is not a valid UUID",
+                    "send the tenant's UUID or omit the header",
+                )
+            })?;
             if tenant_id != ctx.tenant_id {
                 return Err(YorishiroError::Unauthenticated);
             }

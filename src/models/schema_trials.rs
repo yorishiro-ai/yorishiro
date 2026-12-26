@@ -95,17 +95,9 @@ pub struct TrialQuery {
     pub page: crate::models::pagination::ListParams,
 }
 
-fn refuse(message: impl Into<String>, hint: impl Into<String>) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: vec![],
-        hint: hint.into(),
-    }
-}
-
 fn require_text(name: &str, value: &str, max: usize) -> Result<(), YorishiroError> {
     if value.trim().is_empty() || value.chars().count() > max {
-        return Err(refuse(
+        return Err(YorishiroError::invalid_input(
             format!("{name} must hold 1 to {max} characters"),
             format!("shorten or fill in {name}"),
         ));
@@ -135,7 +127,7 @@ fn validate(input: &TrialInput) -> Result<(), YorishiroError> {
         }
     }
     if input.choice.is_some() && input.field.is_none() {
-        return Err(refuse(
+        return Err(YorishiroError::invalid_input(
             "a choice needs the field it belongs to",
             "pass field together with choice",
         ));
@@ -144,7 +136,7 @@ fn validate(input: &TrialInput) -> Result<(), YorishiroError> {
         require_text("description", description, MAX_TEXT_CHARS)?;
     }
     if input.scene.split_whitespace().count() != 1 {
-        return Err(refuse(
+        return Err(YorishiroError::invalid_input(
             format!("scene '{}' is not one word", input.scene),
             "use a single word such as 'chat' or 'search'",
         ));

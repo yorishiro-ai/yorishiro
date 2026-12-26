@@ -50,11 +50,7 @@ pub async fn import_jsonl(
 
 /// A line-level validation error that names the offending line.
 fn invalid_line(line_no: usize, message: &str, hint: &str) -> YorishiroError {
-    YorishiroError::ValidationFailed {
-        message: format!("line {line_no}: {message}"),
-        details: vec![],
-        hint: hint.into(),
-    }
+    YorishiroError::invalid_input(format!("line {line_no}: {message}"), hint)
 }
 
 /// The source schema body's fixed name, when a restored workspace may take it.
@@ -148,14 +144,13 @@ pub(crate) async fn import_with_quota(
             continue;
         }
 
-        let record: ExportRecord =
-            serde_json::from_str(line).map_err(|err| YorishiroError::ValidationFailed {
-                message: format!("line {line_no}: invalid JSONL record: {err}"),
-                details: vec![],
-                hint: "each line must be a JSON object of the form \
-                       {\"kind\":\"schema\"|\"entity\"|\"relation\",\"record\":{...}}"
-                    .into(),
-            })?;
+        let record: ExportRecord = serde_json::from_str(line).map_err(|err| {
+            YorishiroError::invalid_input(
+                format!("line {line_no}: invalid JSONL record: {err}"),
+                "each line must be a JSON object of the form \
+                       {\"kind\":\"schema\"|\"entity\"|\"relation\",\"record\":{...}}",
+            )
+        })?;
 
         match record {
             ExportRecord::Schema(schema) => {
@@ -235,11 +230,10 @@ fn reject_duplicate(
     line_no: usize,
 ) -> Result<(), YorishiroError> {
     if ids.contains_key(&id) {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("line {line_no}: duplicate source {kind} ID {id}"),
-            details: vec![],
-            hint: "each source schema or entity ID may appear only once per record kind".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("line {line_no}: duplicate source {kind} ID {id}"),
+            "each source schema or entity ID may appear only once per record kind",
+        ));
     }
     Ok(())
 }

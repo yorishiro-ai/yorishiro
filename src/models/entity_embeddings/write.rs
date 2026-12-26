@@ -139,17 +139,15 @@ async fn sync_embedding(
     if let Some(expected) = chain.workspace_model.as_ref()
         && expected.as_str() != provider.model_name()
     {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!(
+        return Err(YorishiroError::invalid_input(
+            format!(
                 "this workspace expects model {expected:?}, but the configured embedding \
                  provider is {:?}",
                 provider.model_name()
             ),
-            details: vec![],
-            hint: "point the deployment at the workspace's effective model, or use \
-                   POST /api/migration-jobs/reindex to switch it over"
-                .into(),
-        });
+            "point the deployment at the workspace's effective model, or use \
+                   POST /api/migration-jobs/reindex to switch it over",
+        ));
     }
 
     let written = embed_and_write(

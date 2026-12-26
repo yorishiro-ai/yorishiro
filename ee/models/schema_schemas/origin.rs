@@ -67,13 +67,11 @@ fn check_relation_merge(
     let Some(message) = relation_merge_blocker(base, upstream, local) else {
         return Ok(());
     };
-    Err(YorishiroError::ValidationFailed {
-        message: message.into(),
-        details: vec![],
-        hint: "apply the relation changes to the local schema before merging this revision, or \
-               accept the upstream definition"
-            .into(),
-    })
+    Err(YorishiroError::invalid_input(
+        message,
+        "apply the relation changes to the local schema before merging this revision, or \
+               accept the upstream definition",
+    ))
 }
 
 /// The three definitions a merge compares, resolved together so preview and apply refuse on the same grounds.
@@ -96,27 +94,24 @@ async fn merge_sides(
 
     // `create_schema` installs the merge result as the new active version, so merging an archived version would resurrect an abandoned definition.
     if schema.status != schema_schemas::SchemaStatus::Active {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!(
+        return Err(YorishiroError::invalid_input(
+            format!(
                 "schema '{schema_id}' is {} and cannot be merged into",
                 schema.status
             ),
-            details: vec![],
-            hint: format!(
+            format!(
                 "merge the active version of '{}' instead; GET /api/schemas lists it",
                 schema.name
             ),
-        });
+        ));
     }
 
     let Some(template_id) = schema.origin_template_id else {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("schema '{schema_id}' does not follow a template"),
-            details: vec![],
-            hint: "only a schema created from a template library entry can be merged; create \
-                   one with POST /api/schemas and a template_id"
-                .to_string(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("schema '{schema_id}' does not follow a template"),
+            "only a schema created from a template library entry can be merged; create \
+                   one with POST /api/schemas and a template_id",
+        ));
     };
 
     // The publisher takes this lock before changing the template and marking subscribers pending.

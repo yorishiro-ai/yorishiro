@@ -274,11 +274,10 @@ async fn current_source<C: ConnectionTrait>(
     .await?
     .or_not_found("source schema was not found")?;
     if source.status != schema_schemas::SchemaStatus::Active.as_db_str() {
-        return Err(YorishiroError::ValidationFailed {
-            message: "the source schema version must be active".into(),
-            details: vec![],
-            hint: "use the current active schema version".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "the source schema version must be active",
+            "use the current active schema version",
+        ));
     }
     Ok(source)
 }
@@ -401,11 +400,10 @@ pub async fn create<C: ConnectionTrait>(
     input: CreateInput,
 ) -> Result<ForkRecord, YorishiroError> {
     if input.source_workspace_id == workspace_id {
-        return Err(YorishiroError::ValidationFailed {
-            message: "a workspace cannot fork itself".into(),
-            details: vec![],
-            hint: "choose a schema from another workspace in the same tenant".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "a workspace cannot fork itself",
+            "choose a schema from another workspace in the same tenant",
+        ));
     }
     let target = crate::models::workspace_workspaces::get_workspace(conn, workspace_id).await?;
     if target.tenant_id != tenant_id {
@@ -483,11 +481,10 @@ pub async fn update<C: ConnectionTrait>(
     input: UpdateInput,
 ) -> Result<ForkRecord, YorishiroError> {
     if input.definition.is_some() == input.action.is_some() {
-        return Err(YorishiroError::ValidationFailed {
-            message: "provide exactly one of definition or action=follow".into(),
-            details: vec![],
-            hint: "local updates use definition; synchronization uses action=follow".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "provide exactly one of definition or action=follow",
+            "local updates use definition; synchronization uses action=follow",
+        ));
     }
     crate::db::lock_for_update(conn, &format!("schema-fork:{workspace_id}:{fork_id}"))
         .await
@@ -505,11 +502,10 @@ pub async fn update<C: ConnectionTrait>(
         (definition, None)
     } else {
         if input.action.as_deref() != Some("follow") {
-            return Err(YorishiroError::ValidationFailed {
-                message: "the only supported fork action is follow".into(),
-                details: vec![],
-                hint: "use action=follow".into(),
-            });
+            return Err(YorishiroError::invalid_input(
+                "the only supported fork action is follow",
+                "use action=follow",
+            ));
         }
         if fork.customized && !input.force {
             return Err(YorishiroError::Conflict {

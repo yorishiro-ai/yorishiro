@@ -21,10 +21,11 @@ impl Task for InspectCreditReservations {
             .cli_arg("offset")
             .unwrap_or("0")
             .parse::<i64>()
-            .map_err(|_| YorishiroError::ValidationFailed {
-                message: "offset is not an integer".into(),
-                details: vec![],
-                hint: "provide the number of reservations to skip".into(),
+            .map_err(|_| {
+                YorishiroError::invalid_input(
+                    "offset is not an integer",
+                    "provide the number of reservations to skip",
+                )
             })?;
         let reservations =
             open_reservations(&ctx.db, workspace_id, ListParams::new(None, Some(offset))).await?;

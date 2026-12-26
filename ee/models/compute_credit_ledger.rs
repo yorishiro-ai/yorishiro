@@ -43,11 +43,10 @@ pub async fn earn(
     amount: i64,
 ) -> Result<(), YorishiroError> {
     if amount <= 0 {
-        return Err(YorishiroError::ValidationFailed {
-            message: "earn amount must be positive".into(),
-            details: vec![],
-            hint: "use spend for debit events".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "earn amount must be positive",
+            "use spend for debit events",
+        ));
     }
     insert_row(conn, workspace_id, amount, TransactionType::Earn, None).await
 }
@@ -59,11 +58,10 @@ pub async fn spend(
     amount: i64,
 ) -> Result<(), YorishiroError> {
     if amount <= 0 {
-        return Err(YorishiroError::ValidationFailed {
-            message: "spend amount must be positive".into(),
-            details: vec![],
-            hint: "use earn for credit events".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            "spend amount must be positive",
+            "use earn for credit events",
+        ));
     }
     insert_row(conn, workspace_id, -amount, TransactionType::Spend, None).await
 }

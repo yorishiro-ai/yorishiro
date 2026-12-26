@@ -101,15 +101,14 @@ pub(crate) fn session_seconds(requested: Option<u32>) -> Result<u32, YorishiroEr
     if SESSION_SECONDS_RANGE.contains(&seconds) {
         return Ok(seconds);
     }
-    Err(YorishiroError::ValidationFailed {
-        message: format!(
+    Err(YorishiroError::invalid_input(
+        format!(
             "duration_seconds must be between {} and {}",
             SESSION_SECONDS_RANGE.start(),
             SESSION_SECONDS_RANGE.end()
         ),
-        details: vec![],
-        hint: "omit duration_seconds to use the default lifetime".into(),
-    })
+        "omit duration_seconds to use the default lifetime",
+    ))
 }
 
 pub(crate) fn user_session_seconds(
@@ -412,12 +411,12 @@ impl AuthContext {
 
     /// Requires the authorization or authentication flow to have resolved a workspace.
     pub fn require_workspace(&self) -> Result<Uuid, YorishiroError> {
-        self.workspace_id
-            .ok_or_else(|| YorishiroError::ValidationFailed {
-                message: "this operation requires a workspace".into(),
-                details: Vec::new(),
-                hint: format!("select a workspace with workspace_id or {WORKSPACE_HEADER}"),
-            })
+        self.workspace_id.ok_or_else(|| {
+            YorishiroError::invalid_input(
+                "this operation requires a workspace",
+                format!("select a workspace with workspace_id or {WORKSPACE_HEADER}"),
+            )
+        })
     }
 }
 

@@ -49,12 +49,12 @@ async fn provision(
         return Ok(existing.id);
     }
 
-    let email = email.ok_or_else(|| YorishiroError::ValidationFailed {
-        message: "the identity provider did not return an email claim".into(),
-        details: vec![],
-        hint: "this OAuth provider/app registration must be configured to release the 'email' \
-               claim"
-            .into(),
+    let email = email.ok_or_else(|| {
+        YorishiroError::invalid_input(
+            "the identity provider did not return an email claim",
+            "this OAuth provider/app registration must be configured to release the 'email' \
+               claim",
+        )
     })?;
 
     let user = match create_oauth_user(conn, email, display_name, provider, subject_id).await {

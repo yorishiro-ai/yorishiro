@@ -85,21 +85,19 @@ pub(crate) async fn record_for_actor(
     use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 
     if references.is_empty() || references.len() > MAX_REFERENCES {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("declare between 1 and {MAX_REFERENCES} references"),
-            details: vec![],
-            hint: "split a larger batch into several calls".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("declare between 1 and {MAX_REFERENCES} references"),
+            "split a larger batch into several calls",
+        ));
     }
     if let Some(bad) = references
         .iter()
         .find(|reference| reference.scene.split_whitespace().count() != 1)
     {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("scene '{}' is not one word", bad.scene),
-            details: vec![],
-            hint: "use a single word such as 'chat' or 'search'".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("scene '{}' is not one word", bad.scene),
+            "use a single word such as 'chat' or 'search'",
+        ));
     }
 
     // A selected workspace wins; otherwise the first record names it.
@@ -353,11 +351,10 @@ pub(crate) async fn summaries_for_actor(
     };
 
     if entity_ids.is_empty() || entity_ids.len() > MAX_REFERENCES {
-        return Err(YorishiroError::ValidationFailed {
-            message: format!("read between 1 and {MAX_REFERENCES} records"),
-            details: vec![],
-            hint: "split a larger set into several calls".into(),
-        });
+        return Err(YorishiroError::invalid_input(
+            format!("read between 1 and {MAX_REFERENCES} records"),
+            "split a larger set into several calls",
+        ));
     }
     // A selected workspace wins; otherwise the first record names it.
     let target = actor.workspace_id.map_or(

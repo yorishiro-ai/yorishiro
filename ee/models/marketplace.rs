@@ -181,10 +181,11 @@ impl TemplateVersionStatus {
     }
 
     pub fn parse_publish(value: &str) -> Result<Self, YorishiroError> {
-        Self::from_db_str(value).ok_or_else(|| YorishiroError::ValidationFailed {
-            message: format!("unknown publish status '{value}'"),
-            details: Vec::new(),
-            hint: "use one of: draft, pre, stable".into(),
+        Self::from_db_str(value).ok_or_else(|| {
+            YorishiroError::invalid_input(
+                format!("unknown publish status '{value}'"),
+                "use one of: draft, pre, stable",
+            )
         })
     }
 }
@@ -921,11 +922,10 @@ fn validate_version_definition(definition: &Value) -> Result<(), YorishiroError>
     use crate::models::schema_schemas::metaschema::{MetaSchemaDefinition, validate_definition};
 
     let definition = MetaSchemaDefinition::deserialize(definition).map_err(|error| {
-        YorishiroError::ValidationFailed {
-            message: format!("invalid template definition: {error}"),
-            details: Vec::new(),
-            hint: "provide a schema definition with name and entity_types".into(),
-        }
+        YorishiroError::invalid_input(
+            format!("invalid template definition: {error}"),
+            "provide a schema definition with name and entity_types",
+        )
     })?;
     validate_definition(&definition)
 }
