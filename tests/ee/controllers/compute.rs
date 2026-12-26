@@ -113,8 +113,12 @@ async fn inspect_node(ctx: &AppContext, node_id: &str) -> Value {
         serde_yaml::to_string(&config).unwrap(),
     )
     .unwrap();
-    let signed = ctx.config.settings.as_ref().unwrap()["licence_key"]
-        .as_str()
+    let signed = ctx
+        .config
+        .initializers
+        .as_ref()
+        .and_then(|initializers| initializers.get("licence_key"))
+        .and_then(Value::as_str)
         .is_some_and(|key| !key.is_empty());
     let vars = loco_rs::task::Vars::from_cli_args(vec![("node_id".into(), node_id.to_owned())]);
     let node_id = format!("node_id:{node_id}");
