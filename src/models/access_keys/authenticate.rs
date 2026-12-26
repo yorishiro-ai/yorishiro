@@ -6,6 +6,7 @@ use super::{
 };
 
 /// What a verified credential says about its owner, before the workspace is resolved.
+#[derive(FromQueryResult)]
 struct ResolvedKey {
     id: Uuid,
     tenant_id: Uuid,
@@ -47,12 +48,6 @@ impl Entity {
         presented_key: &PresentedCredential<'_>,
     ) -> Result<ResolvedKey, YorishiroError> {
         use sea_orm::sea_query::{Alias, Expr, Func, Query};
-        #[derive(FromQueryResult)]
-        struct Credential {
-            id: Uuid,
-            tenant_id: Uuid,
-            user_id: Option<Uuid>,
-        }
         let (hash, kind) = presented_key.hash_and_kind();
         let query = Query::select()
             .columns(["id", "tenant_id", "user_id"].map(Alias::new))
@@ -66,16 +61,11 @@ impl Entity {
             .to_owned();
         let conn =
             sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.tenant.pool().clone());
-        let row = Credential::find_by_statement(conn.get_database_backend().build(&query))
+        ResolvedKey::find_by_statement(conn.get_database_backend().build(&query))
             .one(&conn)
             .await
-            .internal()?;
-        row.map(|row| ResolvedKey {
-            id: row.id,
-            tenant_id: row.tenant_id,
-            user_id: row.user_id,
-        })
-        .ok_or(YorishiroError::Unauthenticated)
+            .internal()?
+            .ok_or(YorishiroError::Unauthenticated)
     }
 
     /// SQLite equivalent of [`Self::credential`], for a deployment with no `DbHandle`.
@@ -96,37 +86,25 @@ impl Entity {
 
     /// Resolves the requested workspace and the caller's membership on the control-plane connection.
     ///
-    /// The workspace is `requested_workspace` when it belongs to the tenant, otherwise none.
+    /// A `requested_workspace` that does not belong to the tenant is refused as not found.
     async fn authorized(
         app: &loco_rs::app::AppContext,
         key: ResolvedKey,
         requested_workspace: Option<Uuid>,
     ) -> Result<AuthContext, YorishiroError> {
         let conn = crate::db::identity_connection(app)?;
-        let workspace_id =
-            Self::resolve_key_workspace(&conn, key.tenant_id, requested_workspace).await?;
+        if let Some(requested) = requested_workspace {
+            crate::models::iam::access::require_tenant_workspace(&conn, key.tenant_id, requested)
+                .await?;
+        }
         AuthContext {
             access_key_id: key.id,
-            workspace_id,
+            workspace_id: requested_workspace,
             tenant_id: key.tenant_id,
             user_id: key.user_id,
         }
         .with_current_membership(&conn)
         .await
-    }
-
-    /// The requested workspace, when it belongs to the credential's tenant.
-    async fn resolve_key_workspace(
-        conn: &impl ConnectionTrait,
-        tenant_id: Uuid,
-        requested: Option<Uuid>,
-    ) -> Result<Option<Uuid>, YorishiroError> {
-        if let Some(requested) = requested {
-            crate::models::iam::access::require_tenant_workspace(conn, tenant_id, requested)
-                .await?;
-            return Ok(Some(requested));
-        }
-        Ok(None)
     }
 
     /// Verifies an `AWS4-HMAC-SHA256` request and resolves the key that signed it.

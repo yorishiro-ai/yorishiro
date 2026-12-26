@@ -59,12 +59,9 @@ impl Model {
             actor,
             Action::ListAttachedGroupPolicies,
             async |txn| {
-                if crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
+                crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
                     .await?
-                    .is_none()
-                {
-                    return Err(YorishiroError::not_found("IAM group was not found"));
-                }
+                    .or_not_found("IAM group was not found")?;
                 let ids = Entity::find()
                     .filter(Column::TenantId.eq(actor.tenant_id))
                     .filter(Column::GroupId.eq(group_id))
@@ -93,12 +90,9 @@ impl Model {
     ) -> Result<(), YorishiroError> {
         use crate::models::iam::policy::Action;
         crate::models::iam::access::run_tenant(db, actor, Action::AttachGroupPolicy, async |txn| {
-            if crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
+            crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
                 .await?
-                .is_none()
-            {
-                return Err(YorishiroError::not_found("IAM group was not found"));
-            }
+                .or_not_found("IAM group was not found")?;
             let policy = crate::models::iam_policies::Model::find(txn, actor.tenant_id, policy_id)
                 .await?
                 .or_not_found("IAM policy was not found")?;

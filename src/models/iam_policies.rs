@@ -327,8 +327,16 @@ impl Model {
         user_id: Uuid,
     ) -> Result<Vec<EffectivePolicy>, YorishiroError> {
         let rows = Self::for_user(conn, tenant_id, user_id).await?;
-        let views = Self::views(conn, tenant_id, rows).await?;
-        Ok(views
+        Self::effective(conn, tenant_id, rows).await
+    }
+
+    async fn effective(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        rows: Vec<Self>,
+    ) -> Result<Vec<EffectivePolicy>, YorishiroError> {
+        Ok(Self::views(conn, tenant_id, rows)
+            .await?
             .into_iter()
             .map(|view| EffectivePolicy {
                 id: view.id,
@@ -395,15 +403,7 @@ impl Model {
             .map(|attachment| attachment.policy_id)
             .collect();
         let rows = Self::stored_or_managed(conn, tenant_id, &ids).await?;
-        let views = Self::views(conn, tenant_id, rows).await?;
-        Ok(views
-            .into_iter()
-            .map(|view| EffectivePolicy {
-                id: view.id,
-                name: view.name,
-                document: view.document,
-            })
-            .collect())
+        Self::effective(conn, tenant_id, rows).await
     }
 
     /// Creates a policy whose first version, the default, holds `document`.
