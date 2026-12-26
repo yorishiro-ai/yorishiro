@@ -36,8 +36,22 @@ The force-quit signal bypasses graceful draining.
 These fixes do not make job effects exactly-once: application transactions and idempotence remain necessary.
 Do not mix patched and unpatched Redis workers during rollout: drain and replace the worker fleet because unpatched workers do not participate in attempt fencing.
 
+## Startup fixes
+
+`Hooks::configure_start(mode, config)` is an addition to upstream's trait, with a default that changes nothing.
+Loco 1.4.0 opens the database and queue connections before an application sees the parsed start mode, so it cannot choose what to connect to by mode.
+
+| ID | Change to upstream 1.4.0 | Where | Regression check |
+|---|---|---|---|
+| LS-01 | Call `configure_start` with the parsed `StartMode` and a mutable `Config` before any connection opens. | `app.rs` declares the hook. `create_app` in `boot.rs` and the CLI `start` command in `cli.rs` call it. | The worker start tests in `tests/integration/process_roles.rs`. |
+| LS-02 | The CLI builds the context once: `boot.rs` splits `open_context` (connections) from `after_context`, and `create_app` from `boot_context`, so `start` no longer creates a second context. | `boot.rs`, `cli.rs`. | The `yorishiro start` tests in `tests/integration/process_roles.rs`. |
+| LS-03 | `yorishiro version` prints without loading configuration or opening connections. | `cli.rs`. | `version_does_not_open_the_application_database`. |
+
+A CLI command other than `start` does not call `configure_start`.
+Yorishiro uses the hook to select the queues and the consumer role of a worker (`src/workers/start.rs`).
+
 ## Removal condition
 
-Replace this override with a published Loco release only when it contains equivalent atomic claim/reaper/completion fencing, payload-safe error logs, atomic enqueue and awaited resource cleanup.
+Replace this override with a published Loco release only when it contains equivalent atomic claim/reaper/completion fencing, payload-safe error logs, atomic enqueue, awaited resource cleanup and a startup hook that runs before connections open.
 Run the regression tests and the CE/EE queue topologies before deleting the override, source, patch and verifier together.
 No upstream issue or accepted upstream fix is implied by these local defect IDs.
