@@ -7,9 +7,20 @@ pub mod openai;
 pub(crate) const DEFAULT_EMBEDDING_DIMENSIONS: usize = 768;
 
 /// One spelling per endpoint: the scheme and host ignore case, and a trailing slash does not matter.
+/// Credentials and query strings are dropped, because a source is stored beside query results.
 fn identity(url: &str) -> String {
     reqwest::Url::parse(url)
-        .map_or_else(|_| url.to_owned(), String::from)
+        .map_or_else(
+            |_| url.to_owned(),
+            |mut parsed| {
+                // Both fail only for a URL without a host, which carries no credentials.
+                let _ = parsed.set_username("");
+                let _ = parsed.set_password(None);
+                parsed.set_query(None);
+                parsed.set_fragment(None);
+                parsed.into()
+            },
+        )
         .trim_end_matches('/')
         .to_owned()
 }
@@ -17,7 +28,7 @@ fn identity(url: &str) -> String {
 /// Which endpoint a provider's vectors come from: what to record with them, and which recorded values they compare with.
 ///
 /// The deployment's own endpoint is recorded as nothing, so moving it does not by itself replace any vectors.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct VectorSource {
     record: Option<String>,
     endpoint: Option<String>,

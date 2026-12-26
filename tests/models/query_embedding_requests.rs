@@ -4,6 +4,7 @@ use sea_orm::EntityTrait;
 use uuid::Uuid;
 use yorishiro::App;
 use yorishiro::models::query_embedding_requests::{Entity, QueryOutcome};
+use yorishiro::services::embedding::VectorSource;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
@@ -48,7 +49,7 @@ async fn a_request_moves_from_pending_to_ready_and_is_consumed_once() {
 
         let vector = vec![0.25_f32, -1.5, 3.0e-3, 1.0e7];
         assert!(
-            Entity::complete(&ctx.db, ws, id, &vector, "m")
+            Entity::complete(&ctx.db, ws, id, &vector, "m", &VectorSource::default())
                 .await
                 .unwrap()
         );
@@ -62,6 +63,7 @@ async fn a_request_moves_from_pending_to_ready_and_is_consumed_once() {
         assert_eq!(
             Entity::take(&ctx.db, ws, id).await.unwrap(),
             Some(QueryOutcome::Ready {
+                source: VectorSource::default(),
                 vector,
                 model: "m".into()
             })
@@ -122,7 +124,7 @@ async fn a_late_result_cannot_revive_an_expired_or_consumed_request() {
         .unwrap();
         assert!(Entity::expire(&ctx.db, ws, expired).await.unwrap());
         assert!(
-            !Entity::complete(&ctx.db, ws, expired, &[1.0], "m")
+            !Entity::complete(&ctx.db, ws, expired, &[1.0], "m", &VectorSource::default())
                 .await
                 .unwrap(),
             "the worker's late result is discarded"
@@ -143,7 +145,7 @@ async fn a_late_result_cannot_revive_an_expired_or_consumed_request() {
         .await
         .unwrap();
         assert!(
-            Entity::complete(&ctx.db, ws, consumed, &[1.0], "m")
+            Entity::complete(&ctx.db, ws, consumed, &[1.0], "m", &VectorSource::default())
                 .await
                 .unwrap()
         );
@@ -153,7 +155,7 @@ async fn a_late_result_cannot_revive_an_expired_or_consumed_request() {
         );
         Entity::take(&ctx.db, ws, consumed).await.unwrap();
         assert!(
-            !Entity::complete(&ctx.db, ws, consumed, &[2.0], "m")
+            !Entity::complete(&ctx.db, ws, consumed, &[2.0], "m", &VectorSource::default())
                 .await
                 .unwrap(),
             "a consumed request cannot be completed again"
@@ -177,7 +179,7 @@ async fn concurrent_consumers_share_one_result() {
         .await
         .unwrap();
         assert!(
-            Entity::complete(&ctx.db, ws, id, &[1.0, 2.0], "m")
+            Entity::complete(&ctx.db, ws, id, &[1.0, 2.0], "m", &VectorSource::default())
                 .await
                 .unwrap()
         );
@@ -227,7 +229,7 @@ async fn a_request_is_invisible_to_another_workspace() {
                 .is_none()
         );
         assert!(
-            !Entity::complete(&ctx.db, theirs, id, &[1.0], "m")
+            !Entity::complete(&ctx.db, theirs, id, &[1.0], "m", &VectorSource::default())
                 .await
                 .unwrap()
         );

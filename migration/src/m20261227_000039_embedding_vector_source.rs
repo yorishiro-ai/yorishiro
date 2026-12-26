@@ -1,9 +1,10 @@
 //! Records which endpoint produced a workspace's vectors, so vectors from two endpoints are never searched together.
 //! `NULL` means the deployment's own endpoint.
+//! A query embedding request carries the source of the provider that answered it, so the search compares that and not a later one.
 
 use sea_orm_migration::prelude::*;
 
-use super::helpers::use_transaction;
+use super::helpers::{json_col, use_transaction};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -38,10 +39,26 @@ impl MigrationTrait for Migration {
             .get_connection()
             .execute_unprepared(BACKFILL)
             .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("query_embedding_requests"))
+                    .add_column(json_col(manager, Alias::new("vector_source")))
+                    .to_owned(),
+            )
+            .await?;
         Ok(())
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("query_embedding_requests"))
+                    .drop_column(Alias::new("vector_source"))
+                    .to_owned(),
+            )
+            .await?;
         manager
             .alter_table(
                 Table::alter()
