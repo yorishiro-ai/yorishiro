@@ -1,22 +1,44 @@
 pub use sea_orm_migration::prelude::*;
-use sea_orm_migration::seaql_migrations;
 mod helpers;
-mod m20261224_000000_tenancy;
-mod m20261224_000001_workspaces;
-mod m20261224_000002_iam;
-mod m20261224_000003_schemas;
-mod m20261224_000004_entities;
-mod m20261224_000005_operations;
-mod m20261224_000006_compute;
+mod m20261020_000000_tenancy;
+mod m20261020_000001_workspaces;
+mod m20261020_000002_templates;
+mod m20261020_000003_schemas;
+mod m20261020_000004_access_keys;
+mod m20261020_000005_entities;
+mod m20261020_000006_entity_extras;
+mod m20261020_000007_billing;
+mod m20261020_000008_workspace_credentials;
+mod m20261020_000009_operations;
+mod m20261020_000010_workspace_schema_forks;
+mod m20261020_000011_workspace_schema_fork_heads;
+mod m20261020_000012_inference;
+mod m20261020_000013_queue_jobs;
+mod m20261020_000014_entity_embeddings;
+mod m20261118_000015_iam;
+mod m20261121_000016_workspace_list_rls;
+mod m20261127_000017_api_events;
+mod m20261203_000018_queue_operations;
+mod m20261204_000019_credential_kind;
+mod m20261204_000020_compute;
+mod m20261207_000021_delete_path_indexes;
+mod m20261207_000022_drop_prefix_indexes;
+mod m20261209_000023_fork_source_latest;
+mod m20261210_000024_drop_inference;
+mod m20261211_000025_names_and_tags;
+mod m20261211_000026_embedding_results;
+mod m20261212_000027_schema_identity;
+mod m20261212_000028_entity_versioning;
+mod m20261212_000029_marketplace_schema_sources;
+mod m20261215_000030_schema_name_lookup;
+mod m20261217_000031_session_credentials;
+mod m20261218_000032_memory_provenance;
+mod m20261222_000033_iam_roles;
+mod m20261222_000034_auth_credentials;
+mod m20261222_000035_template_marketplace_metadata;
+mod m20261223_000036_entity_evidence;
 mod m20261225_000037_schema_trials;
 mod m20261225_000038_entity_retention;
-/// The first baseline migration; every applied version that sorts before it belongs to the history the baseline replaced.
-const BASELINE_START: &str = "m20261224_000000_tenancy";
-/// Where the baseline sorts before; later migrations are not part of it.
-const BASELINE_END: &str = "m20261225";
-/// The last migration of the replaced history.
-const LAST_REPLACED: &str = "m20261223_000036_entity_evidence";
-
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -50,7 +72,6 @@ impl MigratorTrait for Migrator {
                 )
                 .await?;
             }
-            adopt_replaced_history(&txn).await?;
             Migrations::up(&txn, steps).await?;
             txn.commit().await
         }
@@ -62,69 +83,6 @@ impl MigratorTrait for Migrator {
         }
         applied
     }
-
-    /// The framework reports a replaced version as a missing migration file, so say what to do instead.
-    async fn status<C>(db: &C) -> Result<(), DbErr>
-    where
-        C: ConnectionTrait,
-    {
-        if replaced_history(db).await?.is_some() {
-            tracing::warn!(target: "yorishiro::migration", "this database records the migration history the baseline replaced; `db migrate` adopts it and then applies any later migrations");
-            return Ok(());
-        }
-        Migrations::status(db).await
-    }
-}
-
-/// The time the replaced history was completed, if this database still records it.
-/// A history that stops short of its last migration cannot be upgraded here and is an error.
-async fn replaced_history<C: ConnectionTrait>(db: &C) -> Result<Option<i64>, DbErr> {
-    let applied = Migrations::get_migration_models(db).await?;
-    let mut replaced = applied
-        .iter()
-        .filter(|model| model.version.as_str() < BASELINE_START)
-        .peekable();
-    if replaced.peek().is_none() {
-        return Ok(None);
-    }
-    replaced
-        .find(|model| model.version == LAST_REPLACED)
-        .map(|model| Some(model.applied_at))
-        .ok_or_else(|| {
-            DbErr::Migration(format!(
-                "this database stops before migration {LAST_REPLACED} and this build cannot upgrade it; first migrate it with a build that ends there, such as 0.100.1~pre.20261225.1, then upgrade to this one"
-            ))
-        })
-}
-
-/// Records the baseline as applied in place of the history it replaces, whose schema it equals.
-/// It runs inside the boot fence, so one process rewrites the rows and the others find them rewritten.
-async fn adopt_replaced_history<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
-    let Some(applied_at) = replaced_history(db).await? else {
-        return Ok(());
-    };
-    db.execute(
-        &Query::delete()
-            .from_table(seaql_migrations::Entity)
-            .and_where(Expr::col(seaql_migrations::Column::Version).lt(BASELINE_START))
-            .to_owned(),
-    )
-    .await?;
-    let mut insert = Query::insert()
-        .into_table(seaql_migrations::Entity)
-        .columns([
-            seaql_migrations::Column::Version,
-            seaql_migrations::Column::AppliedAt,
-        ])
-        .to_owned();
-    for migration in Migrations::migrations() {
-        if migration.name() < BASELINE_END {
-            insert.values_panic([migration.name().into(), applied_at.into()]);
-        }
-    }
-    db.execute(&insert).await?;
-    tracing::info!(target: "yorishiro::migration", "adopted the migration history as the baseline");
-    Ok(())
 }
 
 // Keeps the framework's migration execution without recursively entering our fence.
@@ -134,13 +92,43 @@ struct Migrations;
 impl MigratorTrait for Migrations {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         vec![
-            Box::new(m20261224_000000_tenancy::Migration),
-            Box::new(m20261224_000001_workspaces::Migration),
-            Box::new(m20261224_000002_iam::Migration),
-            Box::new(m20261224_000003_schemas::Migration),
-            Box::new(m20261224_000004_entities::Migration),
-            Box::new(m20261224_000005_operations::Migration),
-            Box::new(m20261224_000006_compute::Migration),
+            Box::new(m20261020_000000_tenancy::Migration),
+            Box::new(m20261020_000001_workspaces::Migration),
+            Box::new(m20261020_000002_templates::Migration),
+            Box::new(m20261020_000003_schemas::Migration),
+            Box::new(m20261020_000004_access_keys::Migration),
+            Box::new(m20261020_000005_entities::Migration),
+            Box::new(m20261020_000006_entity_extras::Migration),
+            Box::new(m20261020_000007_billing::Migration),
+            Box::new(m20261020_000008_workspace_credentials::Migration),
+            Box::new(m20261020_000009_operations::Migration),
+            Box::new(m20261020_000010_workspace_schema_forks::Migration),
+            Box::new(m20261020_000011_workspace_schema_fork_heads::Migration),
+            Box::new(m20261020_000012_inference::Migration),
+            Box::new(m20261020_000013_queue_jobs::Migration),
+            Box::new(m20261020_000014_entity_embeddings::Migration),
+            Box::new(m20261118_000015_iam::Migration),
+            Box::new(m20261121_000016_workspace_list_rls::Migration),
+            Box::new(m20261127_000017_api_events::Migration),
+            Box::new(m20261203_000018_queue_operations::Migration),
+            Box::new(m20261204_000019_credential_kind::Migration),
+            Box::new(m20261204_000020_compute::Migration),
+            Box::new(m20261207_000021_delete_path_indexes::Migration),
+            Box::new(m20261207_000022_drop_prefix_indexes::Migration),
+            Box::new(m20261209_000023_fork_source_latest::Migration),
+            Box::new(m20261210_000024_drop_inference::Migration),
+            Box::new(m20261211_000025_names_and_tags::Migration),
+            Box::new(m20261211_000026_embedding_results::Migration),
+            Box::new(m20261212_000027_schema_identity::Migration),
+            Box::new(m20261212_000028_entity_versioning::Migration),
+            Box::new(m20261212_000029_marketplace_schema_sources::Migration),
+            Box::new(m20261215_000030_schema_name_lookup::Migration),
+            Box::new(m20261217_000031_session_credentials::Migration),
+            Box::new(m20261218_000032_memory_provenance::Migration),
+            Box::new(m20261222_000033_iam_roles::Migration),
+            Box::new(m20261222_000034_auth_credentials::Migration),
+            Box::new(m20261222_000035_template_marketplace_metadata::Migration),
+            Box::new(m20261223_000036_entity_evidence::Migration),
             Box::new(m20261225_000037_schema_trials::Migration),
             Box::new(m20261225_000038_entity_retention::Migration),
             // inject-above (do not remove this comment)
