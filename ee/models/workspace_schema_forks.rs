@@ -654,24 +654,61 @@ pub(crate) async fn create_for_actor(
     .await
 }
 
+/// Runs one write on one fork.
+async fn write_for_actor<T>(
+    ctx: &loco_rs::app::AppContext,
+    actor: crate::models::access_keys::AuthContext,
+    fork_id: Uuid,
+    action: crate::models::iam::policy::Action,
+    op: impl AsyncFnOnce(&crate::models::iam::session::WorkspaceSession) -> Result<T, YorishiroError>,
+) -> Result<T, YorishiroError> {
+    let target = target_for_actor(&ctx.db, &actor, fork_id, action).await?;
+    // The action is checked here and not by the session, which reads an inferred workspace target with `GetWorkspace`.
+    // A permission revoked after `target_for_actor` would then answer not found to a caller who may read the fork.
+    let outcome = crate::models::iam::session::WorkspaceSession::run(
+        ctx,
+        actor.clone(),
+        target,
+        None,
+        async |session| {
+            let authorization = crate::models::iam::access::authorize_workspace_action(
+                session.txn(),
+                &ctx.db,
+                &session.ctx,
+                action,
+            )
+            .await?;
+            Ok((op(session).await?, authorization))
+        },
+    )
+    .await;
+    match outcome {
+        Ok((output, authorization)) => {
+            if let Some(authorization) = authorization {
+                authorization.commit().await.internal()?;
+            }
+            Ok(output)
+        }
+        Err(error @ YorishiroError::AccessDenied { .. }) => {
+            // Answers not found when the caller may no longer read the fork either.
+            target_for_actor(&ctx.db, &actor, fork_id, action).await?;
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) async fn update_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: crate::models::access_keys::AuthContext,
     fork_id: Uuid,
     input: UpdateInput,
 ) -> Result<ForkRecord, YorishiroError> {
-    let target = target_for_actor(
-        &ctx.db,
-        &actor,
-        fork_id,
-        crate::models::iam::policy::Action::UpdateSchemaFork,
-    )
-    .await?;
-    crate::models::iam::session::WorkspaceSession::run(
+    write_for_actor(
         ctx,
         actor,
-        target,
-        Some(crate::models::iam::policy::Action::UpdateSchemaFork),
+        fork_id,
+        crate::models::iam::policy::Action::UpdateSchemaFork,
         async |session| {
             update(
                 session.txn(),
@@ -691,18 +728,11 @@ pub(crate) async fn delete_for_actor(
     actor: crate::models::access_keys::AuthContext,
     fork_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    let target = target_for_actor(
-        &ctx.db,
-        &actor,
-        fork_id,
-        crate::models::iam::policy::Action::DeleteSchemaFork,
-    )
-    .await?;
-    crate::models::iam::session::WorkspaceSession::run(
+    write_for_actor(
         ctx,
         actor,
-        target,
-        Some(crate::models::iam::policy::Action::DeleteSchemaFork),
+        fork_id,
+        crate::models::iam::policy::Action::DeleteSchemaFork,
         async |session| {
             delete(
                 session.txn(),

@@ -1005,3 +1005,120 @@ async fn schema_fork_tools_match_rest_and_enforce_workspace_scope() {
         request.get(&format!("/api/schemas/{}", source["schema"]["schema_id"].as_str().unwrap())).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status_ok();
     }).await;
 }
+
+/// `PostgreSQL` grants advisory lock waiters in order, so a revocation queued behind the fork check lands before the session's check.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fork, one editor and the lock ordering that revokes between the two checks"
+)]
+async fn a_write_revoked_mid_request_is_refused_not_hidden() {
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    boot_request::<App, _, _>(|request, ctx| async move {
+        use sea_orm::{ConnectionTrait, TransactionTrait};
+        use yorishiro::models::_entities::iam_user_policy_attachments as attachments;
+
+        crate::requests::require_licence(&ctx);
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let root = format!("Bearer {root}");
+        let owner = format!("Bearer {}", tenant.api_key);
+        let source = request
+            .post("/api/schemas")
+            .add_header("Authorization", &owner)
+            .json(&fixtures::task_management())
+            .await;
+        source.assert_status(StatusCode::CREATED);
+        let source: serde_json::Value = source.json();
+        let target = fixtures::create_workspace(&ctx, tenant.tenant_id, "target").await;
+        let target_key = fixtures::issue_access_key(&ctx, target.id, tenant.owner_id).await;
+        let fork = request
+            .post("/api/schema-forks")
+            .add_header("Authorization", format!("Bearer {target_key}"))
+            .add_header("x-workspace-id", target.id.to_string())
+            .json(&serde_json::json!({
+                "source_workspace_id": tenant.workspace_id,
+                "source_schema_id": source["schema"]["schema_id"], "source_schema_version": 1
+            }))
+            .await;
+        fork.assert_status(StatusCode::CREATED);
+        let fork: serde_json::Value = fork.json();
+        let path = format!("/api/schema-forks/{}", fork["fork_id"].as_str().unwrap());
+
+        let user = fixtures::create_member(&request, &ctx, tenant.tenant_id, "editor").await;
+        let attach = async |name: &str, action: Action| {
+            let policy = fixtures::create_policy(
+                &request,
+                &root,
+                name,
+                &fixtures::policy_document("Allow", &[&action.qualified()], &["*".to_owned()]),
+            )
+            .await;
+            request
+                .put(&format!("/api/users/{}/policies/{policy}", user.id))
+                .add_header("Authorization", &root)
+                .await
+                .assert_status(StatusCode::NO_CONTENT);
+            fixtures::uuid(&serde_json::json!(policy))
+        };
+        attach("read-fork", Action::GetSchemaFork).await;
+        let delete = attach("delete-fork", Action::DeleteSchemaFork).await;
+        let editor = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, user.id).await;
+
+        let gate = ctx.db.begin().await.unwrap();
+        yorishiro::db::lock_tenant_membership(&gate, tenant.tenant_id)
+            .await
+            .unwrap();
+        let waiting = async |count: i64| {
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                loop {
+                    let row = ctx
+                        .db
+                        .query_one_raw(sea_orm::Statement::from_string(
+                            sea_orm::DbBackend::Postgres,
+                            "SELECT count(*) AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+                        ))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    if row.try_get::<i64>("", "waiting").unwrap() == count {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("lock waiters");
+        };
+        let call = request
+            .delete(&path)
+            .add_header("Authorization", format!("Bearer {editor}"));
+        let revoke = async {
+            waiting(1).await;
+            let writer = ctx.db.begin().await.unwrap();
+            tokio::join!(
+                async {
+                    yorishiro::db::lock_tenant_membership(&writer, tenant.tenant_id)
+                        .await
+                        .unwrap();
+                    attachments::Entity::delete_many()
+                        .filter(attachments::Column::PolicyId.eq(delete))
+                        .exec(&writer)
+                        .await
+                        .unwrap();
+                    writer.commit().await.unwrap();
+                },
+                async {
+                    waiting(2).await;
+                    gate.commit().await.unwrap();
+                }
+            );
+        };
+        let (response, ()) = tokio::join!(async { call.await }, revoke);
+        response.assert_status(StatusCode::FORBIDDEN);
+    })
+    .await;
+}
