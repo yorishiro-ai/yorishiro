@@ -540,9 +540,7 @@ pub(crate) async fn versioning(
         .await
         .internal()?
         .ok_or_else(|| YorishiroError::not_found("workspace was not found"))?;
-    WorkspaceVersioning::from_db_str(&raw).ok_or_else(|| {
-        YorishiroError::Internal(format!("unknown workspace versioning: {raw}").into())
-    })
+    WorkspaceVersioning::from_stored(&raw)
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -568,11 +566,7 @@ pub(crate) async fn versioning_for_actor(
         },
     )
     .await?;
-    let versioning = WorkspaceVersioning::from_db_str(&workspace.versioning).ok_or_else(|| {
-        YorishiroError::Internal(
-            format!("unknown workspace versioning: {}", workspace.versioning).into(),
-        )
-    })?;
+    let versioning = WorkspaceVersioning::from_stored(&workspace.versioning)?;
     txn.commit().await.internal()?;
     Ok(WorkspaceVersioningRecord {
         workspace_id,
@@ -604,11 +598,7 @@ pub(crate) async fn put_versioning_as(
         },
     )
     .await?;
-    let current = WorkspaceVersioning::from_db_str(&workspace.versioning).ok_or_else(|| {
-        YorishiroError::Internal(
-            format!("unknown workspace versioning: {}", workspace.versioning).into(),
-        )
-    })?;
+    let current = WorkspaceVersioning::from_stored(&workspace.versioning)?;
     let allowed = match (current, requested) {
         (
             WorkspaceVersioning::Disabled | WorkspaceVersioning::Suspended,
@@ -888,11 +878,7 @@ impl TryFrom<Model> for WorkspaceRecord {
             resource_tags: model.resource_tags,
             max_entities: model.max_entities,
             status,
-            versioning: WorkspaceVersioning::from_db_str(&model.versioning).ok_or_else(|| {
-                YorishiroError::Internal(
-                    format!("unknown workspace versioning: {}", model.versioning).into(),
-                )
-            })?,
+            versioning: WorkspaceVersioning::from_stored(&model.versioning)?,
             embedding_model: model.embedding_model,
             embedding_dimensions: model.embedding_dimensions,
             schema_id: None,
@@ -915,6 +901,15 @@ db_enum! {
         Disabled = "disabled",
         Enabled = "enabled",
         Suspended = "suspended",
+    }
+}
+
+impl WorkspaceVersioning {
+    /// An unknown stored value is an internal error, never a default.
+    fn from_stored(raw: &str) -> Result<Self, YorishiroError> {
+        Self::from_db_str(raw).ok_or_else(|| {
+            YorishiroError::Internal(format!("unknown workspace versioning: {raw}").into())
+        })
     }
 }
 
