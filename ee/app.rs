@@ -1,14 +1,18 @@
 //! `src/lib.rs` composes these contributions with the base application.
 //! Plan-based quotas, worker and embedding lookups, route, worker, MCP tool and task registration, and seeding are overlaid here.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use loco_rs::prelude::async_trait;
-use loco_rs::{Result, app::AppContext, task::Tasks};
+use loco_rs::{
+    Result,
+    app::{AppContext, SharedStore},
+    task::Tasks,
+};
 
 use crate::app::RouteMounts;
 use crate::controllers::mcp::McpToolSet;
-use crate::data::tenant_policy::DEFAULT_TENANT_CAP;
+use crate::data::tenant_policy::{DEFAULT_TENANT_CAP, TenantPolicy};
 use crate::edition::ee::controllers;
 use crate::edition::ee::controllers::middleware::edition;
 
@@ -52,35 +56,44 @@ pub(crate) fn compose_context(ctx: &AppContext) -> Result<()> {
         )),
     );
     ctx.shared_store.insert(worker_class);
+    controllers::openapi::swagger::install(ctx);
+    crate::edition::ee::models::template_templates::install_sharing(ctx);
     crate::edition::ee::initializers::queue::install(ctx)?;
     let settings = crate::data::settings::configured(ctx)?;
-    let cap = tenant_creation_cap(settings.max_tenants, ctx);
-    ctx.shared_store
-        .insert(crate::data::tenant_policy::TenantCap::new(cap));
+    let tenants: Arc<dyn TenantPolicy> =
+        Arc::new(LicensedTenantPolicy::new(settings.max_tenants, ctx));
+    ctx.shared_store.insert(tenants);
     Ok(())
 }
 
-/// Resolves the licensed tenant cap at use time so licence expiry takes effect.
-fn tenant_creation_cap(
+/// The configured tenant cap while a licence is active, and one tenant otherwise.
+struct LicensedTenantPolicy {
     configured: i32,
-    ctx: &AppContext,
-) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
-    // The cap is stored in the shared store, so a strong reference would keep the store alive.
-    let store = Arc::downgrade(&ctx.shared_store);
-    let licensed = move || edition::active_in_weak(&store);
-    if !licensed() && configured != DEFAULT_TENANT_CAP {
-        tracing::warn!(
-            "YORISHIRO_MAX_TENANTS is ignored without a valid enterprise licence; enforcing one tenant"
-        );
-    }
-    move || tenant_cap_for_licence(configured, licensed())
+    /// The policy is stored in the shared store, so a strong reference would keep the store alive.
+    store: Weak<SharedStore>,
 }
 
-fn tenant_cap_for_licence(configured: i32, licensed: bool) -> Option<i32> {
-    if licensed {
-        (configured > 0).then_some(configured)
-    } else {
-        Some(DEFAULT_TENANT_CAP)
+impl LicensedTenantPolicy {
+    fn new(configured: i32, ctx: &AppContext) -> Self {
+        if !edition::is_active(ctx) && configured != DEFAULT_TENANT_CAP {
+            tracing::warn!(
+                "YORISHIRO_MAX_TENANTS is ignored without a valid enterprise licence; enforcing one tenant"
+            );
+        }
+        Self {
+            configured,
+            store: Arc::downgrade(&ctx.shared_store),
+        }
+    }
+}
+
+impl TenantPolicy for LicensedTenantPolicy {
+    fn cap(&self) -> Option<i32> {
+        if edition::active_in_weak(&self.store) {
+            (self.configured > 0).then_some(self.configured)
+        } else {
+            Some(DEFAULT_TENANT_CAP)
+        }
     }
 }
 
@@ -90,9 +103,6 @@ pub(crate) fn initializers(
 ) -> Vec<Box<dyn loco_rs::app::Initializer>> {
     base.push(Box::new(
         crate::edition::ee::initializers::official_templates::PublishOfficialTemplates,
-    ));
-    base.push(Box::new(
-        crate::edition::ee::initializers::openapi::LicensedOpenApi,
     ));
     base
 }

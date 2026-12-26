@@ -14,16 +14,21 @@ fn access_log_target_excludes_oauth_query_parameters() {
     assert!(!path.contains("do-not-log-state"));
 }
 
-/// The identity provider redirects the browser with `GET`, but the callback provisions the user and issues a login key, so maintenance must refuse it and the audit trail must record it as a write.
 #[test]
-fn the_oauth_callback_is_a_write_even_though_it_arrives_as_a_get() {
-    assert!(!request_is_read_only("GET", "/auth/oauth/callback"));
-    assert!(request_is_read_only("GET", "/auth/oauth/status"));
-    assert!(request_is_read_only("GET", "/api/entities"));
-    assert!(!request_is_read_only("POST", "/api/entities"));
+fn a_declared_write_on_read_path_is_a_write_even_though_it_arrives_as_a_get() {
+    let writes = ["/auth/example/callback".to_owned()];
+    assert!(!request_is_read_only(
+        "GET",
+        "/auth/example/callback",
+        &writes
+    ));
+    assert!(request_is_read_only("GET", "/auth/example/status", &writes));
+    assert!(request_is_read_only("GET", "/api/entities", &writes));
+    assert!(!request_is_read_only("POST", "/api/entities", &writes));
     assert!(request_is_read_only(
         "POST",
-        "/api/simulate-principal-policy"
+        "/api/simulate-principal-policy",
+        &writes
     ));
-    assert!(request_is_read_only("POST", "/mcp"));
+    assert!(request_is_read_only("POST", "/mcp", &writes));
 }

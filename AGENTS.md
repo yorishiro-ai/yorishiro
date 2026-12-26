@@ -35,6 +35,7 @@ Follow the [edition rules](.agents/rules/editions.md) when changing base or over
 The base still names a few things only the overlay uses, because they belong to the shared schema and to stored data, not to behaviour:
 - the table modules for overlay-only tables (see Model ownership);
 - the `Action` names in `models/iam/policy.rs`: a policy document is stored data, and a tenant that changes edition must still parse every statement it holds;
+- deletion blockers and schema fork reference checks, which read the fork tables so referential integrity holds in every build;
 - tenant retirement, which deletes the rows of every tenant-scoped table in the schema, including the schema-fork tables, so a retired tenant leaves nothing behind.
 
 None of these is a branch: the base never calls into the overlay for them.

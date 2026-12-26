@@ -125,7 +125,10 @@ async fn read_only_maintenance_refuses_the_callback_before_it_writes() {
         .expect("maintenance state is writable in the test database");
         let users_before = user_users::Entity::find().count(&ctx.db).await.unwrap();
 
-        let callback = request.get("/auth/oauth/callback?code=abc&state=xyz").await;
+        let callback = request
+            .get("/auth/oauth/callback?code=abc&state=xyz")
+            .add_header("x-request-id", "refused-callback")
+            .await;
 
         assert_eq!(
             callback.status_code(),
@@ -138,6 +141,16 @@ async fn read_only_maintenance_refuses_the_callback_before_it_writes() {
             user_users::Entity::find().count(&ctx.db).await.unwrap(),
             users_before,
             "a refused callback must not provision anyone"
+        );
+        let trail = yorishiro::models::api_events::Entity::find()
+            .filter(yorishiro::models::_entities::api_events::Column::RequestId.eq("refused-callback"))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_ne!(trail, Vec::new(), "the refused callback is recorded");
+        assert!(
+            trail.iter().all(|row| !row.read_only),
+            "the audit trail records the callback as a write: {trail:?}"
         );
     })
     .await;

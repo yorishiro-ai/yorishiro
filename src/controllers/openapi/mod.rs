@@ -33,8 +33,9 @@ pub struct Routes {
     pub(crate) loco: loco_rs::controller::Routes,
     pub(crate) api: ApiRouter<AppContext>,
     pub(crate) action_paths: Vec<(String, String)>,
+    pub(crate) writes_on_read: Vec<String>,
     tag: Option<&'static str>,
-    licensed: bool,
+    gated: bool,
 }
 
 impl Default for Routes {
@@ -43,8 +44,9 @@ impl Default for Routes {
             loco: loco_rs::controller::Routes::new(),
             api: ApiRouter::new(),
             action_paths: Vec::new(),
+            writes_on_read: Vec::new(),
             tag: None,
-            licensed: false,
+            gated: false,
         }
     }
 }
@@ -74,6 +76,32 @@ impl Routes {
         self.add_action(uri, "", method)
     }
 
+    /// Adds a route that changes state although it arrives as a read method, so maintenance refuses it and the audit trail records a write.
+    ///
+    /// # Panics
+    /// Panics if aide cannot assemble the registered operation.
+    #[must_use]
+    pub fn add_write_on_read(mut self, uri: &str, method: ApiMethodRouter<AppContext>) -> Self {
+        let path = self.path(uri);
+        self.writes_on_read.push(path);
+        self.add(uri, method)
+    }
+
+    fn path(&self, uri: &str) -> String {
+        let prefix = self
+            .loco
+            .prefix
+            .as_deref()
+            .unwrap_or_default()
+            .trim_matches('/');
+        let path = format!("/{prefix}/{}", uri.trim_matches('/')).replace("//", "/");
+        if path == "/" {
+            path
+        } else {
+            path.trim_end_matches('/').to_owned()
+        }
+    }
+
     /// Documents a command suffix that the handler parses because Axum captures the entire path segment.
     #[must_use]
     pub(crate) fn add_action(
@@ -82,19 +110,8 @@ impl Routes {
         suffix: &str,
         method: ApiMethodRouter<AppContext>,
     ) -> Self {
-        let prefix = self
-            .loco
-            .prefix
-            .as_deref()
-            .unwrap_or_default()
-            .trim_matches('/');
-        let path = format!("/{prefix}/{}", uri.trim_matches('/'));
-        let path = path.replace("//", "/");
-        let path = if path == "/" {
-            path.as_str()
-        } else {
-            path.trim_end_matches('/')
-        };
+        let path = self.path(uri);
+        let path = path.as_str();
         if !suffix.is_empty() {
             self.action_paths
                 .push((path.to_owned(), format!("{path}{suffix}")));
@@ -103,13 +120,13 @@ impl Routes {
             if let Some(tag) = self.tag {
                 item = item.tag(tag);
             }
-            if self.licensed {
+            if self.gated {
                 for operation in
                     path_operations_mut(item.inner_mut()).map(|(_, operation)| operation)
                 {
                     operation
                         .extensions
-                        .insert("x-yorishiro-licence-required".into(), true.into());
+                        .insert("x-yorishiro-gated".into(), true.into());
                 }
             }
             item
@@ -118,15 +135,16 @@ impl Routes {
         self
     }
 
+    /// Marks the operations as available only while the edition allows them; their MCP tools must be gated by the tool policy.
     #[must_use]
-    pub const fn licensed(mut self) -> Self {
-        self.licensed = true;
+    pub const fn gated(mut self) -> Self {
+        self.gated = true;
         self
     }
 
     #[must_use]
-    pub const fn requires_licence(&self) -> bool {
-        self.licensed
+    pub const fn is_gated(&self) -> bool {
+        self.gated
     }
 
     #[must_use]

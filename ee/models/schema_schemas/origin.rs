@@ -8,9 +8,10 @@
 //! `template_templates` is control-plane data the request role holds no grant on, so it is read through `ctx.db`.
 //! Passing `ctx.db` for the schema side would bypass RLS, and passing the scoped connection for the template side would fail with a permission error.
 
+use super::MergeDiffSummary;
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::schema_schemas::metaschema::{MetaSchemaDefinition, VersioningDiff};
-use crate::models::schema_schemas::{self, MergeDiffSummary, SchemaRecord};
+use crate::models::schema_schemas::{self, SchemaRecord};
 use crate::models::template_templates;
 use loco_rs::app::AppContext;
 use sea_orm::ConnectionTrait;
@@ -125,7 +126,9 @@ async fn merge_sides(
         .clone()
         .or_internal("linked schema has no merge base")?;
 
-    let template = template_templates::get_template(&ctx.db, tenant_id, template_id).await?;
+    let shared = template_templates::shared_templates(ctx);
+    let template =
+        template_templates::get_template(&ctx.db, tenant_id, shared, template_id).await?;
 
     Ok(MergeSides {
         base,

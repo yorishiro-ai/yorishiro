@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use loco_rs::app::AppContext;
 
@@ -45,33 +46,41 @@ impl TenantLimit {
     }
 }
 
-/// Resolves the edition's tenant cap at use time so licence expiry takes effect.
-#[derive(Clone)]
-pub(crate) struct TenantCap(Arc<dyn Fn() -> Option<i32> + Send + Sync>);
+/// The edition's tenant cap, resolved at use time so licence expiry takes effect.
+pub(crate) trait TenantPolicy: Send + Sync {
+    /// The most tenants the deployment may hold, or `None` for no limit.
+    fn cap(&self) -> Option<i32>;
+}
 
-impl TenantCap {
-    pub(crate) fn new(resolve: impl Fn() -> Option<i32> + Send + Sync + 'static) -> Self {
-        Self(Arc::new(resolve))
-    }
-
-    pub(crate) fn resolve(ctx: &AppContext) -> Result<Option<i32>, YorishiroError> {
-        let cap = ctx
-            .shared_store
-            .get::<Self>()
-            .or_internal("tenant cap policy missing")?;
-        Ok((cap.0)())
-    }
+/// The installed [`TenantPolicy`]'s cap.
+pub(crate) fn cap(ctx: &AppContext) -> Result<Option<i32>, YorishiroError> {
+    let policy = ctx
+        .shared_store
+        .get::<Arc<dyn TenantPolicy>>()
+        .or_internal("tenant cap policy missing")?;
+    Ok(policy.cap())
 }
 
 /// The cap of a deployment without an edition tenant policy: one tenant.
 ///
-/// The warning is deferred to the first resolve so an edition that installs its own cap, and so never calls this closure, does not report the configured value as ignored.
-pub(crate) fn default_cap(configured: i32) -> impl Fn() -> Option<i32> + Send + Sync + 'static {
-    let warned = std::sync::atomic::AtomicBool::new(false);
-    move || {
-        if configured != DEFAULT_TENANT_CAP
-            && !warned.swap(true, std::sync::atomic::Ordering::Relaxed)
-        {
+/// The warning is deferred to the first resolve so an edition that installs its own policy, and so never asks this one, does not report the configured value as ignored.
+pub(crate) struct SingleTenantPolicy {
+    configured: i32,
+    warned: AtomicBool,
+}
+
+impl SingleTenantPolicy {
+    pub(crate) const fn new(configured: i32) -> Self {
+        Self {
+            configured,
+            warned: AtomicBool::new(false),
+        }
+    }
+}
+
+impl TenantPolicy for SingleTenantPolicy {
+    fn cap(&self) -> Option<i32> {
+        if self.configured != DEFAULT_TENANT_CAP && !self.warned.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 "YORISHIRO_MAX_TENANTS is ignored in Community Edition; enforcing one tenant"
             );

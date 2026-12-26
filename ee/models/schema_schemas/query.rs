@@ -3,12 +3,13 @@
 //! Template metadata is joined on the control plane to page the candidates.
 //! Workspace schema definitions are loaded only on the RLS-scoped connection.
 
+use super::UpstreamChange;
 use super::{merge, origin};
 use crate::error::OptionExt;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::pagination::ListParams;
 use crate::models::schema_schemas::metaschema::MetaSchemaDefinition;
-use crate::models::schema_schemas::{SchemaOriginStatus, SchemaStatus, UpstreamChange};
+use crate::models::schema_schemas::{SchemaOriginStatus, SchemaStatus};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder, QuerySelect,

@@ -55,7 +55,7 @@ async fn openapi_document_is_mounted_with_enterprise_routes() {
             "string"
         );
         assert_eq!(
-            document["paths"]["/api/stripe/webhook"]["post"]["x-yorishiro-licence-required"],
+            document["paths"]["/api/stripe/webhook"]["post"]["x-yorishiro-gated"],
             true
         );
         assert!(document["paths"]["/api/stripe/webhook"]["post"]["responses"]["500"]["content"]

@@ -42,7 +42,9 @@ It keeps base behaviour in `src/app.rs` and takes overlay contributions from the
 The active contribution is `ee/app.rs` with the `enterprise` feature and the inline community module otherwise.
 They expose identical functions, checked by both builds.
 No wiring trait is needed for compile-time selection.
-Runtime differences use `QueuePolicy`, `Authenticator` and `WorkerClassResolver` in `shared_store`.
+Runtime differences use traits in `shared_store`: `QueuePolicy`, `Authenticator`, `WorkerClassResolver`, `TenantPolicy`, `DocumentPolicy` and `TemplateSharing`, and `McpToolPolicy` on the MCP tool set.
+An absent `DocumentPolicy` or `TemplateSharing` hides nothing from the document and shares no template.
+A route that changes state although it arrives as a read method is declared with `Routes::add_write_on_read`.
 
 `WorkerRegistry::community()` supplies the registry; an edition can add workers through `register::<Args, Worker>()`.
 Each worker declares its tags and queue through `BackgroundWorker::tags()` and `queue()`.
@@ -60,8 +62,8 @@ Enterprise-specific behaviour lives in `ee/models/`.
 
 `ee/controllers/middleware/edition.rs` verifies licence signatures against `ee/keys/licence-public.pem`.
 Without an active licence an Enterprise build behaves like the CE build: no enterprise feature, setting or configuration applies.
-`ee/app.rs` puts every enterprise route group behind `licence_gate`, and `ee/initializers/openapi.rs` leaves the `enterprise`-tagged operations out of the served OpenAPI document.
-`Routes::licensed()` additionally marks operations in the document and makes their tools require the Marketplace gate.
+`ee/app.rs` puts every enterprise route group behind `licence_gate`, and the `DocumentPolicy` in `ee/controllers/openapi/swagger.rs` leaves the `enterprise`-tagged operations out of the served OpenAPI document.
+`Routes::gated()` additionally marks operations in the document, and the boot fails unless `McpToolPolicy::gates` covers their tools.
 Anything else the overlay contributes (resolvers, queue policy, reindex strategy, MCP tools, initializers, tasks) asks `edition::is_active` each time it acts.
 An invalid enterprise setting stops a licensed start only.
 
@@ -82,6 +84,7 @@ Once the licence lapses, new work from every workspace targets shared compute, s
 | Compute nodes, partitioned reindex, start objective | Absent | Gated | Available |
 | Official template publishing, enterprise CLI tasks | Absent | Gated | Available |
 | Marketplace, Stripe, OAuth | Absent | Gated | Available |
+| Other tenants' community templates in the template library | Hidden | Hidden | Visible |
 
 SQLite limits both builds to one tenant.
 Gated REST routes return 404 without a licence, and gated MCP tools are omitted from listings and cannot be called.

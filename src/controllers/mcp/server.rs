@@ -30,6 +30,7 @@ impl YorishiroMcpServer {
         tool.annotations = Some(super::policy::tool_annotations(
             &tool.name,
             self.tool_policy.read_only(&tool.name),
+            self.tool_policy.action_for_tool(&tool.name),
         ));
         if !self.accepts_workspace_selection(&tool) {
             return tool;

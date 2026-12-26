@@ -20,7 +20,7 @@ async fn list_templates(
     AuthContext(auth): AuthContext,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<TemplateRecord>>, ApiError> {
-    let templates = template_templates::list_as(&ctx.db, &auth, page.into()).await?;
+    let templates = template_templates::list_as(&ctx, &auth, page.into()).await?;
     Ok(Json(templates))
 }
 
@@ -29,7 +29,7 @@ async fn get_template(
     AuthContext(auth): AuthContext,
     Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
 ) -> Result<Json<TemplateRecord>, ApiError> {
-    let template = template_templates::get_as(&ctx.db, &auth, template_id).await?;
+    let template = template_templates::get_as(&ctx, &auth, template_id).await?;
     Ok(Json(template))
 }
 
@@ -48,7 +48,7 @@ async fn update_template(
     Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
     Json(body): Json<UpdateTemplateRequest>,
 ) -> Result<Json<TemplateRecord>, ApiError> {
-    let template = template_templates::update_as(&ctx.db, &auth, template_id, body.into()).await?;
+    let template = template_templates::update_as(&ctx, &auth, template_id, body.into()).await?;
     Ok(Json(template))
 }
 
@@ -67,7 +67,7 @@ async fn fork_template(
     Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
     Json(body): Json<ForkTemplateRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
-    let template = template_templates::fork_as(&ctx.db, &auth, template_id, body.title).await?;
+    let template = template_templates::fork_as(&ctx, &auth, template_id, body.title).await?;
     Ok(Created(template))
 }
 

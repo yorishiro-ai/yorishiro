@@ -114,36 +114,40 @@ impl TemplateVisibility {
     }
 }
 
-/// Another tenant's template is visible only once it is community-visible and has a version other than a draft.
-/// The row holds the live definition, which with only drafts is unpublished work in progress.
-/// The official templates are the exception: they are written complete, so every tenant sees them without a version.
-fn visible_to(tenant_id: Uuid) -> Condition {
-    use crate::models::_entities::template_versions as version;
-    use sea_orm::sea_query::Query;
-
-    let published = Query::select()
-        .column(version::Column::TemplateId)
-        .from(version::Entity)
-        .and_where(version::Column::Status.ne("draft"))
-        .to_owned();
-    Condition::any()
-        .add(Column::TenantId.eq(tenant_id))
-        .add(Column::TenantId.eq(OFFICIAL_TENANT_ID))
-        .add(
-            Condition::all()
-                .add(Column::Visibility.eq(TemplateVisibility::Community.as_db_str()))
-                .add(Column::Id.in_subquery(published)),
-        )
+/// Which templates of other tenants, beyond the official ones, a tenant may see.
+pub(crate) trait TemplateSharing: Send + Sync {
+    fn shared(&self) -> Option<Condition>;
 }
 
-/// Lists templates visible to `tenant_id`: its own templates plus any published with community visibility.
+/// The other tenants' templates the installed [`TemplateSharing`] shares right now; none without one.
+#[must_use]
+pub fn shared_templates(ctx: &loco_rs::app::AppContext) -> Option<Condition> {
+    ctx.shared_store
+        .get::<std::sync::Arc<dyn TemplateSharing>>()
+        .and_then(|sharing| sharing.shared())
+}
+
+/// A tenant sees its own templates, the official ones and whatever `shared` adds.
+/// The official templates are written complete, so every tenant sees them without a version.
+fn visible_to(tenant_id: Uuid, shared: Option<Condition>) -> Condition {
+    let visible = Condition::any()
+        .add(Column::TenantId.eq(tenant_id))
+        .add(Column::TenantId.eq(OFFICIAL_TENANT_ID));
+    match shared {
+        Some(shared) => visible.add(shared),
+        None => visible,
+    }
+}
+
+/// Lists templates visible to `tenant_id`: its own, the official ones and the `shared` ones.
 pub async fn list_templates(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
+    shared: Option<Condition>,
     page: crate::models::pagination::ListParams,
 ) -> Result<Vec<TemplateRecord>, YorishiroError> {
     let rows = Entity::find()
-        .filter(visible_to(tenant_id))
+        .filter(visible_to(tenant_id, shared))
         .order_by_asc(Column::CreatedAt)
         .order_by_asc(Column::Id)
         .limit(page.limit())
@@ -157,15 +161,16 @@ pub async fn list_templates(
         .collect()
 }
 
-/// Fetches a single template, allowed when it belongs to `tenant_id` or is community-visible.
+/// Fetches a single template that [`list_templates`] would list.
 pub async fn get_template(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
+    shared: Option<Condition>,
     template_id: Uuid,
 ) -> Result<TemplateRecord, YorishiroError> {
     let row = Entity::find()
         .filter(Column::Id.eq(template_id))
-        .filter(visible_to(tenant_id))
+        .filter(visible_to(tenant_id, shared))
         .one(conn)
         .await
         .internal()?;
@@ -248,30 +253,6 @@ pub async fn seed_official_library(
     Ok(seeded)
 }
 
-/// The current built-in official templates already in the library.
-pub async fn official_library(
-    conn: &impl ConnectionTrait,
-) -> Result<Vec<OfficialTemplate>, YorishiroError> {
-    let ids: Vec<Uuid> = crate::data::templates::templates()
-        .map(|template| template.id)
-        .collect();
-    let rows = Entity::find()
-        .filter(Column::TenantId.eq(OFFICIAL_TENANT_ID))
-        .filter(Column::Id.is_in(ids))
-        .order_by_asc(Column::Id)
-        .all(conn)
-        .await
-        .internal()?;
-    Ok(rows
-        .into_iter()
-        .map(|row| OfficialTemplate {
-            id: row.id,
-            title: row.title,
-            definition: row.definition,
-        })
-        .collect())
-}
-
 /// Idempotent (`ON CONFLICT DO NOTHING` on the fixed id).
 async fn ensure_official_tenant(conn: &impl ConnectionTrait) -> Result<(), YorishiroError> {
     use crate::models::_entities::tenant_tenants;
@@ -348,9 +329,10 @@ async fn upsert_official(
 pub(crate) async fn resolve_template_definition(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
+    shared: Option<Condition>,
     template_id: Uuid,
 ) -> Result<(MetaSchemaDefinition, Uuid), YorishiroError> {
-    let template = get_template(conn, tenant_id, template_id).await?;
+    let template = get_template(conn, tenant_id, shared, template_id).await?;
     Ok((template.definition, template.id))
 }
 
@@ -406,31 +388,31 @@ pub(crate) async fn create_template(
 }
 
 pub(crate) async fn list_as(
-    db: &DatabaseConnection,
+    ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     page: crate::models::pagination::ListParams,
 ) -> Result<Vec<TemplateRecord>, YorishiroError> {
     let txn = crate::models::iam::access::begin_tenant(
-        db,
+        &ctx.db,
         actor,
         crate::models::iam::policy::Action::ListTemplateLibraryItems,
     )
     .await?;
-    list_templates(&txn, actor.tenant_id, page).await
+    list_templates(&txn, actor.tenant_id, shared_templates(ctx), page).await
 }
 
 pub(crate) async fn get_as(
-    db: &DatabaseConnection,
+    ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<TemplateRecord, YorishiroError> {
     let txn = crate::models::iam::access::begin_tenant(
-        db,
+        &ctx.db,
         actor,
         crate::models::iam::policy::Action::GetTemplateLibraryItem,
     )
     .await?;
-    get_template(&txn, actor.tenant_id, id).await
+    get_template(&txn, actor.tenant_id, shared_templates(ctx), id).await
 }
 
 pub(crate) async fn create_as(
@@ -452,18 +434,19 @@ pub(crate) async fn create_as(
 /// # Errors
 /// Rejects stale or unauthorized credentials and propagates validation and persistence errors.
 pub async fn update_as(
-    db: &DatabaseConnection,
+    ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     template_id: Uuid,
     input: UpdateTemplateInput,
 ) -> Result<TemplateRecord, YorishiroError> {
     let txn = crate::models::iam::access::begin_tenant(
-        db,
+        &ctx.db,
         actor,
         crate::models::iam::policy::Action::UpdateTemplateLibraryItem,
     )
     .await?;
-    let template = update_template(&txn, actor.tenant_id, template_id, input).await?;
+    let shared = shared_templates(ctx);
+    let template = update_template(&txn, actor.tenant_id, shared, template_id, input).await?;
     txn.commit().await.internal()?;
     Ok(template)
 }
@@ -484,13 +467,13 @@ pub(crate) async fn delete_as(
 }
 
 pub(crate) async fn fork_as(
-    db: &DatabaseConnection,
+    ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     source_template_id: Uuid,
     title: String,
 ) -> Result<TemplateRecord, YorishiroError> {
     let txn = crate::models::iam::access::begin_tenant(
-        db,
+        &ctx.db,
         actor,
         crate::models::iam::policy::Action::ForkTemplateLibraryItem,
     )
@@ -498,6 +481,7 @@ pub(crate) async fn fork_as(
     let template = fork_template(
         &txn,
         actor.tenant_id,
+        shared_templates(ctx),
         actor.user_id,
         source_template_id,
         title,
@@ -512,6 +496,7 @@ pub(crate) async fn fork_as(
 pub async fn update_template(
     conn: &DatabaseTransaction,
     tenant_id: Uuid,
+    shared: Option<Condition>,
     template_id: Uuid,
     input: UpdateTemplateInput,
 ) -> Result<TemplateRecord, YorishiroError> {
@@ -532,7 +517,7 @@ pub async fn update_template(
         && input.resource_tags.is_empty()
         && input.locale.is_keep()
     {
-        return get_template(conn, tenant_id, template_id).await;
+        return get_template(conn, tenant_id, shared, template_id).await;
     }
 
     let mut existing = Entity::find()
@@ -654,15 +639,16 @@ pub(crate) async fn delete_template(
     }
 }
 
-/// Copies a template (visible to `tenant_id`, i.e. own or community) into a new template owned by `tenant_id`, recording `fork_of` so the lineage is traceable.
+/// Copies a template visible to `tenant_id` into a new template owned by `tenant_id`, recording `fork_of` so the lineage is traceable.
 pub(crate) async fn fork_template(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
+    shared: Option<Condition>,
     created_by: Option<Uuid>,
     source_template_id: Uuid,
     new_title: String,
 ) -> Result<TemplateRecord, YorishiroError> {
-    let source = get_template(conn, tenant_id, source_template_id).await?;
+    let source = get_template(conn, tenant_id, shared, source_template_id).await?;
     let definition = serde_json::to_value(&source.definition).internal()?;
 
     let active = ActiveModel {

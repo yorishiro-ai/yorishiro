@@ -1,5 +1,7 @@
 //! Serves the generated `OpenAPI` document and Swagger UI.
 
+use std::sync::{Arc, OnceLock};
+
 use aide::{
     openapi::{
         ApiKeyLocation, Info, OAuth2Flow, OAuth2Flows, OpenApi, Parameter, ReferenceOr,
@@ -7,7 +9,8 @@ use aide::{
     },
     transform::TransformOpenApi,
 };
-use axum::{Json, Router, routing::get};
+use axum::{Json, Router, body::Bytes, http::header, response::IntoResponse, routing::get};
+use loco_rs::app::AppContext;
 
 use crate::models::iam::policy::{Action, Resource};
 
@@ -96,7 +99,23 @@ pub(crate) fn describe(mut transform: TransformOpenApi<'_>) -> TransformOpenApi<
         )
 }
 
-pub(crate) fn mount(router: Router, document: OpenApi) -> Router {
+/// What an edition leaves out of the served document.
+pub(crate) trait DocumentPolicy: Send + Sync {
+    /// The tag whose operations the document leaves out right now.
+    /// An edition hides at most one tag, so the filtered document is built once.
+    fn hidden_tag(&self) -> Option<&'static str>;
+}
+
+pub(crate) fn mount(router: Router, ctx: &AppContext, document: OpenApi) -> Router {
+    let policy = ctx.shared_store.get::<Arc<dyn DocumentPolicy>>();
+    let filtered = Arc::new(OnceLock::<Bytes>::new());
+    let serve = move || async move {
+        let Some(tag) = policy.and_then(|policy| policy.hidden_tag()) else {
+            return Json(document).into_response();
+        };
+        let bytes = filtered.get_or_init(|| without_tag(&document, tag));
+        ([(header::CONTENT_TYPE, "application/json")], bytes.clone()).into_response()
+    };
     router
         .route(
             "/docs",
@@ -104,8 +123,25 @@ pub(crate) fn mount(router: Router, document: OpenApi) -> Router {
                 .with_title("Yorishiro REST API")
                 .axum_handler()),
         )
-        .route(
-            "/docs/openapi.json",
-            get(move || async move { Json(document) }),
-        )
+        .route("/docs/openapi.json", get(serve))
+}
+
+fn without_tag(document: &OpenApi, tag: &str) -> Bytes {
+    let mut document = serde_json::to_value(document).expect("the OpenAPI document is JSON");
+    if let Some(paths) = document["paths"].as_object_mut() {
+        paths.retain(|_, item| {
+            let Some(operations) = item.as_object_mut() else {
+                return true;
+            };
+            operations.retain(|_, operation| {
+                !operation["tags"]
+                    .as_array()
+                    .is_some_and(|tags| tags.iter().any(|name| name == tag))
+            });
+            !operations.is_empty()
+        });
+    }
+    serde_json::to_vec(&document)
+        .expect("a JSON value serializes")
+        .into()
 }

@@ -20,6 +20,7 @@ use migration::Migrator;
 
 use crate::controllers;
 use crate::controllers::mcp::McpToolSet;
+use crate::controllers::middleware::access_log::WritesOnRead;
 use crate::initializers;
 use crate::tasks;
 
@@ -100,9 +101,11 @@ impl Hooks for App {
             crate::workers::registry::WorkerRegistry::community(),
         ));
         let settings = crate::data::settings::configured(&ctx)?;
-        let cap = crate::data::tenant_policy::default_cap(settings.max_tenants);
-        ctx.shared_store
-            .insert(crate::data::tenant_policy::TenantCap::new(cap));
+        let tenants: std::sync::Arc<dyn crate::data::tenant_policy::TenantPolicy> =
+            std::sync::Arc::new(crate::data::tenant_policy::SingleTenantPolicy::new(
+                settings.max_tenants,
+            ));
+        ctx.shared_store.insert(tenants);
         crate::edition::compose_context(&ctx)?;
         Ok(ctx)
     }
@@ -183,6 +186,7 @@ pub(crate) struct RouteMounts {
     api: aide::axum::ApiRouter<AppContext>,
     action_paths: Vec<(String, String)>,
     credential_paths: Vec<&'static str>,
+    writes_on_read: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -195,6 +199,7 @@ impl RouteMounts {
             api: aide::axum::ApiRouter::new(),
             action_paths: Vec::new(),
             credential_paths: Vec::new(),
+            writes_on_read: Vec::new(),
         };
         mounts
             .guard_credentials("/auth/signup")
@@ -247,8 +252,10 @@ impl RouteMounts {
             loco: routes,
             api,
             action_paths,
+            writes_on_read,
             ..
         } = routes;
+        self.writes_on_read.extend(writes_on_read);
         self.api = std::mem::replace(&mut self.api, aide::axum::ApiRouter::new()).merge(api);
         self.action_paths.extend(action_paths);
         let current = std::mem::replace(&mut self.app_routes, AppRoutes::empty());
@@ -272,6 +279,8 @@ impl RouteMounts {
         ctx.shared_store.insert(api);
         ctx.shared_store
             .insert(CredentialPaths(self.credential_paths));
+        ctx.shared_store
+            .insert(WritesOnRead(self.writes_on_read.into()));
         self.app_routes
     }
 }
@@ -291,7 +300,7 @@ pub(crate) fn mount_router(
     let tools = tools.with_rest_operations(&api, &router)?;
     let docs_enabled = crate::data::settings::configured(ctx)?.docs_enabled;
     let router = if docs_enabled {
-        controllers::openapi::swagger::mount(router, api)
+        controllers::openapi::swagger::mount(router, ctx, api)
     } else {
         router
     };
@@ -313,8 +322,12 @@ pub(crate) fn mount_router(
     } else {
         router
     };
+    let writes_on_read = ctx
+        .shared_store
+        .get::<WritesOnRead>()
+        .ok_or_else(|| loco_rs::Error::Message("write-on-read paths missing".into()))?;
     let router = router.layer(axum::middleware::from_fn_with_state(
-        ctx.clone(),
+        (ctx.clone(), writes_on_read.clone()),
         controllers::middleware::maintenance::maintenance_guard,
     ));
     let settings = ctx.config.settings::<crate::data::settings::Settings>()?;
@@ -330,7 +343,7 @@ pub(crate) fn mount_router(
         ctx.clone(),
         controllers::middleware::signed_payload::verify_signed_payload,
     ));
-    let router = controllers::middleware::access_log::layer(router, ctx);
+    let router = controllers::middleware::access_log::layer(router, ctx, writes_on_read);
     let router = router.layer(axum::middleware::from_fn_with_state(
         std::sync::Arc::<[ipnet::IpNet]>::from(settings.trusted_proxies),
         controllers::middleware::client_network::resolve_client_ip,
