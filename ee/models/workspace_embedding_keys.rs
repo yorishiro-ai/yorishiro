@@ -116,6 +116,18 @@ struct StoredKeyProvider {
     store: std::sync::Weak<loco_rs::app::SharedStore>,
 }
 
+impl StoredKeyProvider {
+    /// Refuses both publication and further requests to the stored endpoint once the licence lapses.
+    fn require_licence(&self) -> Result<(), YorishiroError> {
+        if edition::active_in_weak(&self.store) {
+            return Ok(());
+        }
+        Err(YorishiroError::conflict(
+            "the licence lapsed; resolve the embedding provider again",
+        ))
+    }
+}
+
 #[async_trait]
 impl EmbeddingProvider for StoredKeyProvider {
     async fn check_assignment(
@@ -123,11 +135,7 @@ impl EmbeddingProvider for StoredKeyProvider {
         txn: &sea_orm::DatabaseTransaction,
         workspace_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        if !edition::active_in_weak(&self.store) {
-            return Err(YorishiroError::conflict(
-                "the licence lapsed; resolve the embedding provider again",
-            ));
-        }
+        self.require_licence()?;
         if let Some(stored) = Entity::find_by_id(workspace_id).one(txn).await.internal()?
             && (stored.model != self.model_name()
                 || usize::try_from(stored.dimensions).ok() != Some(self.dimensions())
@@ -161,6 +169,7 @@ impl EmbeddingProvider for StoredKeyProvider {
     }
 
     async fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, YorishiroError> {
+        self.require_licence()?;
         self.provider.embed_batch(texts).await
     }
 
@@ -169,6 +178,7 @@ impl EmbeddingProvider for StoredKeyProvider {
         kind: crate::services::embedding::EmbedKind,
         text: &str,
     ) -> Result<Vec<f32>, YorishiroError> {
+        self.require_licence()?;
         self.provider.embed_as(kind, text).await
     }
 }

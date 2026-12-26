@@ -288,6 +288,11 @@ async fn publish_attempt(
         )
         .await?;
         txn.commit().await.internal()?;
+    } else {
+        // A stale assignment explains the failures, so report that and let the caller resolve again.
+        let txn = crate::db::begin_write(conn).await.internal()?;
+        provider.check_assignment(&txn, workspace_id).await?;
+        txn.rollback().await.internal()?;
     }
 
     Ok(ReindexOutcome {
