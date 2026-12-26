@@ -44,7 +44,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   PYTHONDONTWRITEBYTECODE: "1"
-  # Sorts after the 20261210-1 packages used by the upgrade test.
+  # Sorts after the 20261219-1 packages used by the upgrade test.
   PACKAGE_VERSION: 0.100.1~test.${{ github.run_number }}
 
 jobs:
@@ -60,7 +60,7 @@ jobs:
       - uses: ./.github/actions/package-tests
         with:
           version: ${{ env.PACKAGE_VERSION }}
-          previous-release: '20261210-1'
+          previous-release: '20261219-1'
           image-tag: ${{ github.sha }}
           docker-validation: 'false'
 

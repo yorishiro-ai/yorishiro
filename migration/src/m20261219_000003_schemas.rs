@@ -5,8 +5,8 @@ use sea_orm_migration::schema::{boolean, integer, small_integer, text, text_null
 use sea_orm_migration::sea_orm::DbBackend;
 
 use super::helpers::{
-    self, CRUD, by_backend, created_at, grant, json_col, references, timestamps, ts_tz_col,
-    uuid_col, uuid_pk, workspace_list_policy, workspace_rls,
+    self, CRUD, created_at, grant, json_col, references, timestamps, ts_tz_col, uuid_col, uuid_pk,
+    workspace_list_policy, workspace_rls,
 };
 
 #[derive(DeriveMigrationName)]
@@ -32,15 +32,6 @@ impl MigrationTrait for Migration {
 /// Deployed databases created this table with `tags` and `name` columns, whose names PostgreSQL keeps on their NOT NULL constraints.
 /// It is created the same way and the two columns renamed.
 async fn templates(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    // SQLite cannot widen a check constraint, so it still refuses `unlisted`; the marketplace does too.
-    let visibility = by_backend(
-        manager,
-        (
-            "template_templates_visibility_check",
-            "visibility IN ('tenant', 'unlisted', 'community')",
-        ),
-        ("", "visibility IN ('tenant', 'community')"),
-    );
     let mut table = Table::create();
     table
         .table("template_templates")
@@ -58,15 +49,8 @@ async fn templates(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     for timestamp in timestamps(manager) {
         table.col(timestamp);
     }
-    table
-        .col(json_col(manager, "resource_tags").not_null().default("{}"))
-        .col(text_null("listing_description"))
-        .col(json_col(manager, "listing_tags"));
-    if manager.get_database_backend() == DbBackend::Sqlite {
-        table.check(Expr::cust(visibility.1));
-    } else {
-        table.check((visibility.0, Expr::cust(visibility.1)));
-    }
+    table.col(json_col(manager, "resource_tags").not_null().default("{}"));
+    table.check(Expr::cust("visibility IN ('tenant', 'community')"));
     for (column, target, on_delete) in [
         ("tenant_id", "tenant_tenants", ForeignKeyAction::NoAction),
         ("fork_of", "template_templates", ForeignKeyAction::SetNull),

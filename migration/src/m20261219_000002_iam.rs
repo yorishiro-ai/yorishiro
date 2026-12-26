@@ -1,4 +1,4 @@
-//! Baseline: IAM policies, groups and roles, access keys with their lookup functions, and MCP OAuth clients.
+//! Baseline: IAM policies, groups and roles, access keys with their lookup function, and MCP OAuth clients.
 
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{boolean, integer, integer_null, string_null, text};
@@ -31,7 +31,6 @@ impl MigrationTrait for Migration {
                     .col(uuid_pk(manager))
                     .col(json_col(manager, "redirect_uris").not_null())
                     .col(created_at(manager))
-                    .col(ts_tz_col(manager, "last_used_at"))
                     .to_owned(),
             )
             .await
@@ -187,8 +186,6 @@ async fn principals(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     isolate(manager, "iam_policy_versions", CRUD).await
 }
 
-/// PostgreSQL keeps the constraint names a table was created under.
-/// Deployed databases created this one as `iam_workload_roles`, so it is created the same way and renamed.
 async fn roles(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     manager
         .create_table(
@@ -196,20 +193,14 @@ async fn roles(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .table("iam_workload_roles")
                 .col(uuid_pk(manager))
                 .col(uuid_col(manager, "tenant_id").not_null())
+                .col(text("issuer"))
+                .col(text("audience"))
+                .col(text("subject"))
                 .col(text("public_key_pem"))
                 .col(text("policy"))
                 .col(integer_null("session_seconds"))
                 .col(created_at(manager))
-                // Nullable because SQLite could not add it otherwise; the model refuses a role without one.
-                .col(json_col(manager, "assume_role_policy"))
                 .foreign_key(&mut cascading_tenant_key("iam_workload_roles"))
-                .to_owned(),
-        )
-        .await?;
-    manager
-        .rename_table(
-            Table::rename()
-                .table("iam_workload_roles", "iam_roles")
                 .to_owned(),
         )
         .await
@@ -227,11 +218,6 @@ async fn attachments(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             .on_delete(ForeignKeyAction::Cascade)
             .to_owned()
     };
-    let role_key = ForeignKey::create()
-        .from("iam_role_policy_attachments", "role_id")
-        .to("iam_roles", "id")
-        .on_delete(ForeignKeyAction::Cascade)
-        .to_owned();
     for (table, left, right, keys) in [
         (
             "iam_group_memberships",
@@ -253,15 +239,6 @@ async fn attachments(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "group_id",
             "policy_id",
             vec![group_key("iam_group_policy_attachments")],
-        ),
-        (
-            "iam_role_policy_attachments",
-            "role_id",
-            "policy_id",
-            vec![
-                cascading_tenant_key("iam_role_policy_attachments"),
-                role_key,
-            ],
         ),
     ] {
         let mut create = Table::create();
@@ -314,12 +291,7 @@ async fn access_keys(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .col(json_col(manager, "resource_tags").not_null().default("{}"))
                 .col(string_null("session_source"))
                 .col(uuid_col(manager, "session_issuer_key_id"))
-                .col(uuid_col(manager, "role_id"))
-                .col(ColumnDef::new("secret_ciphertext").binary())
-                .col(ColumnDef::new("session_token_hash").binary())
-                // The long-term key an OAuth connection was made as, on every session and refresh token of it.
-                // It is separate from the issuer chain so cleaning up an expired link cannot detach what the key must still end.
-                .col(uuid_col(manager, "oauth_key_id"))
+                .col(uuid_col(manager, "workload_role_id"))
                 .foreign_key(&mut references(
                     "access_keys",
                     "tenant_id",
@@ -337,8 +309,7 @@ async fn access_keys(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .await?;
     for (name, column) in [
         ("access_keys_tenant_id_idx", "tenant_id"),
-        ("idx_access_keys_role", "role_id"),
-        ("access_keys_oauth_key_id", "oauth_key_id"),
+        ("idx_access_keys_workload_role", "workload_role_id"),
     ] {
         helpers::index(manager, name, "access_keys", &[column]).await?;
     }
@@ -346,34 +317,19 @@ async fn access_keys(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     grant(manager, CRUD, "access_keys").await
 }
 
-/// The only ways to find a key before the tenant is known; both bypass RLS.
+/// The only way to find a key before the tenant is known; it bypasses RLS.
 async fn access_key_functions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     helpers::tenant_role_function(
         manager,
-        "authenticate_access_key(bytea, text, bytea)",
-        "CREATE FUNCTION authenticate_access_key(p_key_hash bytea, p_kind text, p_session_token_hash bytea)
+        "authenticate_access_key(bytea, text)",
+        "CREATE FUNCTION authenticate_access_key(p_key_hash bytea, p_kind text)
          RETURNS TABLE (id uuid, tenant_id uuid, user_id uuid)
          LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
          AS $$
-                       SELECT k.id, k.tenant_id, k.user_id FROM public.access_keys k
-                       WHERE k.key_hash = p_key_hash AND k.kind = p_kind AND k.revoked_at IS NULL
-                         AND k.enabled AND (k.expires_at IS NULL OR k.expires_at > CURRENT_TIMESTAMP)
-                         AND (k.session_token_hash IS NULL OR k.session_token_hash = p_session_token_hash)
-                     $$",
-    )
-    .await?;
-    helpers::tenant_role_function(
-        manager,
-        "access_key_by_prefix(text)",
-        "CREATE FUNCTION access_key_by_prefix(p_prefix text)
-         RETURNS TABLE (id uuid, tenant_id uuid, user_id uuid, secret_ciphertext bytea, session_token_hash bytea)
-         LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
-         AS $$
-                       SELECT k.id, k.tenant_id, k.user_id, k.secret_ciphertext, k.session_token_hash
-                       FROM access_keys k
-                       WHERE k.key_prefix = p_prefix AND k.revoked_at IS NULL AND k.enabled
-                         AND (k.expires_at IS NULL OR k.expires_at > CURRENT_TIMESTAMP)
-                     $$",
+              SELECT k.id, k.tenant_id, k.user_id FROM public.access_keys k
+              WHERE k.key_hash = p_key_hash AND k.kind = p_kind AND k.revoked_at IS NULL
+                AND k.enabled AND (k.expires_at IS NULL OR k.expires_at > CURRENT_TIMESTAMP)
+            $$",
     )
     .await
 }

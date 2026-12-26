@@ -94,7 +94,7 @@ async fn on_empty_database(check: impl for<'a> Fn(&'a str) -> BoxFuture<'a, ()> 
     }
 }
 
-const LAST_REPLACED: &str = "m20261223_000036_entity_evidence";
+const LAST_REPLACED: &str = "m20261218_000032_memory_provenance";
 
 /// Rewrites the history as one that a build from before the baseline recorded.
 async fn record_replaced_history(db: &sea_orm::DatabaseConnection, versions: &[&str]) {
@@ -119,42 +119,42 @@ async fn recorded_versions(db: &sea_orm::DatabaseConnection) -> Vec<String> {
         .collect()
 }
 
-async fn verify_history_adoption(uri: &str) {
+/// Adopts a replaced history that ends at `LAST_REPLACED` or continues with `later` migrations.
+async fn verify_history_adoption(uri: &str, later: usize) {
     let db = Database::connect(uri).await.unwrap();
-    // The baseline alone is the schema the replaced history produced.
-    let baseline = Migrator::migrations()
+    let migrations = Migrator::migrations();
+    let names: Vec<&str> = migrations
         .iter()
-        .filter(|migration| migration.name() < "m20261225")
-        .count();
-    Migrator::up(&db, Some(u32::try_from(baseline).unwrap()))
-        .await
-        .unwrap();
+        .map(|migration| migration.name())
+        .collect();
+    // The baseline alone is the schema the replaced history produced.
+    let baseline = names.iter().filter(|name| **name < "m20261222").count();
+    let applied = u32::try_from(baseline + later).unwrap();
+    Migrator::up(&db, Some(applied)).await.unwrap();
 
     let short = [
         "m20261020_000000_tenancy",
-        "m20261222_000035_template_marketplace_metadata",
+        "m20261217_000031_session_credentials",
     ];
     record_replaced_history(&db, &short).await;
     for error in [
         Migrator::up(&db, None).await.unwrap_err(),
         Migrator::status(&db).await.unwrap_err(),
     ] {
-        assert!(error.to_string().contains(LAST_REPLACED), "{error}");
+        assert!(error.to_string().contains("20261219-1"), "{error}");
     }
     assert_eq!(recorded_versions(&db).await, short);
 
-    record_replaced_history(&db, &["m20261020_000000_tenancy", LAST_REPLACED]).await;
+    let mut history = vec!["m20261020_000000_tenancy", LAST_REPLACED];
+    history.extend(&names[baseline..baseline + later]);
+    record_replaced_history(&db, &history).await;
     Migrator::status(&db).await.unwrap();
     db.close().await.unwrap();
     // Two processes starting together adopt the history once, and a third start changes nothing.
     race_migrations(uri).await;
     let db = Database::connect(uri).await.unwrap();
     Migrator::up(&db, None).await.unwrap();
-    let expected: Vec<String> = Migrator::migrations()
-        .iter()
-        .map(|migration| migration.name().to_owned())
-        .collect();
-    assert_eq!(recorded_versions(&db).await, expected);
+    assert_eq!(recorded_versions(&db).await, names);
     Migrator::status(&db).await.unwrap();
     db.close().await.unwrap();
 }
@@ -162,7 +162,10 @@ async fn verify_history_adoption(uri: &str) {
 #[tokio::test]
 async fn replaced_history_is_adopted_and_an_older_one_is_refused() {
     let _environment = crate::EnvironmentRead::enter();
-    on_empty_database(|uri| Box::pin(verify_history_adoption(uri))).await;
+    // The published release stops at the last replaced migration; production had applied four more.
+    for later in [0, 4] {
+        on_empty_database(move |uri| Box::pin(verify_history_adoption(uri, later))).await;
+    }
 }
 
 #[expect(

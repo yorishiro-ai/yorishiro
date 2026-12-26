@@ -1,8 +1,8 @@
-//! Baseline: entities, their relations, history, preferences, reference counts and vectors.
+//! Baseline: entities, their relations, history, preferences and vectors.
 
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean_null, date_null, integer, integer_null, text, text_null,
+    big_integer_null, boolean_null, date_null, integer, integer_null, text, text_null,
 };
 use sea_orm_migration::sea_orm::DbBackend;
 
@@ -24,7 +24,7 @@ impl MigrationTrait for Migration {
         Box::pin(entities(manager)).await?;
         Box::pin(relations(manager)).await?;
         Box::pin(history(manager)).await?;
-        Box::pin(preferences_and_counts(manager)).await?;
+        Box::pin(preferences(manager)).await?;
         Box::pin(embeddings(manager)).await
     }
 }
@@ -71,9 +71,6 @@ async fn entities(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .col(integer("version").default(1))
                 .col(ts_tz_col(manager, "deleted_at"))
                 .col(json_col(manager, "provenance"))
-                .col(text_null("embedding_result_error"))
-                .col(ts_tz_col(manager, "embedding_result_failed_at"))
-                .col(ts_tz_col(manager, "stale_basis"))
                 .foreign_key(&mut workspace_key("entity_entities"))
                 .foreign_key(&mut references(
                     "entity_entities",
@@ -171,7 +168,6 @@ async fn relations(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .col(date_null("doubt_after"))
                 .col(text_null("demotion_reason"))
                 .col(ts_tz_col(manager, "demoted_at"))
-                .col(ts_tz_col(manager, "reference_basis"))
                 .foreign_key(&mut workspace_key("entity_relations"))
                 .foreign_key(&mut entity_key("entity_relations", "source_id"))
                 .foreign_key(&mut entity_key("entity_relations", "target_id"))
@@ -294,7 +290,7 @@ async fn history(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     isolate(manager, "entity_versions", false).await
 }
 
-async fn preferences_and_counts(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+async fn preferences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let [created, updated] = timestamps(manager);
     manager
         .create_table(
@@ -322,40 +318,7 @@ async fn preferences_and_counts(manager: &SchemaManager<'_>) -> Result<(), DbErr
         )
         .await?;
     isolate(manager, "entity_column_preferences", true).await?;
-    workspace_list_policy(manager, "entity_column_preferences").await?;
-
-    // How often a record was returned, opened, used, changed a decision or ignored, per scene and actor.
-    let [created, updated] = timestamps(manager);
-    manager
-        .create_table(
-            Table::create()
-                .table("entity_reference_counts")
-                .col(uuid_pk(manager))
-                .col(uuid_col(manager, "workspace_id").not_null())
-                .col(uuid_col(manager, "entity_id").not_null())
-                .col(text("scene"))
-                .col(text("outcome"))
-                .col(uuid_col(manager, "actor_id").not_null())
-                .col(big_integer("count").default(0))
-                .col(integer_null("last_version"))
-                .col(ts_tz_col(manager, "last_at").not_null())
-                .col(created)
-                .col(updated)
-                .index(
-                    Index::create()
-                        .name("entity_reference_counts_key")
-                        .unique()
-                        .col("entity_id")
-                        .col("scene")
-                        .col("outcome")
-                        .col("actor_id"),
-                )
-                .foreign_key(&mut workspace_key("entity_reference_counts"))
-                .foreign_key(&mut entity_key("entity_reference_counts", "entity_id"))
-                .to_owned(),
-        )
-        .await?;
-    isolate(manager, "entity_reference_counts", false).await
+    workspace_list_policy(manager, "entity_column_preferences").await
 }
 
 /// Creates the extension when the migration role may, and otherwise fails with the missing prerequisite instead of `type "vector" does not exist`.
