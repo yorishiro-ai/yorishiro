@@ -1,6 +1,5 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use yorishiro::models::entity_entities;
 
 use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 
@@ -24,16 +23,7 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
                 .await[0];
         let mut embeddings = Vec::new();
         for i in 0..2000 {
-            let document = entity_entities::create(
-                &ctx.db,
-                setup.workspace_id,
-                entity_entities::CreateEntityInput {
-                    provenance: None,
-                    entity_type: "note".into(),
-                    data: json!({"title":format!("decoy {i}")}),
-                },
-                None,
-            )
+            let document = crate::requests::fixtures::insert_entity(&ctx.db, setup.workspace_id, "note", json!({"title":format!("decoy {i}")}))
             .await
             .unwrap();
             embeddings.push(vectors::ActiveModel {

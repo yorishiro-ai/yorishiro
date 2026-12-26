@@ -10,7 +10,7 @@ use yorishiro::models::_entities::{
     entity_embeddings as vectors, entity_entities as entities, workspace_workspaces,
 };
 use yorishiro::models::entity_embeddings;
-use yorishiro::models::{entity_entities, schema_schemas, search};
+use yorishiro::models::{schema_schemas, search};
 use yorishiro::services::embedding::OpenAiCompatibleProvider;
 
 fn note_definition() -> serde_json::Value {
@@ -69,16 +69,7 @@ async fn postgres_genuine_recall(dimensions: usize, metadata: &str, bytes: &[u8]
         )
         .await
         .unwrap();
-        let seed = entity_entities::create(
-            &ctx.db,
-            fixture.workspace_id,
-            entity_entities::CreateEntityInput {
-                provenance: None,
-                entity_type: "note".into(),
-                data: serde_json::json!({"title":"corpus seed"}),
-            },
-            None,
-        )
+        let seed = crate::requests::fixtures::insert_entity(&ctx.db, fixture.workspace_id, "note", serde_json::json!({"title":"corpus seed"}))
         .await
         .unwrap();
         let original = entities::Entity::find_by_id(seed.id)
@@ -247,10 +238,7 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         let fixture = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
         schema_schemas::create_schema(&ctx.db, fixture.tenant_id, fixture.workspace_id,
             serde_json::from_value(note_definition()).unwrap(), schema_schemas::SchemaOrigin::Inherit).await.unwrap();
-        let entity = entity_entities::create(&ctx.db, fixture.workspace_id, entity_entities::CreateEntityInput {
-            provenance: None,
-            entity_type:"note".into(), data:serde_json::json!({"title":"index fixture"})
-        }, None).await.unwrap();
+        let entity = crate::requests::fixtures::insert_entity(&ctx.db, fixture.workspace_id, "note", serde_json::json!({"title":"index fixture"})).await.unwrap();
         let original = entities::Entity::find_by_id(entity.id).one(&ctx.db).await.unwrap().unwrap();
         let ids: Vec<_> = (0..2000).map(|_| uuid::Uuid::now_v7()).collect();
         let rows = ids.iter().map(|id| { let mut row = original.clone().into_active_model(); row.id=Set(*id); row });

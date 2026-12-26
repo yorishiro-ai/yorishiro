@@ -200,12 +200,7 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
         reject_long.store(true, Ordering::Relaxed);
         enqueue_for_class(
             &ctx,
-            EmbeddingSyncArgs {
-                lifecycle_id: None,
-                workspace_id: tenant.workspace_id,
-                entity_id,
-                worker_class: WorkerClass::Shared,
-            },
+            crate::requests::fixtures::shared_sync_args(tenant.workspace_id, entity_id),
         )
         .await
         .unwrap();
@@ -1399,7 +1394,7 @@ fn is_generation_change(status: StatusCode, body: &str) -> bool {
 async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
     use loco_rs::bgworker::BackgroundWorker;
     use serde_json::{Value, json};
-    use yorishiro::workers::embedding_sync::{EmbeddingSyncArgs, EmbeddingSyncWorker, WorkerClass};
+    use yorishiro::workers::embedding_sync::EmbeddingSyncWorker;
 
     let (provider, _server, _) = keyword_provider(768).await;
     boot_with_query_worker_and_drain(
@@ -1447,12 +1442,7 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
                         .unwrap();
                 }
             });
-            let args = EmbeddingSyncArgs {
-                lifecycle_id: None,
-                workspace_id: tenant.workspace_id,
-                entity_id,
-                worker_class: WorkerClass::Shared,
-            };
+            let args = crate::requests::fixtures::shared_sync_args(tenant.workspace_id, entity_id);
             let runtime = tokio::runtime::Handle::current();
             let stale = tokio::task::spawn_blocking(move || {
                 runtime.block_on(EmbeddingSyncWorker::build(&stale_ctx).perform(args))
