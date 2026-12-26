@@ -221,11 +221,7 @@ async fn migration_previews_and_fills_required_array_item_fields() {
             .add_header("Authorization", &auth)
             .await;
         fill.assert_status(StatusCode::ACCEPTED);
-        let job_id = fill.json::<Value>()["migration_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let job_id = crate::requests::fixtures::uuid(&fill.json::<Value>()["migration_job_id"]);
         crate::requests::jobs::finish_via_api(
             &request,
             &ctx,
@@ -371,11 +367,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
         .expect("serialized fill_defaults report");
         assert!(report["migration_job_id"].as_str().is_some());
         assert!(report.get("entities_updated").is_none());
-        let job_id: Uuid = report["migration_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let job_id: Uuid = crate::requests::fixtures::uuid(&report["migration_job_id"]);
         let pending = entity_entities::get(&ctx.db, workspace_id, entity.id)
             .await
             .unwrap();
@@ -395,11 +387,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
         assert_eq!(updated.data, json!({ "title": "before", "priority": 7 }));
         // The filled fields come from the active definition, so the entity moves to it: on the older version the new field would be rejected by the next update.
         assert_eq!(updated.schema_version, 2);
-        let job_id: Uuid = report["migration_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let job_id: Uuid = crate::requests::fixtures::uuid(&report["migration_job_id"]);
 
         let denied = call_tool(
             &request,
@@ -448,7 +436,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
         let undo: Value =
             serde_json::from_str(undo["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(undo["snapshot_job_id"], job_id.to_string());
-        let undo_id = undo["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let undo_id = crate::requests::fixtures::uuid(&undo["migration_job_id"]);
         crate::requests::jobs::finish_via_api(
             &request,
             &ctx,
@@ -482,11 +470,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
         .await;
         assert_eq!(reindex["result"]["isError"], false, "{reindex}");
         let reindex = tool_result_json(&reindex);
-        let reindex_id: Uuid = reindex["migration_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let reindex_id: Uuid = crate::requests::fixtures::uuid(&reindex["migration_job_id"]);
         let outbox =
             yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(reindex_id)
                 .one(&ctx.db)
@@ -555,7 +539,7 @@ async fn entity_version_tools_list_and_restore_history() {
             &json!({"entity_type":"note","data":{"value":"one"}}),
         )
         .await;
-        let id: Uuid = created["entity_id"].as_str().unwrap().parse().unwrap();
+        let id: Uuid = crate::requests::fixtures::uuid(&created["entity_id"]);
         request
             .put(&format!("/api/entities/{id}"))
             .add_header("Authorization", &auth)

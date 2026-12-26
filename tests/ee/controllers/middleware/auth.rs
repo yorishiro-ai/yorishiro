@@ -48,7 +48,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             .add_header(WORKSPACE_HEADER, workspace_id.to_string())
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
-        let replacement_id: uuid::Uuid = replacement["access_key_id"].as_str().unwrap().parse().unwrap();
+        let replacement_id: uuid::Uuid = crate::requests::fixtures::uuid(&replacement["access_key_id"]);
         let secret = replacement["credentials"]["YORISHIRO_SECRET_ACCESS_KEY"].as_str().unwrap();
 
         let no_header = request

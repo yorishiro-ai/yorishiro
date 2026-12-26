@@ -448,11 +448,7 @@ async fn a_background_job_is_followed_from_its_request_to_its_end() {
             .text("")
             .await;
         accepted.assert_status(StatusCode::ACCEPTED);
-        let id = accepted.json::<Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let id = crate::requests::fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
         crate::requests::jobs::finish_via_api(
             &request,
             &ctx,
@@ -600,7 +596,7 @@ async fn iam_writes_keep_ids_without_names_or_policy_documents() {
             assert_eq!(detail.len(), 1);
             let (field, id) = detail.iter().next().unwrap();
             assert_eq!(field.as_str(), "policy_id");
-            id.as_str().unwrap().parse::<uuid::Uuid>().unwrap();
+            crate::requests::fixtures::uuid(id);
         }
     })
     .await;
@@ -716,11 +712,7 @@ async fn a_failed_import_names_its_error_code_in_the_job_row() {
             .text("{\"kind\":\"entity\",\"record\":{\"leaked\":\"private-value\"}}\n")
             .await;
         accepted.assert_status(StatusCode::ACCEPTED);
-        let id = accepted.json::<Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let id = crate::requests::fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
         crate::requests::jobs::finish_job(
             &ctx,
             id,

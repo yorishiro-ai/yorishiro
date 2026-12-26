@@ -120,11 +120,7 @@ async fn publish_list_fork_and_review_round_trip() {
             "response: {:?}",
             create_template.text()
         );
-        let template_id: Uuid = create_template.json::<serde_json::Value>()["template_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let template_id: Uuid = crate::requests::fixtures::uuid(&create_template.json::<serde_json::Value>()["template_id"]);
 
         let member = request
             .post("/api/users")
@@ -472,11 +468,7 @@ async fn publish_list_fork_and_review_round_trip() {
             "response: {:?}",
             fork.text()
         );
-        let forked_id: Uuid = fork.json::<serde_json::Value>()["template_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let forked_id: Uuid = crate::requests::fixtures::uuid(&fork.json::<serde_json::Value>()["template_id"]);
         assert_ne!(
             forked_id, template_id,
             "a fork is a new template, not the original"
@@ -544,8 +536,7 @@ async fn publish_list_fork_and_review_round_trip() {
             use sea_orm::{ActiveValue::Set, EntityTrait};
             use yorishiro::models::template_reviews::{ActiveModel, Entity};
 
-            let original_id: Uuid = review.json::<serde_json::Value>()["review_id"]
-                .as_str().unwrap().parse().unwrap();
+            let original_id: Uuid = crate::requests::fixtures::uuid(&review.json::<serde_json::Value>()["review_id"]);
             let original = Entity::find_by_id(original_id)
                 .one(&ctx.db).await.unwrap().unwrap();
             let tied_id = Uuid::from_u128(1);
@@ -614,11 +605,9 @@ async fn another_tenant_cannot_manage_a_template_it_does_not_own() {
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
             .json(&json!({"title": "private-one", "definition": note_definition()}))
             .await;
-        let template_id: Uuid = create_template.json::<serde_json::Value>()["template_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let template_id: Uuid = crate::requests::fixtures::uuid(
+            &create_template.json::<serde_json::Value>()["template_id"],
+        );
 
         let steal_visibility = request
             .put(&format!("/api/marketplace/{template_id}/visibility"))
@@ -671,11 +660,9 @@ async fn a_rating_outside_the_range_is_rejected() {
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
             .json(&json!({"title": "reviewable", "definition": note_definition()}))
             .await;
-        let template_id: Uuid = create_template.json::<serde_json::Value>()["template_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let template_id: Uuid = crate::requests::fixtures::uuid(
+            &create_template.json::<serde_json::Value>()["template_id"],
+        );
         request
             .put(&format!("/api/marketplace/{template_id}/visibility"))
             .add_header("Authorization", format!("Bearer {}", owner.api_key))

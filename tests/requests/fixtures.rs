@@ -138,10 +138,7 @@ pub(crate) async fn create_member(
         .await;
     response.assert_status(StatusCode::CREATED);
     CreatedMember {
-        id: response.json::<serde_json::Value>()["user_id"]
-            .as_str()
-            .and_then(|id| id.parse().ok())
-            .expect("the created user's id"),
+        id: uuid(&response.json::<serde_json::Value>()["user_id"]),
         user_name,
     }
 }
@@ -383,11 +380,7 @@ pub(crate) async fn rest_create_workspace(request: &loco_rs::TestServer, api_key
         .json(&serde_json::json!({"resource_tags":{"Name":"default"}}))
         .await;
     response.assert_status(StatusCode::CREATED);
-    response.json::<serde_json::Value>()["workspace_id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap()
+    uuid(&response.json::<serde_json::Value>()["workspace_id"])
 }
 
 /// Creates a schema through `POST /api/schemas` and returns the response body.
@@ -433,6 +426,14 @@ async fn create(
         .await;
     response.assert_status(StatusCode::CREATED);
     response.json()
+}
+
+/// The UUID a JSON string field carries.
+pub(crate) fn uuid(value: &serde_json::Value) -> Uuid {
+    value
+        .as_str()
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_else(|| panic!("not a UUID: {value}"))
 }
 
 /// Renames a table, for tests that inject a fault by hiding it from the code under test.

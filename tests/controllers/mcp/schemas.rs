@@ -62,10 +62,7 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
         );
         assert_eq!(
             tool_result_json(&patched)["name"],
-            format!(
-                "schema-{}",
-                body.as_str().unwrap().parse::<Uuid>().unwrap().simple()
-            )
+            format!("schema-{}", crate::requests::fixtures::uuid(body).simple())
         );
         request
             .patch(&path)

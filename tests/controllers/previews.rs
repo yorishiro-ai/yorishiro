@@ -166,7 +166,7 @@ async fn an_undo_preview_names_what_would_be_restored_and_restores_nothing() {
             &json!({"entity_type": "note", "data": {"title": "before"}}),
         )
         .await;
-        let id: uuid::Uuid = created["entity_id"].as_str().unwrap().parse().unwrap();
+        let id: uuid::Uuid = crate::requests::fixtures::uuid(&created["entity_id"]);
         let job_id = uuid::Uuid::new_v4();
         entity_entities::snapshot(&ctx.db, tenant.workspace_id, id, job_id)
             .await
@@ -237,11 +237,7 @@ async fn an_undo_preview_names_what_would_be_restored_and_restores_nothing() {
             .json(&json!({"entity_type": "note", "data": {"title": "other"}}))
             .await;
         other.assert_status(StatusCode::CREATED);
-        let other = other.json::<Value>()["entity_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let other = crate::requests::fixtures::uuid(&other.json::<Value>()["entity_id"]);
         entity_entities::snapshot(&ctx.db, second, other, job_id)
             .await
             .unwrap();

@@ -53,7 +53,7 @@ async fn mcp_import_rolls_back_prior_records_when_a_later_line_is_invalid() {
         )
         .await;
         let accepted = tool_result_json(&result);
-        let id = accepted["import_job_id"].as_str().unwrap().parse().unwrap();
+        let id = crate::requests::fixtures::uuid(&accepted["import_job_id"]);
         crate::requests::jobs::fail_via_api(
             &request,
             &ctx,

@@ -538,7 +538,7 @@ async fn workspaces_may_share_a_display_name() {
         second.assert_status(StatusCode::CREATED);
         for response in [first, second] {
             let workspace = response.json::<serde_json::Value>();
-            let id: Uuid = workspace["workspace_id"].as_str().unwrap().parse().unwrap();
+            let id: Uuid = crate::requests::fixtures::uuid(&workspace["workspace_id"]);
             assert_eq!(workspace["name"], format!("workspace-{}", id.simple()));
             assert_eq!(workspace["resource_tags"]["Name"], "demo");
         }

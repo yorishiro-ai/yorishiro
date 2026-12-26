@@ -33,29 +33,29 @@ async fn populated_tenant_cleanup_removes_schema_forks_entities_and_templates() 
             .add_header("Authorization", format!("Bearer {tenant_key}"))
             .json(&json!({"title":"retirement-notes", "definition":crate::requests::fixtures::general_notes()})).await;
         assert_eq!(created.status_code(), StatusCode::CREATED, "{}", created.text());
-        let template_id: uuid::Uuid = created.json::<Value>()["template_id"].as_str().unwrap().parse().unwrap();
+        let template_id: uuid::Uuid = crate::requests::fixtures::uuid(&created.json::<Value>()["template_id"]);
         let mut schemas = Vec::new();
         for tenant in [&target, &other] {
             let created = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &crate::requests::fixtures::task_management()).await;
-            schemas.push(created["schema"]["schema_id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap());
+            schemas.push(crate::requests::fixtures::uuid(&created["schema"]["schema_id"]));
         }
         let workspace = request.post("/api/workspaces")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
             .json(&json!({"resource_tags":{"Name":format!("retirement-fork-{}", uuid::Uuid::new_v4())}})).await;
         assert_eq!(workspace.status_code(), StatusCode::CREATED);
-        let workspace_id = workspace.json::<Value>()["workspace_id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap();
+        let workspace_id = crate::requests::fixtures::uuid(&workspace.json::<Value>()["workspace_id"]);
         let fork_key = crate::requests::fixtures::issue_access_key(&ctx, workspace_id, target.owner_id).await;
         let fork = request.post("/api/schema-forks").add_header("Authorization", format!("Bearer {fork_key}"))
             .add_header("x-workspace-id", workspace_id.to_string())
             .json(&json!({"source_workspace_id":target.workspace_id,"source_schema_id":schemas[0],"source_schema_version":1})).await;
         assert_eq!(fork.status_code(), StatusCode::CREATED, "{}", fork.text());
-        let fork_id = fork.json::<Value>()["fork_id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap();
+        let fork_id = crate::requests::fixtures::uuid(&fork.json::<Value>()["fork_id"]);
         let entity = request.post("/api/entities")
             .add_header("Authorization", format!("Bearer {}", target.api_key))
             .add_header("x-workspace-id", target.workspace_id.to_string())
             .json(&json!({"entity_type":"task", "data":{"title":"retire me"}})).await;
         assert_eq!(entity.status_code(), StatusCode::CREATED, "{}", entity.text());
-        let entity_id = entity.json::<Value>()["entity_id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap();
+        let entity_id = crate::requests::fixtures::uuid(&entity.json::<Value>()["entity_id"]);
         retirement::disable_by_operator(&ctx.db, target.tenant_id, target.tenant_id).await.unwrap();
         retirement::delete_by_operator(&ctx.db, target.tenant_id, target.tenant_id).await.unwrap();
         assert!(template_templates::Entity::find_by_id(template_id).one(&ctx.db).await.unwrap().is_none());
@@ -298,7 +298,7 @@ async fn tenant_deletion_retains_root_accounts_and_deletes_tenant_users() {
             .add_header("Authorization", format!("Bearer {tenant_key}"))
             .json(&serde_json::json!({"user_name":format!("retiring-user-{}", uuid::Uuid::new_v4()),"password":"tenant-user-password"})).await;
         created.assert_status(StatusCode::CREATED);
-        let tenant_user_id: uuid::Uuid = created.json::<Value>()["user_id"].as_str().unwrap().parse().unwrap();
+        let tenant_user_id: uuid::Uuid = crate::requests::fixtures::uuid(&created.json::<Value>()["user_id"]);
 
         retirement::disable_by_operator(&ctx.db, target.tenant_id, target.tenant_id)
             .await

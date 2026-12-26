@@ -163,11 +163,8 @@ async fn the_task_removes_import_bodies_whose_job_never_completed() {
             .text("")
             .await;
         accepted.assert_status(axum::http::StatusCode::ACCEPTED);
-        let queued_id = accepted.json::<serde_json::Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse::<uuid::Uuid>()
-            .unwrap();
+        let queued_id =
+            crate::requests::fixtures::uuid(&accepted.json::<serde_json::Value>()["import_job_id"]);
         let aged = import_staging::Entity::update_many()
             .filter(Column::LifecycleId.eq(queued_id))
             .col_expr(

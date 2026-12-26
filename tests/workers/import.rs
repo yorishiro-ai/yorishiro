@@ -55,11 +55,8 @@ async fn queued_import_rechecks_inactive_credentials(expired: bool) {
             "{}",
             response.text()
         );
-        let id = response.json::<serde_json::Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let id =
+            crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["import_job_id"]);
         if expired {
             use sea_orm::{ActiveModelTrait, ActiveValue::Set};
             // Direct write (c): the key must expire between the request and the job finishing, which issuance cannot produce.
@@ -139,13 +136,13 @@ async fn queued_import_rechecks_iam_policies_before_writing() {
                     "create_import_job", json!({"jsonl":jsonl})).await;
                 assert_ne!(queued["result"]["isError"], true, "{queued}");
                 let queued: serde_json::Value = serde_json::from_str(queued["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-                queued["import_job_id"].as_str().unwrap().parse().unwrap()
+                crate::requests::fixtures::uuid(&queued["import_job_id"])
             } else {
                 let queued = request.post("/api/import-jobs")
                     .add_header("Authorization", format!("Bearer {}", key.plaintext))
                     .text(jsonl.clone()).await;
                 queued.assert_status(StatusCode::ACCEPTED);
-                queued.json::<serde_json::Value>()["import_job_id"].as_str().unwrap().parse().unwrap()
+                crate::requests::fixtures::uuid(&queued.json::<serde_json::Value>()["import_job_id"])
             };
             if explicit_deny {
                 let mut deny = document.clone();
@@ -188,11 +185,8 @@ async fn failed_import_reports_the_line_but_not_the_rejected_value() {
             .text("{\"kind\":\"entity\",\"record\":{\"id\":\"secret-value-xyz\"}}")
             .await;
         queued.assert_status(StatusCode::ACCEPTED);
-        let id: Uuid = queued.json::<serde_json::Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let id: Uuid =
+            crate::requests::fixtures::uuid(&queued.json::<serde_json::Value>()["import_job_id"]);
         let path = format!("/api/import-jobs/{id}");
         finish_job(&ctx, id, "failed", Some((&request, &key.plaintext, &path))).await;
         let status = request

@@ -219,11 +219,7 @@ async fn a_schema_with_no_origin_is_never_reported_or_mergeable() {
             "response: {:?}",
             create.text()
         );
-        let schema_id: Uuid = create.json::<serde_json::Value>()["schema"]["schema_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let schema_id: Uuid = crate::requests::fixtures::uuid(&create.json::<serde_json::Value>()["schema"]["schema_id"]);
 
         let changes = request
             .get("/api/schemas/upstream-changes")
@@ -344,11 +340,7 @@ async fn upstream_changes_preview_and_merge_round_trip() {
             "response: {:?}",
             local_after_publication.text()
         );
-        let schema_id: Uuid = local_after_publication.json::<serde_json::Value>()["schema"]["schema_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let schema_id: Uuid = crate::requests::fixtures::uuid(&local_after_publication.json::<serde_json::Value>()["schema"]["schema_id"]);
 
         let after = request
             .get("/api/schemas/upstream-changes")
@@ -456,11 +448,9 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
             .json(&json!({ "template_id": template.to_string() }))
             .await;
         assert_eq!(create.status_code(), StatusCode::CREATED);
-        let schema_id: Uuid = create.json::<serde_json::Value>()["schema"]["schema_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let schema_id: Uuid = crate::requests::fixtures::uuid(
+            &create.json::<serde_json::Value>()["schema"]["schema_id"],
+        );
 
         request
             .patch(&format!("/api/template-library/{template}"))
@@ -633,11 +623,7 @@ async fn a_merge_refuses_when_a_newer_version_lands_while_it_waits() {
             &json!({ "template_id": template.to_string() }),
         )
         .await;
-        let schema_id: Uuid = create["schema"]["schema_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let schema_id: Uuid = crate::requests::fixtures::uuid(&create["schema"]["schema_id"]);
         request
             .patch(&format!("/api/template-library/{template}"))
             .add_header("Authorization", format!("Bearer {library_key}"))
