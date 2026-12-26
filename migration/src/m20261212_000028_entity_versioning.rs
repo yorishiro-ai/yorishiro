@@ -121,7 +121,19 @@ async fn up_versioning(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 }
 
 async fn down_versioning(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    // Without `deleted_at` a delete marker reads as a live entity again, so the check comes before any change.
+    manager
+        .drop_table(
+            Table::drop()
+                .table(Alias::new("entity_versions"))
+                .to_owned(),
+        )
+        .await?;
+    let connection = manager.get_connection();
+    connection
+        .execute_unprepared("ALTER TABLE entity_entities DROP COLUMN version")
+        .await?;
+    // Without `deleted_at` a delete marker reads as a live entity again.
+    // The drops above locked the table, so no entity can be soft-deleted after this check, and refusing rolls them back.
     let deleted = Query::select()
         .expr(Expr::val(1))
         .from(Alias::new("entity_entities"))
@@ -138,19 +150,8 @@ async fn down_versioning(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "entity versioning cannot be reversed while soft-deleted entities exist".into(),
         ));
     }
-    manager
-        .drop_table(
-            Table::drop()
-                .table(Alias::new("entity_versions"))
-                .to_owned(),
-        )
-        .await?;
-    let connection = manager.get_connection();
     connection
         .execute_unprepared("ALTER TABLE entity_entities DROP COLUMN deleted_at")
-        .await?;
-    connection
-        .execute_unprepared("ALTER TABLE entity_entities DROP COLUMN version")
         .await?;
     connection
         .execute_unprepared("ALTER TABLE workspace_workspaces DROP COLUMN versioning")
