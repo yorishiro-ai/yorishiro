@@ -249,6 +249,20 @@ async fn invalid_enterprise_settings_do_not_stop_an_unlicensed_start() {
 /// A provider resolved while licensed must not publish after expiry; the reindex resolves the deployment provider instead.
 #[tokio::test]
 async fn a_reindex_crossing_expiry_publishes_with_the_deployment_provider() {
+    assert_reindex_crossing_expiry(1).await;
+}
+
+/// The records left after expiry never reach the stored endpoint, and their refusal does not fail the job.
+#[tokio::test]
+async fn a_lapsed_licence_stops_requests_to_the_stored_endpoint() {
+    assert_reindex_crossing_expiry(2).await;
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+async fn assert_reindex_crossing_expiry(entities: usize) {
     let overrides = [unlicensed()];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         install_licence(&ctx, "pro");
@@ -267,16 +281,18 @@ async fn a_reindex_crossing_expiry_publishes_with_the_deployment_provider() {
         };
         let (default, _default_server, default_inputs) = crate::http_stub::keyword_provider(8).await;
         ctx.shared_store.insert::<Arc<dyn EmbeddingProvider>>(default);
+        let late_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
         // The workspace's own endpoint lets the licence lapse while it computes, once armed.
         let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let lapse = (armed.clone(), ctx.clone());
+        let lapse = (armed.clone(), late_requests.clone(), ctx.clone());
         let own_server = crate::http_stub::HttpStub::start(axum::Router::new().route(
             "/embeddings",
             axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
-                let (armed, ctx) = lapse.clone();
+                let (armed, late_requests, ctx) = lapse.clone();
                 async move {
                     if armed.load(std::sync::atomic::Ordering::SeqCst) {
+                        late_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         expire(&ctx);
                     }
                     let data: Vec<_> = (0..body["input"].as_array().unwrap().len())
@@ -292,22 +308,28 @@ async fn a_reindex_crossing_expiry_publishes_with_the_deployment_provider() {
                 "dimensions": 16, "send_dimensions_param": false}))
             .await.assert_status(axum::http::StatusCode::NO_CONTENT);
         finish_job(&ctx, latest_reindex().await.id, "completed", None).await;
-        request.post("/api/entities").add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"example"}}))
-            .await.assert_status(axum::http::StatusCode::CREATED);
-        // The entity's own embedding job must not be what lets the licence lapse.
-        let sync = queue_job_lifecycles::Entity::find()
+        for _ in 0..entities {
+            request.post("/api/entities").add_header("Authorization", &auth)
+                .json(&json!({"entity_type":"note","data":{"title":"example"}}))
+                .await.assert_status(axum::http::StatusCode::CREATED);
+        }
+        // The entities' own embedding jobs must not be what lets the licence lapse.
+        let syncs = queue_job_lifecycles::Entity::find()
             .filter(queue_job_lifecycles::Column::WorkspaceId.eq(tenant.workspace_id))
             .filter(queue_job_lifecycles::Column::JobName.eq("embedding_sync"))
-            .one(&ctx.db).await.unwrap().expect("an embedding job");
-        finish_job(&ctx, sync.id, "completed", None).await;
+            .all(&ctx.db).await.unwrap();
+        assert_eq!(syncs.len(), entities);
+        for sync in syncs {
+            finish_job(&ctx, sync.id, "completed", None).await;
+        }
 
         request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth)
             .await.assert_status(axum::http::StatusCode::ACCEPTED);
         armed.store(true, std::sync::atomic::Ordering::SeqCst);
         finish_job(&ctx, latest_reindex().await.id, "completed", None).await;
 
-        assert!(!default_inputs.lock().unwrap().is_empty());
+        assert_eq!(late_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(default_inputs.lock().unwrap().len(), entities);
         let workspace = workspace_workspaces::Entity::find_by_id(tenant.workspace_id)
             .one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(workspace.embedding_dimensions, Some(8));
