@@ -121,6 +121,23 @@ async fn up_versioning(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 }
 
 async fn down_versioning(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    // Without `deleted_at` a delete marker reads as a live entity again, so the check comes before any change.
+    let deleted = Query::select()
+        .expr(Expr::val(1))
+        .from(Alias::new("entity_entities"))
+        .and_where(Expr::col(Alias::new("deleted_at")).is_not_null())
+        .limit(1)
+        .to_owned();
+    if manager
+        .get_connection()
+        .query_one(&deleted)
+        .await?
+        .is_some()
+    {
+        return Err(DbErr::Migration(
+            "entity versioning cannot be reversed while soft-deleted entities exist".into(),
+        ));
+    }
     manager
         .drop_table(
             Table::drop()
