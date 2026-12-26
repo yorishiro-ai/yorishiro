@@ -53,13 +53,12 @@ async fn the_marketplace_answers_501_on_sqlite() {
         let body: serde_json::Value = listing.json();
         assert_eq!(body["error"]["code"], "backend_unsupported");
         let session = crate::controllers::mcp::initialize(&request).await;
-        let response = crate::controllers::mcp::mcp_call(
+        let response = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &owner.api_key,
-            2,
-            "tools/call",
-            serde_json::json!({"name": "list_marketplace_templates", "arguments": {}}),
+            "list_marketplace_templates",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(response["result"]["isError"], true);
@@ -219,7 +218,7 @@ async fn publish_list_fork_and_review_round_trip() {
                 .json(&json!({"visibility":"community"}))
                 .await
                 .assert_status(StatusCode::FORBIDDEN);
-            for (index, (name, arguments)) in [
+            for (name, arguments) in [
                 ("list_marketplace_templates", json!({})),
                 (
                     "list_marketplace_versions",
@@ -245,18 +244,8 @@ async fn publish_list_fork_and_review_round_trip() {
                     "update_marketplace_visibility",
                     json!({"template_id":template_id,"visibility":"community"}),
                 ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let response = crate::controllers::mcp::mcp_call(
-                    &request,
-                    &session,
-                    &delegated_key,
-                    i64::try_from(index).unwrap() + 10,
-                    "tools/call",
-                    json!({"name":name,"arguments":arguments}),
-                )
+            ] {
+                let response = crate::controllers::mcp::call_tool(&request, &session, &delegated_key, name, arguments)
                 .await;
                 assert_eq!(
                     response["result"]["structuredContent"]["error"]["code"], "access_denied",
@@ -423,7 +412,7 @@ async fn publish_list_fork_and_review_round_trip() {
             vec![Some("stable"), Some("pre"), Some("stable"), Some("draft")]
         );
         assert!(versions.iter().all(|version| version.get("version_id").is_none()));
-        for (index, (name, path, arguments)) in [
+        for (name, path, arguments) in [
             ("list_marketplace_templates", "/api/marketplace".to_owned(), json!({})),
             (
                 "list_marketplace_versions",
@@ -440,23 +429,13 @@ async fn publish_list_fork_and_review_round_trip() {
                 format!("/api/marketplace/{template_id}/reviews"),
                 json!({"template_id":template_id}),
             ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ] {
             let rest: serde_json::Value = request
                 .get(&path)
                 .add_header("Authorization", format!("Bearer {}", owner.api_key))
                 .await
                 .json();
-            let mcp = crate::controllers::mcp::mcp_call(
-                &request,
-                &session,
-                &owner.api_key,
-                i64::try_from(index).unwrap() + 30,
-                "tools/call",
-                json!({"name":name,"arguments":arguments}),
-            )
+            let mcp = crate::controllers::mcp::call_tool(&request, &session, &owner.api_key, name, arguments)
             .await;
             assert_eq!(crate::controllers::mcp::tool_result_json(&mcp), rest, "{name}");
         }
@@ -729,7 +708,7 @@ async fn published_source_identity_survives_schema_deletion_and_name_reuse() {
     use serde_json::Value;
     use yorishiro::models::_entities::template_versions::{Column, Entity};
 
-    use crate::controllers::mcp::{initialize, mcp_call, tool_result_json};
+    use crate::controllers::mcp::{initialize, tool_result_json};
     use crate::requests::fixtures::issue_tenant_key;
 
     if !crate::require_postgres_backend() {
@@ -783,16 +762,13 @@ async fn published_source_identity_survives_schema_deletion_and_name_reuse() {
         assert_ne!(original_id, replacement_id);
 
         let session = initialize(&request).await;
-        let second = mcp_call(
+        let second = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &key,
-            2,
-            "tools/call",
-            json!({
-                "name":"publish_marketplace_version", "arguments":{
-                    "template_id":template_id, "source_schema_name":"Inventory", "status":"stable"
-                }
+            "publish_marketplace_version",
+            serde_json::json!({
+                "template_id":template_id, "source_schema_name":"Inventory", "status":"stable"
             }),
         )
         .await;

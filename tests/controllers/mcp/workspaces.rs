@@ -137,8 +137,7 @@ async fn workspace_deletion_reports_fork_references_without_exposing_destination
             customized: Set(false), ..Default::default()
         }.insert(&txn).await.unwrap();
         txn.commit().await.unwrap();
-        let denied = mcp_call(&request, &session, &tenant_admin_key, 2, "tools/call",
-            json!({"name":"delete_workspace","arguments":{"workspace_id":tenant.workspace_id}})).await;
+        let denied = call_tool(&request, &session, &tenant_admin_key, "delete_workspace", serde_json::json!({"workspace_id":tenant.workspace_id})).await;
         assert_eq!(denied["result"]["isError"], true);
         assert!(denied.to_string().contains("schema forks"), "{denied}");
         assert!(!denied.to_string().contains(&destination.id.to_string()));
@@ -146,8 +145,7 @@ async fn workspace_deletion_reports_fork_references_without_exposing_destination
             .add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status_ok();
         fork.delete(&ctx.db).await.unwrap();
         let destination_key = issue_access_key(&ctx, destination.id, tenant.owner_id).await;
-        let deleted = mcp_call(&request, &session, &tenant_admin_key, 3, "tools/call",
-            json!({"name":"delete_workspace","arguments":{"workspace_id":tenant.workspace_id}})).await;
+        let deleted = call_tool(&request, &session, &tenant_admin_key, "delete_workspace", serde_json::json!({"workspace_id":tenant.workspace_id})).await;
         assert_eq!(tool_result_json(&deleted)["deleted"], true);
         request.get(&format!("/api/workspaces/{}", tenant.workspace_id))
             .add_header("Authorization", format!("Bearer {destination_key}")).await.assert_status(StatusCode::NOT_FOUND);
@@ -189,17 +187,17 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
             }
         }
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
-        let missing = mcp_call(&request, &session, &tenant_key, 20, "tools/call", json!({"name":"list_schemas","arguments":{}})).await;
+        let missing = call_tool(&request, &session, &tenant_key, "list_schemas", serde_json::json!({})).await;
         assert_ne!(missing["result"]["isError"], true);
-        let tenant_detail = mcp_call(&request, &session, &tenant_key, 21, "tools/call", json!({"name":"get_tenant","arguments":{}})).await;
+        let tenant_detail = call_tool(&request, &session, &tenant_key, "get_tenant", serde_json::json!({})).await;
         assert_ne!(tenant_detail["result"]["isError"], true);
-        let detail = mcp_call(&request, &session, &tenant.api_key, 2, "tools/call", json!({"name":"get_workspace","arguments":{"workspace_id":tenant.workspace_id}})).await;
+        let detail = call_tool(&request, &session, &tenant.api_key, "get_workspace", serde_json::json!({"workspace_id":tenant.workspace_id})).await;
         let rest = request.get(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {}",tenant.api_key)).await;
         assert_eq!(tool_result_json(&detail),rest.json::<Value>());
         let member = crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
-        let denied_quota = mcp_call(&request, &session, &member, 22, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"max_entities":42}})).await;
+        let denied_quota = call_tool(&request, &session, &member, "update_workspace", serde_json::json!({"workspace_id":tenant.workspace_id,"max_entities":42})).await;
         assert_eq!(denied_quota["result"]["isError"], true);
-        let updated = mcp_call(&request, &session, &tenant_key, 3, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":tenant.workspace_id,"resource_tags":{"Name":"renamed"},"max_entities":42}})).await;
+        let updated = call_tool(&request, &session, &tenant_key, "update_workspace", serde_json::json!({"workspace_id":tenant.workspace_id,"resource_tags":{"Name":"renamed"},"max_entities":42})).await;
         assert_eq!(tool_result_json(&updated)["resource_tags"]["Name"],"renamed");
         assert_eq!(tool_result_json(&updated)["workspace_id"], json!(tenant.workspace_id));
         for (legacy, value) in [("name", json!("must not save")), ("replace_max_entities", json!(true)), ("yrn", json!("replacement"))] {
@@ -220,11 +218,11 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
         assert!(rest.json::<Value>()["max_entities"].is_null());
         let invalid = request.patch(&format!("/api/workspaces/{}",tenant.workspace_id)).add_header("Authorization",format!("Bearer {tenant_key}")).json(&json!({"resource_tags":{"Name":"must-not-save"},"max_entities":-1})).await;
         assert!(!invalid.status_code().is_success());
-        let created = mcp_call(&request, &session, &tenant_key, 4, "tools/call", json!({"name":"create_workspace","arguments":{"resource_tags":{"Name":"second"}}})).await;
+        let created = call_tool(&request, &session, &tenant_key, "create_workspace", serde_json::json!({"resource_tags":{"Name":"second"}})).await;
         let second = tool_result_json(&created)["workspace_id"].as_str().unwrap().to_owned();
-        let targeted = mcp_call(&request, &session, &tenant_key, 9, "tools/call", json!({"name":"update_workspace","arguments":{"workspace_id":second,"resource_tags":{"Name":"targeted"}}})).await;
+        let targeted = call_tool(&request, &session, &tenant_key, "update_workspace", serde_json::json!({"workspace_id":second,"resource_tags":{"Name":"targeted"}})).await;
         assert_eq!(tool_result_json(&targeted)["resource_tags"]["Name"], "targeted");
-        let deleted = mcp_call(&request, &session, &tenant_key, 10, "tools/call", json!({"name":"delete_workspace","arguments":{"workspace_id":second}})).await;
+        let deleted = call_tool(&request, &session, &tenant_key, "delete_workspace", serde_json::json!({"workspace_id":second})).await;
         assert_eq!(tool_result_json(&deleted)["deleted"],true);
     }).await;
 }
@@ -237,13 +235,12 @@ async fn mcp_workspace_discovery_respects_credential_tenant_and_a_member_without
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
         let session = initialize(&request).await;
-        let response = mcp_call(
+        let response = call_tool(
             &request,
             &session,
             &tenant_key,
-            2,
-            "tools/call",
-            json!({"name":"discover_workspaces","arguments":{}}),
+            "discover_workspaces",
+            serde_json::json!({}),
         )
         .await;
         let workspaces = tool_result_json(&response);
@@ -260,13 +257,12 @@ async fn mcp_workspace_discovery_respects_credential_tenant_and_a_member_without
         );
         let service =
             crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
-        let response = mcp_call(
+        let response = call_tool(
             &request,
             &session,
             &service,
-            3,
-            "tools/call",
-            json!({"name":"discover_workspaces","arguments":{}}),
+            "discover_workspaces",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(response["result"]["isError"], true);
@@ -276,13 +272,12 @@ async fn mcp_workspace_discovery_respects_credential_tenant_and_a_member_without
             .add_header("Authorization", format!("Bearer {service}"))
             .await;
         assert_eq!(rest.status_code(), StatusCode::OK);
-        let result = mcp_call(
+        let result = call_tool(
             &request,
             &session,
             &service,
-            5,
-            "tools/call",
-            json!({"name":"get_caller_identity","arguments":{}}),
+            "get_caller_identity",
+            serde_json::json!({}),
         )
         .await;
         let identity = tool_result_json(&result);

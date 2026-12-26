@@ -44,13 +44,12 @@ async fn mcp_import_rolls_back_prior_records_when_a_later_line_is_invalid() {
                 }
             })
         );
-        let result = mcp_call(
+        let result = call_tool(
             &request,
             &session,
             &schema_key,
-            2,
-            "tools/call",
-            json!({ "name": "create_import_job", "arguments": { "jsonl": jsonl } }),
+            "create_import_job",
+            serde_json::json!({ "jsonl": jsonl }),
         )
         .await;
         let accepted = tool_result_json(&result);
@@ -63,13 +62,12 @@ async fn mcp_import_rolls_back_prior_records_when_a_later_line_is_invalid() {
             &format!("/api/import-jobs/{id}"),
         )
         .await;
-        let status = mcp_call(
+        let status = call_tool(
             &request,
             &session,
             &schema_key,
-            3,
-            "tools/call",
-            json!({"name": "get_import_job", "arguments": {"import_job_id": id}}),
+            "get_import_job",
+            serde_json::json!({"import_job_id": id}),
         )
         .await;
         assert_eq!(tool_result_json(&status)["status"], "failed");

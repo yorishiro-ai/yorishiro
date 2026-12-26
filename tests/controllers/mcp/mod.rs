@@ -50,13 +50,12 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let tool = |action: &str| format!("{action}_workspace_{kind}_provider");
-        let saved = mcp_call(
+        let saved = call_tool(
             &request,
             &session,
             &tenant.api_key,
-            2,
-            "tools/call",
-            json!({"name":tool("update"),"arguments":input}),
+            &tool("update"),
+            input.clone(),
         )
         .await;
         assert_ne!(saved["result"]["isError"], true, "{saved}");
@@ -65,13 +64,12 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
             crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await;
         let read_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
-        let current = mcp_call(
+        let current = call_tool(
             &request,
             &session,
             &read_key,
-            3,
-            "tools/call",
-            json!({"name":tool("get"),"arguments":{}}),
+            &tool("get"),
+            serde_json::json!({}),
         )
         .await;
         let metadata = tool_result_json(&current);
@@ -84,50 +82,39 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
             .await;
         http_response.assert_status_ok();
         assert_eq!(metadata, http_response.json::<Value>());
-        for (id, name, arguments) in [
+        for (_id, name, arguments) in [
             (4, tool("update"), input.clone()),
             (5, tool("delete"), json!({})),
         ] {
-            let denied = mcp_call(
-                &request,
-                &session,
-                &read_key,
-                id,
-                "tools/call",
-                json!({"name":name,"arguments":arguments}),
-            )
-            .await;
+            let denied = call_tool(&request, &session, &read_key, &name, arguments.clone()).await;
             assert_eq!(denied["result"]["isError"], true);
         }
         let mut bad = input;
         bad[invalid.0] = invalid.1;
-        let rejected = mcp_call(
+        let rejected = call_tool(
             &request,
             &session,
             &tenant.api_key,
-            6,
-            "tools/call",
-            json!({"name":tool("update"),"arguments":bad}),
+            &tool("update"),
+            bad.clone(),
         )
         .await;
         assert_eq!(rejected["result"]["isError"], true);
-        let unchanged = mcp_call(
+        let unchanged = call_tool(
             &request,
             &session,
             &read_key,
-            7,
-            "tools/call",
-            json!({"name":tool("get"),"arguments":{}}),
+            &tool("get"),
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(tool_result_json(&unchanged), metadata);
-        let reset = mcp_call(
+        let reset = call_tool(
             &request,
             &session,
             &tenant.api_key,
-            8,
-            "tools/call",
-            json!({"name":tool("delete"),"arguments":{}}),
+            &tool("delete"),
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(tool_result_json(&reset)["deleted"], true);

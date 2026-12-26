@@ -16,7 +16,7 @@ use yorishiro::services::embedding::{
 };
 use yorishiro::workers::{embedding_sync::WorkerClass, target::WorkerTarget};
 
-use crate::controllers::mcp::{initialize, mcp_call, tool_result_json};
+use crate::controllers::mcp::{initialize, tool_result_json};
 use crate::requests::{
     boot_request,
     fixtures::{TenantArgs, TestTenant},
@@ -62,13 +62,12 @@ async fn prepare_workspace(
 )]
 async fn enqueue_reindex(request: &TestServer, key: &str) -> Uuid {
     let mcp = initialize(request).await;
-    let job = mcp_call(
+    let job = crate::controllers::mcp::call_tool(
         request,
         &mcp,
         key,
-        2,
-        "tools/call",
-        json!({"name":"reindex_workspace","arguments":{}}),
+        "reindex_workspace",
+        serde_json::json!({}),
     )
     .await;
     assert_eq!(job["result"]["isError"], false, "{job}");

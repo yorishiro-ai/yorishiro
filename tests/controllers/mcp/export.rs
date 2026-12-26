@@ -19,7 +19,7 @@ async fn export_jsonl_tool_matches_the_rest_export() {
         crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;
         let entity_id = crate::requests::fixtures::create_entity(&request, &format!("Bearer {}", tenant.api_key), &json!({"entity_type":"note","data":{"title":"exported"}})).await["entity_id"].as_str().unwrap().to_owned();
 
-        let exported = mcp_call(&request, &session, &tenant.api_key, 2, "tools/call", json!({"name":"export_workspace","arguments":{}})).await;
+        let exported = call_tool(&request, &session, &tenant.api_key, "export_workspace", serde_json::json!({})).await;
         let text = exported["result"]["content"][0]["text"].as_str().unwrap().to_owned();
         let mut kinds = std::collections::BTreeMap::new();
         let mut entity_rows = Vec::new();
@@ -42,7 +42,7 @@ async fn export_jsonl_tool_matches_the_rest_export() {
         Entity::update_many()
             .col_expr(Column::Data, sea_orm::sea_query::Expr::value(json!({"title":"x".repeat(8 * 1024 * 1024)})))
             .filter(Column::Id.eq(entity_id.parse::<Uuid>().unwrap())).exec(&ctx.db).await.unwrap();
-        let overflow = mcp_call(&request, &session, &tenant.api_key, 3, "tools/call", json!({"name":"export_workspace","arguments":{}})).await;
+        let overflow = call_tool(&request, &session, &tenant.api_key, "export_workspace", serde_json::json!({})).await;
         assert_eq!(overflow["result"]["isError"], true);
         assert!(overflow.to_string().contains("8 MiB"));
     }).await;

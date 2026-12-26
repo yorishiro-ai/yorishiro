@@ -227,8 +227,7 @@ async fn owner_can_create_list_view_and_delete_workspaces() {
 
 #[tokio::test]
 async fn mcp_workspace_mutations_use_the_configured_timezone() {
-    use crate::controllers::mcp::{initialize, mcp_call, tool_result_json};
-    use serde_json::json;
+    use crate::controllers::mcp::{initialize, tool_result_json};
 
     boot_request_with_timezone::<App, _, _>("Asia/Tokyo", |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -236,31 +235,11 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
         let session = initialize(&request).await;
-        let created = mcp_call(
-            &request,
-            &session,
-            &key,
-            2,
-            "tools/call",
-            json!({
-                "name": "create_workspace",
-                "arguments": {"name": "LocalTime", "resource_tags": {"Name": "local-time"}}
-            }),
-        )
+        let created = crate::controllers::mcp::call_tool(&request, &session, &key, "create_workspace", serde_json::json!({"name": "LocalTime", "resource_tags": {"Name": "local-time"}}))
         .await;
         let created = tool_result_json(&created);
         assert_eq!(created["name"], "LocalTime");
-        let updated = mcp_call(
-            &request,
-            &session,
-            &key,
-            3,
-            "tools/call",
-            json!({
-                "name": "update_workspace",
-                "arguments": {"workspace_id": created["workspace_id"], "resource_tags": {"Name": "renamed"}}
-            }),
-        )
+        let updated = crate::controllers::mcp::call_tool(&request, &session, &key, "update_workspace", serde_json::json!({"workspace_id": created["workspace_id"], "resource_tags": {"Name": "renamed"}}))
         .await;
         let updated = tool_result_json(&updated);
         assert_eq!(updated["resource_tags"]["Name"], "renamed");

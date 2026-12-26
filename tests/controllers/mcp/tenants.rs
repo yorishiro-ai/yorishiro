@@ -12,13 +12,12 @@ async fn disable_tenant_over_mcp_reports_an_empty_result() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
-        let result = mcp_call(
+        let result = call_tool(
             &request,
             &session,
             &tenant.api_key,
-            2,
-            "tools/call",
-            json!({"name":"disable_tenant","arguments":{"confirmed_tenant_id": tenant.tenant_id}}),
+            "disable_tenant",
+            serde_json::json!({"confirmed_tenant_id": tenant.tenant_id}),
         )
         .await;
         assert_eq!(tool_result_json(&result), json!({}));
