@@ -84,7 +84,7 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
 
         let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
         job.assert_status(StatusCode::ACCEPTED);
-        let id = job.json::<Value>()["migration_job_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        let id = crate::requests::fixtures::uuid(&job.json::<Value>()["migration_job_id"]);
         let path = format!("/api/migration-jobs/{id}");
         let ((), waiting_chunk) = tokio::join!(
             crate::requests::jobs::finish_via_api(&request, &ctx, id, &setup.api_key, &path),
@@ -169,7 +169,7 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
             .await.assert_status(StatusCode::NO_CONTENT);
         let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
         job.assert_status(StatusCode::ACCEPTED);
-        let id = job.json::<Value>()["migration_job_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        let id = crate::requests::fixtures::uuid(&job.json::<Value>()["migration_job_id"]);
         let worker = ReindexWorker::build(&ctx);
         let dispatch = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(id)
             .one(&ctx.db).await.unwrap().unwrap();
@@ -372,7 +372,7 @@ async fn workspace_provider_honors_the_configured_embedding_timeout() {
                 .json(&json!({"base_url":endpoint.url,"model":"slow","api_key":"test-key","dimensions":4}))
                 .await.assert_status(axum::http::StatusCode::NO_CONTENT);
             let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
-            let id = job.json::<Value>()["migration_job_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+            let id = crate::requests::fixtures::uuid(&job.json::<Value>()["migration_job_id"]);
             let dispatch = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(id)
                 .one(&ctx.db).await.unwrap().unwrap();
             let args: ReindexArgs = serde_json::from_value(dispatch.payload).unwrap();
@@ -420,7 +420,7 @@ async fn a_failed_reindex_names_every_entity_it_could_not_prepare_in_the_trail()
             .json(&json!({"base_url":endpoint.url,"model":"limited","api_key":"test-key","dimensions":4}))
             .await.assert_status(StatusCode::NO_CONTENT);
         let job = request.post("/api/migration-jobs/reindex").add_header("Authorization", &auth).await;
-        let id = job.json::<Value>()["migration_job_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        let id = crate::requests::fixtures::uuid(&job.json::<Value>()["migration_job_id"]);
         let dispatch = yorishiro::models::_entities::queue_job_dispatch_outbox::Entity::find_by_id(id)
             .one(&ctx.db).await.unwrap().unwrap();
         let args: ReindexArgs = serde_json::from_value(dispatch.payload).unwrap();

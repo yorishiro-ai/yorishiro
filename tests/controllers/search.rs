@@ -565,11 +565,9 @@ async fn search_needs_one_workspace_and_returns_only_its_results() {
             tenant_id: first.tenant_id,
             owner_id: first.owner_id,
             api_key: key.clone(),
-            workspace_id: response.json::<serde_json::Value>()["workspace_id"]
-                .as_str()
-                .unwrap()
-                .parse()
-                .unwrap(),
+            workspace_id: crate::requests::fixtures::uuid(
+                &response.json::<serde_json::Value>()["workspace_id"],
+            ),
         };
         embedded_notes(&request, &ctx, &first, &["alpha first"]).await;
         embedded_notes(&request, &ctx, &second, &["alpha second"]).await;

@@ -57,11 +57,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .await;
         assert_eq!(schema_response.status_code(), StatusCode::CREATED);
         let schema: serde_json::Value = schema_response.json();
-        let source_schema_id: Uuid = schema["schema"]["schema_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let source_schema_id: Uuid = fixtures::uuid(&schema["schema"]["schema_id"]);
 
         let target = fixtures::create_workspace(&ctx, tenant_id, "target").await;
         let target_key = fixtures::issue_access_key(&ctx, target.id, owner_id).await;
@@ -107,7 +103,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         assert_eq!(fork["source_schema_version"], schema["schema"]["version"]);
         assert_eq!(fork["definition"], schema["schema"]["definition"]);
         let fork_id = fork["fork_id"].as_str().unwrap().to_owned();
-        let original_head_id: Uuid = fork["fork_schema_id"].as_str().unwrap().parse().unwrap();
+        let original_head_id: Uuid = fixtures::uuid(&fork["fork_schema_id"]);
         let original_head_version =
             i32::try_from(fork["fork_schema_version"].as_i64().unwrap()).unwrap();
         // With the workspace inferred, `GetWorkspace` alone must not tell an existing fork from a missing one.
@@ -423,11 +419,8 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
         assert_eq!(
             workspace_schema_fork_heads::Entity::find()
                 .filter(
-                    workspace_schema_fork_heads::Column::ForkId.eq(fork["fork_id"]
-                        .as_str()
-                        .unwrap()
-                        .parse::<Uuid>()
-                        .unwrap())
+                    workspace_schema_fork_heads::Column::ForkId
+                        .eq(fixtures::uuid(&fork["fork_id"]))
                 )
                 .count(&ctx.db)
                 .await
@@ -639,13 +632,7 @@ async fn schema_forks_reject_transitive_workspace_cycles() {
                 response.text()
             );
             let body: serde_json::Value = response.json();
-            schemas.push(
-                body["schema"]["schema_id"]
-                    .as_str()
-                    .unwrap()
-                    .parse::<Uuid>()
-                    .unwrap(),
-            );
+            schemas.push(fixtures::uuid(&body["schema"]["schema_id"]));
         }
 
         let b_follows_a = request
@@ -750,7 +737,7 @@ async fn schema_fork_rls_and_integrity_reject_cross_tenant_rows() {
             created.text()
         );
         let fork: serde_json::Value = created.json();
-        let fork_id = fork["fork_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        let fork_id = fixtures::uuid(&fork["fork_id"]);
 
         let TestTenant {
             tenant_id: tenant_b,

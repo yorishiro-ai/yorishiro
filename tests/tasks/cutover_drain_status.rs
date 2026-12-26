@@ -43,11 +43,7 @@ async fn cutover_drain_status_waits_for_accepted_jobs() {
             .text("")
             .await;
         accepted.assert_status(StatusCode::ACCEPTED);
-        let id: Uuid = accepted.json::<Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let id: Uuid = crate::requests::fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
         system_maintenance::set(&ctx.db, MaintenanceMode::FullLock, 30, None)
             .await
             .unwrap();

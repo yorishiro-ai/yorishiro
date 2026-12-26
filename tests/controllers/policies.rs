@@ -576,7 +576,7 @@ async fn switching_the_default_to_an_administrator_equivalent_version_requires_a
             .json(&json!({"user_name":"switcher","password":"tenant-user-password"}))
             .await
             .json::<Value>();
-        let user_id: uuid::Uuid = user["user_id"].as_str().unwrap().parse().unwrap();
+        let user_id: uuid::Uuid = fixtures::uuid(&user["user_id"]);
         request
             .put(&format!("/api/users/{user_id}/policies/{delegate_policy_id}"))
             .add_header("Authorization", &auth)

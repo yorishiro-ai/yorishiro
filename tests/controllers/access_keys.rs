@@ -220,11 +220,7 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .await;
         assert_eq!(authenticated.status_code(), StatusCode::OK);
 
-        let access_key_id: Uuid = created_body["access_key_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let access_key_id: Uuid = fixtures::uuid(&created_body["access_key_id"]);
         let revoked = request
             .delete(&format!("/api/access-keys/{access_key_id}"))
             .add_header("Authorization", format!("Bearer {owner_key}"))
@@ -340,9 +336,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
             .json(&serde_json::json!({"resource_tags":{"Name":"denied-member"}}))
             .await.assert_status(StatusCode::FORBIDDEN);
 
-        let txn = ctx.db.begin().await.unwrap();
-        let inaccessible = tenancy::create_workspace(&txn, tenant.tenant_id, "no-policy", None).await.unwrap();
-        txn.commit().await.unwrap();
+        let inaccessible = fixtures::create_workspace(&ctx, tenant.tenant_id, "no-policy").await;
         let ungranted = fixtures::create_key(
             &ctx.db, inaccessible.id, Some(member.id),
         ).await.expect("workspace-bound issuance succeeds");

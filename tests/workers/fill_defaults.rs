@@ -108,11 +108,8 @@ async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
             .add_header("Authorization", &auth)
             .await;
         response.assert_status(StatusCode::ACCEPTED);
-        let fill_id = response.json::<Value>()["migration_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let fill_id =
+            crate::requests::fixtures::uuid(&response.json::<Value>()["migration_job_id"]);
         finish_via_api(
             &request,
             &ctx,
@@ -147,11 +144,8 @@ async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
         } else {
             // The fill migrated the entity and snapshotted it, but the later edit must not be overwritten.
             undo.assert_status(StatusCode::ACCEPTED);
-            let undo_id = undo.json::<Value>()["migration_job_id"]
-                .as_str()
-                .unwrap()
-                .parse()
-                .unwrap();
+            let undo_id =
+                crate::requests::fixtures::uuid(&undo.json::<Value>()["migration_job_id"]);
             let undo_path = format!("/api/migration-jobs/{undo_id}");
             finish_via_api(&request, &ctx, undo_id, &tenant.api_key, &undo_path).await;
             let report = request
@@ -238,7 +232,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let response = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {key}")).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED, "{}", response.text());
-        let id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let id = crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["migration_job_id"]);
         let entity_id = entity_id.unwrap();
         let before = entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap();
         assert_eq!(before.data, json!({"title": "before"}));
@@ -263,7 +257,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             .add_header("Authorization", format!("Bearer {key}"))
             .await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
-        let undo_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let undo_id = crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["migration_job_id"]);
         finish_via_api(&request, &ctx, undo_id, &key, &format!("/api/migration-jobs/{undo_id}")).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, before.data);
         assert_eq!(embedding_dispatches(&ctx, workspace, entity_id).await, 2);
@@ -273,7 +267,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let refill = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {key}")).await;
         refill.assert_status(StatusCode::ACCEPTED);
-        let refill_id = refill.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let refill_id = crate::requests::fixtures::uuid(&refill.json::<serde_json::Value>()["migration_job_id"]);
         let refill_path = format!("/api/migration-jobs/{refill_id}");
         finish_via_api(&request, &ctx, refill_id, &key, &refill_path).await;
         let result = request.get(&refill_path).add_header("Authorization", format!("Bearer {key}")).await;
@@ -284,7 +278,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         }).await.unwrap();
         let undo = request.post(&format!("{refill_path}:undo")).add_header("Authorization", format!("Bearer {key}")).await;
         undo.assert_status(StatusCode::ACCEPTED);
-        let undo_id = undo.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let undo_id = crate::requests::fixtures::uuid(&undo.json::<serde_json::Value>()["migration_job_id"]);
         let undo_path = format!("/api/migration-jobs/{undo_id}");
         finish_via_api(&request, &ctx, undo_id, &key, &undo_path).await;
         let result = request.get(&undo_path).add_header("Authorization", format!("Bearer {key}")).await;
@@ -311,7 +305,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let response = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {}", revoked.plaintext)).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
-        let denied_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let denied_id = crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["migration_job_id"]);
         crate::requests::fixtures::revoke_key(&ctx, revoked.id).await;
         finish_job(&ctx, denied_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{denied_id}")))).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, reset);
@@ -333,7 +327,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let response = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {}", attributed.plaintext)).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
-        let downgraded_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let downgraded_id = crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["migration_job_id"]);
         request.delete(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
         finish_job(&ctx, downgraded_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{downgraded_id}")))).await;
@@ -344,7 +338,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let pending = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {}", attributed.plaintext)).await;
         pending.assert_status(StatusCode::ACCEPTED);
-        let pending_id = pending.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let pending_id = crate::requests::fixtures::uuid(&pending.json::<serde_json::Value>()["migration_job_id"]);
         let mut deny = document.clone();
         deny["Statement"][0]["Effect"] = json!("Deny");
         crate::requests::fixtures::replace_policy_document(&request, &format!("Bearer {iam_key}"), &policy_id, &deny).await;
@@ -366,7 +360,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let response = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {}", removed.plaintext)).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
-        let removed_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let removed_id = crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["migration_job_id"]);
         // Removing a member from a tenant means deleting the user: its keys are revoked and the queued job is refused.
         request.delete(&format!("/api/users/{}", departing.id))
             .add_header("Authorization", format!("Bearer {iam_key}"))
@@ -384,7 +378,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let response = request.post("/api/migration-jobs/fill-defaults")
             .add_header("Authorization", format!("Bearer {}", attributed.plaintext)).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
-        let filled_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let filled_id = crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["migration_job_id"]);
         finish_via_api(&request, &ctx, filled_id, &key, &format!("/api/migration-jobs/{filled_id}")).await;
         let revoked = crate::requests::fixtures::create_key(
             &ctx.db, workspace, Some(owner_id),
@@ -392,7 +386,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
         let response = request.post(&format!("/api/migration-jobs/{filled_id}:undo"))
             .add_header("Authorization", format!("Bearer {}", revoked.plaintext)).await;
         assert_eq!(response.status_code(), StatusCode::ACCEPTED);
-        let denied_id = response.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap();
+        let denied_id = crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["migration_job_id"]);
         crate::requests::fixtures::revoke_key(&ctx, revoked.id).await;
         finish_job(&ctx, denied_id, "failed", Some((&request, &key, &format!("/api/migration-jobs/{denied_id}")))).await;
         assert_eq!(entity_entities::get(&ctx.db, workspace, entity_id).await.unwrap().data, after_v3);
@@ -410,12 +404,12 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
                     "undo_migration_job", json!({"migration_job_id":filled_id})).await;
                 assert_ne!(queued["result"]["isError"], true, "{queued}");
                 let queued: serde_json::Value = serde_json::from_str(queued["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-                queued["migration_job_id"].as_str().unwrap().parse().unwrap()
+                crate::requests::fixtures::uuid(&queued["migration_job_id"])
             } else {
                 let queued = request.post(&format!("/api/migration-jobs/{filled_id}:undo"))
                     .add_header("Authorization", format!("Bearer {}", attributed.plaintext)).await;
                 queued.assert_status(StatusCode::ACCEPTED);
-                queued.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap()
+                crate::requests::fixtures::uuid(&queued.json::<serde_json::Value>()["migration_job_id"])
             };
             request.delete(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))
                 .await.assert_status(StatusCode::NO_CONTENT);
@@ -438,12 +432,12 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
                     "reindex_workspace", json!({})).await;
                 assert_ne!(queued["result"]["isError"], true, "{queued}");
                 let queued: serde_json::Value = serde_json::from_str(queued["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-                queued["migration_job_id"].as_str().unwrap().parse().unwrap()
+                crate::requests::fixtures::uuid(&queued["migration_job_id"])
             } else {
                 let queued = request.post("/api/migration-jobs/reindex")
                     .add_header("Authorization", format!("Bearer {}", attributed.plaintext)).await;
                 queued.assert_status(StatusCode::ACCEPTED);
-                queued.json::<serde_json::Value>()["migration_job_id"].as_str().unwrap().parse().unwrap()
+                crate::requests::fixtures::uuid(&queued.json::<serde_json::Value>()["migration_job_id"])
             };
             let before_workspace = yorishiro::models::workspace_workspaces::Entity::find_by_id(workspace).one(&ctx.db).await.unwrap().unwrap();
             if explicit_deny {
@@ -539,11 +533,9 @@ async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updata
             .add_header("Authorization", &key)
             .await;
         response.assert_status(StatusCode::ACCEPTED);
-        let job_id = response.json::<serde_json::Value>()["migration_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let job_id = crate::requests::fixtures::uuid(
+            &response.json::<serde_json::Value>()["migration_job_id"],
+        );
         finish_via_api(
             &request,
             &ctx,
@@ -640,11 +632,9 @@ async fn an_entity_the_active_version_rejects_is_left_as_it_is() {
             .add_header("Authorization", format!("Bearer {api_key}"))
             .await;
         response.assert_status(StatusCode::ACCEPTED);
-        let job_id = response.json::<serde_json::Value>()["migration_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let job_id = crate::requests::fixtures::uuid(
+            &response.json::<serde_json::Value>()["migration_job_id"],
+        );
         let path = format!("/api/migration-jobs/{job_id}");
         finish_via_api(&request, &ctx, job_id, &api_key, &path).await;
 
@@ -767,11 +757,9 @@ async fn a_behind_but_valid_entity_migrates_and_can_use_a_new_relation_type() {
             .add_header("Authorization", &key)
             .await;
         response.assert_status(StatusCode::ACCEPTED);
-        let job_id = response.json::<serde_json::Value>()["migration_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let job_id = crate::requests::fixtures::uuid(
+            &response.json::<serde_json::Value>()["migration_job_id"],
+        );
         finish_via_api(
             &request,
             &ctx,

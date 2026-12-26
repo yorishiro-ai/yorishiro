@@ -151,11 +151,7 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         assert_eq!(capped.json::<Value>()["expires_in"], 3_600);
 
         // The key API does not create root keys. Model an existing root key to exercise its exchange.
-        let key_id = key["access_key_id"]
-            .as_str()
-            .unwrap()
-            .parse::<uuid::Uuid>()
-            .unwrap();
+        let key_id = crate::requests::fixtures::uuid(&key["access_key_id"]);
         let mut existing: access_keys::ActiveModel = access_keys::Entity::find_by_id(key_id)
             .one(&ctx.db)
             .await
@@ -211,7 +207,7 @@ async fn exchanged_tokens_follow_user_state_independently_of_the_issuing_key() {
         token.assert_status_ok();
         let token = token.json::<Value>();
         let bearer = format!("Bearer {}", token["access_token"].as_str().unwrap());
-        let key_id: uuid::Uuid = key["access_key_id"].as_str().unwrap().parse().unwrap();
+        let key_id: uuid::Uuid = crate::requests::fixtures::uuid(&key["access_key_id"]);
         let children = Entity::find()
             .filter(Column::SessionIssuerKeyId.eq(key_id))
             .all(&ctx.db)
@@ -312,7 +308,7 @@ async fn logout_revokes_only_the_presented_password_session_without_iam_grants()
         second.assert_status_ok();
         let first = first.json::<Value>();
         let second = second.json::<Value>();
-        let session_id: uuid::Uuid = first["access_key_id"].as_str().unwrap().parse().unwrap();
+        let session_id: uuid::Uuid = crate::requests::fixtures::uuid(&first["access_key_id"]);
         let row = Entity::find_by_id(session_id).one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(row.session_source.as_deref(), Some("password"));
         assert_eq!(row.session_issuer_key_id, None);
@@ -1463,7 +1459,7 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
         with_uri(other).await.assert_status(StatusCode::BAD_REQUEST);
         let next = with_uri(redirect).await;
         next.assert_status_ok();
-        let key_id: uuid::Uuid = key["access_key_id"].as_str().unwrap().parse().unwrap();
+        let key_id: uuid::Uuid = crate::requests::fixtures::uuid(&key["access_key_id"]);
         {
             use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
             use yorishiro::models::_entities::access_keys::{Column, Entity as Keys};

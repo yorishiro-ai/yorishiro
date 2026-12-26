@@ -458,20 +458,7 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
             .await;
         export.assert_status_ok();
         let export_body = export.text();
-        let destination = {
-            use sea_orm::TransactionTrait;
-            let txn = ctx.db.begin().await.unwrap();
-            let workspace = yorishiro::models::tenancy::create_workspace(
-                &txn,
-                tenant.tenant_id,
-                "restored",
-                None,
-            )
-            .await
-            .unwrap();
-            txn.commit().await.unwrap();
-            workspace
-        };
+        let destination = { fixtures::create_workspace(&ctx, tenant.tenant_id, "restored").await };
         let key = fixtures::issue_access_key(&ctx, destination.id, tenant.owner_id).await;
         let destination_auth = format!("Bearer {key}");
         let accepted = request
@@ -481,11 +468,7 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
             .text(export_body)
             .await;
         accepted.assert_status(StatusCode::ACCEPTED);
-        let job_id = accepted.json::<Value>()["import_job_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
+        let job_id = fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
         crate::requests::jobs::finish_via_api(
             &request,
             &ctx,

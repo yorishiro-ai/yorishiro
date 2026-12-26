@@ -22,7 +22,7 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
             .add_header("Authorization", format!("Bearer {tenant_key}"))
             .json(&serde_json::json!({"title":format!("fenced-{}",uuid::Uuid::new_v4()),"definition":note_definition()})).await;
         created.assert_status(StatusCode::CREATED);
-        let id = created.json::<serde_json::Value>()["template_id"].as_str().unwrap().parse().unwrap();
+        let id = fixtures::uuid(&created.json::<serde_json::Value>()["template_id"]);
         let administrator = fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await.unwrap();
         let actor = access_keys::AuthContext { access_key_id:key.id, workspace_id:None,

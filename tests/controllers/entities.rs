@@ -119,7 +119,7 @@ async fn entity_update_uses_its_exact_schema_version_after_a_new_version_is_crea
             &json!({"entity_type":"note","data":{"value":"before"}}),
         )
         .await;
-        let id: Uuid = response["entity_id"].as_str().unwrap().parse().unwrap();
+        let id: Uuid = crate::requests::fixtures::uuid(&response["entity_id"]);
         crate::requests::fixtures::create_schema(&request, &auth, &schema("revised", "integer"))
             .await;
 
@@ -182,7 +182,7 @@ async fn entity_plan_quota_expires_but_manual_limit_remains() {
         let import = request.post("/api/import-jobs").add_header("Authorization", format!("Bearer {}",tenant.api_key))
             .text(jsonl).await;
         import.assert_status(StatusCode::ACCEPTED);
-        let id: Uuid = import.json::<serde_json::Value>()["import_job_id"].as_str().unwrap().parse().unwrap();
+        let id: Uuid = crate::requests::fixtures::uuid(&import.json::<serde_json::Value>()["import_job_id"]);
         crate::requests::jobs::fail_via_api(&request, &ctx, id, &tenant.api_key, &format!("/api/import-jobs/{id}")).await;
         assert_eq!(entity_entities::count(&ctx.db, tenant.workspace_id).await.unwrap(), 500);
         licence(chrono::Utc::now().timestamp() - 1);
@@ -315,7 +315,7 @@ async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
         crate::requests::jobs::finish_via_api(
             &request,
             &ctx,
-            body["migration_job_id"].as_str().unwrap().parse().unwrap(),
+            crate::requests::fixtures::uuid(&body["migration_job_id"]),
             &setup.api_key,
             &status_path,
         )
@@ -485,7 +485,7 @@ async fn entity_writes_enforce_date_format_and_allow_legacy_correction() {
         let created = create("2024-02-29").await;
         created.assert_status(StatusCode::CREATED);
         let body = created.json::<Value>();
-        let id = body["entity_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        let id = crate::requests::fixtures::uuid(&body["entity_id"]);
         assert_eq!(id.get_version_num(), 4);
         let path = format!("/api/entities/{id}");
         let update = async |day: &str| {
@@ -1102,7 +1102,7 @@ async fn a_record_the_caller_may_not_read_is_indistinguishable_from_a_missing_on
             &json!({"entity_type": "note", "data": {"title": "a"}}),
         )
         .await;
-        let id: Uuid = created["entity_id"].as_str().unwrap().parse().unwrap();
+        let id: Uuid = crate::requests::fixtures::uuid(&created["entity_id"]);
         // A key of a tenant with one workspace has it selected, so nothing would be inferred.
         rest_create_workspace(&request, &tenant.api_key).await;
 

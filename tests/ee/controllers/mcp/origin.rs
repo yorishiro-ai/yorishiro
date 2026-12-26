@@ -107,11 +107,8 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             "{}",
             template.text()
         );
-        let template_id: Uuid = template.json::<Value>()["template_id"]
-            .as_str()
-            .expect("template id")
-            .parse()
-            .expect("template UUID");
+        let template_id: Uuid =
+            crate::requests::fixtures::uuid(&template.json::<Value>()["template_id"]);
 
         let create = request
             .post("/api/schemas")
@@ -124,11 +121,8 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             "response: {}",
             create.text()
         );
-        let schema_id: Uuid = create.json::<Value>()["schema"]["schema_id"]
-            .as_str()
-            .expect("schema id")
-            .parse()
-            .expect("schema UUID");
+        let schema_id: Uuid =
+            crate::requests::fixtures::uuid(&create.json::<Value>()["schema"]["schema_id"]);
 
         let updated = json!({
             "name": "library-note",
@@ -237,13 +231,9 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
                 .json(&json!({"resource_tags":{"Name":format!("origin-page-workspace-{index}")}}))
                 .await;
             created.assert_status(StatusCode::CREATED);
-            workspaces.push(
-                created.json::<Value>()["workspace_id"]
-                    .as_str()
-                    .unwrap()
-                    .parse()
-                    .unwrap(),
-            );
+            workspaces.push(crate::requests::fixtures::uuid(
+                &created.json::<Value>()["workspace_id"],
+            ));
         }
         for (index, workspace) in workspaces.into_iter().enumerate() {
             let name = format!("origin-page-{index}");

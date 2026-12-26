@@ -125,7 +125,7 @@ async fn setup_bootstraps_once_and_refuses_a_second_call() {
         assert_eq!(body["email"], "owner@example.com");
         {
             use yorishiro::models::iam_tenant_roots;
-            let tenant_id: uuid::Uuid = body["tenant_id"].as_str().unwrap().parse().unwrap();
+            let tenant_id: uuid::Uuid = crate::requests::fixtures::uuid(&body["tenant_id"]);
             let root = iam_tenant_roots::Entity::find_by_id(tenant_id)
                 .one(&ctx.db)
                 .await
