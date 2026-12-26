@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use futures::FutureExt;
+
 use loco_rs::app::{AppContext, Hooks};
 use loco_rs::{TestServer, task::Vars};
 use sea_orm::{
@@ -485,11 +487,7 @@ async fn assert_vector_source_follows_the_licence(same_endpoint: bool) {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let workspace = tenant.workspace_id;
         let auth = format!("Bearer {}", tenant.api_key);
-        let mut worker_ctx = ctx.clone();
-        let tag = WorkerTarget::Shared.queue();
-        let queue = crate::requests::jobs::queue_for_tag(&mut worker_ctx, tag.clone()).await;
-        let running = queue.clone();
-        let worker = tokio::spawn(async move { running.run(vec![tag]).await });
+        with_shared_worker(&ctx, Box::pin(async {
         let idle = async || {
             crate::requests::jobs::wait_until("embedding jobs", std::time::Duration::from_secs(30), || async {
                 for job in ["reindex", "startup_reindex", "embedding_sync"] {
@@ -553,10 +551,122 @@ async fn assert_vector_source_follows_the_licence(same_endpoint: bool) {
         let kept = request.get("/api/workspace/embedding-provider").add_header("Authorization", &auth).await;
         assert_eq!(kept.json::<Value>()["base_url"], own_url);
 
-        App::on_shutdown(&worker_ctx).await;
-        queue.shutdown().unwrap();
-        worker.await.unwrap().unwrap();
-        queue.close().await.unwrap();
+        }))
+        .await;
+    })
+    .await;
+}
+
+/// Runs `body` beside a shared-target worker, which is shut down even when an assertion fails.
+async fn with_shared_worker(ctx: &AppContext, body: impl Future<Output = ()>) {
+    let mut worker_ctx = ctx.clone();
+    let tag = WorkerTarget::Shared.queue();
+    let queue = crate::requests::jobs::queue_for_tag(&mut worker_ctx, tag.clone()).await;
+    let running = queue.clone();
+    let worker = tokio::spawn(async move { running.run(vec![tag]).await });
+    let result = std::panic::AssertUnwindSafe(body).catch_unwind().await;
+    App::on_shutdown(&worker_ctx).await;
+    let shutdown = queue.shutdown();
+    let joined = tokio::time::timeout(std::time::Duration::from_secs(10), worker).await;
+    let closed = queue.close().await;
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+    shutdown.expect("shutdown worker queue");
+    joined
+        .expect("drain worker")
+        .expect("join worker")
+        .expect("run worker");
+    closed.expect("close drained worker queue");
+}
+
+/// The licence lapses while the workspace's own endpoint embeds the query, and the stored vectors are the deployment's.
+#[tokio::test]
+async fn a_query_embedded_before_a_lapse_does_not_rank_deployment_vectors() {
+    assert_search_across_a_lapse(8).await;
+}
+
+/// The deployment provider cannot embed a query for wider stored vectors, which the reindex is about to replace.
+#[tokio::test]
+async fn auto_search_falls_back_while_another_endpoints_vectors_await_reindex() {
+    assert_search_across_a_lapse(16).await;
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "The in-process test client is not Send"
+)]
+async fn assert_search_across_a_lapse(own_width: usize) {
+    const MODEL: &str = "shared-model";
+    let overrides = [unlicensed()];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let (_, deployment_server, _) = crate::http_stub::keyword_provider(8).await;
+        ctx.shared_store
+            .insert::<Arc<dyn EmbeddingProvider>>(Arc::new(crate::http_stub::openai_provider(
+                &deployment_server.url,
+                MODEL,
+                8,
+            )));
+        let lapse_during_query = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lapse = (lapse_during_query.clone(), ctx.clone());
+        let own_server = crate::http_stub::HttpStub::start(axum::Router::new().route(
+            "/embeddings",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let (armed, ctx) = lapse.clone();
+                async move {
+                    if armed.load(std::sync::atomic::Ordering::SeqCst) {
+                        expire(&ctx);
+                    }
+                    crate::http_stub::embeddings(&body, |_| vec![1.0; own_width])
+                }
+            }),
+        ))
+        .await;
+        install_licence(&ctx, "pro");
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let workspace = tenant.workspace_id;
+        let auth = format!("Bearer {}", tenant.api_key);
+        with_shared_worker(&ctx, Box::pin(async {
+            crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
+            request.put("/api/workspace/embedding-provider").add_header("Authorization", &auth)
+                .json(&json!({"base_url": own_server.url, "model": MODEL, "api_key": "own-key",
+                    "dimensions": own_width, "send_dimensions_param": false}))
+                .await.assert_status(axum::http::StatusCode::NO_CONTENT);
+            crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"alpha"}})).await;
+            crate::requests::jobs::wait_until("embedding jobs", std::time::Duration::from_secs(30), || async {
+                for job in ["reindex", "embedding_sync"] {
+                    if crate::has_active_job(&ctx.db, job, workspace).await.unwrap() {
+                        return None;
+                    }
+                }
+                Some(())
+            })
+            .await;
+            let search = async |mode: &str| {
+                request.get(&format!("/api/search?query_text=alpha&mode={mode}"))
+                    .add_header("Authorization", &auth)
+                    .await
+            };
+            search("semantic").await.assert_status_ok();
+            if own_width == 8 {
+                // As after a renewal that no scan has seen yet: the stored vectors are still the deployment's.
+                let row = workspace_workspaces::Entity::find_by_id(workspace)
+                    .one(&ctx.db).await.unwrap().unwrap();
+                let mut stamped = row.into_active_model();
+                stamped.embedding_source = sea_orm::Set(None);
+                stamped.update(&ctx.db).await.unwrap();
+                lapse_during_query.store(true, std::sync::atomic::Ordering::SeqCst);
+            } else {
+                expire(&ctx);
+            }
+            search("semantic").await.assert_status(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+            if own_width != 8 {
+                let fallback = search("auto").await;
+                fallback.assert_status_ok();
+                assert_eq!(fallback.json::<Value>()["search"]["degraded"], true);
+            }
+        }))
+        .await;
     })
     .await;
 }

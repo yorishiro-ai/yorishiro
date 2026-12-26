@@ -157,8 +157,8 @@ async fn search_text(
     // Wait for the worker without holding a workspace connection.
     let embedded =
         crate::workers::query_embedding::embed_query(ctx, tenant_id, workspace_id, text).await;
-    // Stored vectors from another endpoint are not comparable with the query, even before the reindex replaces them.
-    let source = super::workspace_workspaces::effective_vector_source(ctx, workspace_id).await?;
+    // The endpoint in effect now, which a failed embedding cannot report.
+    let effective = super::workspace_workspaces::effective_vector_source(ctx, workspace_id).await?;
     super::iam::session::WorkspaceSession::read(
         ctx,
         actor.clone(),
@@ -172,9 +172,14 @@ async fn search_text(
             if revisions.0 != revision {
                 return Err(search_generation_changed());
             }
+            // Stored vectors from another endpoint are replaced soon, so a query that failed against them is temporary.
+            if revisions.2.is_some() && !effective.accepts(revisions.3.as_deref()) {
+                return Err(search_generation_changed());
+            }
             let embedded = embedded?;
+            // The licence can lapse during the provider call, so the vector's own endpoint is compared too.
             if revisions.2.as_ref().is_some_and(|expected| {
-                expected != &embedded.model || !source.accepts(revisions.3.as_deref())
+                expected != &embedded.model || !embedded.source.accepts(revisions.3.as_deref())
             }) {
                 return Err(search_generation_changed());
             }

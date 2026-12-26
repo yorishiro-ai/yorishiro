@@ -14,6 +14,7 @@ pub use crate::models::_entities::query_embedding_requests::{ActiveModel, Column
 use crate::error::ResultExt;
 use crate::error::YorishiroError;
 use crate::models::db_enum::db_enum;
+use crate::services::embedding::VectorSource;
 
 db_enum! {
     /// Matches `status`'s CHECK constraint string-for-string.
@@ -33,6 +34,7 @@ pub enum QueryOutcome {
     Ready {
         vector: Vec<f32>,
         model: String,
+        source: VectorSource,
     },
     Failed(String),
     Expired,
@@ -98,6 +100,7 @@ impl Entity {
         id: Uuid,
         vector: &[f32],
         model: &str,
+        source: &VectorSource,
     ) -> Result<bool, DbErr> {
         use crate::models::_entities::{tenant_tenants, workspace_workspaces};
 
@@ -122,6 +125,7 @@ impl Entity {
             .col_expr(Column::ResultVector, Expr::value(serde_json::json!(vector)))
             .col_expr(Column::Dimensions, Expr::value(dimensions))
             .col_expr(Column::Model, Expr::value(model.to_owned()))
+            .col_expr(Column::VectorSource, Expr::value(serde_json::json!(source)))
             .col_expr(Column::CompletedAt, Expr::value(now))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .filter(Column::Id.eq(id))
@@ -255,6 +259,13 @@ fn outcome(row: Model) -> Result<QueryOutcome, YorishiroError> {
             Ok(QueryOutcome::Ready {
                 vector,
                 model: row.model.unwrap_or_default(),
+                // A row without one reads as the deployment's, which no workspace endpoint's stored vectors accept.
+                source: row
+                    .vector_source
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .internal()?
+                    .unwrap_or_default(),
             })
         }
         QueryEmbeddingStatus::Failed => Ok(QueryOutcome::Failed(

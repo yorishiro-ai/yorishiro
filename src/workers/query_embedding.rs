@@ -20,7 +20,7 @@ use crate::error::YorishiroError;
 use crate::models::api_events::TrailOutcome;
 use crate::models::query_embedding_requests::{Entity as Requests, QueryOutcome};
 use crate::models::search;
-use crate::services::embedding::EmbedKind;
+use crate::services::embedding::{EmbedKind, VectorSource};
 use crate::workers::embedding_sync::WorkerClass;
 use crate::workers::target::WorkerTarget;
 
@@ -121,10 +121,15 @@ async fn store_answer(
 ) -> Result<bool, YorishiroError> {
     let workspace_id = request.workspace_id;
     match embed(ctx, workspace_id, &request.query_text, request.deadline_at).await {
-        Ok(QueryEmbeddingResult { vector, model }) => {
-            let stored = Requests::complete(&ctx.db, workspace_id, request.id, &vector, &model)
-                .await
-                .internal()?;
+        Ok(QueryEmbeddingResult {
+            vector,
+            model,
+            source,
+        }) => {
+            let stored =
+                Requests::complete(&ctx.db, workspace_id, request.id, &vector, &model, &source)
+                    .await
+                    .internal()?;
             if !stored {
                 tracing::info!(request_id = %request.id, "query embedding: the search stopped waiting, result discarded");
             }
@@ -180,14 +185,16 @@ async fn embed(
     Ok(QueryEmbeddingResult {
         vector,
         model: provider.model_name(),
+        source: provider.vector_source(),
     })
 }
 
-/// A query vector paired with the model that produced it.
+/// A query vector paired with the model and endpoint that produced it.
 #[derive(Clone, Debug)]
 pub struct QueryEmbeddingResult {
     pub vector: Vec<f32>,
     pub model: String,
+    pub source: VectorSource,
 }
 
 /// `tenant_id` and `workspace_id` come from the verified access key.
@@ -330,7 +337,15 @@ async fn wait(
 
 fn finished_result(outcome: Option<QueryOutcome>) -> Result<QueryEmbeddingResult, YorishiroError> {
     match outcome {
-        Some(QueryOutcome::Ready { vector, model }) => Ok(QueryEmbeddingResult { vector, model }),
+        Some(QueryOutcome::Ready {
+            vector,
+            model,
+            source,
+        }) => Ok(QueryEmbeddingResult {
+            vector,
+            model,
+            source,
+        }),
         Some(QueryOutcome::Failed(message)) => Err(YorishiroError::BackendUnavailable {
             message: message.strip_prefix(TEMPORARY_FAILURE_MARK).map_or_else(
                 || format!("the query could not be embedded: {message}"),
