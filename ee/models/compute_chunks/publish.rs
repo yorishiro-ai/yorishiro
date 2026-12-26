@@ -102,8 +102,10 @@ pub(super) async fn reindex_metadata(
 
     let settings = crate::data::settings::configured(ctx).internal()?;
     let deployment = super::super::workspace_embedding_keys::deployment_endpoint(&settings);
-    if let Some(metadata) =
-        super::super::workspace_embedding_keys::metadata(txn, workspace, deployment).await?
+    // The stored assignment applies only while licensed, as in the resolver that embeds the chunks.
+    if crate::edition::ee::controllers::middleware::edition::is_active(ctx)
+        && let Some(metadata) =
+            super::super::workspace_embedding_keys::metadata(txn, workspace, deployment).await?
     {
         return Ok(metadata);
     }
@@ -172,6 +174,7 @@ pub async fn publish_reindex(
             || chunk.model_version != metadata.model
             || split.revision != first_split.revision
             || split.content_revision != first_split.content_revision
+            || !metadata.source.accepts(split.source.as_deref())
             || split.start != end
         {
             return Err(YorishiroError::conflict(
