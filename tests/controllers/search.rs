@@ -885,10 +885,7 @@ async fn configured_live_provider_embeds_stores_and_searches() {
             assert!(hits["hits"].as_array().unwrap().iter().all(|hit| hit["distance"].as_f64().unwrap().is_finite()));
             #[cfg(feature = "enterprise")]
             {
-                let response = crate::ee::controllers::mcp::mcp_call(&request, &session, &setup.api_key,
-                    20, "tools/call", serde_json::json!({
-                        "name":"search_entities", "arguments":{"query_text":query,"limit":3}
-                    })).await;
+                let response = crate::controllers::mcp::call_tool(&request, &session, &setup.api_key, "search_entities", serde_json::json!({"query_text":query,"limit":3})).await;
                 assert_eq!(response["result"]["isError"], false, "live MCP search failed");
                 let mcp_hits = crate::ee::controllers::mcp::tool_result_json(&response);
                 assert_eq!(titles(&mcp_hits)[0], expected, "live MCP semantic ranking");

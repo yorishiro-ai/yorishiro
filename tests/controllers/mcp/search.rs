@@ -76,14 +76,7 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
             let rest = request
                 .get("/api/search?query_text=beta&limit=10")
                 .add_header("Authorization", format!("Bearer {}", setup.api_key));
-            let mcp = mcp_call(
-                &request,
-                &session,
-                &setup.api_key,
-                10 + phase,
-                "tools/call",
-                json!({"name":"search_entities","arguments":{"query_text":"beta","limit":10}}),
-            );
+            let mcp = call_tool(&request, &session, &setup.api_key, "search_entities", serde_json::json!({"query_text":"beta","limit":10}));
             let (rest, mcp) = tokio::join!(async { rest.await }, mcp);
             rest.assert_status(StatusCode::OK);
             let hits = rest.json::<Value>();
@@ -129,13 +122,12 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
         .await;
 
         let session = initialize(&request).await;
-        let found = mcp_call(
+        let found = call_tool(
             &request,
             &session,
             &read_key,
-            2,
-            "tools/call",
-            json!({ "name": "search_entities", "arguments": { "query_text": "beta", "limit": 2 } }),
+            "search_entities",
+            serde_json::json!({ "query_text": "beta", "limit": 2 }),
         )
         .await;
         assert_eq!(found["result"]["isError"], false, "MCP call: {found}");
@@ -154,16 +146,15 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
             hits,
             "search results agree across transports"
         );
-        let filtered = mcp_call(
+        let filtered = call_tool(
             &request,
             &session,
             &read_key,
-            5,
-            "tools/call",
-            json!({ "name": "search_entities", "arguments": {
+            "search_entities",
+            serde_json::json!({
                 "query_text": "beta", "entity_type": "note",
                 "filter": { "title": "alpha plan" }, "limit": 1
-            } }),
+            }),
         )
         .await;
         let rest = request
@@ -194,13 +185,12 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
                 .await
                 .expect("record failed reindex");
         assert_eq!(reindex.failures.len(), candidates.len());
-        let unavailable = mcp_call(
+        let unavailable = call_tool(
             &request,
             &session,
             &read_key,
-            4,
-            "tools/call",
-            json!({ "name": "search_entities", "arguments": { "query_text": "beta" } }),
+            "search_entities",
+            serde_json::json!({ "query_text": "beta" }),
         )
         .await;
         assert_eq!(unavailable["result"]["isError"], true, "{unavailable}");
@@ -223,13 +213,12 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
                 .expect("recover reindex");
         assert!(recovered.failures.is_empty());
         ctx.shared_store.insert(failed_provider);
-        let failed = mcp_call(
+        let failed = call_tool(
             &request,
             &session,
             &read_key,
-            3,
-            "tools/call",
-            json!({ "name": "search_entities", "arguments": { "query_text": "alpha" } }),
+            "search_entities",
+            serde_json::json!({ "query_text": "alpha" }),
         )
         .await;
         assert_eq!(failed["result"]["isError"], true, "MCP call: {failed}");

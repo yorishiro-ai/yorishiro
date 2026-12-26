@@ -12,7 +12,7 @@ fn allow(action: &str) -> Value {
 #[tokio::test]
 async fn named_workspace_policy_resources_bind_at_save_time() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        use crate::controllers::mcp::{initialize, mcp_call, tool_result_json};
+        use crate::controllers::mcp::{initialize, tool_result_json};
 
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
@@ -66,14 +66,11 @@ async fn named_workspace_policy_resources_bind_at_save_time() {
             .await.assert_status(StatusCode::NOT_FOUND);
 
         let session = initialize(&request).await;
-        let result = mcp_call(&request, &session, &key, 2, "tools/call", json!({
-            "name":"create_policy_version",
-            "arguments":{
+        let result = crate::controllers::mcp::call_tool(&request, &session, &key, "create_policy_version", serde_json::json!({
                 "policy_id":policy_id,
                 "document":fixtures::policy_document("Allow", &["workspace:GetWorkspace"], &[document("Research")["Statement"]["Resource"].as_str().unwrap().to_owned()]),
                 "set_as_default":true
-            }
-        })).await;
+            })).await;
         assert_eq!(tool_result_json(&result)["document"]["Statement"][0]["Resource"], json!([replacement["yrn"]]));
         request.get(&replacement_path).add_header("Authorization", &member).await.assert_status_ok();
     }).await;

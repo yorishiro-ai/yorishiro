@@ -19,13 +19,12 @@ async fn mcp_caller_identity_matches_rest_without_secrets() {
             .add_header("Authorization", format!("Bearer {key}"))
             .await;
         assert_eq!(rest.status_code(), StatusCode::OK);
-        let result = mcp_call(
+        let result = call_tool(
             &request,
             &session,
             &key,
-            2,
-            "tools/call",
-            json!({"name":"get_caller_identity","arguments":{}}),
+            "get_caller_identity",
+            serde_json::json!({}),
         )
         .await;
         let identity = tool_result_json(&result);
@@ -79,30 +78,15 @@ async fn viewer_discovery_agrees_across_login_rest_and_mcp() {
         let discovery_key = crate::requests::fixtures::try_issue_login(
             &ctx.db, tenant.tenant_id, Some(user.id)).await.unwrap().plaintext;
         let session = initialize(&request).await;
-        let denied = mcp_call(
-            &request,
-            &session,
-            &discovery_key,
-            2,
-            "tools/call",
-            json!({"name":"discover_workspaces","arguments":{}}),
-        )
+        let denied = call_tool(&request, &session, &discovery_key, "discover_workspaces", serde_json::json!({}))
         .await;
         assert_eq!(denied["result"]["isError"], true);
-        let identity = mcp_call(&request, &session, &discovery_key, 3, "tools/call",
-            json!({"name":"get_caller_identity","arguments":{}})).await;
+        let identity = call_tool(&request, &session, &discovery_key, "get_caller_identity", serde_json::json!({})).await;
         assert_eq!(tool_result_json(&identity)["user_id"], user.id.to_string());
         request.put(&format!("/api/users/{}/policies/{policy_id}", user.id))
             .add_header("Authorization", format!("Bearer {administrator_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
-        let discovered = mcp_call(
-            &request,
-            &session,
-            &discovery_key,
-            4,
-            "tools/call",
-            json!({"name":"discover_workspaces","arguments":{}}),
-        )
+        let discovered = call_tool(&request, &session, &discovery_key, "discover_workspaces", serde_json::json!({}))
         .await;
         assert_ne!(discovered["result"]["isError"], true, "{discovered}");
         let candidates = tool_result_json(&discovered);

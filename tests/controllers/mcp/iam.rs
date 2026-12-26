@@ -7,14 +7,6 @@ use crate::requests::fixtures::{self, TenantArgs, TestTenant};
 
 use super::*;
 
-#[expect(
-    clippy::future_not_send,
-    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
-)]
-async fn call(request: &TestServer, session: &str, key: &str, tool: &str, args: Value) -> Value {
-    call_tool(request, session, key, tool, args).await
-}
-
 #[tokio::test]
 async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
@@ -51,7 +43,7 @@ async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp()
             if let Some(tags) = tags {
                 args["resource_tags"] = tags;
             }
-            tool_result_json(&call(&request, &session, &key, "update_policy", args).await)
+            tool_result_json(&call_tool(&request, &session, &key, "update_policy", args).await)
         };
         let rest_set =
             rest_update(json!({"resource_tags":{"Name":"Group reader","name":"ordinary"}})).await;
@@ -73,7 +65,7 @@ async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp()
         let reset = mcp_update(Some(json!({"Name":"Temporary"}))).await;
         let mcp_clear = mcp_update(Some(json!({"Name":null}))).await;
         let fetched = tool_result_json(
-            &call(
+            &call_tool(
                 &request,
                 &session,
                 &key,
@@ -99,7 +91,7 @@ async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp()
             .json(&json!({"resource_tags":{"Name":"Replacement"}}))
             .await
             .assert_status(StatusCode::CONFLICT);
-        let denied = call(
+        let denied = call_tool(
             &request,
             &session,
             &key,
@@ -124,7 +116,7 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         let session = initialize(&request).await;
 
         let user = tool_result_json(
-            &call(
+            &call_tool(
                 &request,
                 &session,
                 &key,
@@ -135,63 +127,63 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         );
         let user_id = user["user_id"].as_str().unwrap().to_owned();
         assert!(user["yrn"].as_str().unwrap().contains(":user/mcp-"));
-        let fetched = tool_result_json(&call(&request, &session, &key, "get_user", json!({"user_id":user_id})).await);
+        let fetched = tool_result_json(&call_tool(&request, &session, &key, "get_user", json!({"user_id":user_id})).await);
         assert_eq!(fetched["user_id"], user_id);
         let updated = tool_result_json(
-            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"MCP","team":"ordinary"}})).await,
+            &call_tool(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"MCP","team":"ordinary"}})).await,
         );
         assert_eq!(updated["resource_tags"], json!({"Name":"MCP","team":"ordinary"}));
         // A user's keys ignore case: one request cannot hold both spellings, and a later spelling replaces the earlier.
-        let both = call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"A","name":"B"}})).await;
+        let both = call_tool(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"Name":"A","name":"B"}})).await;
         assert_eq!(both["result"]["isError"], true);
         let respelled = tool_result_json(
-            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"TEAM":"ops"}})).await,
+            &call_tool(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"TEAM":"ops"}})).await,
         );
         assert_eq!(respelled["resource_tags"], json!({"Name":"MCP","TEAM":"ops"}));
         let unchanged = tool_result_json(
-            &call(&request, &session, &key, "update_user", json!({"user_id":user_id})).await,
+            &call_tool(&request, &session, &key, "update_user", json!({"user_id":user_id})).await,
         );
         assert_eq!(unchanged["resource_tags"], respelled["resource_tags"]);
         let cleared = tool_result_json(
-            &call(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"name":null}})).await,
+            &call_tool(&request, &session, &key, "update_user", json!({"user_id":user_id,"resource_tags":{"name":null}})).await,
         );
         assert_eq!(cleared["resource_tags"], json!({"TEAM":"ops"}));
         let fetched = tool_result_json(
-            &call(&request, &session, &key, "get_user", json!({"user_id":user_id})).await,
+            &call_tool(&request, &session, &key, "get_user", json!({"user_id":user_id})).await,
         );
         assert_eq!(fetched["resource_tags"], cleared["resource_tags"]);
         for record in [updated, unchanged, cleared, fetched] {
             assert_eq!(record["user_id"], user_id);
             assert_eq!(record["yrn"], user["yrn"]);
         }
-        let listed = tool_result_json(&call(&request, &session, &key, "list_users", json!({})).await);
+        let listed = tool_result_json(&call_tool(&request, &session, &key, "list_users", json!({})).await);
         assert!(listed.as_array().unwrap().iter().any(|u| u["user_id"] == user_id));
-        let reset = call(&request, &session, &key, "update_login_profile", json!({"user_id":user_id,"password":"another-password"})).await;
+        let reset = call_tool(&request, &session, &key, "update_login_profile", json!({"user_id":user_id,"password":"another-password"})).await;
         assert_eq!(tool_result_json(&reset), json!({}));
 
-        let group = tool_result_json(&call(&request, &session, &key, "create_group", json!({"name":"mcp-group"})).await);
+        let group = tool_result_json(&call_tool(&request, &session, &key, "create_group", json!({"name":"mcp-group"})).await);
         let group_id = group["group_id"].as_str().unwrap().to_owned();
         for (args, tags) in [
             (json!({"group_id":group_id,"resource_tags":{"Name":"Operators","team":"ops"}}), json!({"Name":"Operators","team":"ops"})),
             (json!({"group_id":group_id}), json!({"Name":"Operators","team":"ops"})),
             (json!({"group_id":group_id,"resource_tags":{"Name":null}}), json!({"team":"ops"})),
         ] {
-            let result = call(&request, &session, &key, "update_group", args).await;
+            let result = call_tool(&request, &session, &key, "update_group", args).await;
             let updated = tool_result_json(&result);
             assert_eq!(updated["resource_tags"], tags);
             for field in ["group_id", "yrn", "name"] {
                 assert_eq!(updated[field], group[field]);
             }
         }
-        call(&request, &session, &key, "add_user_to_group", json!({"group_id":group_id,"user_id":user_id})).await;
-        let detail = tool_result_json(&call(&request, &session, &key, "get_group", json!({"group_id":group_id})).await);
+        call_tool(&request, &session, &key, "add_user_to_group", json!({"group_id":group_id,"user_id":user_id})).await;
+        let detail = tool_result_json(&call_tool(&request, &session, &key, "get_group", json!({"group_id":group_id})).await);
         assert_eq!(detail["members"][0]["user_id"], user_id);
         assert_eq!(detail["resource_tags"], json!({"team":"ops"}));
-        let of_user = tool_result_json(&call(&request, &session, &key, "list_groups_for_user", json!({"user_id":user_id})).await);
+        let of_user = tool_result_json(&call_tool(&request, &session, &key, "list_groups_for_user", json!({"user_id":user_id})).await);
         assert_eq!(of_user[0]["group_id"], group_id);
 
         let policy = tool_result_json(
-            &call(
+            &call_tool(
                 &request,
                 &session,
                 &key,
@@ -202,7 +194,7 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         );
         let policy_id = policy["policy_id"].as_str().unwrap().to_owned();
         let version = tool_result_json(
-            &call(
+            &call_tool(
                 &request,
                 &session,
                 &key,
@@ -213,28 +205,28 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
         );
         let version_id = version["version_id"].as_str().unwrap().to_owned();
         assert_eq!(version["version_number"], 2);
-        let versions = tool_result_json(&call(&request, &session, &key, "list_policy_versions", json!({"policy_id":policy_id})).await);
+        let versions = tool_result_json(&call_tool(&request, &session, &key, "list_policy_versions", json!({"policy_id":policy_id})).await);
         assert_eq!(versions.as_array().unwrap().len(), 2);
         let switched = tool_result_json(
-            &call(&request, &session, &key, "set_default_policy_version", json!({"policy_id":policy_id,"version_id":version_id})).await,
+            &call_tool(&request, &session, &key, "set_default_policy_version", json!({"policy_id":policy_id,"version_id":version_id})).await,
         );
         assert_eq!(switched["is_default"], true);
-        let read = tool_result_json(&call(&request, &session, &key, "get_policy_version", json!({"policy_id":policy_id,"version_id":version_id})).await);
+        let read = tool_result_json(&call_tool(&request, &session, &key, "get_policy_version", json!({"policy_id":policy_id,"version_id":version_id})).await);
         assert_eq!(read["version_id"], version_id);
-        let got = tool_result_json(&call(&request, &session, &key, "get_policy", json!({"policy_id":policy_id})).await);
+        let got = tool_result_json(&call_tool(&request, &session, &key, "get_policy", json!({"policy_id":policy_id})).await);
         assert_eq!(got["default_version_id"], version_id);
-        let policies = tool_result_json(&call(&request, &session, &key, "list_policies", json!({})).await);
+        let policies = tool_result_json(&call_tool(&request, &session, &key, "list_policies", json!({})).await);
         assert_eq!(policies.as_array().unwrap().len(), 13);
 
-        call(&request, &session, &key, "attach_group_policy", json!({"group_id":group_id,"policy_id":policy_id})).await;
-        let attached = tool_result_json(&call(&request, &session, &key, "list_attached_group_policies", json!({"group_id":group_id})).await);
+        call_tool(&request, &session, &key, "attach_group_policy", json!({"group_id":group_id,"policy_id":policy_id})).await;
+        let attached = tool_result_json(&call_tool(&request, &session, &key, "list_attached_group_policies", json!({"group_id":group_id})).await);
         assert_eq!(attached[0]["name"], "mcp-policy");
-        call(&request, &session, &key, "attach_user_policy", json!({"user_id":user_id,"policy_id":policy_id})).await;
-        let attached = tool_result_json(&call(&request, &session, &key, "list_attached_user_policies", json!({"user_id":user_id})).await);
+        call_tool(&request, &session, &key, "attach_user_policy", json!({"user_id":user_id,"policy_id":policy_id})).await;
+        let attached = tool_result_json(&call_tool(&request, &session, &key, "list_attached_user_policies", json!({"user_id":user_id})).await);
         assert_eq!(attached[0]["policy_id"], policy_id);
 
         let simulated = tool_result_json(
-            &call(&request, &session, &key, "simulate_principal_policy", json!({"user_id":user_id,"action":"iam:ListUsers"})).await,
+            &call_tool(&request, &session, &key, "simulate_principal_policy", json!({"user_id":user_id,"action":"iam:ListUsers"})).await,
         );
         assert_eq!(simulated["decision"], "allowed");
         assert_eq!(simulated["matched_policies"], json!(["mcp-policy"]));
@@ -243,23 +235,23 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
             ("delete_group", json!({"group_id":group_id})),
             ("delete_policy", json!({"policy_id":policy_id})),
         ] {
-            let refused = call(&request, &session, &key, tool, args).await;
+            let refused = call_tool(&request, &session, &key, tool, args).await;
             assert_eq!(refused["result"]["isError"], true, "{tool}: {refused}");
             assert_eq!(refused["result"]["structuredContent"]["error"]["code"], "conflict", "{tool}: {refused}");
         }
-        let deleted = call(&request, &session, &key, "delete_user", json!({"user_id":user_id})).await;
+        let deleted = call_tool(&request, &session, &key, "delete_user", json!({"user_id":user_id})).await;
         assert_eq!(tool_result_json(&deleted)["deleted"], true);
-        call(&request, &session, &key, "detach_group_policy", json!({"group_id":group_id,"policy_id":policy_id})).await;
+        call_tool(&request, &session, &key, "detach_group_policy", json!({"group_id":group_id,"policy_id":policy_id})).await;
         let first_version = policy["default_version_id"].as_str().unwrap();
-        let refused = call(&request, &session, &key, "delete_policy_version", json!({"policy_id":policy_id,"version_id":version_id})).await;
+        let refused = call_tool(&request, &session, &key, "delete_policy_version", json!({"policy_id":policy_id,"version_id":version_id})).await;
         assert_eq!(refused["result"]["isError"], true, "the default version stays: {refused}");
-        let removed = call(&request, &session, &key, "delete_policy_version", json!({"policy_id":policy_id,"version_id":first_version})).await;
+        let removed = call_tool(&request, &session, &key, "delete_policy_version", json!({"policy_id":policy_id,"version_id":first_version})).await;
         assert_eq!(tool_result_json(&removed)["deleted"], true);
         for (tool, args) in [
             ("delete_group", json!({"group_id":group_id})),
             ("delete_policy", json!({"policy_id":policy_id})),
         ] {
-            let done = call(&request, &session, &key, tool, args).await;
+            let done = call_tool(&request, &session, &key, tool, args).await;
             assert_eq!(tool_result_json(&done)["deleted"], true, "{tool}");
         }
     })
@@ -272,7 +264,7 @@ async fn a_member_without_policies_cannot_read_users() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
         let service = fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
-        let denied = call(
+        let denied = call_tool(
             &request,
             &session,
             &service,

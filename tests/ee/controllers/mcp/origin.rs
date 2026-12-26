@@ -56,13 +56,12 @@ async fn mcp_origin_tools_disappear_with_rest_when_same_session_licence_state_is
             .add_header("Authorization", format!("Bearer {key}"))
             .await
             .assert_status(StatusCode::NOT_FOUND);
-        let result = mcp_call(
+        let result = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &key,
-            10,
-            "tools/call",
-            json!({"name":"list_schema_upstream_changes","arguments":{}}),
+            "list_schema_upstream_changes",
+            serde_json::json!({}),
         )
         .await;
         assert!(result.get("error").is_some(), "{result}");
@@ -148,47 +147,35 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
         assert_eq!(update.status_code(), StatusCode::OK, "{}", update.text());
 
         let session = initialize(&request).await;
-        let changes = mcp_call(
+        let changes = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &read_key,
-            2,
-            "tools/call",
-            json!({
-                "name": "list_schema_upstream_changes",
-                "arguments": { "limit": 10, "offset": 0 }
-            }),
+            "list_schema_upstream_changes",
+            serde_json::json!({ "limit": 10, "offset": 0 }),
         )
         .await;
         assert_eq!(changes["result"]["isError"], false, "MCP call: {changes}");
         let changes = tool_result_json(&changes);
         assert_eq!(changes.as_array().expect("change list").len(), 1);
 
-        let preview = mcp_call(
+        let preview = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &read_key,
-            3,
-            "tools/call",
-            json!({
-                "name": "preview_schema_merge",
-                "arguments": { "schema_id": schema_id, "version": 1 }
-            }),
+            "preview_schema_merge",
+            serde_json::json!({ "schema_id": schema_id, "version": 1 }),
         )
         .await;
         assert_eq!(preview["result"]["isError"], false, "MCP call: {preview}");
         assert_eq!(tool_result_json(&preview)["summary"]["auto_add"], 1);
 
-        let denied = mcp_call(
+        let denied = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &read_key,
-            4,
-            "tools/call",
-            json!({
-                "name": "apply_schema_merge",
-                "arguments": { "schema_id": schema_id, "version": 1 }
-            }),
+            "apply_schema_merge",
+            serde_json::json!({ "schema_id": schema_id, "version": 1 }),
         )
         .await;
         assert_eq!(denied["result"]["isError"], true, "MCP call: {denied}");
@@ -204,16 +191,12 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             1
         );
 
-        let merged = mcp_call(
+        let merged = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &schema_key,
-            5,
-            "tools/call",
-            json!({
-                "name": "apply_schema_merge",
-                "arguments": { "schema_id": schema_id, "version": 1 }
-            }),
+            "apply_schema_merge",
+            serde_json::json!({ "schema_id": schema_id, "version": 1 }),
         )
         .await;
         assert_eq!(merged["result"]["isError"], false, "MCP call: {merged}");
@@ -294,13 +277,12 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
                 .assert_status_ok();
         }
         let session = initialize(&request).await;
-        let all = mcp_call(
+        let all = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &schema_key,
-            2,
-            "tools/call",
-            json!({"name":"list_schema_upstream_changes","arguments":{}}),
+            "list_schema_upstream_changes",
+            serde_json::json!({}),
         )
         .await;
         let all = tool_result_json(&all);
@@ -311,13 +293,12 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
             (json!({"limit":2,"offset":2}), &all[2..3]),
             (json!({"limit":2}), &all[0..2]),
         ] {
-            let page = mcp_call(
+            let page = crate::controllers::mcp::call_tool(
                 &request,
                 &session,
                 &schema_key,
-                3,
-                "tools/call",
-                json!({"name":"list_schema_upstream_changes","arguments":arguments}),
+                "list_schema_upstream_changes",
+                arguments.clone(),
             )
             .await;
             assert_ne!(page["result"]["isError"], true, "{page}");

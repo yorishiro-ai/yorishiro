@@ -324,9 +324,9 @@ async fn schema_archive_preserves_history_and_version_sequence() {
         let id = schema["schema_id"].as_str().unwrap();
         let entity_id = crate::requests::fixtures::create_entity(&request, &format!("Bearer {}", tenant.api_key), &json!({"entity_type":"note","data":{"title":"retained"}})).await["entity_id"].as_str().unwrap().to_owned();
         let read_key = issue_access_key(&ctx, tenant.workspace_id, crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await).await;
-        let denied = mcp_call(&request, &session, &read_key, 2, "tools/call", json!({"name":"archive_schema","arguments":{"schema_id":id,"version":1}})).await;
+        let denied = call_tool(&request, &session, &read_key, "archive_schema", serde_json::json!({"schema_id":id,"version":1})).await;
         assert_eq!(denied["result"]["isError"], true);
-        let archived = mcp_call(&request, &session, &tenant.api_key, 3, "tools/call", json!({"name":"archive_schema","arguments":{"schema_id":id,"version":1}})).await;
+        let archived = call_tool(&request, &session, &tenant.api_key, "archive_schema", serde_json::json!({"schema_id":id,"version":1})).await;
         assert_eq!(tool_result_json(&archived)["status"], "archived");
         let retained = request.get(&format!("/api/entities/{entity_id}")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await;
         retained.assert_status_ok();
@@ -338,7 +338,7 @@ async fn schema_archive_preserves_history_and_version_sequence() {
         request.get(&format!("/api/schemas/{id}")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status_ok();
         let next = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;
         assert_eq!(next["schema"]["version"], 2);
-        let missing = mcp_call(&request, &session, &tenant.api_key, 4, "tools/call", json!({"name":"archive_schema","arguments":{"schema_id":Uuid::new_v4(),"version":1}})).await;
+        let missing = call_tool(&request, &session, &tenant.api_key, "archive_schema", serde_json::json!({"schema_id":Uuid::new_v4(),"version":1})).await;
         assert_eq!(missing["result"]["isError"], true);
     }).await;
 }
@@ -352,10 +352,10 @@ async fn delete_schema_tool_enforces_scope_and_removes_an_archived_version() {
         let v1_id = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await["schema"]["schema_id"].as_str().unwrap().to_owned();
         crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;
         let read_key = issue_access_key(&ctx, tenant.workspace_id, crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await).await;
-        let denied = mcp_call(&request, &session, &read_key, 2, "tools/call", json!({"name":"delete_schema","arguments":{"schema_id":v1_id}})).await;
+        let denied = call_tool(&request, &session, &read_key, "delete_schema", serde_json::json!({"schema_id":v1_id})).await;
         assert_eq!(denied["result"]["isError"], true);
         request.post(&format!("/api/schemas/{v1_id}/versions/2/archive")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status_ok();
-        let deleted = mcp_call(&request, &session, &tenant.api_key, 5, "tools/call", json!({"name":"delete_schema_version","arguments":{"schema_id":v1_id,"version":2}})).await;
+        let deleted = call_tool(&request, &session, &tenant.api_key, "delete_schema_version", serde_json::json!({"schema_id":v1_id,"version":2})).await;
         assert_eq!(tool_result_json(&deleted)["deleted"], true);
         request.get(&format!("/api/schemas/{v1_id}/versions/2")).add_header("Authorization", format!("Bearer {}", tenant.api_key)).await.assert_status(StatusCode::NOT_FOUND);
     }).await;
@@ -366,13 +366,12 @@ async fn a_null_page_argument_is_absent_for_bridged_tools() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
-        let listed = mcp_call(
+        let listed = call_tool(
             &request,
             &session,
             &tenant.api_key,
-            2,
-            "tools/call",
-            json!({"name":"list_schemas","arguments":{"limit":null,"offset":null}}),
+            "list_schemas",
+            serde_json::json!({"limit":null,"offset":null}),
         )
         .await;
         assert_ne!(listed["result"]["isError"], true, "{listed}");

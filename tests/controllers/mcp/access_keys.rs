@@ -16,7 +16,7 @@ async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
         let session = initialize(&request).await;
         let administrator = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await.unwrap();
-        let created = mcp_call(&request, &session, &issuer.plaintext, 3, "tools/call", json!({"name":"create_access_key","arguments":{"resource_tags":{"Name":"tenant-scoped"}}})).await;
+        let created = call_tool(&request, &session, &issuer.plaintext, "create_access_key", serde_json::json!({"resource_tags":{"Name":"tenant-scoped"}})).await;
         let record = tool_result_json(&created);
         assert!(record["workspace_id"].is_null(), "record: {record:?}");
         let authorization = crate::requests::fixtures::basic_authorization(&record);
@@ -30,15 +30,15 @@ async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
         rest.assert_status(StatusCode::CREATED);
         let rest_record = rest.json::<Value>();
         assert!(rest_record["workspace_id"].is_null());
-        let updated = mcp_call(&request, &session, &issuer.plaintext, 6, "tools/call", json!({"name":"update_access_key","arguments":{"access_key_id":record["access_key_id"].as_str().unwrap(),"resource_tags":{"Name":"renamed"},"enabled":false}})).await;
+        let updated = call_tool(&request, &session, &issuer.plaintext, "update_access_key", serde_json::json!({"access_key_id":record["access_key_id"].as_str().unwrap(),"resource_tags":{"Name":"renamed"},"enabled":false})).await;
         let updated = tool_result_json(&updated);
         assert_eq!(updated["resource_tags"]["Name"], "renamed");
         assert_eq!(updated["state"], "disabled");
-        let listed = mcp_call(&request, &session, &issuer.plaintext, 7, "tools/call", json!({"name":"list_access_keys","arguments":{}})).await;
+        let listed = call_tool(&request, &session, &issuer.plaintext, "list_access_keys", serde_json::json!({})).await;
         assert!(tool_result_json(&listed)["keys"].as_array().unwrap().iter().any(|key| key["access_key_id"] == record["access_key_id"]));
-        let deleted = mcp_call(&request, &session, &issuer.plaintext, 4, "tools/call", json!({"name":"delete_access_key","arguments":{"access_key_id":record["access_key_id"].as_str().unwrap()}})).await;
+        let deleted = call_tool(&request, &session, &issuer.plaintext, "delete_access_key", serde_json::json!({"access_key_id":record["access_key_id"].as_str().unwrap()})).await;
         assert_eq!(tool_result_json(&deleted)["deleted"], true);
-        let missing = mcp_call(&request, &session, &tenant.api_key, 5, "tools/call", json!({"name":"delete_schema","arguments":{"schema_id":Uuid::new_v4()}})).await;
+        let missing = call_tool(&request, &session, &tenant.api_key, "delete_schema", serde_json::json!({"schema_id":Uuid::new_v4()})).await;
         assert_eq!(missing["result"]["isError"], true);
         assert!(missing.to_string().contains("was not found"));
     }).await;
@@ -53,13 +53,12 @@ async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
         let session = initialize(&request).await;
-        let before = mcp_call(
+        let before = call_tool(
             &request,
             &session,
             &tenant.api_key,
-            2,
-            "tools/call",
-            json!({"name":"get_caller_identity","arguments":{}}),
+            "get_caller_identity",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(before["result"]["isError"], false);
@@ -87,13 +86,12 @@ async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
-        let after = mcp_call(
+        let after = call_tool(
             &request,
             &session,
             &tenant.api_key,
-            3,
-            "tools/call",
-            json!({"name":"get_caller_identity","arguments":{}}),
+            "get_caller_identity",
+            serde_json::json!({}),
         )
         .await;
         assert!(

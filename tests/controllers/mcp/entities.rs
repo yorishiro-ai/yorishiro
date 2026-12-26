@@ -334,13 +334,12 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
                 .any(|tool| tool["name"] == "fill_entity_defaults")
         );
 
-        let denied = mcp_call(
+        let denied = call_tool(
             &request,
             &session,
             &read_key,
-            3,
-            "tools/call",
-            json!({ "name": "fill_entity_defaults", "arguments": {} }),
+            "fill_entity_defaults",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(denied["result"]["isError"], true);
@@ -355,13 +354,12 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             .expect("read denied entity");
         assert_eq!(unchanged.data, json!({ "title": "before" }));
 
-        let call = mcp_call(
+        let call = call_tool(
             &request,
             &session,
             &migration_key,
-            4,
-            "tools/call",
-            json!({ "name": "fill_entity_defaults", "arguments": {} }),
+            "fill_entity_defaults",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(call["result"]["isError"], false, "MCP call: {call}");
@@ -403,23 +401,21 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             .parse()
             .unwrap();
 
-        let denied = mcp_call(
+        let denied = call_tool(
             &request,
             &session,
             &read_key,
-            10,
-            "tools/call",
-            json!({"name":"undo_migration_job","arguments":{"migration_job_id":job_id}}),
+            "undo_migration_job",
+            serde_json::json!({"migration_job_id":job_id}),
         )
         .await;
         assert_eq!(denied["result"]["isError"], true);
-        let status = mcp_call(
+        let status = call_tool(
             &request,
             &session,
             &migration_key,
-            12,
-            "tools/call",
-            json!({"name":"get_migration_job","arguments":{"migration_job_id":job_id}}),
+            "get_migration_job",
+            serde_json::json!({"migration_job_id":job_id}),
         )
         .await;
         assert_eq!(status["result"]["isError"], false);
@@ -431,23 +427,21 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             .await;
         rest.assert_status(StatusCode::OK);
         assert_eq!(status, rest.json::<Value>());
-        let missing = mcp_call(
+        let missing = call_tool(
             &request,
             &session,
             &migration_key,
-            13,
-            "tools/call",
-            json!({"name":"get_migration_job","arguments":{"migration_job_id":Uuid::new_v4()}}),
+            "get_migration_job",
+            serde_json::json!({"migration_job_id":Uuid::new_v4()}),
         )
         .await;
         assert_eq!(missing["result"]["isError"], true);
-        let undo = mcp_call(
+        let undo = call_tool(
             &request,
             &session,
             &migration_key,
-            14,
-            "tools/call",
-            json!({"name":"undo_migration_job","arguments":{"migration_job_id":job_id}}),
+            "undo_migration_job",
+            serde_json::json!({"migration_job_id":job_id}),
         )
         .await;
         assert_eq!(undo["result"]["isError"], false, "{undo}");
@@ -469,23 +463,21 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
         assert_eq!(restored.data, json!({ "title": "before" }));
         assert_eq!(restored.schema_version, 1);
 
-        let denied = mcp_call(
+        let denied = call_tool(
             &request,
             &session,
             &read_key,
-            15,
-            "tools/call",
-            json!({"name":"reindex_workspace","arguments":{}}),
+            "reindex_workspace",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(denied["result"]["isError"], true);
-        let reindex = mcp_call(
+        let reindex = call_tool(
             &request,
             &session,
             &migration_key,
-            16,
-            "tools/call",
-            json!({"name":"reindex_workspace","arguments":{}}),
+            "reindex_workspace",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(reindex["result"]["isError"], false, "{reindex}");
@@ -502,13 +494,12 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
                 .unwrap()
                 .expect("committed reindex dispatch");
         assert_eq!(outbox.workspace_id, Some(workspace_id));
-        let status = mcp_call(
+        let status = call_tool(
             &request,
             &session,
             &migration_key,
-            17,
-            "tools/call",
-            json!({"name":"get_migration_job","arguments":{"migration_job_id":reindex_id}}),
+            "get_migration_job",
+            serde_json::json!({"migration_job_id":reindex_id}),
         )
         .await;
         assert_eq!(status["result"]["isError"], false, "{status}");

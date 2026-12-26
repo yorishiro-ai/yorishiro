@@ -13,23 +13,21 @@ async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
         crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let session = initialize(&request).await;
-        let saved = mcp_call(
+        let saved = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &tenant.api_key,
-            2,
-            "tools/call",
-            json!({"name":"update_workspace_worker_class","arguments":{"worker_class":"shared"}}),
+            "update_workspace_worker_class",
+            serde_json::json!({"worker_class":"shared"}),
         )
         .await;
         assert_eq!(tool_result_json(&saved), json!({}));
-        let current = mcp_call(
+        let current = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &tenant.api_key,
-            3,
-            "tools/call",
-            json!({"name":"get_workspace_worker_class","arguments":{}}),
+            "get_workspace_worker_class",
+            serde_json::json!({}),
         )
         .await;
         let http_response = request
@@ -41,7 +39,7 @@ async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
         assert_eq!(tool_result_json(&current)["worker_class"], "shared");
         let read_key =
             crate::requests::fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
-        for (id, name, arguments) in [
+        for (_id, name, arguments) in [
             (
                 4,
                 "update_workspace_worker_class",
@@ -49,24 +47,22 @@ async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
             ),
             (5, "delete_workspace_worker_class", json!({})),
         ] {
-            let denied = mcp_call(
+            let denied = crate::controllers::mcp::call_tool(
                 &request,
                 &session,
                 &read_key,
-                id,
-                "tools/call",
-                json!({"name":name,"arguments":arguments}),
+                name,
+                arguments.clone(),
             )
             .await;
             assert_eq!(denied["result"]["isError"], true);
         }
-        let reset = mcp_call(
+        let reset = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &tenant.api_key,
-            6,
-            "tools/call",
-            json!({"name":"delete_workspace_worker_class","arguments":{}}),
+            "delete_workspace_worker_class",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(tool_result_json(&reset)["deleted"], true);
@@ -75,13 +71,12 @@ async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
             .await
             .assert_status(StatusCode::NOT_FOUND);
-        let absent = mcp_call(
+        let absent = crate::controllers::mcp::call_tool(
             &request,
             &session,
             &read_key,
-            7,
-            "tools/call",
-            json!({"name":"get_workspace_worker_class","arguments":{}}),
+            "get_workspace_worker_class",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(absent["result"]["isError"], true);

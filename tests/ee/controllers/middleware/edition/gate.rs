@@ -147,7 +147,7 @@ async fn missing_licence_state_closes_the_gate_again() {
             serde_json::json!({}),
         )
         .await;
-        for (index, name) in licensed_tools.iter().enumerate() {
+        for name in &licensed_tools {
             assert!(
                 !listed["result"]["tools"]
                     .as_array()
@@ -155,15 +155,8 @@ async fn missing_licence_state_closes_the_gate_again() {
                     .iter()
                     .any(|tool| tool["name"] == *name)
             );
-            let rejected = mcp::mcp_call(
-                &request,
-                &session,
-                "",
-                i64::try_from(index).unwrap() + 3,
-                "tools/call",
-                serde_json::json!({"name":name,"arguments":{}}),
-            )
-            .await;
+            let rejected =
+                mcp::call_tool(&request, &session, "", name, serde_json::json!({})).await;
             assert!(
                 rejected.get("error").is_some(),
                 "hidden tool must not dispatch: {name}"

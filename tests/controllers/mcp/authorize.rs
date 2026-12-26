@@ -1,4 +1,3 @@
-use serde_json::json;
 use yorishiro::App;
 
 use crate::requests::boot_request;
@@ -16,13 +15,12 @@ async fn mcp_authentication_database_failure_is_redacted() {
         // Direct write (c): fault injection breaking the authentication lookup in this isolated test database.
         crate::requests::fixtures::rename_table(&ctx.db, "access_keys", "private_auth_diagnostic")
             .await;
-        let response = mcp_call(
+        let response = call_tool(
             &request,
             &session,
             "not-a-real-key",
-            2,
-            "tools/call",
-            json!({"name": "list_entities", "arguments": {}}),
+            "list_entities",
+            serde_json::json!({}),
         )
         .await;
         assert_eq!(response["error"]["message"], "internal server error");
