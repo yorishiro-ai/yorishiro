@@ -77,7 +77,7 @@ pub fn routes() -> Routes {
         .prefix("api/template-library")
         .add(
             "/",
-            aide::axum::routing::get_with(list_templates, |op| super::mcp::document_tool(op.id("ListTemplateLibraryItems"), "list_template_library_items", "List the template library: your templates and the community-visible ones, including the official templates.")),
+            aide::axum::routing::get_with(list_templates, |op| super::mcp::document_tool(op.id("ListTemplateLibraryItems"), "list_template_library_items", "List the template library: your templates, the official templates and, where the deployment shares them, other tenants' community templates.")),
         )
         .add(
             "/",
