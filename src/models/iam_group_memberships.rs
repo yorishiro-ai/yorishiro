@@ -1,5 +1,6 @@
 //! IAM group membership model: listing, adding and removing group members.
 
+use crate::error::OptionExt;
 pub use crate::models::_entities::iam_group_memberships::{ActiveModel, Column, Entity, Model};
 use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder, QuerySelect, entity::prelude::*};
 
@@ -89,12 +90,9 @@ impl Model {
         user_id: Uuid,
     ) -> Result<(), YorishiroError> {
         crate::models::iam::access::run_tenant(db, actor, Action::AddUserToGroup, async |txn| {
-            if crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
+            crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
                 .await?
-                .is_none()
-            {
-                return Err(YorishiroError::not_found("IAM group was not found"));
-            }
+                .or_not_found("IAM group was not found")?;
             if !crate::models::tenant_memberships::is_member(txn, actor.tenant_id, user_id).await? {
                 return Err(YorishiroError::not_found("user was not found"));
             }
@@ -129,12 +127,9 @@ impl Model {
             actor,
             Action::RemoveUserFromGroup,
             async |txn| {
-                if crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
+                crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
                     .await?
-                    .is_none()
-                {
-                    return Err(YorishiroError::not_found("IAM group was not found"));
-                }
+                    .or_not_found("IAM group was not found")?;
                 if !crate::models::tenant_memberships::is_member(txn, actor.tenant_id, user_id)
                     .await?
                 {

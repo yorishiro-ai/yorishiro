@@ -156,10 +156,6 @@ impl OAuth {
         router.nest("/mcp", transport).merge(oauth)
     }
 
-    async fn client_exists(&self, client_id: &str) -> Result<bool, YorishiroError> {
-        mcp_oauth_clients::Model::exists(&self.ctx.db, client_id).await
-    }
-
     /// An empty list allows every host; otherwise the redirect's host must be one of the listed ones.
     fn allows_host(&self, redirect_uri: &str) -> bool {
         if self.clients.is_empty() {
@@ -641,7 +637,9 @@ async fn token(
                 else {
                     return Err(YorishiroError::Unauthenticated);
                 };
-                if client.is_none() && !oauth.client_exists(client_id).await? {
+                if client.is_none()
+                    && !mcp_oauth_clients::Model::exists(&oauth.ctx.db, client_id).await?
+                {
                     return Err(YorishiroError::Unauthenticated);
                 }
                 let client_id = client.as_deref().unwrap_or(client_id);
