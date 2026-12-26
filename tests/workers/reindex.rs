@@ -60,13 +60,8 @@ async fn reindex_accepts_more_entities_than_sql_can_bind() {
                 .unwrap();
         }
         let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-            base_url: "http://unused.invalid".into(),
             api_key: "test".into(),
-            model: "reindex-bind-limit".into(),
-            dimensions: 3,
-            send_dimensions_param: false,
-            query_instruction: String::new(),
-            document_prefix: String::new(),
+            ..crate::http_stub::openai_config("http://unused.invalid", "reindex-bind-limit", 3)
         });
         let result = entity_embeddings::reindex_workspace(&ctx.db, fixture.workspace_id, &provider)
             .await

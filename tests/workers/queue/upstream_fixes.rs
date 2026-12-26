@@ -86,9 +86,7 @@ async fn redis_claim_refreshes_age_and_fences_reaped_completion_and_failure() {
     use futures::FutureExt;
     use loco_rs::app::Hooks;
     use yorishiro::models::query_embedding_requests::Entity as Requests;
-    use yorishiro::services::embedding::{
-        EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
-    };
+    use yorishiro::services::embedding::EmbeddingProvider;
     use yorishiro::workers::query_embedding::{QueryEmbeddingArgs, QueryEmbeddingWorker};
     use yorishiro::workers::target::WorkerTarget;
 
@@ -138,17 +136,11 @@ async fn redis_claim_refreshes_age_and_fences_reaped_completion_and_failure() {
             ))
             .await;
             ctx.shared_store
-                .insert(
-                    Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-                        base_url: server.url.clone(),
-                        api_key: "test-key".into(),
-                        model: "claim-fencing".into(),
-                        dimensions: 768,
-                        send_dimensions_param: false,
-                        query_instruction: String::new(),
-                        document_prefix: String::new(),
-                    })) as Arc<dyn EmbeddingProvider>,
-                );
+                .insert(Arc::new(crate::http_stub::openai_provider(
+                    &server.url,
+                    "claim-fencing",
+                    768,
+                )) as Arc<dyn EmbeddingProvider>);
             let mut worker_ctx = ctx.clone();
             let first = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
             let mut second_ctx = ctx.clone();

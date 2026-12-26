@@ -24,22 +24,14 @@ async fn provider(
             async move {
                 let inputs = body["input"].as_array().expect("embedding inputs");
                 *calls.lock().unwrap() += inputs.len();
-                let data = inputs.iter().enumerate().map(|(index, _)| {
-                    serde_json::json!({"index": index, "embedding": vec![value; width]})
-                }).collect::<Vec<_>>();
-                axum::Json(serde_json::json!({"data": data}))
+                crate::http_stub::embeddings(&body, |_| vec![value; width])
             }
         }),
     ))
     .await;
     let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
         api_key: "secret-workspace-key".into(),
-        model: model.into(),
-        dimensions: width,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
+        ..crate::http_stub::openai_config(&server.url, model, width)
     });
     (Arc::new(provider), server)
 }

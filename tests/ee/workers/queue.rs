@@ -401,13 +401,8 @@ async fn configured_queue_orders_competing_jobs_by_priority() {
             )
             .await;
             let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-                base_url: server.url.clone(),
                 api_key: "priority-test".into(),
-                model: "priority-test".into(),
-                dimensions: 768,
-                send_dimensions_param: false,
-                query_instruction: String::new(),
-                document_prefix: String::new(),
+                ..crate::http_stub::openai_config(&server.url, "priority-test", 768)
             })) as Arc<dyn EmbeddingProvider>;
             ctx.shared_store.insert(provider);
             let mut worker_ctx = ctx.clone();

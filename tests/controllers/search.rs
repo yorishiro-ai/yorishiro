@@ -46,7 +46,7 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
     use sea_orm::PaginatorTrait;
     use serde_json::{Value, json};
     use yorishiro::models::queue_job_lifecycles::{Column, Entity, LifecycleStatus};
-    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
+
     use yorishiro::workers::embedding_sync::{EmbeddingSyncArgs, WorkerClass, enqueue_for_class};
 
     // Reject a document that exceeds the stub's input limit while accepting the short query.
@@ -62,23 +62,16 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
                     return (StatusCode::BAD_REQUEST, "input exceeds the context length")
                         .into_response();
                 }
-                let data: Vec<_> = (0..inputs.len())
-                    .map(|index| json!({"index": index, "embedding": vec![1.0; 768]}))
-                    .collect();
-                Json(json!({"data": data})).into_response()
+                crate::http_stub::embeddings(&body, |_| vec![1.0; 768]).into_response()
             }
         }),
     ))
     .await;
-    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "limited-input".into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    }));
+    let provider = Arc::new(crate::http_stub::openai_provider(
+        &server.url,
+        "limited-input",
+        768,
+    ));
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
@@ -449,8 +442,6 @@ async fn semantic_search_indexes_only_marked_nested_fields() {
 
 #[tokio::test]
 async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pending() {
-    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
-
     let release = Arc::new(tokio::sync::Notify::new());
     let gate = release.clone();
     let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
@@ -468,15 +459,11 @@ async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pend
         }),
     ))
     .await;
-    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "pending-note".into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    }));
+    let provider = Arc::new(crate::http_stub::openai_provider(
+        &server.url,
+        "pending-note",
+        768,
+    ));
     boot_with_query_worker_and_drain(
         provider.clone(),
         &[
@@ -1160,7 +1147,6 @@ async fn search_without_a_worker_times_out_as_service_unavailable_without_a_fall
 async fn a_result_for_an_expired_request_is_discarded() {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
     use yorishiro::models::query_embedding_requests::Entity as Requests;
-    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
 
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Semaphore::new(0));
@@ -1179,15 +1165,7 @@ async fn a_result_for_an_expired_request_is_discarded() {
         }),
     ))
     .await;
-    let provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "late-query-test".into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    });
+    let provider = crate::http_stub::openai_provider(&server.url, "late-query-test", 768);
     let (workspace_tx, workspace_rx) = tokio::sync::oneshot::channel();
     boot_with_query_worker_and_drain(
         Arc::new(provider),
@@ -1388,18 +1366,9 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
 
 #[tokio::test]
 async fn search_rejects_a_different_model_of_the_same_width() {
-    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
-
     let (query_provider, server, _) = keyword_provider(768).await;
-    let document_provider = OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "previous-document-model".into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    });
+    let document_provider =
+        crate::http_stub::openai_provider(&server.url, "previous-document-model", 768);
     let document_provider = Arc::new(document_provider) as Arc<dyn EmbeddingProvider>;
     boot_with_query_worker(document_provider, |request, ctx| async move {
         let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
@@ -1778,7 +1747,6 @@ async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
 
     use axum::{Json, Router, response::IntoResponse, routing::post};
     use serde_json::{Value, json};
-    use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
 
     let reject_long = Arc::new(AtomicBool::new(true));
     let reject = reject_long.clone();
@@ -1795,23 +1763,16 @@ async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
                     )
                         .into_response();
                 }
-                let data: Vec<_> = (0..inputs.len())
-                    .map(|index| json!({"index": index, "embedding": vec![1.0; 768]}))
-                    .collect();
-                Json(json!({"data": data})).into_response()
+                crate::http_stub::embeddings(&body, |_| vec![1.0; 768]).into_response()
             }
         }),
     ))
     .await;
-    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "limited-input".into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    }));
+    let provider = Arc::new(crate::http_stub::openai_provider(
+        &server.url,
+        "limited-input",
+        768,
+    ));
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);

@@ -9,9 +9,7 @@ use std::time::Duration;
 use uuid::Uuid;
 use yorishiro::App;
 use yorishiro::models::query_embedding_requests::{Entity as Requests, QueryOutcome};
-use yorishiro::services::embedding::{
-    EmbeddingProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
-};
+use yorishiro::services::embedding::EmbeddingProvider;
 use yorishiro::workers::query_embedding::{QueryEmbeddingArgs, QueryEmbeddingWorker};
 use yorishiro::workers::target::WorkerTarget;
 
@@ -78,31 +76,20 @@ async fn provider() -> (
             async move {
                 assert_eq!(body["model"], "query-http-test");
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let data = body["input"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, text)| {
-                        let mut vector = vec![0.0_f32; 768];
-                        vector[usize::from(text.as_str().unwrap().contains("beta"))] = 1.0;
-                        serde_json::json!({"index": index, "embedding": vector})
-                    })
-                    .collect::<Vec<_>>();
-                axum::Json(serde_json::json!({"data": data}))
+                crate::http_stub::embeddings(&body, |text| {
+                    let mut vector = vec![0.0_f32; 768];
+                    vector[usize::from(text.as_str().unwrap().contains("beta"))] = 1.0;
+                    vector
+                })
             }
         }),
     ))
     .await;
-    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "query-http-test".into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    }));
+    let provider = Arc::new(crate::http_stub::openai_provider(
+        &server.url,
+        "query-http-test",
+        768,
+    ));
     (provider, server, calls)
 }
 
@@ -393,15 +380,11 @@ async fn a_failure_is_recorded_on_the_request_and_returned_to_loco() {
         }),
     ))
     .await;
-    let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
-        base_url: server.url.clone(),
-        api_key: "test-key".into(),
-        model: "test-model".into(),
-        dimensions: 768,
-        send_dimensions_param: false,
-        query_instruction: String::new(),
-        document_prefix: String::new(),
-    })) as Arc<dyn EmbeddingProvider>;
+    let provider = Arc::new(crate::http_stub::openai_provider(
+        &server.url,
+        "test-model",
+        768,
+    )) as Arc<dyn EmbeddingProvider>;
     harness::boot_with_query_worker(provider, |request, ctx| async move {
         let ws = workspace(&request, &ctx).await;
         let tenant = yorishiro::models::_entities::workspace_workspaces::Entity::find_by_id(ws)
