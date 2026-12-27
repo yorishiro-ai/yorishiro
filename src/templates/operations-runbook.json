@@ -117,7 +117,7 @@
           ],
           "default": "draft",
           "required": true,
-          "description": "Only `active` runbooks appear in searches unless asked otherwise"
+          "description": "A search that names this type and passes no filter returns only `active` records"
         },
         "last_verified_on": {
           "type": "string",
