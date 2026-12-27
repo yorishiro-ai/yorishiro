@@ -2,9 +2,9 @@ use crate::requests::boot_request_with;
 use axum::http::StatusCode;
 use yorishiro::App;
 
-/// A configured client list restricts the redirect host on top of dynamic registration.
+/// An exclusive client list restricts redirects on top of dynamic registration.
 #[tokio::test]
-async fn a_client_list_restricts_the_redirect_host() {
+async fn an_exclusive_client_list_restricts_the_redirect() {
     use serde_json::{Value, json};
 
     let redirect = "http://127.0.0.1:8765/callback";
@@ -12,6 +12,7 @@ async fn a_client_list_restricts_the_redirect_host() {
         "settings.mcp.oauth",
         json!({
             "origin": "https://yorishiro.example",
+            "clients_exclusive": true,
             "clients": [{"name": "claude", "url": redirect}]
         }),
     )];
@@ -604,7 +605,7 @@ async fn mcp_resource_metadata_and_bearers_follow_the_configured_authority() {
 }
 
 #[tokio::test]
-async fn iam_callbacks_respect_configured_hosts_and_exact_custom_urls() {
+async fn an_exclusive_list_drops_the_built_in_iam_callbacks() {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, create_iam_administrator, issue_tenant_key,
     };
@@ -615,6 +616,7 @@ async fn iam_callbacks_respect_configured_hosts_and_exact_custom_urls() {
         "settings.mcp.oauth",
         json!({
             "origin":"https://yorishiro.example",
+            "clients_exclusive":true,
             "clients":[{"name":"arbitrary label","url":callback}]
         }),
     )];
@@ -633,6 +635,99 @@ async fn iam_callbacks_respect_configured_hosts_and_exact_custom_urls() {
         page("https://claude.ai/api/mcp/auth_callback")
             .await.assert_status(StatusCode::UNAUTHORIZED);
     }).await;
+}
+
+/// Returns whether the authorization page opens for each redirect, for an IAM client and for a dynamically registered one.
+async fn assert_callbacks(exclusive: bool, clients: &[&str], expected: &[(&str, bool)]) {
+    use crate::requests::fixtures::{
+        TenantArgs, TestTenant, create_iam_administrator, issue_tenant_key,
+    };
+    use serde_json::{Value, json};
+
+    let clients: Vec<_> = clients
+        .iter()
+        .map(|url| json!({"name":"entry","url":url}))
+        .collect();
+    let overrides = [
+        ("settings.rate_limit.auth_max_requests", json!(60)),
+        (
+            "settings.mcp.oauth",
+            json!({"origin":"https://yorishiro.example","clients_exclusive":exclusive,"clients":clients}),
+        ),
+    ];
+    let expected: Vec<(String, bool)> = expected
+        .iter()
+        .map(|(uri, allowed)| ((*uri).to_owned(), *allowed))
+        .collect();
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
+        let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
+        let key = request.post("/api/access-keys")
+            .add_header("Authorization", format!("Bearer {issuer}"))
+            .json(&json!({"resource_tags":{"Name":"callbacks"}})).await.json::<Value>();
+        let iam = key["credentials"]["YORISHIRO_ACCESS_KEY_ID"].as_str().unwrap();
+        for (uri, allowed) in &expected {
+            let registered = request.post("/auth/mcp/register")
+                .json(&json!({"redirect_uris":[uri], "token_endpoint_auth_method":"none"}))
+                .await;
+            registered.assert_status(StatusCode::CREATED);
+            let registered = registered.json::<Value>()["client_id"].as_str().unwrap().to_owned();
+            // A dynamic client is limited only by an exclusive list: it registers its own redirect.
+            for (client, allowed) in [(iam, *allowed), (registered.as_str(), *allowed || !exclusive)] {
+                let page = request.get(&format!(
+                    "/auth/mcp/authorize?response_type=code&client_id={client}&redirect_uri={uri}&code_challenge=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG&code_challenge_method=S256")).await;
+                assert_eq!(page.status_code() == StatusCode::OK, allowed, "{client} {uri}");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn configured_callbacks_add_to_the_built_in_ones() {
+    assert_callbacks(
+        false,
+        &["https://connector.example/callback"],
+        &[
+            ("https://connector.example/callback", true),
+            ("https://claude.ai/api/mcp/auth_callback", true),
+            ("https://chatgpt.com/connector/oauth/abc-123", true),
+            ("http://127.0.0.1:52817/callback", true),
+            ("http://localhost:8080/callback", true),
+            ("http://[::1]:3000/mcp/oauth/callback", true),
+            ("https://connector.example/other", false),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_exclusive_loopback_entry_allows_any_port_and_path_on_that_host() {
+    assert_callbacks(
+        true,
+        &["http://127.0.0.1", "http://localhost/"],
+        &[
+            ("http://127.0.0.1:52817/callback", true),
+            ("http://localhost:8080/mcp/oauth/callback", true),
+            ("http://[::1]:3000/callback", false),
+            ("https://claude.ai/api/mcp/auth_callback", false),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_empty_exclusive_list_allows_no_callback() {
+    assert_callbacks(
+        true,
+        &[],
+        &[
+            ("http://127.0.0.1:52817/callback", false),
+            ("https://claude.ai/api/mcp/auth_callback", false),
+        ],
+    )
+    .await;
 }
 
 #[tokio::test]
