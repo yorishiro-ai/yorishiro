@@ -74,7 +74,7 @@ pub(super) fn valid_redirect(raw: &str) -> bool {
         return false;
     }
     Url::parse(raw).is_ok_and(|url| {
-        let loopback = matches!(url.host_str(), Some("127.0.0.1" | "[::1]"));
+        let loopback = matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
         (url.scheme() == "https" || (url.scheme() == "http" && loopback))
             && url.host().is_some()
             && url.username().is_empty()

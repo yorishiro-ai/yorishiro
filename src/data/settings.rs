@@ -261,11 +261,13 @@ pub(crate) struct McpOAuth {
     /// Canonical MCP URLs. The first is the default when the client omits its target.
     #[serde(default)]
     pub(crate) resources: Vec<String>,
-    /// Allowed clients: a name and its callback URL.
-    /// Empty allows every host; otherwise only the listed hosts may complete a flow.
-    /// Each exact URL also registers an additional IAM callback for this server.
+    /// Callbacks added to the built-in ones: a name and its URL.
+    /// A URL matches exactly, except that a loopback host alone, such as `http://localhost`, matches any port and path on it.
     #[serde(default)]
     pub(crate) clients: Vec<McpClientNote>,
+    /// Allows only the callbacks in `clients`, for every kind of client; an empty list then allows none.
+    #[serde(default)]
+    pub(crate) clients_exclusive: bool,
 }
 
 /// One allowed client: a name and the callback URL it uses.

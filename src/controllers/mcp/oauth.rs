@@ -37,6 +37,7 @@ pub(super) struct OAuth {
     resources: Vec<String>,
     explicit: bool,
     clients: Vec<McpClientNote>,
+    clients_exclusive: bool,
 }
 
 impl OAuth {
@@ -50,7 +51,7 @@ impl OAuth {
             return Err("settings.mcp.oauth.origin must be an origin".into());
         }
         for note in &settings.clients {
-            if !registration::valid_redirect(&note.url) {
+            if !iam_callbacks::valid_entry(&note.url) {
                 return Err("client callback URLs must be HTTPS or loopback".into());
             }
         }
@@ -77,6 +78,7 @@ impl OAuth {
             ctx,
             origin: origin.origin().ascii_serialization(),
             clients: settings.clients.clone(),
+            clients_exclusive: settings.clients_exclusive,
         })
     }
 
@@ -157,24 +159,6 @@ impl OAuth {
         router.nest("/mcp", transport).merge(oauth)
     }
 
-    /// An empty list allows every host; otherwise the redirect's host must be one of the listed ones.
-    fn allows_host(&self, redirect_uri: &str) -> bool {
-        if self.clients.is_empty() {
-            return true;
-        }
-        let host_of = |raw: &str| {
-            reqwest::Url::parse(raw)
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_owned))
-        };
-        let Some(host) = host_of(redirect_uri) else {
-            return false;
-        };
-        self.clients
-            .iter()
-            .any(|note| host_of(&note.url).as_deref() == Some(host.as_str()))
-    }
-
     fn target(&self, headers: &HeaderMap, uri: &axum::http::Uri) -> Option<&str> {
         if !self.explicit {
             return Some(&self.resources[0]);
@@ -232,9 +216,8 @@ impl OAuth {
         );
         if client_id.starts_with("YKIA") {
             if !matches!(audience, OAuthAudience::Mcp)
-                || !self.allows_host(redirect_uri)
                 || !registration::valid_redirect(redirect_uri)
-                || !iam_callbacks::allows(redirect_uri, &self.clients)
+                || !iam_callbacks::allows(redirect_uri, &self.clients, self.clients_exclusive)
             {
                 oauth_check("redirect_check", "uri_mismatch");
                 return Err(YorishiroError::Unauthenticated);
@@ -244,7 +227,7 @@ impl OAuth {
         }
         let check =
             mcp_oauth_clients::Model::check_redirect(&self.ctx.db, client_id, redirect_uri).await?;
-        let allowed = self.allows_host(redirect_uri);
+        let allowed = !self.clients_exclusive || iam_callbacks::listed(redirect_uri, &self.clients);
         oauth_check(
             "redirect_check",
             match check {

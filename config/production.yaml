@@ -189,9 +189,12 @@ settings:
     # OAuth for MCP clients; the origin is the only required value.
     oauth:
       origin: '<%= mcp_oauth_origin | replace(from="'", to="''") %>'
-      # Allowed callback hosts as [{"name":"claude","url":"https://claude.ai/api/mcp/auth_callback"}]; an empty list permits any registered client.
       resources: <%= get_env(name="YORISHIRO_MCP_OAUTH_RESOURCES", default="[]") %>
+      # Callbacks added to the built-in ones, as [{"name":"example","url":"https://example.com/callback"}].
+      # A loopback host alone, such as http://localhost, matches any port and path on it.
       clients: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS", default="[]") %>
+      # true allows only the callbacks in clients, and none when the list is empty.
+      clients_exclusive: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS_EXCLUSIVE", default="false") %>
 <% endif %>
   embedding:
     # Set query_timeout_ms to change the search wait (default 15000 ms, range 1–120000).
