@@ -3,6 +3,20 @@
 use serde_json::Value;
 use yorishiro::models::schema_schemas::metaschema::{MetaSchemaDefinition, validate_definition};
 
+/// Seeding stores the parsed definition, so a key the parser does not know would be dropped without an error.
+fn assert_kept(source: &Value, stored: &Value) {
+    if let Some(object) = source.as_object() {
+        for (key, value) in object {
+            assert!(!stored[key].is_null(), "{key} is dropped");
+            assert_kept(value, &stored[key]);
+        }
+    } else if let Some(items) = source.as_array() {
+        for (index, value) in items.iter().enumerate() {
+            assert_kept(value, &stored[index]);
+        }
+    }
+}
+
 #[test]
 fn official_templates_stay_searchable() {
     let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/templates");
@@ -13,6 +27,9 @@ fn official_templates_stay_searchable() {
         // Seeding writes the built-in definitions without validating them.
         let definition: MetaSchemaDefinition = serde_json::from_value(template.clone()).unwrap();
         validate_definition(&definition).unwrap();
+        let mut body = template.clone();
+        body.as_object_mut().unwrap().remove("id");
+        assert_kept(&body, &serde_json::to_value(&definition).unwrap());
         for (name, entity) in template["entity_types"].as_object().unwrap() {
             let at = format!("{} {name}", template["name"]);
             let fields = entity["fields"].as_object().unwrap();
