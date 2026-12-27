@@ -638,6 +638,10 @@ async fn an_exclusive_list_drops_the_built_in_iam_callbacks() {
 }
 
 /// Returns whether the authorization page opens for each redirect, for an IAM client and for a dynamically registered one.
+#[expect(
+    clippy::future_not_send,
+    reason = "the request harness is awaited on the test's own thread"
+)]
 async fn assert_callbacks(exclusive: bool, clients: &[&str], expected: &[(&str, bool)]) {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, create_iam_administrator, issue_tenant_key,
