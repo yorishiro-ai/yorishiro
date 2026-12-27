@@ -34,7 +34,7 @@
           ],
           "default": "draft",
           "required": true,
-          "description": "A search that names this type and passes no filter returns only `published` records"
+          "description": "A search that names this type, with no filter and default_filter on, returns only `published` records"
         },
         "last_reviewed_on": {
           "type": "string",
