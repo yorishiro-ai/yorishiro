@@ -198,8 +198,21 @@
         "sources": {
           "type": "array",
           "items": {
-            "type": "string",
-            "format": "uri"
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "required": true,
+                "format": "uri",
+                "description": "Address of the source"
+              },
+              "title": {
+                "type": "string",
+                "description": "Name of the source",
+                "x-embed": true,
+                "maxLength": 200
+              }
+            }
           },
           "description": "Where the answer comes from",
           "uniqueItems": true
