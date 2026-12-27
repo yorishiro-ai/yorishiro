@@ -31,6 +31,9 @@ Changing the pinned version requires reviewing these fixes against the new upstr
 | LQ-06 | A new SQLite queue database is created with ten columns and then given `attempts` and `unique_key` by `ALTER TABLE`, so a connection that prepared `SELECT *` between the two steps reads a row of twelve values through ten or eleven column descriptors and panics. | Create the table with every column. The `ALTER` steps stay for databases created by older releases. | `a_new_sqlite_queue_is_created_with_every_column_and_no_alter`. |
 | LQ-07 | An idle Redis worker sleeps for a hard-coded second, so a job a caller is waiting for starts hundreds of milliseconds late. | Enqueue pushes a wake token in the same transaction, and an idle worker blocks on it for at most that second. | `an_idle_redis_worker_starts_an_enqueued_job_without_waiting_for_the_poll`. |
 
+LQ-07 wakes per queue, not per tag: where workers with different tag filters share one queue, a job can still wait for the next poll.
+Yorishiro gives each worker target its own queue.
+
 `shutdown()` remains a stop signal.
 Call `close().await` after `run()` drains the workers.
 The force-quit signal bypasses graceful draining.
