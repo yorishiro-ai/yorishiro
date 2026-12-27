@@ -681,7 +681,8 @@ async fn assert_callbacks(exclusive: bool, clients: &[&str], expected: &[(&str, 
             for (client, allowed) in [(iam, *allowed), (registered.as_str(), *allowed || !exclusive)] {
                 let page = request.get(&format!(
                     "/auth/mcp/authorize?response_type=code&client_id={client}&redirect_uri={uri}&code_challenge=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG&code_challenge_method=S256")).await;
-                assert_eq!(page.status_code() == StatusCode::OK, allowed, "{client} {uri}");
+                let status = if allowed { StatusCode::OK } else { StatusCode::UNAUTHORIZED };
+                assert_eq!(page.status_code(), status, "{client} {uri}");
             }
         }
     })
