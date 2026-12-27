@@ -35,7 +35,10 @@ fn official_templates_stay_searchable() {
             let has =
                 |state: &str| states.is_some_and(|all| all.iter().any(|value| value == state));
             if has("active") && (has("archived") || has("inactive") || has("deprecated")) {
-                assert!(filter.is_some(), "{at} shows retired records in searches");
+                assert_eq!(
+                    entity["x-search-default-filter"]["status"], "active",
+                    "{at} shows retired records in searches"
+                );
             }
         }
     }
