@@ -108,6 +108,9 @@
     },
     "note": {
       "description": "A free-form note with optional tags for categorization",
+      "x-search-default-filter": {
+        "status": "active"
+      },
       "fields": {
         "title": {
           "type": "string",
@@ -145,6 +148,7 @@
             "archived"
           ],
           "default": "active",
+          "required": true,
           "description": "Lifecycle status of the note"
         }
       }

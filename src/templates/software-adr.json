@@ -54,6 +54,7 @@
     },
     "service": {
       "description": "A service, component, or crate in the system",
+      "x-search-default-filter": { "status": "active" },
       "fields": {
         "name": {
           "type": "string",
@@ -78,6 +79,7 @@
           "type": "string",
           "enum": ["active", "deprecated", "planned"],
           "default": "active",
+          "required": true,
           "description": "Current lifecycle status"
         },
         "repo_url": {

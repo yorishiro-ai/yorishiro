@@ -280,7 +280,8 @@
         },
         "reward": {
           "type": "string",
-          "description": "Quest reward"
+          "description": "Quest reward",
+          "x-embed": true
         }
       }
     },
