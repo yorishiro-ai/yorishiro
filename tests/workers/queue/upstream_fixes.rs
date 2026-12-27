@@ -282,3 +282,36 @@ async fn redis_claim_refreshes_age_and_fences_reaped_completion_and_failure() {
         .await;
     }
 }
+
+#[tokio::test]
+async fn an_idle_redis_worker_starts_an_enqueued_job_without_waiting_for_the_poll() {
+    use crate::workers::query_embedding::harness::boot_with_query_worker;
+
+    let (provider, _server, _) = crate::http_stub::keyword_provider(768).await;
+    boot_with_query_worker(provider, |request, ctx| async move {
+        if !crate::requests::uses_redis_queue(&ctx) {
+            return;
+        }
+        let fixture = crate::requests::fixtures::TestTenant::create(
+            &request,
+            &ctx,
+            crate::requests::fixtures::TenantArgs::default(),
+        )
+        .await;
+        let started = std::time::Instant::now();
+        // Each search enqueues while the workers are idle, so polling alone would cost about half a second each.
+        for _ in 0..10 {
+            request
+                .get("/api/search?query_text=alpha")
+                .add_header("Authorization", format!("Bearer {}", fixture.api_key))
+                .await
+                .assert_status(axum::http::StatusCode::OK);
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "ten searches took {:?}",
+            started.elapsed()
+        );
+    })
+    .await;
+}
