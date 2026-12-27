@@ -1,0 +1,153 @@
+{
+  "id": "58efd200-5ce0-43b1-8344-9200d0d13693",
+  "name": "learning-journal",
+  "description": "Courses, topics, notes and reviews for tracking what you learn",
+  "entity_types": {
+    "course": {
+      "description": "A course, book or other source being studied",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "Title",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "What it covers and why it was chosen",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "planned",
+            "in_progress",
+            "completed",
+            "paused"
+          ],
+          "default": "planned",
+          "description": "Progress"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Where to find it"
+        }
+      }
+    },
+    "topic": {
+      "description": "One subject to understand",
+      "fields": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "description": "Topic name",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "What there is to understand",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Understanding from 0 (new) to 5 (can teach it)",
+          "x-stale": false
+        },
+        "next_review": {
+          "type": "string",
+          "format": "date",
+          "description": "When to review it again",
+          "x-stale": false
+        }
+      }
+    },
+    "note": {
+      "description": "Something written down while studying",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "Short title",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "required": true,
+          "description": "The note",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tags for categorization and filtering",
+          "uniqueItems": true
+        }
+      }
+    },
+    "review": {
+      "description": "The result of going over a topic again",
+      "fields": {
+        "summary": {
+          "type": "string",
+          "required": true,
+          "description": "What was remembered and what was not",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "reviewed_on": {
+          "type": "string",
+          "format": "date",
+          "description": "Date of the review",
+          "required": true
+        },
+        "score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Recall from 0 to 5"
+        }
+      }
+    }
+  },
+  "relation_types": {
+    "part_of": {
+      "source": "topic",
+      "target": "course",
+      "description": "This topic is part of this course"
+    },
+    "explains": {
+      "source": "note",
+      "target": "topic",
+      "description": "This note explains this topic"
+    },
+    "reviews": {
+      "source": "review",
+      "target": "topic",
+      "description": "This review covers this topic"
+    },
+    "builds_on": {
+      "source": "topic",
+      "target": "topic",
+      "description": "Understanding this topic depends on the other"
+    }
+  }
+}

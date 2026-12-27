@@ -1,0 +1,206 @@
+{
+  "id": "a0269741-f7c3-4085-aec8-c551a89a946b",
+  "name": "content-cms",
+  "description": "Articles and pages managed as structured content and read through the API",
+  "entity_types": {
+    "article": {
+      "description": "A dated piece of content such as a blog post or news item",
+      "x-search-default-filter": {
+        "status": "published"
+      },
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "Headline",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "slug": {
+          "type": "string",
+          "required": true,
+          "description": "URL identifier: lowercase letters, digits and hyphens",
+          "maxLength": 100,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "published",
+            "archived"
+          ],
+          "default": "draft",
+          "required": true,
+          "description": "Only `published` content appears in searches unless asked otherwise"
+        },
+        "published_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was published",
+          "required_when": {
+            "field": "status",
+            "equals": "published"
+          }
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short text shown in lists",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "body": {
+          "type": "string",
+          "required": true,
+          "description": "Article content",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tags for categorization and filtering",
+          "uniqueItems": true
+        },
+        "cover_image_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Image shown with the article"
+        }
+      }
+    },
+    "page": {
+      "description": "A standalone page such as About or Terms",
+      "x-search-default-filter": {
+        "status": "published"
+      },
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "Page title",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "slug": {
+          "type": "string",
+          "required": true,
+          "description": "URL identifier: lowercase letters, digits and hyphens",
+          "maxLength": 100,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "published",
+            "archived"
+          ],
+          "default": "draft",
+          "required": true,
+          "description": "Only `published` content appears in searches unless asked otherwise"
+        },
+        "published_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was published",
+          "required_when": {
+            "field": "status",
+            "equals": "published"
+          }
+        },
+        "body": {
+          "type": "string",
+          "required": true,
+          "description": "Page content",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        }
+      }
+    },
+    "category": {
+      "description": "A group of articles",
+      "fields": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "description": "Category name",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "slug": {
+          "type": "string",
+          "required": true,
+          "description": "URL identifier: lowercase letters, digits and hyphens",
+          "maxLength": 100,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "description": {
+          "type": "string",
+          "description": "What belongs in this category",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        }
+      }
+    },
+    "author": {
+      "description": "A person credited for content",
+      "fields": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "description": "Display name",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "slug": {
+          "type": "string",
+          "required": true,
+          "description": "URL identifier: lowercase letters, digits and hyphens",
+          "maxLength": 100,
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "description": {
+          "type": "string",
+          "description": "Short biography",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "website": {
+          "type": "string",
+          "format": "uri",
+          "description": "Personal site or profile"
+        }
+      }
+    }
+  },
+  "relation_types": {
+    "written_by": {
+      "source": "article",
+      "target": "author",
+      "description": "This article was written by this author"
+    },
+    "in_category": {
+      "source": "article",
+      "target": "category",
+      "description": "This article belongs to this category"
+    },
+    "related_to": {
+      "source": "article",
+      "target": "article",
+      "description": "Readers of one article may want the other"
+    }
+  }
+}

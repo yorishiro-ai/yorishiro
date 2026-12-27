@@ -1,6 +1,7 @@
 //! The built-in templates keep their prose searchable and their default filters satisfiable.
 
 use serde_json::Value;
+use yorishiro::models::schema_schemas::metaschema::{MetaSchemaDefinition, validate_definition};
 
 #[test]
 fn official_templates_stay_searchable() {
@@ -9,6 +10,9 @@ fn official_templates_stay_searchable() {
         let path = entry.unwrap().path();
         let template: Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        // Seeding writes the built-in definitions without validating them.
+        let definition: MetaSchemaDefinition = serde_json::from_value(template.clone()).unwrap();
+        validate_definition(&definition).unwrap();
         for (name, entity) in template["entity_types"].as_object().unwrap() {
             let at = format!("{} {name}", template["name"]);
             let fields = entity["fields"].as_object().unwrap();
