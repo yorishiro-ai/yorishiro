@@ -5,15 +5,27 @@ use yorishiro::models::schema_schemas::metaschema::{MetaSchemaDefinition, valida
 
 /// Seeding stores the parsed definition, so a key the parser does not know would be dropped without an error.
 fn assert_kept(source: &Value, stored: &Value) {
-    if let Some(object) = source.as_object() {
-        for (key, value) in object {
-            assert!(!stored[key].is_null(), "{key} is dropped");
-            assert_kept(value, &stored[key]);
+    match source {
+        // Serializing adds the defaults, so the stored object may hold more keys.
+        Value::Object(object) => {
+            for (key, value) in object {
+                assert!(!stored[key].is_null(), "{key} is dropped");
+                assert_kept(value, &stored[key]);
+            }
         }
-    } else if let Some(items) = source.as_array() {
-        for (index, value) in items.iter().enumerate() {
-            assert_kept(value, &stored[index]);
+        Value::Array(items) => {
+            assert_eq!(
+                stored.as_array().map(Vec::len),
+                Some(items.len()),
+                "{source}"
+            );
+            for (index, value) in items.iter().enumerate() {
+                assert_kept(value, &stored[index]);
+            }
         }
+        // A bound written as `1` is stored as `1.0`.
+        Value::Number(number) => assert_eq!(stored.as_f64(), number.as_f64()),
+        _ => assert_eq!(stored, source),
     }
 }
 
