@@ -1,0 +1,42 @@
+//! The built-in templates keep their prose searchable and their default filters satisfiable.
+
+use serde_json::Value;
+
+#[test]
+fn official_templates_stay_searchable() {
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/templates");
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        let template: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for (name, entity) in template["entity_types"].as_object().unwrap() {
+            let at = format!("{} {name}", template["name"]);
+            let fields = entity["fields"].as_object().unwrap();
+            assert!(
+                fields.values().any(|field| field["x-embed"] == true),
+                "{at} embeds nothing"
+            );
+            for prose in ["description", "body", "detail", "notes"] {
+                if let Some(field) = fields.get(prose) {
+                    assert_eq!(field["x-embed"], true, "{at} does not embed {prose}");
+                }
+            }
+            // A record without the filtered field would drop out of every ordinary search.
+            let filter = entity["x-search-default-filter"].as_object();
+            for key in filter.into_iter().flat_map(serde_json::Map::keys) {
+                assert_eq!(
+                    fields[key]["required"], true,
+                    "{at} filters on optional {key}"
+                );
+            }
+            let states = fields
+                .get("status")
+                .and_then(|field| field["enum"].as_array());
+            let has =
+                |state: &str| states.is_some_and(|all| all.iter().any(|value| value == state));
+            if has("active") && (has("archived") || has("inactive") || has("deprecated")) {
+                assert!(filter.is_some(), "{at} shows retired records in searches");
+            }
+        }
+    }
+}

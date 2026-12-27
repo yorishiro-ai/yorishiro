@@ -89,6 +89,9 @@
     },
     "client": {
       "description": "A client for a project",
+      "x-search-default-filter": {
+        "status": "active"
+      },
       "fields": {
         "name": {
           "type": "string",
@@ -104,6 +107,7 @@
         },
         "status": {
           "type": "string",
+          "required": true,
           "description": "Client status",
           "enum": [
             "active",

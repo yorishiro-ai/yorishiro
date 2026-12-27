@@ -5,6 +5,7 @@
   "entity_types": {
     "note": {
       "description": "A free-form note with optional tags for categorization",
+      "x-search-default-filter": { "status": "active" },
       "fields": {
         "title": {
           "type": "string",
@@ -34,6 +35,7 @@
           "type": "string",
           "enum": ["draft", "active", "archived"],
           "default": "active",
+          "required": true,
           "description": "Lifecycle status of the note"
         }
       }

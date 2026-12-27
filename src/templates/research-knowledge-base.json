@@ -28,7 +28,8 @@
         },
         "venue": {
           "type": "string",
-          "description": "Publication venue"
+          "description": "Publication venue",
+          "x-embed": true
         },
         "doi": {
           "type": "string",
@@ -94,7 +95,8 @@
         },
         "notes": {
           "type": "string",
-          "description": "Author notes"
+          "description": "Author notes",
+          "x-embed": true
         }
       }
     },

@@ -89,7 +89,8 @@
         },
         "description": {
           "type": "string",
-          "description": "Location description"
+          "description": "Location description",
+          "x-embed": true
         },
         "canon_status": {
           "type": "string",
@@ -127,7 +128,8 @@
         },
         "description": {
           "type": "string",
-          "description": "Faction description"
+          "description": "Faction description",
+          "x-embed": true
         },
         "canon_status": {
           "type": "string",
@@ -192,7 +194,8 @@
         },
         "description": {
           "type": "string",
-          "description": "Item description"
+          "description": "Item description",
+          "x-embed": true
         },
         "canon_status": {
           "type": "string",
@@ -239,7 +242,8 @@
         },
         "description": {
           "type": "string",
-          "description": "Event description"
+          "description": "Event description",
+          "x-embed": true
         },
         "canon_status": {
           "type": "string",
@@ -295,7 +299,8 @@
         },
         "locale_notes": {
           "type": "string",
-          "description": "Notes about localization"
+          "description": "Notes about localization",
+          "x-embed": true
         },
         "canon_status": {
           "type": "string",
@@ -351,7 +356,8 @@
         },
         "notes": {
           "type": "string",
-          "description": "Asset notes"
+          "description": "Asset notes",
+          "x-embed": true
         },
         "canon_status": {
           "type": "string",
