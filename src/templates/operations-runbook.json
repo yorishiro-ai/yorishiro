@@ -1,0 +1,271 @@
+{
+  "id": "7c47da70-e05f-48d8-be41-40b8ed10b071",
+  "name": "operations-runbook",
+  "description": "Services, runbooks, incidents and changes for day-to-day operations",
+  "entity_types": {
+    "service": {
+      "description": "A system or service that is operated",
+      "x-search-default-filter": {
+        "status": "active"
+      },
+      "fields": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "description": "Service name",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "What it does",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "retired"
+          ],
+          "default": "active",
+          "required": true,
+          "description": "Whether it is still in operation"
+        },
+        "owner": {
+          "type": "string",
+          "description": "Person or team responsible",
+          "maxLength": 200
+        },
+        "dashboard_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Monitoring dashboard"
+        },
+        "last_checked_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When its health was last confirmed",
+          "x-stale": false
+        }
+      }
+    },
+    "runbook": {
+      "description": "A procedure to follow for a known situation",
+      "x-search-default-filter": {
+        "status": "active"
+      },
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "What the procedure does",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "symptoms": {
+          "type": "string",
+          "description": "When to use it",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "required": true,
+          "description": "Actions in order",
+          "items": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "required": true,
+                "description": "What to do",
+                "x-embed": true,
+                "x-ui": {
+                  "widget": "textarea"
+                }
+              },
+              "command": {
+                "type": "string",
+                "description": "Command to run",
+                "x-ui": {
+                  "widget": "textarea"
+                }
+              },
+              "expected": {
+                "type": "string",
+                "description": "What should be observed",
+                "x-embed": true,
+                "x-ui": {
+                  "widget": "textarea"
+                }
+              }
+            }
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "active",
+            "archived"
+          ],
+          "default": "draft",
+          "required": true,
+          "description": "Only `active` runbooks appear in searches unless asked otherwise"
+        },
+        "last_verified_on": {
+          "type": "string",
+          "format": "date",
+          "description": "When the steps were last tried",
+          "x-stale": false
+        }
+      }
+    },
+    "incident": {
+      "description": "An unplanned disruption",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "What happened, in one line",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "required": true,
+          "description": "Impact and timeline",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "mitigated",
+            "resolved"
+          ],
+          "default": "open",
+          "required": true,
+          "description": "Where the incident stands"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ],
+          "default": "medium",
+          "description": "How serious it is"
+        },
+        "root_cause": {
+          "type": "string",
+          "description": "Why it happened",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "resolution": {
+          "type": "string",
+          "description": "How it was fixed",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          },
+          "required_when": {
+            "field": "status",
+            "equals": "resolved"
+          }
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it began"
+        }
+      }
+    },
+    "change": {
+      "description": "A planned modification to a service",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "What changes",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "required": true,
+          "description": "Why and how",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "planned",
+            "done",
+            "rolled_back"
+          ],
+          "default": "planned",
+          "required": true,
+          "description": "Where the change stands"
+        },
+        "planned_on": {
+          "type": "string",
+          "format": "date",
+          "description": "When it is scheduled"
+        },
+        "rollback_plan": {
+          "type": "string",
+          "description": "How to undo it",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        }
+      }
+    }
+  },
+  "relation_types": {
+    "runbook_for": {
+      "source": "runbook",
+      "target": "service",
+      "description": "This procedure applies to this service"
+    },
+    "affects": {
+      "source": "incident",
+      "target": "service",
+      "description": "This incident affected this service"
+    },
+    "handled_with": {
+      "source": "incident",
+      "target": "runbook",
+      "description": "This incident was handled with this procedure"
+    },
+    "changes": {
+      "source": "change",
+      "target": "service",
+      "description": "This change modifies this service"
+    },
+    "caused_by": {
+      "source": "incident",
+      "target": "change",
+      "description": "This incident was caused by this change"
+    }
+  }
+}

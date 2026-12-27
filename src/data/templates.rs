@@ -39,6 +39,22 @@ const TEMPLATES: &[BuiltinTemplate] = &[
         slug: "agent-memory",
         source: include_str!("../templates/agent-memory.json"),
     },
+    BuiltinTemplate {
+        slug: "content-cms",
+        source: include_str!("../templates/content-cms.json"),
+    },
+    BuiltinTemplate {
+        slug: "support-knowledge",
+        source: include_str!("../templates/support-knowledge.json"),
+    },
+    BuiltinTemplate {
+        slug: "operations-runbook",
+        source: include_str!("../templates/operations-runbook.json"),
+    },
+    BuiltinTemplate {
+        slug: "learning-journal",
+        source: include_str!("../templates/learning-journal.json"),
+    },
 ];
 
 #[derive(serde::Deserialize)]

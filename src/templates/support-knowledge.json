@@ -1,0 +1,170 @@
+{
+  "id": "37987149-36d1-453d-97ce-3d7e65af2df7",
+  "name": "support-knowledge",
+  "description": "Help articles, customer inquiries and the products they concern",
+  "entity_types": {
+    "article": {
+      "description": "A help article answering a recurring question",
+      "x-search-default-filter": {
+        "status": "published"
+      },
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "The question or topic",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "required": true,
+          "description": "The answer",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "published",
+            "archived"
+          ],
+          "default": "draft",
+          "required": true,
+          "description": "Only `published` content appears in searches unless asked otherwise"
+        },
+        "last_reviewed_on": {
+          "type": "string",
+          "format": "date",
+          "description": "When the answer was last checked",
+          "x-stale": false
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tags for categorization and filtering",
+          "uniqueItems": true
+        }
+      }
+    },
+    "inquiry": {
+      "description": "A question or problem received from a customer",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "One-line summary",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "required": true,
+          "description": "What the customer asked",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "waiting",
+            "resolved"
+          ],
+          "default": "open",
+          "required": true,
+          "description": "Where the inquiry stands"
+        },
+        "resolution": {
+          "type": "string",
+          "description": "How it was answered",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          },
+          "required_when": {
+            "field": "status",
+            "equals": "resolved"
+          }
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium",
+          "description": "How urgent it is"
+        },
+        "received_on": {
+          "type": "string",
+          "format": "date",
+          "description": "When it arrived"
+        },
+        "due": {
+          "type": "string",
+          "format": "date",
+          "description": "When a reply is due"
+        }
+      }
+    },
+    "product": {
+      "description": "A product or service that customers ask about",
+      "x-search-default-filter": {
+        "status": "active"
+      },
+      "fields": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "description": "Product name",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "What it is",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "discontinued"
+          ],
+          "default": "active",
+          "required": true,
+          "description": "Whether it is still offered"
+        }
+      }
+    }
+  },
+  "relation_types": {
+    "answered_by": {
+      "source": "inquiry",
+      "target": "article",
+      "description": "This inquiry is answered by this article"
+    },
+    "about": {
+      "source": "inquiry",
+      "target": "product",
+      "description": "This inquiry concerns this product"
+    },
+    "documents": {
+      "source": "article",
+      "target": "product",
+      "description": "This article explains this product"
+    }
+  }
+}
