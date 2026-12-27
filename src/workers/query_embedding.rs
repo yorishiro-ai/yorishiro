@@ -30,7 +30,7 @@ const TEMPORARY_FAILURE_MARK: &str = "temporary: ";
 /// Appears in the message of a failure a later attempt can get past, so a caller that may fall back can tell it from one that repeats.
 pub(crate) const TEMPORARY_LABEL: &str = " (temporary)";
 const QUERY_EMBEDDING_PRIORITY: i32 = 1000;
-const RESULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const RESULT_POLL_INTERVAL: Duration = Duration::from_millis(20);
 // Keep abandoned rows eligible for cleanup after five minutes, beyond the maximum search wait.
 const REQUEST_RETENTION_SECONDS: u64 = 300;
 

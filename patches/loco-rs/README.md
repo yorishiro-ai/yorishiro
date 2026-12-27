@@ -29,6 +29,7 @@ Changing the pinned version requires reviewing these fixes against the new upstr
 | LQ-04 | Persistence errors on completion or failure log the whole job, including import bodies and credentials. | Log only the job ID. | Review the worker diffs. |
 | LQ-05 | Queue shutdown stops polling without releasing SQL pools or handlers that hold `AppContext`. | Clear handlers and close SQL pools when `close()` runs after workers drain. | `sql_queue_close_releases_pool_and_retained_worker_context` and request teardown. |
 | LQ-06 | A new SQLite queue database is created with ten columns and then given `attempts` and `unique_key` by `ALTER TABLE`, so a connection that prepared `SELECT *` between the two steps reads a row of twelve values through ten or eleven column descriptors and panics. | Create the table with every column. The `ALTER` steps stay for databases created by older releases. | `a_new_sqlite_queue_is_created_with_every_column_and_no_alter`. |
+| LQ-07 | An idle Redis worker sleeps for a hard-coded second, so a job a caller is waiting for starts hundreds of milliseconds late. | Enqueue pushes a wake token in the same transaction, and an idle worker blocks on it for at most that second. | `an_idle_redis_worker_starts_an_enqueued_job_without_waiting_for_the_poll`. |
 
 `shutdown()` remains a stop signal.
 Call `close().await` after `run()` drains the workers.
@@ -52,6 +53,6 @@ Yorishiro uses the hook to select the queues and the consumer role of a worker (
 
 ## Removal condition
 
-Replace this override with a published Loco release only when it contains equivalent atomic claim/reaper/completion fencing, payload-safe error logs, atomic enqueue, awaited resource cleanup and a startup hook that runs before connections open.
+Replace this override with a published Loco release only when it contains equivalent atomic claim/reaper/completion fencing, payload-safe error logs, atomic enqueue, Redis workers woken by an enqueue, awaited resource cleanup and a startup hook that runs before connections open.
 Run the regression tests and the CE/EE queue topologies before deleting the override, source, patch and verifier together.
 No upstream issue or accepted upstream fix is implied by these local defect IDs.
