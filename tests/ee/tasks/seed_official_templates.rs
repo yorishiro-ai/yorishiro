@@ -63,7 +63,7 @@ async fn seeding_is_idempotent_and_creates_the_official_tenant() {
     }
     boot_request::<App, _, _>(|_request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let built_in_count = 12;
+        let built_in_count = 13;
 
         // A starting process publishes the official templates itself, so a fresh deployment's marketplace is not empty.
         start_again(&ctx).await;

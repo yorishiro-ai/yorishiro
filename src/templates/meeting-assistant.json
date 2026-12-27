@@ -1,0 +1,332 @@
+{
+  "id": "8300fe6c-719a-4f32-9303-8d6926c9784b",
+  "name": "meeting-assistant",
+  "description": "Minutes, notes, research, diagrams and fact checks written while a meeting is running",
+  "entity_types": {
+    "meeting": {
+      "description": "A meeting, from its agenda to its summary",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "What the meeting is about",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "planned",
+            "in_progress",
+            "ended"
+          ],
+          "default": "planned",
+          "required": true,
+          "description": "Where the meeting stands"
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it starts"
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Who attends",
+          "uniqueItems": true
+        },
+        "agenda": {
+          "type": "array",
+          "description": "Items to discuss, in order",
+          "items": {
+            "type": "object",
+            "properties": {
+              "topic": {
+                "type": "string",
+                "required": true,
+                "description": "Agenda item",
+                "x-embed": true,
+                "maxLength": 200
+              },
+              "outcome": {
+                "type": "string",
+                "description": "What came of it",
+                "x-embed": true,
+                "x-ui": {
+                  "widget": "textarea"
+                }
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "string",
+          "description": "The minutes: what was discussed and agreed",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        }
+      }
+    },
+    "note": {
+      "description": "Something said or noticed during a meeting",
+      "fields": {
+        "body": {
+          "type": "string",
+          "required": true,
+          "description": "The note",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "memo",
+            "question",
+            "concern"
+          ],
+          "default": "memo",
+          "description": "What sort of note it is"
+        },
+        "speaker": {
+          "type": "string",
+          "description": "Who said it",
+          "maxLength": 200
+        }
+      }
+    },
+    "decision": {
+      "description": "Something the meeting decided",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "The decision in one line",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "rationale": {
+          "type": "string",
+          "description": "Why it was decided",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        }
+      }
+    },
+    "action_item": {
+      "description": "A task someone took on",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "What is to be done",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "Details",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "owner": {
+          "type": "string",
+          "description": "Who does it",
+          "maxLength": 200
+        },
+        "due": {
+          "type": "string",
+          "format": "date",
+          "description": "When it is due"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "done",
+            "dropped"
+          ],
+          "default": "open",
+          "required": true,
+          "description": "Where the task stands"
+        }
+      }
+    },
+    "research": {
+      "description": "A question looked up during a meeting",
+      "fields": {
+        "question": {
+          "type": "string",
+          "required": true,
+          "description": "What was looked up",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "answered"
+          ],
+          "default": "open",
+          "required": true,
+          "description": "Whether an answer was found"
+        },
+        "answer": {
+          "type": "string",
+          "description": "What was found",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          },
+          "required_when": {
+            "field": "status",
+            "equals": "answered"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri"
+          },
+          "description": "Where the answer comes from",
+          "uniqueItems": true
+        }
+      }
+    },
+    "claim": {
+      "description": "A statement or assumption to verify",
+      "fields": {
+        "statement": {
+          "type": "string",
+          "required": true,
+          "description": "What was claimed",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "unverified",
+            "confirmed",
+            "refuted",
+            "inconclusive"
+          ],
+          "default": "unverified",
+          "required": true,
+          "description": "The result of checking it"
+        },
+        "evidence": {
+          "type": "string",
+          "description": "What the check found",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "checked_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was last checked",
+          "x-stale": false
+        }
+      }
+    },
+    "diagram": {
+      "description": "A figure drawn to explain the discussion",
+      "fields": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "What the figure shows",
+          "x-embed": true,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "required": true,
+          "description": "The figure in words",
+          "x-embed": true,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "mermaid",
+            "plantuml",
+            "svg",
+            "text"
+          ],
+          "default": "mermaid",
+          "description": "Notation of the source"
+        },
+        "source": {
+          "type": "string",
+          "required": true,
+          "description": "The source of the figure",
+          "x-ui": {
+            "widget": "textarea"
+          }
+        }
+      }
+    }
+  },
+  "relation_types": {
+    "noted_in": {
+      "source": "note",
+      "target": "meeting",
+      "description": "This note was taken in this meeting"
+    },
+    "decided_in": {
+      "source": "decision",
+      "target": "meeting",
+      "description": "This decision was made in this meeting"
+    },
+    "assigned_in": {
+      "source": "action_item",
+      "target": "meeting",
+      "description": "This task was taken on in this meeting"
+    },
+    "researched_in": {
+      "source": "research",
+      "target": "meeting",
+      "description": "This was looked up in this meeting"
+    },
+    "claimed_in": {
+      "source": "claim",
+      "target": "meeting",
+      "description": "This was claimed in this meeting"
+    },
+    "drawn_in": {
+      "source": "diagram",
+      "target": "meeting",
+      "description": "This figure was drawn in this meeting"
+    },
+    "verifies": {
+      "source": "research",
+      "target": "claim",
+      "description": "This research checks this claim"
+    },
+    "follows_from": {
+      "source": "action_item",
+      "target": "decision",
+      "description": "This task carries out this decision"
+    }
+  }
+}
