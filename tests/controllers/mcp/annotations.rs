@@ -163,7 +163,8 @@ async fn the_prompts_are_listed_and_filled() {
             .as_str()
             .expect("text");
         assert!(text.contains("get_entity_drift"), "{fill}");
-        assert!(text.contains("update_entity"), "{fill}");
+        assert!(text.contains("patch_entity"), "{fill}");
+        assert!(!text.contains("update_entity"), "{fill}");
 
         let permissions = mcp_call(
             &request,
