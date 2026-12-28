@@ -131,7 +131,7 @@ scheduler:
 queue:
   kind: <%= queue_kind %>
 <% if queue_kind == "Redis" %>
-  uri: '<%= get_env(name="QUEUE_URL") | replace(from="'", to="''") %>'
+  uri: '<%= get_env(name="QUEUE_URL", default="") | replace(from="'", to="''") %>'
 <% elif queue_kind == "Sqlite" %>
   uri: '<%= get_env(name="QUEUE_URL", default="sqlite:///var/lib/yorishiro/yorishiro_queue.sqlite3?mode=rwc") | replace(from="'", to="''") %>'
 <% elif queue_kind == "Postgres" %>
