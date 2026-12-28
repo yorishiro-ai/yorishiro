@@ -648,9 +648,6 @@ async fn a_change_only_in_an_exempt_field_leaves_relations_fresh() {
 /// The stale report says what changed in each target, and only to a caller who may read its versions.
 #[tokio::test]
 async fn stale_report_explains_what_changed_in_each_target() {
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
-    use yorishiro::models::entity_entities;
-
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
@@ -693,19 +690,8 @@ async fn stale_report_explains_what_changed_in_each_target() {
                 .await
                 .assert_status_ok();
         }
-        // Direct write: only background jobs move an entity to another schema version.
-        // `edited` changes both, `moved` the schema only.
-        for target in [&edited, &moved] {
-            let mut row: entity_entities::ActiveModel =
-                entity_entities::Entity::find_by_id(fixtures::uuid(target))
-                    .one(&ctx.db)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .into();
-            row.schema_version = Set(2);
-            row.update(&ctx.db).await.unwrap();
-        }
+        // `edited` changes data and schema, `moved` the schema only.
+        move_to_schema_version_2(&ctx, &[&edited, &moved]).await;
 
         let report = request
             .get("/api/relations/stale")
@@ -759,21 +745,28 @@ async fn stale_report_explains_what_changed_in_each_target() {
         .await;
         assert_eq!(super::mcp::tool_result_json(&mcp), report);
 
-        for (filter, total) in [("references", 4_usize), ("absent", 0)] {
-            let filtered = request
-                .get("/api/relations/stale")
-                .add_query_param("relation_type", filter)
-                .add_header("Authorization", &auth)
-                .await
-                .json::<Value>();
-            assert_eq!(filtered["total"], total, "{filter}");
-            assert_eq!(filtered["items"].as_array().map(Vec::len), Some(total));
-            assert_eq!(filtered["changes"] == json!([]), total == 0);
-        }
-
+        assert_type_filter(&request, &auth).await;
         assert_reasons_hidden(&request, &ctx, &tenant).await;
     })
     .await;
+}
+
+/// Writes the rows directly: only background jobs move an entity to another schema version.
+async fn move_to_schema_version_2(ctx: &loco_rs::app::AppContext, ids: &[&Value]) {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use yorishiro::models::entity_entities;
+
+    for id in ids {
+        let mut row: entity_entities::ActiveModel =
+            entity_entities::Entity::find_by_id(fixtures::uuid(id))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        row.schema_version = Set(2);
+        row.update(&ctx.db).await.unwrap();
+    }
 }
 
 /// Listing relations does not disclose what their targets' history holds.
@@ -822,5 +815,24 @@ async fn assert_reasons_hidden(
         assert_eq!(report["changes"], json!([]));
         assert_eq!(report["items"][0]["reason"], Value::Null);
         assert_eq!(report["items"][0]["changed_fields"], json!([]));
+    }
+}
+
+/// One relation type narrows the whole report, totals and changes included.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn assert_type_filter(request: &loco_rs::TestServer, auth: &str) {
+    for (filter, total) in [("references", 4_usize), ("absent", 0)] {
+        let filtered = request
+            .get("/api/relations/stale")
+            .add_query_param("relation_type", filter)
+            .add_header("Authorization", auth)
+            .await
+            .json::<Value>();
+        assert_eq!(filtered["total"], total, "{filter}");
+        assert_eq!(filtered["items"].as_array().map(Vec::len), Some(total));
+        assert_eq!(filtered["changes"] == json!([]), total == 0);
     }
 }

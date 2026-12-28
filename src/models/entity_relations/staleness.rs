@@ -2,13 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use sea_orm::ConnectionTrait;
 use sea_orm::entity::prelude::*;
+use sea_orm::sea_query::ExprTrait;
+use sea_orm::{Condition, ConnectionTrait, QuerySelect, Select};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::_entities::{entity_entities as entities, entity_versions as versions};
+use crate::models::_entities::{
+    entity_entities as entities, entity_relations as relations, entity_versions as versions,
+};
 
 /// What changed in a stale relation's target since the snapshot.
 #[derive(
@@ -77,11 +80,23 @@ impl Breakdown {
     }
 }
 
-/// Explains each group of stale relations sharing a target and snapshot version, given with its size.
+/// Explains `stale`, the stale relations whose targets' history the caller can read.
 pub(super) async fn breakdown(
     conn: &impl ConnectionTrait,
-    groups: Vec<(Uuid, i32, i64)>,
+    stale: Select<relations::Entity>,
 ) -> Result<Breakdown, YorishiroError> {
+    // Relations sharing a target and snapshot version are explained once.
+    let groups = stale
+        .select_only()
+        .column(relations::Column::TargetId)
+        .column(relations::Column::ReferenceVersion)
+        .column_as(Expr::col(relations::Column::Id).count(), "count")
+        .group_by(relations::Column::TargetId)
+        .group_by(relations::Column::ReferenceVersion)
+        .into_tuple::<(Uuid, i32, i64)>()
+        .all(conn)
+        .await
+        .internal()?;
     let snapshots: Vec<Snapshot> = groups
         .iter()
         .map(|&(target, version, _)| (target, version))
@@ -131,9 +146,22 @@ async fn explain(
     let mut explanations = HashMap::with_capacity(snapshots.len());
     for chunk in snapshots.chunks(CHUNK) {
         let targets: BTreeSet<Uuid> = chunk.iter().map(|(target, _)| *target).collect();
-        let numbers: BTreeSet<i32> = chunk.iter().map(|(_, version)| *version).collect();
+        // Grouped by version, so only the named pairs are loaded and not every version of every target.
+        let mut by_version: BTreeMap<i32, Vec<Uuid>> = BTreeMap::new();
+        for &(target, version) in chunk {
+            by_version.entry(version).or_default().push(target);
+        }
+        let named = by_version
+            .into_iter()
+            .fold(Condition::any(), |named, (version, ids)| {
+                named.add(
+                    Condition::all()
+                        .add(versions::Column::Version.eq(version))
+                        .add(versions::Column::EntityId.is_in(ids)),
+                )
+            });
         let current: HashMap<Uuid, entities::Model> = entities::Entity::find()
-            .filter(entities::Column::Id.is_in(targets.iter().copied()))
+            .filter(entities::Column::Id.is_in(targets))
             .all(conn)
             .await
             .internal()?
@@ -141,8 +169,7 @@ async fn explain(
             .map(|entity| (entity.id, entity))
             .collect();
         let stored: HashMap<Snapshot, versions::Model> = versions::Entity::find()
-            .filter(versions::Column::EntityId.is_in(targets))
-            .filter(versions::Column::Version.is_in(numbers))
+            .filter(named)
             .all(conn)
             .await
             .internal()?
