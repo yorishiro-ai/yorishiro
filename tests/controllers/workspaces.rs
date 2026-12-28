@@ -1111,6 +1111,19 @@ async fn inbox_observation_names_what_needs_a_look() {
             json!({"verified_unchecked": 2})
         );
 
+        request
+            .post(&format!(
+                "/api/workspaces/{}/inbox/observe",
+                tenant.workspace_id
+            ))
+            .add_header("Authorization", &auth)
+            .json(&json!({"scope": {
+                "entity_type": "note", "status_field": "status", "dispositions": {},
+                "evidence_field": ""
+            }}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+
         let recall = request
             .get(&format!("/api/entities/{open}/recall"))
             .add_header("Authorization", &auth)
