@@ -3,6 +3,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use yorishiro::App;
+use yorishiro::models::iam::policy::Action;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{self, TenantArgs, TestTenant};
@@ -128,6 +129,8 @@ async fn relation_reference_snapshot_detects_target_changes_and_refreshes() {
         assert_eq!(report["by_type"][0]["count"], 1);
         assert!(report["oldest"].is_string());
         assert_eq!(report["items"][0]["relation_id"], relation_id);
+        // Without versioning the snapshot's version is the current one, so there is nothing to compare.
+        assert_eq!(report["items"][0]["reason"], "history_unavailable");
         assert_ne!(
             report["items"][0]["target_updated_at"],
             report["items"][0]["referenced_at"]
@@ -640,4 +643,184 @@ async fn a_change_only_in_an_exempt_field_leaves_relations_fresh() {
         assert_eq!(stale_of().await, false);
     })
     .await;
+}
+
+/// The stale report says what changed in each target, and only to a caller who may read its versions.
+#[tokio::test]
+async fn stale_report_explains_what_changed_in_each_target() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use yorishiro::models::entity_entities;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .put(&format!(
+                "/api/workspaces/{}/versioning",
+                tenant.workspace_id
+            ))
+            .add_header("Authorization", &auth)
+            .json(&json!({"versioning": "enabled"}))
+            .await
+            .assert_status_ok();
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
+        let note = |title: &str| json!({"entity_type": "note", "data": {"title": title}});
+        let mut ids = Vec::new();
+        for title in ["first", "second", "edited", "rewritten", "moved"] {
+            ids.push(create_note(&request, &auth, note(title)).await["entity_id"].clone());
+        }
+        let [first, second, edited, rewritten, moved] = ids.try_into().unwrap();
+        for (source, target) in [
+            (&first, &edited),
+            (&second, &edited),
+            (&first, &rewritten),
+            (&first, &moved),
+        ] {
+            create_relation(&request, &auth, source, target).await;
+        }
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
+
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        for (target, title) in [
+            (&edited, "edited again"),
+            (&rewritten, "rewritten"),
+            (&moved, "moved"),
+        ] {
+            request
+                .put(&format!("/api/entities/{}", target.as_str().unwrap()))
+                .add_header("Authorization", &auth)
+                .json(&json!({"data": {"title": title}}))
+                .await
+                .assert_status_ok();
+        }
+        // Direct write: only background jobs move an entity to another schema version.
+        // `edited` changes both, `moved` the schema only.
+        for target in [&edited, &moved] {
+            let mut row: entity_entities::ActiveModel =
+                entity_entities::Entity::find_by_id(fixtures::uuid(target))
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .into();
+            row.schema_version = Set(2);
+            row.update(&ctx.db).await.unwrap();
+        }
+
+        let report = request
+            .get("/api/relations/stale")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Value>();
+        assert_eq!(
+            report["by_reason"],
+            json!([
+                {"reason": "data_changed", "count": 2},
+                {"reason": "schema_changed", "count": 1},
+                {"reason": "content_unchanged", "count": 1},
+            ])
+        );
+        assert_eq!(
+            report["changes"][0],
+            json!({
+                "target_id": edited,
+                "reference_version": 1,
+                "count": 2,
+                "reason": "data_changed",
+                "changed_fields": ["title"],
+                "schema_changed": true,
+            })
+        );
+        for item in report["items"].as_array().unwrap() {
+            let (reason, fields) = if item["target_id"] == edited {
+                ("data_changed", json!(["title"]))
+            } else if item["target_id"] == moved {
+                ("schema_changed", json!([]))
+            } else {
+                ("content_unchanged", json!([]))
+            };
+            assert_eq!(item["reason"], reason, "{item}");
+            assert_eq!(item["changed_fields"], fields, "{item}");
+            assert_eq!(
+                item["schema_changed"],
+                item["target_id"] == edited || item["target_id"] == moved,
+                "{item}"
+            );
+        }
+
+        let session = super::mcp::initialize(&request).await;
+        let mcp = super::mcp::call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "list_stale_relations",
+            json!({}),
+        )
+        .await;
+        assert_eq!(super::mcp::tool_result_json(&mcp), report);
+
+        for (filter, total) in [("references", 4_usize), ("absent", 0)] {
+            let filtered = request
+                .get("/api/relations/stale")
+                .add_query_param("relation_type", filter)
+                .add_header("Authorization", &auth)
+                .await
+                .json::<Value>();
+            assert_eq!(filtered["total"], total, "{filter}");
+            assert_eq!(filtered["items"].as_array().map(Vec::len), Some(total));
+            assert_eq!(filtered["changes"] == json!([]), total == 0);
+        }
+
+        assert_reasons_hidden(&request, &ctx, &tenant).await;
+    })
+    .await;
+}
+
+/// Listing relations does not disclose what their targets' history holds.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn assert_reasons_hidden(
+    request: &loco_rs::TestServer,
+    ctx: &loco_rs::app::AppContext,
+    tenant: &TestTenant,
+) {
+    let auth = format!("Bearer {}", tenant.api_key);
+    let lister = fixtures::create_member(request, ctx, tenant.tenant_id, "lister").await;
+    let policy = fixtures::create_policy(
+        request,
+        &auth,
+        "list-relations",
+        &fixtures::policy_document(
+            "Allow",
+            &[
+                &Action::ListRelations.qualified(),
+                &Action::GetWorkspace.qualified(),
+            ],
+            &["*".to_owned()],
+        ),
+    )
+    .await;
+    request
+        .put(&format!("/api/users/{}/policies/{policy}", lister.id))
+        .add_header("Authorization", &auth)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    for key in [
+        fixtures::issue_access_key(ctx, tenant.workspace_id, lister.id).await,
+        fixtures::issue_tenant_key(ctx, tenant.tenant_id, lister.id).await,
+    ] {
+        let response = request
+            .get("/api/relations/stale")
+            .add_header("Authorization", format!("Bearer {key}"))
+            .await;
+        response.assert_status_ok();
+        let report = response.json::<Value>();
+        assert_eq!(report["total"], 4);
+        assert_eq!(report["by_reason"], json!([]));
+        assert_eq!(report["changes"], json!([]));
+        assert_eq!(report["items"][0]["reason"], Value::Null);
+        assert_eq!(report["items"][0]["changed_fields"], json!([]));
+    }
 }
