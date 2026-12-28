@@ -20,14 +20,14 @@ mod keyword;
 mod postgres;
 mod sqlite;
 
-use crate::error::OptionExt;
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Query, SelectStatement};
 use sea_orm::{ConnectionTrait, EntityTrait, FromQueryResult, QuerySelect, TransactionTrait};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::error::{ResultExt, YorishiroError};
+use crate::error::{OptionExt, ResultExt, YorishiroError};
 use crate::models::entity_entities::EntityRecord;
 
 const DEFAULT_SEARCH_LIMIT: i64 = 10;
@@ -307,8 +307,9 @@ pub(crate) async fn search_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
+    control_entity_id: Option<Uuid>,
     limiter: &crate::controllers::middleware::rate_limit::RateLimiter,
-) -> Result<SearchResponse, YorishiroError> {
+) -> Result<SearchResponse, SearchFailure> {
     let requested = query.mode;
     let workspace_id = super::iam::access::read_workspace(
         &ctx.db,
@@ -318,29 +319,81 @@ pub(crate) async fn search_for_actor(
     .await?;
     let mut selected = actor.clone();
     selected.workspace_id = Some(workspace_id);
-    if requested == SearchMode::Keyword {
-        return keyword_response(ctx, &selected, text, query, requested, None).await;
-    }
-    match semantic_response(ctx, &selected, workspace_id, text, query.clone(), limiter).await {
-        Ok(response) => Ok(response),
-        Err(error) => match temporary_unavailability(&error) {
-            Some(reason) if requested == SearchMode::Auto => {
-                keyword_response(ctx, &selected, text, query, requested, Some(reason)).await
-            }
-            _ => Err(error),
-        },
+    let result = if requested == SearchMode::Keyword {
+        keyword_result(ctx, &selected, text, query.clone(), None).await
+    } else {
+        match semantic_result(ctx, &selected, workspace_id, text, query.clone(), limiter).await {
+            Ok(found) => Ok((found, SearchMode::Semantic, None)),
+            Err(error) => match temporary_unavailability(&error) {
+                Some(reason) if requested == SearchMode::Auto => {
+                    keyword_result(ctx, &selected, text, query.clone(), Some(reason)).await
+                }
+                _ => Err(error),
+            },
+        }
+    };
+    let scope = ObservationScope {
+        workspace_id,
+        query_text: text.to_owned(),
+        entity_type: query.entity_type,
+        filter: query.filter,
+        use_default_filter: query.use_default_filter,
+        default_filter: None,
+        requested_mode: requested,
+        effective_mode: None,
+        limit: std::cmp::max(query.limit, 1),
+    };
+    match result {
+        Ok((found, mode, reason)) => Ok(SearchResponse::new(
+            found,
+            scope,
+            mode,
+            reason,
+            control_entity_id,
+        )),
+        Err(
+            error @ (YorishiroError::BackendUnavailable { .. }
+            | YorishiroError::ProviderBusy { .. }
+            | YorishiroError::ProviderUnreachable { .. }
+            | YorishiroError::BackendUnsupported { .. }),
+        ) => {
+            let reason = temporary_unavailability(&error);
+            Err(SearchFailure {
+                error,
+                observation: Some(Box::new(SearchObservation {
+                    scope,
+                    checked_at: Utc::now(),
+                    outcome: SearchOutcome::Unavailable,
+                    freshness: if reason == Some("embeddings_changing") {
+                        SearchFreshness::Stale
+                    } else {
+                        SearchFreshness::Unknown
+                    },
+                    control: control_entity_id.map(|entity_id| SearchControl {
+                        entity_id,
+                        passed: None,
+                    }),
+                    unverified_shapes: vec!["requested_search"],
+                    next_check: if requested == SearchMode::Keyword {
+                        "retry_search"
+                    } else {
+                        "retry_search_or_try_keyword"
+                    },
+                })),
+            })
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
-async fn semantic_response(
+async fn semantic_result(
     ctx: &loco_rs::app::AppContext,
     selected: &crate::models::access_keys::AuthContext,
     workspace_id: Uuid,
     text: &str,
     query: SearchQuery,
     limiter: &crate::controllers::middleware::rate_limit::RateLimiter,
-) -> Result<SearchResponse, YorishiroError> {
-    let requested = query.mode;
+) -> Result<Found, YorishiroError> {
     ensure_available(&ctx.db, workspace_id).await?;
     crate::controllers::middleware::rate_limit::charge_search_tokens(limiter, workspace_id, text)?;
     let found = search_text(ctx, selected, text, query).await?;
@@ -348,33 +401,36 @@ async fn semantic_response(
         crate::models::iam::policy::Action::SearchEntities,
         &serde_json::json!({"workspace_id": found.index.workspace_id, "embedding_revision": found.index.embedding_revision, "indexing": found.index.indexing}),
     );
-    Ok(SearchResponse::new(
-        found,
-        requested,
-        SearchMode::Semantic,
-        None,
-    ))
+    Ok(found)
 }
 
-async fn keyword_response(
+async fn keyword_result(
     ctx: &loco_rs::app::AppContext,
     selected: &crate::models::access_keys::AuthContext,
     text: &str,
     query: SearchQuery,
-    requested: SearchMode,
     fallback_reason: Option<&'static str>,
-) -> Result<SearchResponse, YorishiroError> {
+) -> Result<(Found, SearchMode, Option<&'static str>), YorishiroError> {
     let found = keyword_text(ctx, selected, text, query).await?;
     crate::controllers::middleware::access_log::noted(
         crate::models::iam::policy::Action::SearchEntities,
         &serde_json::json!({"workspace_id": found.index.workspace_id, "mode": "keyword", "degraded": fallback_reason.is_some()}),
     );
-    Ok(SearchResponse::new(
-        found,
-        requested,
-        SearchMode::Keyword,
-        fallback_reason,
-    ))
+    Ok((found, SearchMode::Keyword, fallback_reason))
+}
+
+pub(crate) struct SearchFailure {
+    pub(crate) error: YorishiroError,
+    pub(crate) observation: Option<Box<SearchObservation>>,
+}
+
+impl From<YorishiroError> for SearchFailure {
+    fn from(error: YorishiroError) -> Self {
+        Self {
+            error,
+            observation: None,
+        }
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -383,15 +439,39 @@ pub(crate) struct SearchResponse {
     index: SearchIndex,
     /// How the results were found, and whether the search fell back from the mode that was asked for.
     search: SearchInfo,
+    observation: SearchObservation,
 }
 
 impl SearchResponse {
     fn new(
         found: Found,
-        requested_mode: SearchMode,
+        mut scope: ObservationScope,
         effective_mode: SearchMode,
         reason: Option<&'static str>,
+        control_entity_id: Option<Uuid>,
     ) -> Self {
+        scope.effective_mode = Some(effective_mode);
+        scope.default_filter = found.default_filter.clone();
+        let control = control_entity_id.map(|entity_id| SearchControl {
+            entity_id,
+            passed: Some(found.hits.iter().any(|hit| hit.entity.id == entity_id)),
+        });
+        let empty = found.hits.is_empty();
+        let next_check = if control
+            .as_ref()
+            .is_some_and(|control| control.passed == Some(false))
+        {
+            "check_query_type_filters_and_limit"
+        } else if empty {
+            "check_other_types_filters_or_modes"
+        } else {
+            "inspect_hits"
+        };
+        let mut unverified_shapes = vec!["outside_scope", "beyond_returned_hits"];
+        if reason.is_some() {
+            unverified_shapes.push("semantic_search");
+        }
+        let requested_mode = scope.requested_mode;
         Self {
             hits: found.hits,
             index: found.index,
@@ -404,8 +484,77 @@ impl SearchResponse {
                 default_filter_excluded_count: found.excluded.map(|excluded| excluded.count),
                 default_filter_excluded_count_exact: found.excluded.map(|excluded| excluded.exact),
             },
+            observation: SearchObservation {
+                scope,
+                checked_at: Utc::now(),
+                outcome: if empty {
+                    SearchOutcome::Empty
+                } else {
+                    SearchOutcome::Hits
+                },
+                freshness: SearchFreshness::Current,
+                control,
+                unverified_shapes,
+                next_check,
+            },
         }
     }
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct SearchObservation {
+    scope: ObservationScope,
+    /// When this attempt finishes, including attempts that cannot run the search.
+    checked_at: DateTime<Utc>,
+    outcome: SearchOutcome,
+    /// Freshness of the effective route, or of the attempted route if unavailable. This is not a guarantee of index coverage.
+    freshness: SearchFreshness,
+    control: Option<SearchControl>,
+    /// Search shapes whose coverage this attempt cannot establish.
+    unverified_shapes: Vec<&'static str>,
+    next_check: &'static str,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct ObservationScope {
+    workspace_id: Uuid,
+    query_text: String,
+    entity_type: Option<String>,
+    filter: Option<Value>,
+    use_default_filter: bool,
+    /// The resolved filter, when it applies and the search runs.
+    default_filter: Option<Value>,
+    requested_mode: SearchMode,
+    /// Absent if no route returns results.
+    effective_mode: Option<SearchMode>,
+    limit: i64,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct SearchControl {
+    entity_id: Uuid,
+    /// True if this ID appears in the returned hits, false if it does not, and null if the search cannot run.
+    /// Even a pass checks just this record in this scope.
+    passed: Option<bool>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum SearchOutcome {
+    Hits,
+    /// This run returns zero hits. It does not prove absence.
+    Empty,
+    Unavailable,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum SearchFreshness {
+    /// The route returns live results, which may still be incomplete.
+    Current,
+    /// The semantic route refuses to use an index that is being replaced.
+    Stale,
+    Unknown,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
