@@ -768,6 +768,15 @@ async fn a_partial_production_file_merges_over_the_defaults() {
     assert_eq!(config.settings.unwrap()["max_tenants"], 3);
     assert_eq!(config.server.port, 5150);
 
+    // A queue chosen by the environment takes its URL from the file, and needs one from somewhere.
+    guard.set("YORISHIRO_QUEUE_KIND", "Redis");
+    std::fs::write(&file, "queue:\n  uri: redis://redis:6379\n").unwrap();
+    load(&Environment::Production).unwrap();
+    std::fs::write(&file, "server:\n  port: 6000\n").unwrap();
+    let error = load(&Environment::Production).unwrap_err().to_string();
+    assert!(error.contains("QUEUE_URL"), "{error}");
+    guard.remove("YORISHIRO_QUEUE_KIND");
+
     std::fs::write(&file, "not: [valid").unwrap();
     let error = load(&Environment::Production).unwrap_err().to_string();
     assert!(error.contains(&file.display().to_string()), "{error}");

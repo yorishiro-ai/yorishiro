@@ -265,6 +265,17 @@ pub fn validate_queue_policy(config: &Config) -> Result<()> {
     }
     let workers = queue_workers(queue)
         .ok_or_else(|| Error::Message("queue provider is not supported by this build".into()))?;
+    let uri = match queue {
+        QueueConfig::Postgres(queue) => Some(&queue.uri),
+        QueueConfig::Redis(queue) => Some(&queue.uri),
+        QueueConfig::Sqlite(queue) => Some(&queue.uri),
+        _ => None,
+    };
+    if uri.is_some_and(String::is_empty) {
+        return Err(Error::Message(
+            "the queue has no URL; set QUEUE_URL or queue.uri".into(),
+        ));
+    }
     if workers == 0 {
         return Err(Error::Message(
             "queue.num_workers must be greater than zero for deterministic scheduling".into(),
