@@ -14,6 +14,8 @@ use crate::models::entity_entities::{self, ListEntitiesQuery};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 use crate::models::pagination::ListParams;
 
+mod attention;
+
 const MAX_ITEMS: i64 = 1000;
 
 #[derive(Clone, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
@@ -34,6 +36,34 @@ pub(crate) struct Scope {
     missed_scene_reason_field: Option<String>,
     decision_reason_field: Option<String>,
     decided_by_field: Option<String>,
+    /// A decided or closed item lacking any of these fields, such as the parts of an identity key, stays undecided.
+    #[serde(default)]
+    required_fields: Vec<String>,
+    /// The date an undecided item is to be looked at again.
+    due_field: Option<String>,
+    /// The day due dates are compared with; today in UTC when omitted.
+    as_of: Option<chrono::NaiveDate>,
+    /// The event that would reopen an item.
+    trigger_field: Option<String>,
+    /// Who watches for that event. A trigger nobody watches is only a wish.
+    observer_field: Option<String>,
+    /// Timestamp of the event's arrival.
+    trigger_arrived_field: Option<String>,
+    /// Timestamp of the last time the item was opened.
+    opened_field: Option<String>,
+    /// The signal expected to bring the item back, and the one that did.
+    planned_signal_field: Option<String>,
+    effective_signal_field: Option<String>,
+    /// Which way the two differ, when known.
+    mismatch_direction_field: Option<String>,
+    /// Who is expected to resume the item.
+    addressee_field: Option<String>,
+    /// `natural` when the item came up again by itself, `review` when an inspection found it.
+    reappearance_field: Option<String>,
+    /// `placed`, `received`, `done` or `verified`.
+    stage_field: Option<String>,
+    /// ID of the record showing what was seen; `verified` counts only while it names a live record.
+    evidence_field: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
@@ -74,6 +104,10 @@ pub(crate) struct Inbox {
     /// Absent when no comparable and complete snapshot is supplied.
     changes: Option<Vec<Change>>,
     escalated: Vec<Escalation>,
+    attention: attention::Attention,
+    /// Items that rest on a relation that no longer holds as recorded, with a suggested disposition; nothing is changed.
+    /// Absent when the caller cannot list relations in this workspace.
+    weakened: Option<Vec<attention::Weakened>>,
     count_changes: Option<CountChanges>,
 }
 
@@ -229,25 +263,28 @@ pub(crate) async fn observe(
             let limit = usize::try_from(MAX_ITEMS).unwrap_or(usize::MAX);
             let exact = records.len() <= limit;
             records.truncate(limit);
-            let items = records
-                .into_iter()
+            let items: BTreeMap<Uuid, Item> = records
+                .iter()
                 .map(|record| (record.id, query.scope.item(&record.data)))
                 .collect();
             let observed_at = crate::data::time::now();
+            let attention = attention::collect(
+                session.txn(),
+                workspace_id,
+                &query.scope,
+                &records,
+                &items,
+                observed_at,
+            )
+            .await?;
             let (demote, restore) = crate::models::entity_retention_events::candidate_counts(
                 session.txn(),
                 workspace_id,
                 observed_at,
             )
             .await?;
-            let stale_relations = if session.permits(Action::ListRelations).await? {
-                Some(
-                    crate::models::entity_relations::stale_count(session.txn(), workspace_id)
-                        .await?,
-                )
-            } else {
-                None
-            };
+            let (stale_relations, weakened) =
+                relation_report(session, &items, observed_at.date_naive()).await?;
             let previous = query.previous.as_ref().filter(|previous| {
                 exact
                     && previous.exact
@@ -290,6 +327,8 @@ pub(crate) async fn observe(
                 },
                 changes,
                 escalated,
+                attention,
+                weakened,
                 count_changes,
             })
         },
@@ -310,6 +349,27 @@ fn difference(current: u64, before: u64) -> i64 {
     } else {
         i64::MIN
     })
+}
+
+/// Both absent when the caller cannot list relations in this workspace.
+async fn relation_report(
+    session: &WorkspaceSession,
+    items: &BTreeMap<Uuid, Item>,
+    today: chrono::NaiveDate,
+) -> Result<(Option<u64>, Option<Vec<attention::Weakened>>), YorishiroError> {
+    if !session.permits(Action::ListRelations).await? {
+        return Ok((None, None));
+    }
+    let workspace_id = session.workspace_id()?;
+    let stale = crate::models::entity_relations::stale_count(session.txn(), workspace_id).await?;
+    let weakened = attention::weakened(
+        session.txn(),
+        workspace_id,
+        items.keys().copied().collect(),
+        today,
+    )
+    .await?;
+    Ok((Some(stale), Some(weakened)))
 }
 
 impl Scope {
@@ -337,6 +397,10 @@ impl Scope {
                 .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
                 .map(|time| time.with_timezone(&Utc))
         };
+        let present = |field: &String| {
+            data.get(field)
+                .is_some_and(|value| !value.is_null() && value.as_str() != Some(""))
+        };
         Item {
             category: self
                 .category_field
@@ -347,6 +411,7 @@ impl Scope {
             disposition: text(&self.status_field)
                 .and_then(|status| self.dispositions.get(status))
                 .copied()
+                .filter(|_| self.required_fields.iter().all(present))
                 .unwrap_or(Disposition::Undecided),
             waiting_since: timestamp(self.waiting_since_field.as_deref()),
             last_checked_at: timestamp(self.last_checked_at_field.as_deref()),

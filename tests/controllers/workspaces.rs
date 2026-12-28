@@ -965,3 +965,121 @@ async fn deletion_preview_counts_retained_data_and_reports_permission_refusals()
     })
     .await;
 }
+
+/// An observation names what needs a look, and a claim without evidence or an identity key is not counted as settled.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one observation covers every attention list"
+)]
+async fn inbox_observation_names_what_needs_a_look() {
+    use crate::requests::fixtures;
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let fields: serde_json::Map<String, Value> = [
+            "status",
+            "key",
+            "due",
+            "trigger",
+            "observer",
+            "arrived",
+            "planned",
+            "effective",
+            "addressee",
+            "stage",
+            "evidence",
+        ]
+        .into_iter()
+        .map(|name| (name.to_owned(), json!({"type": "string"})))
+        .collect();
+        fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"name": "attention", "entity_types": {
+                "note": {"fields": fields},
+                "source": {"fields": {"title": {"type": "string"}}}
+            }, "relation_types": {"rests_on": {"source": "note", "target": "source"}}}),
+        )
+        .await;
+        let create = |body: Value| {
+            let request = &request;
+            let auth = &auth;
+            async move {
+                fixtures::create_entity(request, auth, &body).await["entity_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+        };
+        let source = create(json!({"entity_type": "source", "data": {"title": "one"}})).await;
+        let open = create(json!({"entity_type": "note", "data": {
+            "due": "2026-01-01", "trigger": "a reply", "arrived": "2026-01-02T00:00:00Z",
+            "planned": "reply", "effective": "review"
+        }}))
+        .await;
+        let unkeyed = create(json!({"entity_type": "note", "data": {
+            "status": "done", "addressee": "self", "stage": "verified"
+        }}))
+        .await;
+        let settled = create(json!({"entity_type": "note", "data": {
+            "status": "done", "key": "k", "stage": "verified", "evidence": source
+        }}))
+        .await;
+        request
+            .post("/api/relations")
+            .add_header("Authorization", &auth)
+            .json(&json!({"source_id": open, "target_id": source, "relation_type": "rests_on"}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        request
+            .put(&format!("/api/entities/{source}"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "two"}}))
+            .await
+            .assert_status_ok();
+
+        let response = request
+            .post(&format!(
+                "/api/workspaces/{}/inbox/observe",
+                tenant.workspace_id
+            ))
+            .add_header("Authorization", &auth)
+            .json(&json!({"scope": {
+                "entity_type": "note", "status_field": "status",
+                "dispositions": {"done": "decided"}, "required_fields": ["key"],
+                "due_field": "due", "as_of": "2026-01-01",
+                "trigger_field": "trigger", "observer_field": "observer",
+                "trigger_arrived_field": "arrived",
+                "planned_signal_field": "planned", "effective_signal_field": "effective",
+                "addressee_field": "addressee",
+                "stage_field": "stage", "evidence_field": "evidence"
+            }}))
+            .await;
+        response.assert_status_ok();
+        let report = response.json::<Value>();
+        let attention = &report["attention"];
+        assert_eq!(report["undecided_count"], 2, "{report}");
+        assert_eq!(attention["due"], json!([open]));
+        assert_eq!(attention["arrived_unopened"], json!([open]));
+        assert_eq!(attention["unwatched"], json!([open]));
+        assert_eq!(attention["signal_mismatches"], json!({"unknown": 1}));
+        assert_eq!(attention["by_addressee"]["self"]["count"], 1);
+        assert_eq!(attention["by_addressee"]["unaddressed"]["count"], 1);
+        assert_eq!(attention["authority"], json!({"unverified": 3}));
+        assert_eq!(attention["stages"], json!({"verified": 1}), "{settled}");
+        assert_eq!(attention["broken_evidence"], json!([unkeyed]));
+        assert_eq!(report["weakened"][0]["item_id"], open);
+        assert_eq!(report["weakened"][0]["cause"], "source_changed");
+
+        let recall = request
+            .get(&format!("/api/entities/{open}/recall"))
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Value>();
+        assert_eq!(recall["relations"][0]["stale"], true, "{recall}");
+    })
+    .await;
+}

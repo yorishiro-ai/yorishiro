@@ -946,6 +946,28 @@ fn stale_condition() -> sea_orm::Condition {
         .add(Expr::exists(fresh).not())
 }
 
+/// Which of `ids` are relations whose target moved on since the snapshot.
+pub(crate) async fn stale_ids(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    ids: Vec<Uuid>,
+) -> Result<std::collections::HashSet<Uuid>, YorishiroError> {
+    use crate::models::_entities::entity_relations::Column;
+
+    Ok(Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::Id.is_in(ids))
+        .filter(stale_condition())
+        .select_only()
+        .column(Column::Id)
+        .into_tuple::<Uuid>()
+        .all(conn)
+        .await
+        .internal()?
+        .into_iter()
+        .collect())
+}
+
 /// Counts stale relations in a session already authorized to list relations.
 pub(crate) async fn stale_count(
     conn: &impl ConnectionTrait,
