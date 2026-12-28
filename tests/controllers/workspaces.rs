@@ -1106,7 +1106,10 @@ async fn inbox_observation_names_what_needs_a_look() {
             "{partial}"
         );
         assert_eq!(partial["attention"]["broken_evidence"], json!([]));
-        assert_eq!(partial["attention"]["stages"], json!({"verified": 2}));
+        assert_eq!(
+            partial["attention"]["stages"],
+            json!({"verified_unchecked": 2})
+        );
 
         let recall = request
             .get(&format!("/api/entities/{open}/recall"))

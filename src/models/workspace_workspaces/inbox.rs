@@ -62,7 +62,7 @@ pub(crate) struct Scope {
     reappearance_field: Option<String>,
     /// `placed`, `received`, `done` or `verified`.
     stage_field: Option<String>,
-    /// ID of the record showing what was seen; `verified` counts only while it names a live record.
+    /// ID of the record showing what was seen; `verified` counts only while it names a live record; without this field such items count as `verified_unchecked`.
     evidence_field: Option<String>,
 }
 
