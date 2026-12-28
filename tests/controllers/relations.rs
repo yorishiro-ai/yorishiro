@@ -751,6 +751,51 @@ async fn stale_report_explains_what_changed_in_each_target() {
     .await;
 }
 
+/// A version row written over after a snapshot no longer holds what the relation saw.
+#[tokio::test]
+async fn stale_report_does_not_compare_an_overwritten_version() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let versioning = format!("/api/workspaces/{}/versioning", tenant.workspace_id);
+        let set_versioning = async |state: &str| {
+            request
+                .put(&versioning)
+                .add_header("Authorization", &auth)
+                .json(&json!({"versioning": state}))
+                .await
+                .assert_status_ok();
+        };
+        set_versioning("enabled").await;
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
+        let note = |title: &str| json!({"entity_type": "note", "data": {"title": title}});
+        let source = create_note(&request, &auth, note("source")).await["entity_id"].clone();
+        let target = create_note(&request, &auth, note("before")).await["entity_id"].clone();
+        create_relation(&request, &auth, &source, &target).await;
+
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        // The first write replaces version 1 in place, and the second leaves it behind as history.
+        for state in ["suspended", "enabled"] {
+            set_versioning(state).await;
+            request
+                .put(&format!("/api/entities/{}", target.as_str().unwrap()))
+                .add_header("Authorization", &auth)
+                .json(&json!({"data": {"title": "after"}}))
+                .await
+                .assert_status_ok();
+        }
+
+        let report = request
+            .get("/api/relations/stale")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Value>();
+        assert_eq!(report["total"], 1);
+        assert_eq!(report["items"][0]["reason"], "history_unavailable");
+    })
+    .await;
+}
+
 /// Writes the rows directly: only background jobs move an entity to another schema version.
 async fn move_to_schema_version_2(ctx: &loco_rs::app::AppContext, ids: &[&Value]) {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
