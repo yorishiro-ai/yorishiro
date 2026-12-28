@@ -149,6 +149,19 @@ impl WorkspaceSession {
         &self.txn
     }
 
+    pub(crate) async fn permits(&self, action: Action) -> Result<bool, YorishiroError> {
+        permits_iam_action(
+            self.authorization.as_ref().unwrap_or(&self.txn),
+            &self.ctx,
+            action,
+            Resource::Workspace {
+                tenant_id: self.ctx.tenant_id,
+                workspace_id: self.workspace_id()?,
+            },
+        )
+        .await
+    }
+
     /// Checks the IAM action inside the session; the authorization transaction commits with it.
     pub async fn require_action(&mut self, action: Action) -> Result<(), YorishiroError> {
         match authorize_workspace_action(&self.txn, &self.identity, &self.ctx, action).await {

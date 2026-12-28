@@ -6,6 +6,125 @@ use uuid::Uuid;
 use yorishiro::App;
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the same baseline is used across REST and MCP observations"
+)]
+async fn inbox_observation_tracks_state_changes_without_resetting_the_wait() {
+    use crate::requests::fixtures;
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({
+                "name": "inbox",
+                "entity_types": {"note": {"fields": {
+                    "status": {"type": "string"},
+                    "category": {"type": "string"},
+                    "waiting_since": {"type": "string"},
+                    "checked_at": {"type": "string"}
+                }}}
+            }),
+        )
+        .await;
+        let waiting_since = "2026-01-01T00:00:00Z";
+        let row = fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({
+                "entity_type": "note",
+                "data": {"category": "draft", "waiting_since": waiting_since}
+            }),
+        )
+        .await;
+        let id = row["entity_id"].as_str().unwrap();
+        let scope = json!({
+            "entity_type": "note",
+            "category_field": "category",
+            "status_field": "status",
+            "waiting_since_field": "waiting_since",
+            "last_checked_at_field": "checked_at",
+            "dispositions": {"closed": "closed", "done": "decided"}
+        });
+        let path = format!("/api/workspaces/{}/inbox/observe", tenant.workspace_id);
+        let before = request
+            .post(&path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"scope": scope}))
+            .await;
+        before.assert_status_ok();
+        let before = before.json::<Value>();
+        assert_eq!(before["snapshot"]["exact"], true);
+        assert_eq!(before["snapshot"]["stale_relations"], 0);
+        assert_eq!(before["snapshot"]["retention"], json!({"demote": 0, "restore": 0}));
+        assert_eq!(before["by_category"]["draft"]["undecided"], 1);
+        assert_eq!(
+            before["by_category"]["draft"]["oldest_waiting_since"],
+            waiting_since
+        );
+        assert!(before["changes"].is_null());
+
+        request
+            .put(&format!("/api/entities/{id}"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"category": "review", "waiting_since": waiting_since, "checked_at": "2026-01-02T00:00:00Z"}}))
+            .await
+            .assert_status_ok();
+        let session = super::mcp::initialize(&request).await;
+        let call = super::mcp::call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "observe_workspace_inbox",
+            json!({
+                "workspace_id": tenant.workspace_id,
+                "scope": scope,
+                "previous": before["snapshot"],
+                "limits": {"items": 1, "seconds": 60}
+            }),
+        )
+        .await;
+        let after = super::mcp::tool_result_json(&call);
+        assert_eq!(after["changes"][0]["before"]["category"], "draft");
+        assert_eq!(after["changes"][0]["after"]["category"], "review");
+        assert_eq!(
+            after["snapshot"]["items"][id]["waiting_since"],
+            waiting_since
+        );
+        assert_eq!(
+            after["snapshot"]["items"][id]["last_checked_at"],
+            "2026-01-02T00:00:00Z"
+        );
+        assert_eq!(after["by_category"]["review"]["undecided"], 1);
+        assert_eq!(after["count_changes"]["undecided"], 0);
+        assert_eq!(after["escalated"], json!([{
+            "item_id": id, "reasons": ["item_limit", "wait_limit"]
+        }]));
+        request
+            .put(&format!("/api/entities/{id}"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"category": "review", "status": "closed"}}))
+            .await
+            .assert_status_ok();
+        let closed = request
+            .post(&path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"scope": scope, "previous": after["snapshot"]}))
+            .await;
+        closed.assert_status_ok();
+        let closed = closed.json::<Value>();
+        assert_eq!(closed["count_changes"]["undecided"], -1);
+        assert_eq!(closed["by_category"]["review"]["expected"], 1);
+        assert_eq!(closed["by_category"]["review"]["closed"], 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 #[cfg(feature = "enterprise")]
 async fn plan_workspace_quota_expires_without_erasing_manual_caps() {
     use std::sync::Arc;

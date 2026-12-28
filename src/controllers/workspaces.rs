@@ -106,6 +106,12 @@ pub fn routes() -> Routes {
         .tag("community")
         .prefix("api/workspaces")
         .add(
+            "/{workspace_id}/inbox/observe",
+            aide::axum::routing::post_with(observe_inbox, |op| {
+                super::mcp::document_tool(op.id("ObserveWorkspaceInbox"), "observe_workspace_inbox", "Count the work in a declared workspace entity scope. Pass the previous snapshot to compare additions, removals and status or category changes. The observation does not mark items as processed.")
+            }),
+        )
+        .add(
             "/",
             aide::axum::routing::get_with(list_workspaces, |op| super::mcp::document_tool(op.id("ListWorkspaces"), "list_workspaces", "List the workspaces the caller can read.")),
         )
@@ -155,4 +161,15 @@ pub fn routes() -> Routes {
                 )
             }),
         )
+}
+
+async fn observe_inbox(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Json(query): Json<workspace_workspaces::inbox::InboxQuery>,
+) -> Result<Json<workspace_workspaces::inbox::Inbox>, ApiError> {
+    Ok(Json(
+        workspace_workspaces::inbox::observe(&ctx, actor, workspace_id, query).await?,
+    ))
 }
