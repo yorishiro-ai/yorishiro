@@ -767,19 +767,11 @@ async fn stale_workspaces(
         .all(conn)
         .await
         .internal()?;
-    let groups = scoped()
-        .filter(Column::WorkspaceId.is_in(history.iter().copied()))
-        .select_only()
-        .column(Column::TargetId)
-        .column(Column::ReferenceVersion)
-        .column_as(Expr::col(Column::Id).count(), "count")
-        .group_by(Column::TargetId)
-        .group_by(Column::ReferenceVersion)
-        .into_tuple::<(Uuid, i32, i64)>()
-        .all(conn)
-        .await
-        .internal()?;
-    let breakdown = staleness::breakdown(conn, groups).await?;
+    let breakdown = staleness::breakdown(
+        conn,
+        scoped().filter(Column::WorkspaceId.is_in(history.iter().copied())),
+    )
+    .await?;
     let rows = scoped()
         .column_as(
             target_state_column(target::Column::Version),
