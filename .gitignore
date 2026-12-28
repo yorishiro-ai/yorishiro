@@ -15,6 +15,9 @@ __pycache__/
 *.swo
 .env
 .env.*
+# Administrator settings, which may hold secrets.
+/config/*.local.yaml
+operator-config/
 # Development uses separate SQLite files for application and queue data by default.
 *.sqlite3
 *.sqlite3-journal
