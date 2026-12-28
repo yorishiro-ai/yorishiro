@@ -1111,18 +1111,26 @@ async fn inbox_observation_names_what_needs_a_look() {
             json!({"verified_unchecked": 2})
         );
 
-        request
-            .post(&format!(
-                "/api/workspaces/{}/inbox/observe",
-                tenant.workspace_id
-            ))
-            .add_header("Authorization", &auth)
-            .json(&json!({"scope": {
-                "entity_type": "note", "status_field": "status", "dispositions": {},
-                "evidence_field": ""
-            }}))
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        for blank in [
+            json!({"evidence_field": ""}),
+            json!({"required_fields": [" "]}),
+        ] {
+            let mut scope =
+                json!({"entity_type": "note", "status_field": "status", "dispositions": {}});
+            scope
+                .as_object_mut()
+                .unwrap()
+                .extend(blank.as_object().unwrap().clone());
+            request
+                .post(&format!(
+                    "/api/workspaces/{}/inbox/observe",
+                    tenant.workspace_id
+                ))
+                .add_header("Authorization", &auth)
+                .json(&json!({"scope": scope}))
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
 
         let recall = request
             .get(&format!("/api/entities/{open}/recall"))
