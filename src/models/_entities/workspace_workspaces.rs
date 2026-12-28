@@ -67,6 +67,8 @@ pub enum Relation {
     JobResults,
     #[sea_orm(has_many = "super::query_embedding_requests::Entity")]
     QueryEmbeddingRequests,
+    #[sea_orm(has_many = "super::scene_arrivals::Entity")]
+    SceneArrivals,
     #[sea_orm(has_one = "super::schema_bodies::Entity")]
     SchemaBodies,
     #[sea_orm(has_many = "super::schema_schemas::Entity")]
@@ -158,6 +160,12 @@ impl Related<super::job_results::Entity> for Entity {
 impl Related<super::query_embedding_requests::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::QueryEmbeddingRequests.def()
+    }
+}
+
+impl Related<super::scene_arrivals::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SceneArrivals.def()
     }
 }
 

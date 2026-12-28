@@ -78,30 +78,33 @@ pub(crate) async fn record_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
     references: Vec<ReferenceDeclaration>,
+    arrival_id: Option<Uuid>,
 ) -> Result<(), YorishiroError> {
     use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 
-    if references.is_empty() || references.len() > MAX_REFERENCES {
+    if (references.is_empty() && arrival_id.is_none()) || references.len() > MAX_REFERENCES {
         return Err(YorishiroError::invalid_input(
             format!("declare between 1 and {MAX_REFERENCES} references"),
             "split a larger batch into several calls",
         ));
     }
-    if let Some(bad) = references
-        .iter()
-        .find(|reference| reference.scene.split_whitespace().count() != 1)
-    {
-        return Err(YorishiroError::invalid_input(
-            format!("scene '{}' is not one word", bad.scene),
-            "use a single word such as 'chat' or 'search'",
-        ));
+    for reference in &references {
+        crate::models::scene_arrivals::require_scene(&reference.scene)?;
     }
 
     // A selected workspace wins; otherwise the first record names it.
-    let target = actor.workspace_id.map_or(
-        WorkspaceTarget::Entity(references[0].entity_id),
-        WorkspaceTarget::Workspace,
-    );
+    let target = match (actor.workspace_id, references.first()) {
+        (Some(workspace_id), _) => WorkspaceTarget::Workspace(workspace_id),
+        (None, Some(reference)) => WorkspaceTarget::Entity(reference.entity_id),
+        (None, None) => WorkspaceTarget::Workspace(
+            crate::models::iam::access::select_workspace(
+                &ctx.db,
+                actor,
+                Action::RecordEntityReference,
+            )
+            .await?,
+        ),
+    };
 
     WorkspaceSession::run(
         ctx,
@@ -117,6 +120,17 @@ pub(crate) async fn record_for_actor(
                 .map(|reference| reference.entity_id)
                 .collect();
             require_records(txn, workspace_id, &ids).await?;
+            if let Some(arrival_id) = arrival_id
+                && crate::models::scene_arrivals::declare(
+                    txn,
+                    workspace_id,
+                    arrival_id,
+                    &references,
+                )
+                .await?
+            {
+                return Ok(());
+            }
             for reference in references {
                 upsert(txn, workspace_id, actor_id, reference).await?;
             }
@@ -143,7 +157,7 @@ fn later_of(
 /// Refuses the call unless every ID is a live record of the workspace.
 ///
 /// A batch read resolves one workspace, so an ID outside it is not found rather than empty, which would depend on the order of the IDs.
-async fn require_records(
+pub(crate) async fn require_records(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     ids: &HashSet<Uuid>,

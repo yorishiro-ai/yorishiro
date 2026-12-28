@@ -30,6 +30,7 @@ pub use super::mcp_oauth_clients::Entity as McpOauthClients;
 pub use super::query_embedding_requests::Entity as QueryEmbeddingRequests;
 pub use super::queue_job_dispatch_outbox::Entity as QueueJobDispatchOutbox;
 pub use super::queue_job_lifecycles::Entity as QueueJobLifecycles;
+pub use super::scene_arrivals::Entity as SceneArrivals;
 pub use super::schema_bodies::Entity as SchemaBodies;
 pub use super::schema_schemas::Entity as SchemaSchemas;
 pub use super::schema_trial_sightings::Entity as SchemaTrialSightings;
