@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
-    ActiveValue, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveValue, ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Select,
     sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query, SelectStatement},
 };
 use uuid::Uuid;
@@ -28,6 +28,12 @@ const MAX_REASON_CHARS: usize = 2000;
 /// The longest quiet period a demotion candidate can be asked for.
 const MAX_QUIET_DAYS: u32 = 3650;
 const DEFAULT_QUIET_DAYS: u32 = 90;
+const RESTORE_OUTCOMES: [&str; 4] = [
+    ReferenceOutcome::Returned.as_db_str(),
+    ReferenceOutcome::Opened.as_db_str(),
+    ReferenceOutcome::Used.as_db_str(),
+    ReferenceOutcome::ChangedDecision.as_db_str(),
+];
 
 db_enum! {
     /// What happened to how a record is kept.
@@ -448,8 +454,7 @@ fn has_restore_signal(workspace_id: Uuid) -> Condition {
                 .equals((entity_entities::Entity, entity_entities::Column::Id)),
         )
         .and_where(
-            Expr::col((counts, entity_reference_counts::Column::Outcome))
-                .ne(ReferenceOutcome::Ignored.as_db_str()),
+            Expr::col((counts, entity_reference_counts::Column::Outcome)).is_in(RESTORE_OUTCOMES),
         )
         .and_where(unanswered(
             workspace_id,
@@ -495,13 +500,7 @@ fn has_restore_signal(workspace_id: Uuid) -> Condition {
 ///
 /// A record nothing was declared about is unrecorded rather than unused, so it is no candidate.
 /// A demotion, fold, restore or review starts the period again, so time out of ordinary use never counts.
-async fn demotion_candidates(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    query: &CandidateQuery,
-    quiet_days: u32,
-) -> Result<Vec<RetentionCandidate>, YorishiroError> {
-    let since: DateTime<Utc> = crate::data::time::now() - Duration::days(i64::from(quiet_days));
+fn demotion_selection(workspace_id: Uuid, since: DateTime<Utc>) -> Select<entity_entities::Entity> {
     let declared = || {
         Query::select()
             .expr(Expr::val(1))
@@ -534,14 +533,50 @@ async fn demotion_candidates(
     let recently_kept = own_events(workspace_id)
         .and_where(Expr::col((Entity, Column::CreatedAt)).gte(since))
         .to_owned();
-    let mut select = entity_entities::Entity::find()
+    entity_entities::Entity::find()
         .filter(entity_entities::Column::WorkspaceId.eq(workspace_id))
         .filter(entity_entities::Column::DeletedAt.is_null())
         .filter(entity_entities::Column::CreatedAt.lte(since))
         .filter(Expr::exists(declared()))
         .filter(Expr::exists(decided).not())
         .filter(Expr::exists(recently_kept).not())
-        .filter(Expr::exists(left_ordinary_use(workspace_id)).not());
+        .filter(Expr::exists(left_ordinary_use(workspace_id)).not())
+}
+
+fn restore_selection(workspace_id: Uuid) -> Select<entity_entities::Entity> {
+    entity_entities::Entity::find()
+        .filter(entity_entities::Column::WorkspaceId.eq(workspace_id))
+        .filter(entity_entities::Column::DeletedAt.is_null())
+        .filter(Expr::exists(left_ordinary_use(workspace_id)))
+        .filter(has_restore_signal(workspace_id))
+}
+
+/// Counts both candidate lists with their default settings, before pagination.
+pub(crate) async fn candidate_counts(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<(u64, u64), YorishiroError> {
+    let since = now - Duration::days(i64::from(DEFAULT_QUIET_DAYS));
+    let demote = demotion_selection(workspace_id, since)
+        .count(conn)
+        .await
+        .internal()?;
+    let restore = restore_selection(workspace_id)
+        .count(conn)
+        .await
+        .internal()?;
+    Ok((demote, restore))
+}
+
+async fn demotion_candidates(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    query: &CandidateQuery,
+    quiet_days: u32,
+) -> Result<Vec<RetentionCandidate>, YorishiroError> {
+    let since = crate::data::time::now() - Duration::days(i64::from(quiet_days));
+    let mut select = demotion_selection(workspace_id, since);
     if let Some(entity_type) = &query.entity_type {
         select = select.filter(entity_entities::Column::EntityType.eq(entity_type));
     }
@@ -579,11 +614,7 @@ async fn restore_candidates(
     workspace_id: Uuid,
     query: &CandidateQuery,
 ) -> Result<Vec<RetentionCandidate>, YorishiroError> {
-    let mut select = entity_entities::Entity::find()
-        .filter(entity_entities::Column::WorkspaceId.eq(workspace_id))
-        .filter(entity_entities::Column::DeletedAt.is_null())
-        .filter(Expr::exists(left_ordinary_use(workspace_id)))
-        .filter(has_restore_signal(workspace_id));
+    let mut select = restore_selection(workspace_id);
     if let Some(entity_type) = &query.entity_type {
         select = select.filter(entity_entities::Column::EntityType.eq(entity_type));
     }
@@ -656,7 +687,7 @@ async fn signal_reasons(
     let declared = entity_reference_counts::Entity::find()
         .filter(entity_reference_counts::Column::WorkspaceId.eq(workspace_id))
         .filter(entity_reference_counts::Column::EntityId.is_in(ids.clone()))
-        .filter(entity_reference_counts::Column::Outcome.ne(ReferenceOutcome::Ignored.as_db_str()))
+        .filter(entity_reference_counts::Column::Outcome.is_in(RESTORE_OUTCOMES))
         .all(conn)
         .await
         .internal()?;

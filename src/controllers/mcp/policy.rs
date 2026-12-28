@@ -66,6 +66,7 @@ const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "list_attached_user_policies",
     "list_entities",
     "list_entity_page",
+    "observe_workspace_inbox",
     "list_failed_embeddings",
     "list_entity_reference_summaries",
     "list_entity_versions",
@@ -216,9 +217,10 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         | "record_entity_retention" => Some(Action::UpdateEntity),
         "get_entity_retention" | "preview_delete_entity" => Some(Action::GetEntity),
         "list_stale_relations" => Some(Action::ListRelations),
-        "list_failed_embeddings" | "list_entity_page" | "list_retention_candidates" => {
-            Some(Action::ListEntities)
-        }
+        "list_failed_embeddings"
+        | "list_entity_page"
+        | "list_retention_candidates"
+        | "observe_workspace_inbox" => Some(Action::ListEntities),
         "retry_failed_embeddings" => Some(Action::ReindexWorkspace),
         "preview_delete_workspace" => Some(Action::GetWorkspace),
         "preview_delete_entity_version" => Some(Action::GetEntityVersion),

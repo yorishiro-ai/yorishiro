@@ -946,6 +946,19 @@ fn stale_condition() -> sea_orm::Condition {
         .add(Expr::exists(fresh).not())
 }
 
+/// Counts stale relations in a session already authorized to list relations.
+pub(crate) async fn stale_count(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<u64, YorishiroError> {
+    Entity::find()
+        .filter(crate::models::_entities::entity_relations::Column::WorkspaceId.eq(workspace_id))
+        .filter(stale_condition())
+        .count(conn)
+        .await
+        .internal()
+}
+
 async fn list_workspaces(
     conn: &impl ConnectionTrait,
     workspaces: &[Uuid],

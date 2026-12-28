@@ -9,6 +9,7 @@ use crate::error::{ResultExt, YorishiroError};
 pub use crate::models::_entities::workspace_workspaces::{ActiveModel, Entity, Model};
 use crate::models::db_enum::db_enum;
 
+pub(crate) mod inbox;
 mod operations;
 
 struct AssignedEmbeddingProvider {
