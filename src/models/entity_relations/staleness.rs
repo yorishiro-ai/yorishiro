@@ -67,7 +67,9 @@ struct Group {
     target_id: Uuid,
     reference_version: i32,
     count: i64,
-    /// When the earliest of their snapshots was taken.
+    /// Relations among them that record when their snapshot was taken.
+    dated: i64,
+    /// When the earliest of those snapshots was taken.
     taken_at: Option<DateTimeWithTimeZone>,
 }
 
@@ -102,6 +104,7 @@ pub(super) async fn breakdown(
         .column(relations::Column::TargetId)
         .column(relations::Column::ReferenceVersion)
         .column_as(Expr::col(relations::Column::Id).count(), "count")
+        .column_as(Expr::col(relations::Column::ReferencedAt).count(), "dated")
         .column_as(Expr::col(relations::Column::ReferencedAt).min(), "taken_at")
         .group_by(relations::Column::WorkspaceId)
         .group_by(relations::Column::TargetId)
@@ -201,9 +204,10 @@ async fn explain(
         for group in chunk {
             let snapshot = (group.target_id, group.reference_version);
             // A row written after the snapshot may hold a later state under the same number.
-            let then = stored
-                .get(&snapshot)
-                .filter(|then| group.taken_at.is_some_and(|at| then.created_at <= at));
+            let then = stored.get(&snapshot).filter(|then| {
+                // One undated snapshot might predate anything, so it leaves the whole group unknown.
+                group.dated == group.count && group.taken_at.is_some_and(|at| then.created_at <= at)
+            });
             let now = current
                 .get(&group.target_id)
                 .filter(|now| now.version > group.reference_version);
