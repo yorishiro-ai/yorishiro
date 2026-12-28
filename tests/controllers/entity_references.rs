@@ -203,6 +203,8 @@ async fn an_inventory_finds_records_by_what_was_declared_about_them() {
                 {"entity_id":ids["used"],"scene":"chat","outcome":"returned"},
                 {"entity_id":ids["used"],"scene":"search","outcome":"returned"},
                 {"entity_id":ids["used"],"scene":"chat","outcome":"used"},
+                {"entity_id":ids["used"],"scene":"search","outcome":"extracted"},
+                {"entity_id":ids["used"],"scene":"search","outcome":"compared"},
                 {"entity_id":ids["decided"],"scene":"chat","outcome":"changed_decision"},
                 {"entity_id":ids["ignored"],"scene":"chat","outcome":"ignored"}
             ]}))
@@ -244,6 +246,10 @@ async fn an_inventory_finds_records_by_what_was_declared_about_them() {
         assert_eq!(used["returned_count"], 2, "{used}");
         assert_eq!(used["used_count"], 1, "{used}");
         assert_eq!(used["use_rate"], 0.5, "{used}");
+        let search_outcomes = used["by_scene"]["search"].as_object().unwrap();
+        let outcomes: Vec<_> = search_outcomes.values().next().unwrap().as_array().unwrap()
+            .iter().map(|entry| entry["outcome"].as_str().unwrap()).collect();
+        assert_eq!(outcomes, ["compared", "extracted", "returned"]);
         let untouched = everything
             .iter()
             .find(|summary| summary["entity_id"] == ids["untouched"].as_str())

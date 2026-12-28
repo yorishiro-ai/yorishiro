@@ -28,6 +28,10 @@ db_enum! {
         Returned = "returned",
         /// Someone opened the record.
         Opened = "opened",
+        /// Information was extracted from the record.
+        Extracted = "extracted",
+        /// The record was compared against the current question or work.
+        Compared = "compared",
         /// The record was used in the answer or the work.
         Used = "used",
         /// The record changed a decision.
@@ -52,10 +56,12 @@ pub struct ReferenceSummary {
     /// `used_count` over `returned_count`; absent when the record was never declared returned.
     /// It can exceed 1 when a record is used without having been declared returned.
     pub use_rate: Option<f64>,
+    /// Declared outcomes by scene and declaring access key. These are not scene arrival counts.
+    pub by_scene: BTreeMap<String, BTreeMap<Uuid, Vec<OutcomeCount>>>,
 }
 
 /// One outcome's count and last time.
-#[derive(serde::Serialize, schemars::JsonSchema)]
+#[derive(Clone, serde::Serialize, schemars::JsonSchema)]
 pub struct OutcomeCount {
     pub outcome: ReferenceOutcome,
     pub count: i64,
@@ -385,25 +391,36 @@ async fn summarize(
         .await
         .internal()?;
 
-    let mut by_entity: BTreeMap<Uuid, BTreeMap<ReferenceOutcome, (i64, DateTime<Utc>)>> =
-        BTreeMap::new();
+    let mut by_entity: BTreeMap<Uuid, ReferenceBreakdown> = BTreeMap::new();
     for row in rows {
         let outcome = ReferenceOutcome::from_db_str(&row.outcome).ok_or_else(|| {
             YorishiroError::Internal(format!("unknown reference outcome: {}", row.outcome).into())
         })?;
-        let entry = by_entity
-            .entry(row.entity_id)
-            .or_default()
-            .entry(outcome)
-            .or_insert_with(|| (0, row.last_at.into()));
+        let breakdown = by_entity.entry(row.entity_id).or_default();
+        let last_at = row.last_at.with_timezone(&Utc);
+        let entry = breakdown.totals.entry(outcome).or_insert((0, last_at));
         entry.0 += row.count;
-        entry.1 = entry.1.max(row.last_at.into());
+        entry.1 = entry.1.max(last_at);
+        breakdown
+            .by_scene
+            .entry(row.scene)
+            .or_default()
+            .entry(row.actor_id)
+            .or_default()
+            .push(OutcomeCount {
+                outcome,
+                count: row.count,
+                last_at,
+            });
     }
 
     Ok(entity_ids
         .iter()
         .map(|entity_id| {
-            let outcomes = by_entity.get(entity_id).cloned().unwrap_or_default();
+            let ReferenceBreakdown {
+                totals: outcomes,
+                by_scene,
+            } = by_entity.get(entity_id).cloned().unwrap_or_default();
             let last_used_at = outcomes
                 .iter()
                 .filter(|(outcome, _)| {
@@ -430,6 +447,7 @@ async fn summarize(
                 returned_count,
                 used_count,
                 use_rate,
+                by_scene,
                 outcomes: outcomes
                     .into_iter()
                     .map(|(outcome, (count, last_at))| OutcomeCount {
@@ -442,4 +460,10 @@ async fn summarize(
             }
         })
         .collect())
+}
+
+#[derive(Clone, Default)]
+struct ReferenceBreakdown {
+    totals: BTreeMap<ReferenceOutcome, (i64, DateTime<Utc>)>,
+    by_scene: BTreeMap<String, BTreeMap<Uuid, Vec<OutcomeCount>>>,
 }
