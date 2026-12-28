@@ -78,8 +78,8 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
             );
             assert_eq!(mcp["result"]["isError"], false, "{mcp}");
             assert_eq!(
-                tool_result_json(&mcp),
-                hits,
+                without_observation_time(tool_result_json(&mcp)),
+                without_observation_time(hits),
                 "phase {phase}: transport results agree"
             );
         }
@@ -132,8 +132,8 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
             .await;
         rest.assert_status(StatusCode::OK);
         assert_eq!(
-            rest.json::<Value>(),
-            hits,
+            without_observation_time(rest.json::<Value>()),
+            without_observation_time(hits),
             "search results agree across transports"
         );
         let filtered = call_tool(
@@ -164,8 +164,8 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
         );
         rest.assert_status(StatusCode::OK);
         assert_eq!(
-            rest.json::<Value>(),
-            filtered_hits,
+            without_observation_time(rest.json::<Value>()),
+            without_observation_time(filtered_hits),
             "filters agree across transports"
         );
         let calls = inputs.lock().unwrap().len();
@@ -184,6 +184,10 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
         )
         .await;
         assert_eq!(unavailable["result"]["isError"], true, "{unavailable}");
+        assert_eq!(
+            unavailable["result"]["structuredContent"]["observation"]["outcome"],
+            "unavailable"
+        );
         assert!(
             unavailable["result"]["content"][0]["text"]
                 .as_str()
@@ -220,4 +224,14 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
         assert!(!failed.to_string().contains("private upstream diagnostic"));
     })
     .await;
+}
+
+fn without_observation_time(mut result: Value) -> Value {
+    let time = result["observation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("checked_at")
+        .unwrap();
+    chrono::DateTime::parse_from_rfc3339(time.as_str().unwrap()).unwrap();
+    result
 }

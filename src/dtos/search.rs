@@ -16,6 +16,8 @@ pub(crate) struct SearchEntitiesParams {
     /// Set to false to search without the entity type's `x-search-default-filter`.
     /// The default filter applies only when `entity_type` is given and `filter` is not.
     pub(crate) default_filter: Option<bool>,
+    /// An entity expected in the results for this query. Checks the returned hits without widening the search.
+    pub(crate) control_entity_id: Option<uuid::Uuid>,
     /// Omit the entity data from each result.
     #[serde(default)]
     pub(crate) omit_data: bool,

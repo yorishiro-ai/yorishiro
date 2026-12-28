@@ -739,6 +739,89 @@ async fn keyword_search_matches_words_without_embeddings() {
 }
 
 #[tokio::test]
+async fn search_observation_checks_the_control_inside_the_returned_scope() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        keyword_note_schema(&request, &auth).await;
+        let record = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type": "note", "data": {"title": "known report"}}),
+        )
+        .await;
+        let id = record["entity_id"].as_str().unwrap();
+        let path = format!(
+            "/api/search?mode=keyword&query_text=report&entity_type=note&control_entity_id={id}"
+        );
+        let passed = request.get(&path).add_header("Authorization", &auth).await;
+        passed.assert_status_ok();
+        let passed = passed.json::<Value>();
+        assert_eq!(passed["observation"]["control"]["passed"], true);
+        assert_eq!(passed["observation"]["scope"]["entity_type"], "note");
+        assert_eq!(passed["observation"]["scope"]["effective_mode"], "keyword");
+        assert_eq!(
+            passed["observation"]["scope"]["workspace_id"],
+            tenant.workspace_id.to_string()
+        );
+        assert_eq!(
+            passed["observation"]["unverified_shapes"],
+            json!(["outside_scope", "beyond_returned_hits"])
+        );
+        assert_eq!(passed["observation"]["outcome"], "hits");
+        assert_eq!(passed["observation"]["freshness"], "current");
+
+        let excluded = request
+            .get(&format!(
+                "{path}&filter=%7B%22title%22%3A%22different%22%7D"
+            ))
+            .add_header("Authorization", &auth)
+            .await;
+        excluded.assert_status_ok();
+        let excluded = excluded.json::<Value>();
+        assert_eq!(excluded["hits"], json!([]));
+        assert_eq!(excluded["observation"]["outcome"], "empty");
+        assert_eq!(
+            excluded["observation"]["scope"]["filter"],
+            json!({"title": "different"})
+        );
+        assert_eq!(excluded["observation"]["control"]["passed"], false);
+        assert_eq!(
+            excluded["observation"]["next_check"],
+            "check_query_type_filters_and_limit"
+        );
+
+        let session = super::mcp::initialize(&request).await;
+        let tool = super::mcp::call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            "search_entities",
+            json!({
+                "mode": "keyword",
+                "query_text": "report",
+                "entity_type": "note",
+                "filter": {"title": "different"},
+                "control_entity_id": id,
+            }),
+        )
+        .await;
+        let tool = super::mcp::tool_result_json(&tool);
+        assert_eq!(
+            tool["observation"]["control"],
+            excluded["observation"]["control"]
+        );
+        assert_eq!(
+            tool["observation"]["scope"],
+            excluded["observation"]["scope"]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn auto_search_falls_back_to_keywords_while_embeddings_change() {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
@@ -746,7 +829,7 @@ async fn auto_search_falls_back_to_keywords_while_embeddings_change() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         keyword_note_schema(&request, &auth).await;
-        crate::requests::fixtures::create_entity(
+        let record = crate::requests::fixtures::create_entity(
             &request,
             &auth,
             &serde_json::json!({"entity_type": "note", "data": {"title": "gamma note"}}),
@@ -762,11 +845,19 @@ async fn auto_search_falls_back_to_keywords_while_embeddings_change() {
         .await
         .unwrap();
 
-        request
-            .get("/api/search?query_text=gamma")
+        let id = record["entity_id"].as_str().unwrap();
+        let unavailable = request
+            .get(&format!(
+                "/api/search?query_text=gamma&control_entity_id={id}"
+            ))
             .add_header("Authorization", &auth)
-            .await
-            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+            .await;
+        unavailable.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        let unavailable = unavailable.json::<serde_json::Value>();
+        assert_eq!(unavailable["observation"]["outcome"], "unavailable");
+        assert_eq!(unavailable["observation"]["freshness"], "stale");
+        assert!(unavailable["observation"]["control"]["passed"].is_null());
+        assert!(unavailable["hits"].is_null());
 
         let fallback = request
             .get("/api/search?mode=auto&query_text=gamma")
@@ -779,6 +870,14 @@ async fn auto_search_falls_back_to_keywords_while_embeddings_change() {
         assert_eq!(fallback["search"]["effective_mode"], "keyword");
         assert_eq!(fallback["search"]["degraded"], true);
         assert_eq!(fallback["search"]["reason"], "embeddings_changing");
+        assert_eq!(
+            fallback["observation"]["scope"]["effective_mode"],
+            "keyword"
+        );
+        assert_eq!(
+            fallback["observation"]["unverified_shapes"][2],
+            "semantic_search"
+        );
 
         let keyword = request
             .get("/api/search?mode=keyword&query_text=gamma")

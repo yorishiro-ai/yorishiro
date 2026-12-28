@@ -14,8 +14,15 @@ impl From<YorishiroError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        self.with_body(|_| {})
+    }
+}
+
+impl ApiError {
+    pub(crate) fn with_body(self, enrich: impl FnOnce(&mut serde_json::Value)) -> Response {
         crate::controllers::middleware::access_log::failed(&self.0);
-        let (status, body) = self.0.into_http_parts();
+        let (status, mut body) = self.0.into_http_parts();
+        enrich(&mut body);
         let retry_after = body["error"]["retry_after_seconds"].as_u64();
         let mut response = (status, Json(body)).into_response();
         if let Some(seconds) = retry_after {
