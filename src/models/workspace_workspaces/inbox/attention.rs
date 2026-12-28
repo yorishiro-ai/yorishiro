@@ -71,10 +71,14 @@ pub(super) async fn collect(
             let shown = text(scope.evidence_field.as_ref())
                 .and_then(|id| Uuid::parse_str(id).ok())
                 .is_some_and(|id| id != record.id && evidence.contains(&id));
-            if stage == "verified" && scope.evidence_field.is_some() && !shown {
-                attention.broken_evidence.push(record.id);
-            } else {
-                *attention.stages.entry(stage.to_owned()).or_default() += 1;
+            let counted_as = match stage {
+                "verified" if scope.evidence_field.is_none() => Some("verified_unchecked"),
+                "verified" if !shown => None,
+                _ => Some(stage),
+            };
+            match counted_as {
+                Some(stage) => *attention.stages.entry(stage.to_owned()).or_default() += 1,
+                None => attention.broken_evidence.push(record.id),
             }
         }
         let Some(item) = items
