@@ -418,6 +418,7 @@ impl Scope {
         if mapped
             .into_iter()
             .flatten()
+            .chain(&self.required_fields)
             .any(|field| field.trim().is_empty())
         {
             return Err(YorishiroError::invalid_input(
