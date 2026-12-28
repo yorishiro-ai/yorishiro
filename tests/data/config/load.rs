@@ -746,11 +746,13 @@ async fn a_partial_production_file_merges_over_the_defaults() {
         "DATABASE_URL",
         "QUEUE_URL",
         "YORISHIRO_QUEUE_KIND",
+        "PORT",
     ]);
     guard.set("LOCO_CONFIG_FOLDER", directory.path().as_os_str());
     guard.set("DATABASE_URL", "sqlite:///tmp/from-env.sqlite3?mode=rwc");
     guard.remove("QUEUE_URL");
     guard.remove("YORISHIRO_QUEUE_KIND");
+    guard.remove("PORT");
     let file = directory.path().join("production.yaml");
 
     std::fs::write(
