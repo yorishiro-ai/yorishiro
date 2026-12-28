@@ -46,12 +46,33 @@ fn worker_start_from_mode(mode: &StartMode) -> Result<WorkerStart, StartError> {
 
 pub fn configure(config: &mut loco_rs::config::Config, mode: &StartMode) -> loco_rs::Result<()> {
     let start = worker_start_from_mode(mode).map_err(loco_rs::Error::wrap)?;
-    configure_start(config, start);
-    Ok(())
+    configure_start(config, start)
 }
 
-fn configure_start(config: &mut loco_rs::config::Config, start: WorkerStart) {
-    use crate::data::settings::ConsumerRole;
+fn configure_start(
+    config: &mut loco_rs::config::Config,
+    start: WorkerStart,
+) -> loco_rs::Result<()> {
+    use crate::data::settings::{ConsumerRole, Settings};
+    use loco_rs::config::QueueConfig;
+
+    let processes = config.settings::<Settings>()?.processes;
+    let process = match start {
+        WorkerStart::NoWorkers => processes.server,
+        WorkerStart::Jobs(_) => processes.jobs,
+        WorkerStart::Targets(_) => processes.worker,
+    };
+    if let Some(max_connections) = process.max_connections {
+        config.database.max_connections = max_connections;
+    }
+    if let Some(num_workers) = process.num_workers {
+        match config.queue.as_mut() {
+            Some(QueueConfig::Postgres(queue)) => queue.num_workers = num_workers,
+            Some(QueueConfig::Redis(queue)) => queue.num_workers = num_workers,
+            Some(QueueConfig::Sqlite(queue)) => queue.num_workers = num_workers,
+            _ => {}
+        }
+    }
 
     let (queues, role): (Vec<String>, ConsumerRole) = match start {
         WorkerStart::NoWorkers => (Vec::new(), ConsumerRole::default()),
@@ -70,4 +91,5 @@ fn configure_start(config: &mut loco_rs::config::Config, start: WorkerStart) {
     let settings = config.settings.get_or_insert_with(|| serde_json::json!({}));
     settings["consumer_role"] = serde_json::json!(role);
     settings["served_worker_queues"] = serde_json::json!(queues);
+    Ok(())
 }

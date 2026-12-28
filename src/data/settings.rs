@@ -61,8 +61,29 @@ pub struct Settings {
     pub(crate) db_load_guard: DbLoadGuard,
     #[serde(default)]
     pub(crate) dispatch: Dispatch,
+    /// Values for one role, over the ones every role shares.
+    #[serde(default)]
+    pub(crate) processes: Processes,
     #[serde(default)]
     pub(crate) credentials: Credentials,
+}
+
+/// The roles `yorishiro start` runs. The scheduler does not start through it.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct Processes {
+    pub(crate) server: Process,
+    pub(crate) worker: Process,
+    pub(crate) jobs: Process,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct Process {
+    /// Replaces `queue.num_workers`.
+    pub(crate) num_workers: Option<u32>,
+    /// Replaces `database.max_connections`.
+    pub(crate) max_connections: Option<u32>,
 }
 
 #[derive(Clone, Default, Deserialize)]

@@ -17,7 +17,7 @@ use sea_orm::sqlx::sqlite::SqliteConnectOptions;
 use crate::error::YorishiroError;
 use crate::models::entity_embeddings::MAX_EMBEDDING_DIMENSIONS;
 
-/// Production uses `production.yaml` or the embedded defaults, with environment overrides.
+/// Production is the embedded defaults, with environment overrides and then `production.yaml` merged over them.
 pub fn load(environment: &Environment) -> Result<Config> {
     let folder = crate::data::env::config_folder().map(PathBuf::from);
     let path = folder.as_deref().unwrap_or_else(|| Path::new("config"));
@@ -27,8 +27,8 @@ pub fn load(environment: &Environment) -> Result<Config> {
             "production.local.yaml is not supported; move its settings to production.yaml or environment variables".into(),
         ));
     }
-    let config = if production && !path.join("production.yaml").try_exists()? {
-        load_production_defaults(environment)?
+    let config = if production {
+        load_production(environment, path)?
     } else if let Some(folder) = folder.as_deref() {
         // `Environment::load` reads the variable as UTF-8 and would fall back to `./config` for any other path.
         environment.load_from_folder(folder)?
@@ -39,13 +39,29 @@ pub fn load(environment: &Environment) -> Result<Config> {
     Ok(config)
 }
 
-fn load_production_defaults(environment: &Environment) -> Result<Config> {
-    let folder = tempfile::tempdir()?;
+/// `production.yaml` states only what differs from the defaults, so it is staged as the local file Loco merges over them.
+fn load_production(environment: &Environment, folder: &Path) -> Result<Config> {
+    let mut builder = tempfile::Builder::new();
+    // The administrator's file holds secrets.
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let staging = builder.tempdir()?;
     fs::write(
-        folder.path().join("production.yaml"),
+        staging.path().join("production.yaml"),
         include_str!("../../config/production.yaml"),
     )?;
-    Config::from_folder(environment, folder.path())
+    let written = folder.join("production.yaml");
+    let staged = staging.path().join("production.local.yaml");
+    if written.try_exists()? {
+        fs::copy(&written, &staged)?;
+    }
+    Config::from_folder(environment, staging.path()).map_err(|error| {
+        // Name the administrator's file, not its staged copy.
+        Error::Message(format!("{error:?}").replace(
+            &staged.display().to_string(),
+            &written.display().to_string(),
+        ))
+    })
 }
 
 pub fn validate(config: &Config) -> Result<()> {
@@ -144,6 +160,15 @@ fn validate_settings(config: &Config) -> Result<()> {
     {
         return Err(Error::Message(
             "embedding provider concurrency, sequence length, rate limits, and database load guard durations must be greater than zero".into(),
+        ));
+    }
+    let processes = settings.processes;
+    if [processes.server, processes.worker, processes.jobs]
+        .iter()
+        .any(|process| process.num_workers == Some(0) || process.max_connections == Some(0))
+    {
+        return Err(Error::Message(
+            "settings.processes num_workers and max_connections must be greater than zero".into(),
         ));
     }
     settings.limits.audit_cutoff()?;

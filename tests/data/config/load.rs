@@ -731,3 +731,42 @@ async fn mcp_network_policy_defaults_to_any_host_and_validates_origins() {
         assert!(load(&Environment::Test).is_err(), "{origin}");
     }
 }
+
+/// `production.yaml` states only what differs, over the environment and the defaults.
+#[tokio::test]
+#[serial(process_environment)]
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "environment overrides remain active until this scope ends"
+)]
+async fn a_partial_production_file_merges_over_the_defaults() {
+    let directory = tempfile::tempdir().unwrap();
+    let guard = EnvGuard::capture(&[
+        "LOCO_CONFIG_FOLDER",
+        "DATABASE_URL",
+        "QUEUE_URL",
+        "YORISHIRO_QUEUE_KIND",
+    ]);
+    guard.set("LOCO_CONFIG_FOLDER", directory.path().as_os_str());
+    guard.set("DATABASE_URL", "sqlite:///tmp/from-env.sqlite3?mode=rwc");
+    guard.remove("QUEUE_URL");
+    guard.remove("YORISHIRO_QUEUE_KIND");
+    let file = directory.path().join("production.yaml");
+
+    std::fs::write(
+        &file,
+        "database:\n  uri: postgres://db/app\nqueue:\n  kind: Redis\n  uri: redis://redis:6379\nsettings:\n  max_tenants: <%= 3 %>\n",
+    )
+    .unwrap();
+    let config = load(&Environment::Production).unwrap();
+    assert_eq!(config.database.uri, "postgres://db/app");
+    assert!(
+        matches!(config.queue, Some(QueueConfig::Redis(ref queue)) if queue.uri == "redis://redis:6379")
+    );
+    assert_eq!(config.settings.unwrap()["max_tenants"], 3);
+    assert_eq!(config.server.port, 5150);
+
+    std::fs::write(&file, "not: [valid").unwrap();
+    let error = load(&Environment::Production).unwrap_err().to_string();
+    assert!(error.contains(&file.display().to_string()), "{error}");
+}

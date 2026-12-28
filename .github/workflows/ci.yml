@@ -315,24 +315,28 @@ jobs:
           if-no-files-found: error
 
   test-valkey:
-    name: Test (ee-valkey)
+    name: Test (${{ matrix.edition }}-valkey)
     needs: build-tests
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [ce, ee]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: tests-ee
+          name: tests-${{ matrix.edition }}
           path: ${{ runner.temp }}
       - name: Restore test executables
-        run: tar -xf "$RUNNER_TEMP/tests-ee.tar"
+        run: tar -xf "$RUNNER_TEMP/tests-${{ matrix.edition }}.tar"
       - name: Run the Valkey queue tests
         env:
           LLVM_PROFILE_FILE: ${{ runner.temp }}/valkey-%p-%m.profraw
-        run: make test-valkey EDITION=ee TEST_BINARY="$(cat target/ci-tests/test-executable)"
+        run: make test-valkey EDITION=${{ matrix.edition }} TEST_BINARY="$(cat target/ci-tests/test-executable)"
 
   coverage:
     name: Report coverage

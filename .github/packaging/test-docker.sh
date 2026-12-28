@@ -158,7 +158,6 @@ if [[ $# -gt 0 ]]; then
       case "$name" in
         malformed) [[ "$log" == *"YAMLFile"*"production.yaml"* ]] || { echo "$log" >&2; return 1; };;
         local-only|local-with-base) [[ "$log" == *"production.local.yaml is not supported"* ]] || { echo "$log" >&2; return 1; };;
-        incomplete) [[ "$log" == *"production.yaml"* ]] || { echo "$log" >&2; return 1; };;
         unreadable) [[ "$log" == *"PermissionDenied"* ]] || { echo "$log" >&2; return 1; };;
       esac
     fi
@@ -190,6 +189,6 @@ if [[ $# -gt 0 ]]; then
   run_config_case malformed failure sh -c "printf 'not: [valid' > '$tmp/config/production.yaml'"
   run_config_case missing success rm "$tmp/config/production.yaml"
   run_config_case local-only failure sh -c "rm '$tmp/config/production.yaml'; printf 'settings:\\n  max_tenants: 1\\n' > '$tmp/config/production.local.yaml'"
-  run_config_case incomplete failure sh -c "printf 'logger: {}\\n' > '$tmp/config/production.yaml'"
+  run_config_case partial success sh -c "printf 'logger: {}\\n' > '$tmp/config/production.yaml'"
   run_config_case unreadable failure sh -c "chmod 000 '$tmp/config/production.yaml'"
 fi
