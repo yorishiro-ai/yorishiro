@@ -557,18 +557,30 @@ async fn workspace_endpoints_enforce_tenant_isolation() {
             ..
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
 
-        // Tenant A's key must not be able to see or delete tenant B's workspace by guessing its id: workspace_workspaces has no RLS, so the explicit tenant_id check is the only guard.
-        let response = request
-            .get(&format!("/api/workspaces/{workspace_b}"))
-            .add_header("Authorization", format!("Bearer {owner_a_key}"))
-            .await;
-        assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
-
-        let response = request
-            .delete(&format!("/api/workspaces/{workspace_b}"))
-            .add_header("Authorization", format!("Bearer {owner_a_key}"))
-            .await;
-        assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+        // Tenant A's key must not reach tenant B's workspace by guessing its id: workspace_workspaces has no RLS, so each route has to check the tenant itself.
+        let path = format!("/api/workspaces/{workspace_b}");
+        let inbox = serde_json::json!({"scope": {"entity_type": "note", "status_field": "status", "dispositions": {}}});
+        for response in [
+            request.get(&path),
+            request.patch(&path).json(&serde_json::json!({})),
+            request.delete(&path),
+            request.get(&format!("{path}/versioning")),
+            request
+                .put(&format!("{path}/versioning"))
+                .json(&serde_json::json!({"versioning": "enabled"})),
+            request.get(&format!("{path}/deletion-preview")),
+            request.post(&format!("{path}/inbox/observe")).json(&inbox),
+        ] {
+            let response = response
+                .add_header("Authorization", format!("Bearer {owner_a_key}"))
+                .await;
+            assert_eq!(
+                response.status_code(),
+                StatusCode::NOT_FOUND,
+                "{}",
+                response.text()
+            );
+        }
     })
     .await;
 }
@@ -991,6 +1003,7 @@ async fn inbox_observation_names_what_needs_a_look() {
             "addressee",
             "stage",
             "evidence",
+            "opened",
         ]
         .into_iter()
         .map(|name| (name.to_owned(), json!({"type": "string"})))
@@ -1052,7 +1065,7 @@ async fn inbox_observation_names_what_needs_a_look() {
                 "dispositions": {"done": "decided"}, "required_fields": ["key"],
                 "due_field": "due", "as_of": "2026-01-01",
                 "trigger_field": "trigger", "observer_field": "observer",
-                "trigger_arrived_field": "arrived",
+                "trigger_arrived_field": "arrived", "opened_field": "opened",
                 "planned_signal_field": "planned", "effective_signal_field": "effective",
                 "addressee_field": "addressee",
                 "stage_field": "stage", "evidence_field": "evidence"
@@ -1073,6 +1086,27 @@ async fn inbox_observation_names_what_needs_a_look() {
         assert_eq!(attention["broken_evidence"], json!([unkeyed]));
         assert_eq!(report["weakened"][0]["item_id"], open);
         assert_eq!(report["weakened"][0]["cause"], "source_changed");
+
+        // A diagnosis needs both fields it compares; an unnamed one is not measured.
+        let partial = request
+            .post(&format!(
+                "/api/workspaces/{}/inbox/observe",
+                tenant.workspace_id
+            ))
+            .add_header("Authorization", &auth)
+            .json(&json!({"scope": {
+                "entity_type": "note", "status_field": "status", "dispositions": {},
+                "trigger_arrived_field": "arrived", "stage_field": "stage"
+            }}))
+            .await
+            .json::<Value>();
+        assert_eq!(
+            partial["attention"]["arrived_unopened"],
+            json!([]),
+            "{partial}"
+        );
+        assert_eq!(partial["attention"]["broken_evidence"], json!([]));
+        assert_eq!(partial["attention"]["stages"], json!({"verified": 2}));
 
         let recall = request
             .get(&format!("/api/entities/{open}/recall"))

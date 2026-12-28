@@ -71,7 +71,7 @@ pub(super) async fn collect(
             let shown = text(scope.evidence_field.as_ref())
                 .and_then(|id| Uuid::parse_str(id).ok())
                 .is_some_and(|id| id != record.id && evidence.contains(&id));
-            if stage == "verified" && !shown {
+            if stage == "verified" && scope.evidence_field.is_some() && !shown {
                 attention.broken_evidence.push(record.id);
             } else {
                 *attention.stages.entry(stage.to_owned()).or_default() += 1;
@@ -91,6 +91,7 @@ pub(super) async fn collect(
             attention.due.push(record.id);
         }
         if let Some(arrived) = time(scope.trigger_arrived_field.as_ref())
+            && scope.opened_field.is_some()
             && time(scope.opened_field.as_ref()).is_none_or(|opened| opened < arrived)
         {
             attention.arrived_unopened.push(record.id);

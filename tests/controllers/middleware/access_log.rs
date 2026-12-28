@@ -31,4 +31,15 @@ fn a_declared_write_on_read_path_is_a_write_even_though_it_arrives_as_a_get() {
         &writes
     ));
     assert!(request_is_read_only("POST", "/mcp", &writes));
+    for path in [
+        "/api/workspaces/w/inbox/observe",
+        "/api/entities/e/thinning",
+    ] {
+        assert!(request_is_read_only("POST", path, &writes), "{path}");
+    }
+    assert!(!request_is_read_only(
+        "POST",
+        "/api/entities/e/x/thinning",
+        &writes
+    ));
 }

@@ -243,6 +243,8 @@ pub(crate) async fn observe(
     query: InboxQuery,
 ) -> Result<Inbox, YorishiroError> {
     query.scope.validate()?;
+    // A selected workspace wins over the session target, so another one named in the path is refused here.
+    crate::models::iam::access::check_workspace_target(&ctx.db, &actor, workspace_id).await?;
     WorkspaceSession::snapshot_read(
         ctx,
         actor,
