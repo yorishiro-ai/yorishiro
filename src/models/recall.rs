@@ -29,6 +29,8 @@ pub struct RecallRelation {
     pub neighbor: EntityRecord,
     /// How many hops away from the requested entity this neighbor is (1 = direct neighbor, 2 = neighbor-of-neighbor, etc).
     pub hop_distance: i32,
+    /// The relation's target moved on after it was referenced. On an outgoing relation the entity derived from it is unconfirmed until rechecked and refreshed.
+    pub stale: bool,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -97,6 +99,7 @@ pub async fn recall_context(
     let mut visited: HashSet<Uuid> = HashSet::from([entity_id]);
     let mut frontier: Vec<Uuid> = vec![entity_id];
     let mut relations_out = Vec::new();
+    let mut relation_ids = Vec::new();
     let mut truncated = false;
 
     for hop in 1..=depth {
@@ -144,11 +147,13 @@ pub async fn recall_context(
                     };
                     shallow_copy(schema, neighbor.entity)
                 };
+                relation_ids.push(neighbor.relation_id);
                 relations_out.push(RecallRelation {
                     relation_type: neighbor.relation_type,
                     direction: neighbor.direction,
                     neighbor: neighbor_entity,
                     hop_distance: i32::try_from(hop).internal()?,
+                    stale: false,
                 });
             }
         }
@@ -157,6 +162,11 @@ pub async fn recall_context(
             break;
         }
         frontier = next_frontier;
+    }
+
+    let stale = entity_relations::stale_ids(conn, workspace_id, relation_ids.clone()).await?;
+    for (relation, id) in relations_out.iter_mut().zip(&relation_ids) {
+        relation.stale = stale.contains(id);
     }
 
     Ok(RecallContext {

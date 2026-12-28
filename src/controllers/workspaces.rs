@@ -108,7 +108,8 @@ pub fn routes() -> Routes {
         .add(
             "/{workspace_id}/inbox/observe",
             aide::axum::routing::post_with(observe_inbox, |op| {
-                super::mcp::document_tool(op.id("ObserveWorkspaceInbox"), "observe_workspace_inbox", "Count the work in a declared workspace entity scope. Pass the previous snapshot to compare additions, removals and status or category changes. The observation does not mark items as processed.")
+                super::mcp::document_tool(op.id("ObserveWorkspaceInbox"), "observe_workspace_inbox", "Observe the entities of one declared type: counts by category, changes since a previous observation, waits and escalations, due and arrived-but-unopened items, unwatched triggers, waits by addressee, stages with their evidence, and items resting on relations that no longer hold. Name the data fields to read in scope; anything unnamed is not measured.",
+                )
             }),
         )
         .add(
