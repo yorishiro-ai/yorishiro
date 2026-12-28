@@ -1,4 +1,4 @@
-//! Declared reference evidence for records: what came back, what was opened, used, changed a decision or ignored.
+//! Declared evidence about how records were consulted and used.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -53,7 +53,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("RecordEntityReference"),
                     "record_entity_reference",
-                    "Declare how records were used: returned, opened, used, changed a decision or ignored, one scene word each, up to 100 at a time.",
+                    "Declare how records were used: returned, opened, extracted, compared, used, changed a decision or ignored, one scene word each, up to 100 at a time.",
                 )
             }),
         )
@@ -73,7 +73,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("GetEntityReferenceSummary"),
                     "get_entity_reference_summary",
-                    "Read the declared reference counts for one record.",
+                    "Read the declared reference counts for one record, including outcomes by scene and declaring access key.",
                 )
             }),
         )
