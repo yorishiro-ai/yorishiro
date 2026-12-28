@@ -88,8 +88,15 @@ pub(crate) async fn record_for_actor(
             "split a larger batch into several calls",
         ));
     }
-    for reference in &references {
-        crate::models::scene_arrivals::require_scene(&reference.scene)?;
+    // Surrounding whitespace stays accepted here: existing callers already send it.
+    if let Some(bad) = references
+        .iter()
+        .find(|reference| reference.scene.split_whitespace().count() != 1)
+    {
+        return Err(YorishiroError::invalid_input(
+            format!("scene '{}' is not one word", bad.scene),
+            "use a single word such as 'chat' or 'search'",
+        ));
     }
 
     // A selected workspace wins; otherwise the first record names it.

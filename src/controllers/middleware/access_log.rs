@@ -191,9 +191,16 @@ pub(crate) struct Call<'a> {
     pub parameters: serde_json::Value,
 }
 
-/// `simulate_principal_policy` is a POST only because it carries a body; MCP and IAM both classify it as a read.
+/// These are POSTs only because they carry a body; MCP and IAM both classify them as reads.
 pub(crate) fn is_read_only_post(path: &str) -> bool {
+    let names_one = |prefix: &str, suffix: &str| {
+        path.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(|id| !id.contains('/'))
+    };
     path == "/api/simulate-principal-policy"
+        || names_one("/api/workspaces/", "/inbox/observe")
+        || names_one("/api/entities/", "/thinning")
 }
 
 /// Paths that change state while arriving as a read method, as declared with `Routes::add_write_on_read`.

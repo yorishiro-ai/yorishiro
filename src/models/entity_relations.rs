@@ -954,18 +954,23 @@ pub(crate) async fn stale_ids(
 ) -> Result<std::collections::HashSet<Uuid>, YorishiroError> {
     use crate::models::_entities::entity_relations::Column;
 
-    Ok(Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Id.is_in(ids))
-        .filter(stale_condition())
-        .select_only()
-        .column(Column::Id)
-        .into_tuple::<Uuid>()
-        .all(conn)
-        .await
-        .internal()?
-        .into_iter()
-        .collect())
+    let mut stale = std::collections::HashSet::new();
+    // A deep recall can name more relations than one statement may bind.
+    for chunk in ids.chunks(10_000) {
+        stale.extend(
+            Entity::find()
+                .filter(Column::WorkspaceId.eq(workspace_id))
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .filter(stale_condition())
+                .select_only()
+                .column(Column::Id)
+                .into_tuple::<Uuid>()
+                .all(conn)
+                .await
+                .internal()?,
+        );
+    }
+    Ok(stale)
 }
 
 /// Counts stale relations in a session already authorized to list relations.
