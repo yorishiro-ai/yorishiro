@@ -50,7 +50,7 @@ pub(super) async fn collect(
     observed_at: DateTime<Utc>,
 ) -> Result<Attention, YorishiroError> {
     let mut attention = Attention::default();
-    let today = scope.as_of.unwrap_or_else(|| observed_at.date_naive());
+    let today = scope.today(observed_at);
     let evidence = live_evidence(conn, workspace_id, scope, records).await?;
     for record in records {
         let text = |field: Option<&String>| {

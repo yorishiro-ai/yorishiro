@@ -1195,6 +1195,14 @@ async fn provenance_rises_only_with_a_check_and_a_draft_names_what_it_drops() {
         assert_eq!(draft["shortened"], json!(["data.title"]), "{draft}");
         assert_eq!(draft["lost"], json!(["provenance.usable_scope"]), "{draft}");
 
+        let retyped = request
+            .post(&format!("{path}/thinning"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": 1}}))
+            .await
+            .json::<Value>();
+        assert_eq!(retyped["changed"], json!(["data.title"]), "{retyped}");
+
         replace(json!({"origin_kind": "decided", "authority": "agreed"}))
             .await
             .assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
