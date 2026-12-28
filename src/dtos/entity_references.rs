@@ -1,10 +1,10 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::entity_reference_counts::ReferenceOutcome;
 
 /// One declared reference outcome, for one record.
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
 pub(crate) struct ReferenceDeclaration {
     /// The record the reference was about.
     pub(crate) entity_id: Uuid,
@@ -19,6 +19,27 @@ pub(crate) struct ReferenceDeclaration {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct RecordReferencesRequest {
     pub(crate) references: Vec<ReferenceDeclaration>,
+    /// The scene arrival these outcomes close; `references` may then be empty.
+    pub(crate) arrival_id: Option<Uuid>,
+}
+
+/// A scene that was reached.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct RecordSceneArrivalRequest {
+    /// One word naming the scene.
+    pub(crate) scene: String,
+    /// The records at hand, each at the version seen; empty when the scene had no material.
+    #[serde(default)]
+    pub(crate) materials: Vec<crate::models::scene_arrivals::Material>,
+    /// A trial of a stopped rule: its outcomes never count towards the records.
+    #[serde(default)]
+    pub(crate) shadow: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct SceneArrivalQuery {
+    /// Restrict to one scene.
+    pub(crate) scene: Option<String>,
 }
 
 /// Query of the batch summary: either `entity_ids`, or an inventory of the workspace's records.

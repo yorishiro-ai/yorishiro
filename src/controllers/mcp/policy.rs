@@ -87,6 +87,8 @@ const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "preview_migration",
     "recall_entity_context",
     "record_entity_reference",
+    "record_scene_arrival",
+    "get_scene_arrival_summary",
     "record_entity_retention",
     "get_entity_retention",
     "list_retention_candidates",
@@ -207,10 +209,12 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
     match name {
         "get_schema_version" | "list_schema_trials" => Some(Action::GetSchema),
         "list_schema_versions" => Some(Action::ListSchemas),
-        "record_schema_trial" => Some(Action::RecordEntityReference),
+        "record_schema_trial" | "record_scene_arrival" => Some(Action::RecordEntityReference),
         "delete_schema_version" => Some(Action::DeleteSchema),
         "decide_schema_trial" => Some(Action::UpdateSchema),
-        "list_entity_reference_summaries" => Some(Action::GetEntityReferenceSummary),
+        "list_entity_reference_summaries" | "get_scene_arrival_summary" => {
+            Some(Action::GetEntityReferenceSummary)
+        }
         "bulk_patch_entities"
         | "patch_each_entity"
         | "patch_entity"

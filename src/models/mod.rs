@@ -92,5 +92,6 @@ pub mod system_maintenance;
 pub mod compute_credit_ledger;
 pub mod compute_daily_token_usage;
 pub mod entity_reference_counts;
+pub mod scene_arrivals;
 pub mod stripe_events;
 pub mod tenant_billing;

@@ -32,6 +32,7 @@ pub mod mcp_oauth_clients;
 pub mod query_embedding_requests;
 pub mod queue_job_dispatch_outbox;
 pub mod queue_job_lifecycles;
+pub mod scene_arrivals;
 pub mod schema_bodies;
 pub mod schema_schemas;
 pub mod schema_trial_sightings;

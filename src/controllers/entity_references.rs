@@ -10,15 +10,19 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
-use crate::dtos::entity_references::{RecordReferencesRequest, SummaryQuery};
+use crate::dtos::entity_references::{
+    RecordReferencesRequest, RecordSceneArrivalRequest, SceneArrivalQuery, SummaryQuery,
+};
 use crate::models::entity_reference_counts::{self, ReferenceSummary};
+use crate::models::scene_arrivals::{self, Arrival, SceneSummary};
 
 async fn record_references(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
     Json(body): Json<RecordReferencesRequest>,
 ) -> Result<StatusCode, ApiError> {
-    entity_reference_counts::record_for_actor(&ctx, &actor, body.references).await?;
+    entity_reference_counts::record_for_actor(&ctx, &actor, body.references, body.arrival_id)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -41,6 +45,27 @@ async fn list_entity_reference_summaries(
 ) -> Result<Json<Vec<ReferenceSummary>>, ApiError> {
     Ok(Json(
         entity_reference_counts::summaries_for_actor(&ctx, &actor, query.try_into()?).await?,
+    ))
+}
+
+async fn record_scene_arrival(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Json(body): Json<RecordSceneArrivalRequest>,
+) -> Result<Json<Arrival>, ApiError> {
+    Ok(Json(
+        scene_arrivals::record_for_actor(&ctx, &actor, body.scene, body.materials, body.shadow)
+            .await?,
+    ))
+}
+
+async fn get_scene_arrival_summary(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Query(query): Query<SceneArrivalQuery>,
+) -> Result<Json<SceneSummary>, ApiError> {
+    Ok(Json(
+        scene_arrivals::summary_for_actor(&ctx, &actor, query.scene).await?,
     ))
 }
 
@@ -74,6 +99,26 @@ pub(crate) fn routes() -> Routes {
                     op.id("GetEntityReferenceSummary"),
                     "get_entity_reference_summary",
                     "Read the declared reference counts for one record, including outcomes by scene and declaring access key.",
+                )
+            }),
+        )
+        .add(
+            "/api/scene-arrivals",
+            aide::axum::routing::post_with(record_scene_arrival, |op| {
+                document_tool(
+                    op.id("RecordSceneArrival"),
+                    "record_scene_arrival",
+                    "Count that a scene was reached, before knowing its outcome, with the records at hand and their versions. Close it later through record_entity_reference with the returned arrival_id. Set shadow to try a stopped rule without counting its outcomes as use.",
+                )
+            }),
+        )
+        .add(
+            "/api/scene-arrivals/summary",
+            aide::axum::routing::get_with(get_scene_arrival_summary, |op| {
+                document_tool(
+                    op.id("GetSceneArrivalSummary"),
+                    "get_scene_arrival_summary",
+                    "Read the counted arrivals per scene, with and without material and shadow apart, the share left undeclared, and the run of arrivals without material. A scene that is absent is unmeasured.",
                 )
             }),
         )
