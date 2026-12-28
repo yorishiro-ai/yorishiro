@@ -29,9 +29,9 @@ x-yorishiro: &yorishiro
     - path: .env
       required: false
   # To share YAML settings across all four roles, uncomment this mount.
-  # Put a production.yaml with only the settings you change in ./operator-config, relative to this file.
+  # Put a production.yaml with only the settings you change beside this file.
   # volumes:
-  #   - ./operator-config:/app/config:ro
+  #   - ./production.yaml:/app/config/production.yaml:ro
   environment: *yorishiro-environment
 
 x-consumer: &consumer
