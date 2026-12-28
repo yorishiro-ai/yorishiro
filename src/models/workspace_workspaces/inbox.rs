@@ -284,7 +284,7 @@ pub(crate) async fn observe(
             )
             .await?;
             let (stale_relations, weakened) =
-                relation_report(session, &items, observed_at.date_naive()).await?;
+                relation_report(session, &items, query.scope.today(observed_at)).await?;
             let previous = query.previous.as_ref().filter(|previous| {
                 exact
                     && previous.exact
@@ -373,6 +373,11 @@ async fn relation_report(
 }
 
 impl Scope {
+    /// The day review dates are compared with.
+    fn today(&self, observed_at: DateTime<Utc>) -> chrono::NaiveDate {
+        self.as_of.unwrap_or_else(|| observed_at.date_naive())
+    }
+
     fn validate(&self) -> Result<(), YorishiroError> {
         if self.entity_type.trim().is_empty()
             || self.status_field.trim().is_empty()

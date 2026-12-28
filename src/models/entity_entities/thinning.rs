@@ -90,7 +90,13 @@ impl Thinning {
         let list = match after {
             None => &mut self.lost,
             Some(after) if empty(after) => &mut self.lost,
-            Some(after) if size(after) < size(before) => &mut self.shortened,
+            Some(after)
+                if size(after)
+                    .zip(size(before))
+                    .is_some_and(|(after, before)| after < before) =>
+            {
+                &mut self.shortened
+            }
             Some(_) => &mut self.changed,
         };
         list.push(name.to_owned());

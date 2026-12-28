@@ -330,6 +330,7 @@ async fn scene_arrivals_give_declared_outcomes_a_denominator() {
         arrive(false, material.clone()).await;
         arrive(false, json!([])).await;
         let shadow = arrive(true, material).await;
+        arrive(true, json!([])).await;
 
         let used = |arrival: &Value| {
             json!({"arrival_id": arrival, "references": [
@@ -357,7 +358,10 @@ async fn scene_arrivals_give_declared_outcomes_a_denominator() {
             "{summary}"
         );
         assert_eq!(chat["without_material"]["arrivals"], 1);
-        assert_eq!(chat["shadow"]["declared"], 1);
+        assert_eq!(
+            chat["shadow"],
+            json!({"arrivals": 2, "declared": 1, "undeclared_rate": 0.5})
+        );
         assert_eq!(chat["consecutive_without_material"], 1);
 
         // The shadow outcome stayed on its arrival.

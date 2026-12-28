@@ -179,10 +179,12 @@ async fn summarize(
         } else {
             &mut stats.without_material
         };
-        counts.arrivals = arrivals.unsigned_abs();
-        counts.declared = declared.unsigned_abs();
+        // Shadow arrivals with and without material are two groups of one count.
+        counts.arrivals += arrivals.unsigned_abs();
+        counts.declared += declared.unsigned_abs();
         #[expect(clippy::cast_precision_loss, reason = "counts stay far below 2^52")]
-        let rate = (arrivals > 0).then(|| (arrivals - declared) as f64 / arrivals as f64);
+        let rate = (counts.arrivals > 0)
+            .then(|| (counts.arrivals - counts.declared) as f64 / counts.arrivals as f64);
         counts.undeclared_rate = rate;
     }
 
