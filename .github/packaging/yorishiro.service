@@ -1,6 +1,6 @@
 # Enable with `systemctl enable --now yorishiro`.
 #
-# The binary embeds production defaults unless the administrator supplies /etc/yorishiro/production.yaml.
+# The binary embeds production defaults; /etc/yorishiro/production.yaml states what differs from them.
 # Package operations preserve administrator configuration.
 [Unit]
 Description=Yorishiro server

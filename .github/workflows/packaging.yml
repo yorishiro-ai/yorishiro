@@ -31,6 +31,8 @@ on:
       - migration/Cargo.toml
       - rust-toolchain.toml
       - config/production.yaml
+      - src/data/config.rs
+      - src/workers/start.rs
       - .github/scripts/**
   workflow_dispatch:
 

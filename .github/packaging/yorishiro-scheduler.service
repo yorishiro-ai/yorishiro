@@ -12,7 +12,7 @@ Group=yorishiro
 WorkingDirectory=/var/lib/yorishiro
 Environment=LOCO_ENV=production
 Environment=LOCO_CONFIG_FOLDER=/etc/yorishiro
-# Pool sizes keep all four units within PostgreSQL's default max_connections; raise them in a drop-in with more headroom.
+# Pool sizes keep all four units within PostgreSQL's default max_connections; database.max_connections and queue.max_connections in /etc/yorishiro/production.yaml override them.
 Environment=DB_MAX_CONNECTIONS=2
 Environment=QUEUE_MAX_CONNECTIONS=2
 ExecStart=/usr/bin/yorishiro scheduler

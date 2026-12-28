@@ -27,6 +27,9 @@ docker compose up -d
 Connect to the running server at `http://localhost:5150`.
 Follow the [first-run guide](https://yorishiro-ai.github.io/wiki/installation/first-run/) to create your first account and API key.
 
+To change settings, write only those in `production.yaml`; [config/production.yaml](config/production.yaml) lists every default.
+Packages read it from `/etc/yorishiro`.
+
 For installation without Docker, see [packages](https://yorishiro-ai.github.io/wiki/installation/packages/) or [building from source](https://yorishiro-ai.github.io/wiki/installation/build/).
 
 ## Documentation
