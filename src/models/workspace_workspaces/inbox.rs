@@ -393,6 +393,38 @@ impl Scope {
                 "check the scope arguments",
             ));
         }
+        // An empty name would read as configured and report every item as lacking the value.
+        let mapped = [
+            &self.category_field,
+            &self.waiting_since_field,
+            &self.last_checked_at_field,
+            &self.scenes_waited_field,
+            &self.missed_scene_reason_field,
+            &self.decision_reason_field,
+            &self.decided_by_field,
+            &self.due_field,
+            &self.trigger_field,
+            &self.observer_field,
+            &self.trigger_arrived_field,
+            &self.opened_field,
+            &self.planned_signal_field,
+            &self.effective_signal_field,
+            &self.mismatch_direction_field,
+            &self.addressee_field,
+            &self.reappearance_field,
+            &self.stage_field,
+            &self.evidence_field,
+        ];
+        if mapped
+            .into_iter()
+            .flatten()
+            .any(|field| field.trim().is_empty())
+        {
+            return Err(YorishiroError::invalid_input(
+                "inbox scope names an empty field",
+                "omit a field that is not measured",
+            ));
+        }
         Ok(())
     }
 
