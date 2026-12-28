@@ -14,6 +14,9 @@ pub use crate::models::_entities::entity_relations::{ActiveModel, Entity, Model}
 use crate::models::db_enum::db_enum;
 use crate::models::entity_entities::{self, EntityRecord};
 
+mod staleness;
+pub use staleness::{StaleReason, StaleRelationReason, StaleTargetChange};
+
 db_enum! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RelationStatus {
@@ -643,6 +646,10 @@ pub struct StaleRelations {
     /// The oldest reference snapshot among them, when there is one.
     pub oldest: Option<DateTime<Utc>>,
     pub by_type: Vec<StaleRelationType>,
+    /// Counts relations in the workspaces whose entity versions the caller can read.
+    pub by_reason: Vec<StaleRelationReason>,
+    /// The same relations grouped by target and snapshot version, the 100 with the most relations first.
+    pub changes: Vec<StaleTargetChange>,
     pub items: Vec<StaleRelationItem>,
 }
 
@@ -664,16 +671,29 @@ pub struct StaleRelationItem {
     /// When the snapshot was taken; the target moved after it.
     pub referenced_at: Option<DateTime<Utc>>,
     pub target_updated_at: Option<DateTime<Utc>>,
+    /// Absent when the caller cannot read the target's versions.
+    pub reason: Option<StaleReason>,
+    /// Empty unless `reason` is `data_changed`.
+    pub changed_fields: Vec<String>,
+    /// The target is under another schema version, whether or not its data also changed.
+    pub schema_changed: bool,
 }
 
 /// Reads the stale relations of every workspace the caller can list.
 pub(crate) async fn stale_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
+    relation_type: Option<String>,
     page: crate::models::pagination::ListParams,
 ) -> Result<StaleRelations, YorishiroError> {
     use crate::models::iam::{access::read_workspaces, policy::Action};
     let workspaces = read_workspaces(&ctx.db, actor, Action::ListRelations).await?;
+    // Reasons are read from version history, which has its own permission.
+    // A caller without it still gets the report, without the reasons.
+    let history = match read_workspaces(&ctx.db, actor, Action::GetEntityVersion).await {
+        Err(YorishiroError::AccessDenied { .. } | YorishiroError::NotFound { .. }) => Vec::new(),
+        workspaces => workspaces?,
+    };
     // The report runs several aggregate statements, so they share one snapshot.
     let txn = crate::db::begin_workspace_list_with_isolation(
         ctx,
@@ -682,7 +702,15 @@ pub(crate) async fn stale_for_actor(
         Some(sea_orm::IsolationLevel::RepeatableRead),
     )
     .await?;
-    let stale = stale_workspaces(&txn, &workspaces, actor.tenant_id, page).await?;
+    let stale = stale_workspaces(
+        &txn,
+        &workspaces,
+        &history,
+        actor.tenant_id,
+        relation_type.as_deref(),
+        page,
+    )
+    .await?;
     txn.commit().await.internal()?;
     Ok(stale)
 }
@@ -696,7 +724,9 @@ struct StaleRelationTypeRow {
 async fn stale_workspaces(
     conn: &impl ConnectionTrait,
     workspaces: &[Uuid],
+    history: &[Uuid],
     tenant_id: Uuid,
+    relation_type: Option<&str>,
     page: crate::models::pagination::ListParams,
 ) -> Result<StaleRelations, YorishiroError> {
     use crate::models::_entities::entity_entities as target;
@@ -709,6 +739,10 @@ async fn stale_workspaces(
                 crate::models::workspace_workspaces::ids_for_tenant(tenant_id),
             ))
             .filter(stale_condition())
+            .filter(
+                sea_orm::Condition::all()
+                    .add_option(relation_type.map(|kind| Column::RelationType.eq(kind))),
+            )
     };
 
     let total = i64::try_from(scoped().count(conn).await.internal()?).internal()?;
@@ -733,6 +767,19 @@ async fn stale_workspaces(
         .all(conn)
         .await
         .internal()?;
+    let groups = scoped()
+        .filter(Column::WorkspaceId.is_in(history.iter().copied()))
+        .select_only()
+        .column(Column::TargetId)
+        .column(Column::ReferenceVersion)
+        .column_as(Expr::col(Column::Id).count(), "count")
+        .group_by(Column::TargetId)
+        .group_by(Column::ReferenceVersion)
+        .into_tuple::<(Uuid, i32, i64)>()
+        .all(conn)
+        .await
+        .internal()?;
+    let breakdown = staleness::breakdown(conn, groups).await?;
     let rows = scoped()
         .column_as(
             target_state_column(target::Column::Version),
@@ -764,17 +811,31 @@ async fn stale_workspaces(
             .collect(),
         items: rows
             .into_iter()
-            .map(|row| StaleRelationItem {
-                relation_id: row.relation.id,
-                source_id: row.relation.source_id,
-                target_id: row.relation.target_id,
-                relation_type: row.relation.relation_type,
-                reference_version: row.relation.reference_version,
-                target_version: row.target_version,
-                referenced_at: row.relation.referenced_at.map(|at| at.with_timezone(&Utc)),
-                target_updated_at: row.target_updated_at.map(|at| at.with_timezone(&Utc)),
+            .map(|row| {
+                let explanation = row
+                    .relation
+                    .reference_version
+                    .and_then(|version| breakdown.explain(row.relation.target_id, version));
+                StaleRelationItem {
+                    reason: explanation.map(|explanation| explanation.reason),
+                    schema_changed: explanation
+                        .is_some_and(|explanation| explanation.schema_changed),
+                    changed_fields: explanation
+                        .map_or_else(Vec::new, |explanation| explanation.changed_fields.clone()),
+                    relation_id: row.relation.id,
+                    source_id: row.relation.source_id,
+                    target_id: row.relation.target_id,
+                    relation_type: row.relation.relation_type,
+                    reference_version: row.relation.reference_version,
+                    target_version: row.target_version,
+                    referenced_at: row.relation.referenced_at.map(|at| at.with_timezone(&Utc)),
+                    target_updated_at: row.target_updated_at.map(|at| at.with_timezone(&Utc)),
+                }
             })
             .collect(),
+        // Last: the items above borrow the breakdown.
+        by_reason: breakdown.by_reason,
+        changes: breakdown.changes,
     })
 }
 

@@ -10,7 +10,9 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::common::RelationIdPath;
-use crate::dtos::relations::{CreateRelationRequest, ListRelationsParams, UpdateRelationRequest};
+use crate::dtos::relations::{
+    CreateRelationRequest, ListRelationsParams, StaleRelationsParams, UpdateRelationRequest,
+};
 use crate::models::entity_relations::{self, RelationRecord};
 
 pub(crate) async fn create_relation(
@@ -54,10 +56,11 @@ pub(crate) async fn list_relations(
 pub(crate) async fn list_stale_relations(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Query(page): Query<crate::dtos::common::PageParams>,
+    Query(params): Query<StaleRelationsParams>,
 ) -> Result<Json<entity_relations::StaleRelations>, ApiError> {
     Ok(Json(
-        entity_relations::stale_for_actor(&ctx, &actor, page.into()).await?,
+        entity_relations::stale_for_actor(&ctx, &actor, params.relation_type, params.page.into())
+            .await?,
     ))
 }
 
@@ -103,7 +106,7 @@ pub fn routes() -> Routes {
         .add(
             "/stale",
             aide::axum::routing::get_with(list_stale_relations, |op| {
-                super::mcp::document_tool(op.id("ListStaleRelations"), "list_stale_relations", "List relations whose referenced target moved on since the snapshot: the total, the oldest snapshot, a count per relation type, and the relations with their snapshot and current target state.")
+                super::mcp::document_tool(op.id("ListStaleRelations"), "list_stale_relations", "List relations whose referenced target moved on since the snapshot: optionally for one relation type: the total, the oldest snapshot, counts per relation type and per reason, the changed targets with the fields that differ, and the relations with their snapshot and current target state. Reasons need permission to read entity versions.")
             }),
         )
         .add(

@@ -30,6 +30,14 @@ pub struct ListRelationsParams {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct StaleRelationsParams {
+    /// Reports this relation type only, totals included.
+    pub(crate) relation_type: Option<String>,
+    #[serde(flatten)]
+    pub(crate) page: crate::dtos::common::PageParams,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateRelationRequest {
     /// `active`, `deprecated`, `archived`, or `reference`.

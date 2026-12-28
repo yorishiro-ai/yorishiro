@@ -40,6 +40,7 @@ mod m20261223_000036_entity_evidence;
 mod m20261225_000037_schema_trials;
 mod m20261225_000038_entity_retention;
 mod m20261227_000039_embedding_vector_source;
+mod m20261228_000040_entity_versions_workspace_list_rls;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -133,6 +134,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261225_000037_schema_trials::Migration),
             Box::new(m20261225_000038_entity_retention::Migration),
             Box::new(m20261227_000039_embedding_vector_source::Migration),
+            Box::new(m20261228_000040_entity_versions_workspace_list_rls::Migration),
             // inject-above (do not remove this comment)
         ]
     }
