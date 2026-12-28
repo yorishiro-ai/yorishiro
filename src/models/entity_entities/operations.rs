@@ -314,6 +314,9 @@ pub(super) async fn write_update(
         }
     };
     validate_stored_data(entity_type_def, &data, &existing.data)?;
+    if let Some(provenance) = &provenance {
+        provenance.require_grounds_to_replace(existing.provenance.as_ref())?;
+    }
 
     let workspace_versioning =
         crate::models::workspace_workspaces::versioning(conn, workspace_id).await?;

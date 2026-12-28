@@ -72,6 +72,8 @@ async fn tool_names_match_the_policy_action_catalog() {
         // Scene arrivals authorize as RecordEntityReference and GetEntityReferenceSummary.
         expected.insert("record_scene_arrival".to_owned());
         expected.insert("get_scene_arrival_summary".to_owned());
+        // A draft comparison authorizes as GetEntity.
+        expected.insert("preview_entity_thinning".to_owned());
         // Retrying them authorizes as ReindexWorkspace.
         expected.insert("retry_failed_embeddings".to_owned());
         // The deletion preview authorizes as GetWorkspace.

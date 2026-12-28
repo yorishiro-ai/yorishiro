@@ -487,9 +487,39 @@ pub fn routes() -> Routes {
         )
 }
 
+async fn preview_entity_thinning(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
+        crate::dtos::common::EntityIdPath<Uuid>,
+    >,
+    Json(body): Json<crate::dtos::entities::PreviewThinningRequest>,
+) -> Result<Json<entity_entities::thinning::Thinning>, ApiError> {
+    Ok(Json(
+        entity_entities::thinning::compare_for_actor(
+            &ctx,
+            actor,
+            entity_id,
+            body.data,
+            body.provenance,
+        )
+        .await?,
+    ))
+}
+
 /// Mounted apart from [`routes`] with full paths, like the entity references, so each stays under the function length limit.
 pub fn embedding_failure_routes() -> Routes {
     Routes::new().tag("community")
+        .add(
+            "/api/entities/{entity_id}/thinning",
+            aide::axum::routing::post_with(preview_entity_thinning, |op| {
+                super::mcp::document_tool(
+                    op.id("PreviewEntityThinning"),
+                    "preview_entity_thinning",
+                    "Before replacing a record with a summary, name the data and provenance fields the draft would lose, shorten or change. Nothing is written.",
+                )
+            }),
+        )
         .add(
             "/api/entities/page",
             aide::axum::routing::get_with(list_entity_page, |op| {

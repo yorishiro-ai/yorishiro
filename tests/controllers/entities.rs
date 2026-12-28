@@ -1149,3 +1149,60 @@ async fn a_record_the_caller_may_not_read_is_indistinguishable_from_a_missing_on
     })
     .await;
 }
+
+/// A record's authority rises only with a new check, and a draft summary is told what it would drop.
+#[tokio::test]
+async fn provenance_rises_only_with_a_check_and_a_draft_names_what_it_drops() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        use crate::requests::fixtures;
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default())
+            .await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
+        let created = fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({
+                "entity_type": "note",
+                "data": {"title": "only on weekdays, until Friday"},
+                "provenance": {"origin_kind": "decided", "usable_scope": "this team"}
+            }),
+        )
+        .await;
+        assert_eq!(created["provenance"]["authority"], "unverified");
+        let path = format!("/api/entities/{}", created["entity_id"].as_str().unwrap());
+        let replace = |provenance: Value| {
+            let request = &request;
+            let auth = &auth;
+            let path = &path;
+            async move {
+                request
+                    .put(path)
+                    .add_header("Authorization", auth)
+                    .json(&json!({"data": {"title": "weekdays"}, "provenance": provenance}))
+                    .await
+            }
+        };
+
+        let draft = request
+            .post(&format!("{path}/thinning"))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "weekdays"}, "provenance": {"origin_kind": "decided"}}))
+            .await
+            .json::<Value>();
+        assert_eq!(draft["shortened"], json!(["data.title"]), "{draft}");
+        assert_eq!(draft["lost"], json!(["provenance.usable_scope"]), "{draft}");
+
+        replace(json!({"origin_kind": "decided", "authority": "agreed"}))
+            .await
+            .assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        replace(json!({"origin_kind": "decided", "authority": "agreed", "checks": [
+            {"by": "owner", "compared_with": "the request", "at": "2026-01-01T00:00:00Z", "scope": "all"}
+        ]}))
+        .await
+        .assert_status_ok();
+    })
+    .await;
+}

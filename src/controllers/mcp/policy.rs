@@ -82,6 +82,7 @@ const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "list_schemas",
     "patch_entity",
     "preview_delete_entity",
+    "preview_entity_thinning",
     "preview_delete_entity_version",
     "preview_undo_migration_job",
     "preview_migration",
@@ -219,7 +220,9 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         | "patch_each_entity"
         | "patch_entity"
         | "record_entity_retention" => Some(Action::UpdateEntity),
-        "get_entity_retention" | "preview_delete_entity" => Some(Action::GetEntity),
+        "get_entity_retention" | "preview_delete_entity" | "preview_entity_thinning" => {
+            Some(Action::GetEntity)
+        }
         "list_stale_relations" => Some(Action::ListRelations),
         "list_failed_embeddings"
         | "list_entity_page"
