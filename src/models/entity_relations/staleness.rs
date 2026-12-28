@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::ExprTrait;
-use sea_orm::{Condition, ConnectionTrait, QuerySelect, Select};
+use sea_orm::{Condition, ConnectionTrait, FromQueryResult, QuerySelect, Select};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -25,7 +25,7 @@ pub enum StaleReason {
     SchemaChanged,
     /// The data and schema version are the same; only the record was written again.
     ContentUnchanged,
-    /// The snapshot's version is not stored apart from the current one, as when the workspace keeps no versions.
+    /// The snapshot's state is not kept: the workspace keeps no versions, or its version was written over after the snapshot.
     HistoryUnavailable,
 }
 
@@ -43,7 +43,6 @@ pub struct StaleTargetChange {
     pub count: i64,
     pub reason: StaleReason,
     /// Top-level data fields that differ from the snapshot's version.
-    /// A write made while versioning was suspended can replace that version, so fields it changed are missing.
     pub changed_fields: Vec<String>,
     /// The target is under another schema version, whether or not its data also changed.
     pub schema_changed: bool,
@@ -60,6 +59,17 @@ pub(super) struct Explanation {
 
 /// A target and the version a relation's snapshot names.
 pub(super) type Snapshot = (Uuid, i32);
+
+/// The stale relations holding one snapshot version of one target.
+#[derive(FromQueryResult)]
+struct Group {
+    workspace_id: Uuid,
+    target_id: Uuid,
+    reference_version: i32,
+    count: i64,
+    /// When the earliest of their snapshots was taken.
+    taken_at: Option<DateTimeWithTimeZone>,
+}
 
 /// Targets whose states are loaded by one statement.
 const CHUNK: usize = 500;
@@ -88,24 +98,29 @@ pub(super) async fn breakdown(
     // Relations sharing a target and snapshot version are explained once.
     let groups = stale
         .select_only()
+        .column(relations::Column::WorkspaceId)
         .column(relations::Column::TargetId)
         .column(relations::Column::ReferenceVersion)
         .column_as(Expr::col(relations::Column::Id).count(), "count")
+        .column_as(Expr::col(relations::Column::ReferencedAt).min(), "taken_at")
+        .group_by(relations::Column::WorkspaceId)
         .group_by(relations::Column::TargetId)
         .group_by(relations::Column::ReferenceVersion)
-        .into_tuple::<(Uuid, i32, i64)>()
+        .into_model::<Group>()
         .all(conn)
         .await
         .internal()?;
-    let snapshots: Vec<Snapshot> = groups
-        .iter()
-        .map(|&(target, version, _)| (target, version))
-        .collect();
-    let explanations = explain(conn, &snapshots).await?;
+    let explanations = explain(conn, &groups).await?;
     let mut reasons = BTreeMap::new();
     let mut changes: Vec<StaleTargetChange> = groups
         .into_iter()
-        .filter_map(|(target_id, reference_version, count)| {
+        .filter_map(|group| {
+            let Group {
+                target_id,
+                reference_version,
+                count,
+                ..
+            } = group;
             let explanation = explanations.get(&(target_id, reference_version))?;
             *reasons.entry(explanation.reason).or_insert(0) += count;
             Some(StaleTargetChange {
@@ -136,20 +151,24 @@ pub(super) async fn breakdown(
     })
 }
 
-/// Compares each snapshot with its target.
+/// Compares each group's snapshot with its target.
 ///
 /// shortcut: loads both states of every snapshot; compare in SQL if stale reports reach many thousands of targets.
 async fn explain(
     conn: &impl ConnectionTrait,
-    snapshots: &[Snapshot],
+    groups: &[Group],
 ) -> Result<HashMap<Snapshot, Explanation>, YorishiroError> {
-    let mut explanations = HashMap::with_capacity(snapshots.len());
-    for chunk in snapshots.chunks(CHUNK) {
-        let targets: BTreeSet<Uuid> = chunk.iter().map(|(target, _)| *target).collect();
+    let mut explanations = HashMap::with_capacity(groups.len());
+    for chunk in groups.chunks(CHUNK) {
+        let workspaces: BTreeSet<Uuid> = chunk.iter().map(|group| group.workspace_id).collect();
+        let targets: BTreeSet<Uuid> = chunk.iter().map(|group| group.target_id).collect();
         // Grouped by version, so only the named pairs are loaded and not every version of every target.
         let mut by_version: BTreeMap<i32, Vec<Uuid>> = BTreeMap::new();
-        for &(target, version) in chunk {
-            by_version.entry(version).or_default().push(target);
+        for group in chunk {
+            by_version
+                .entry(group.reference_version)
+                .or_default()
+                .push(group.target_id);
         }
         let named = by_version
             .into_iter()
@@ -161,14 +180,17 @@ async fn explain(
                 )
             });
         let current: HashMap<Uuid, entities::Model> = entities::Entity::find()
-            .filter(entities::Column::Id.is_in(targets))
+            .filter(entities::Column::Id.is_in(targets.iter().copied()))
             .all(conn)
             .await
             .internal()?
             .into_iter()
             .map(|entity| (entity.id, entity))
             .collect();
+        // The first two filters let the `(workspace_id, entity_id, version)` index serve the lookup.
         let stored: HashMap<Snapshot, versions::Model> = versions::Entity::find()
+            .filter(versions::Column::WorkspaceId.is_in(workspaces))
+            .filter(versions::Column::EntityId.is_in(targets))
             .filter(named)
             .all(conn)
             .await
@@ -176,11 +198,17 @@ async fn explain(
             .into_iter()
             .map(|row| ((row.entity_id, row.version), row))
             .collect();
-        for snapshot @ &(target, version) in chunk {
-            let then = stored.get(snapshot);
-            let now = current.get(&target).filter(|now| now.version > version);
+        for group in chunk {
+            let snapshot = (group.target_id, group.reference_version);
+            // A row written after the snapshot may hold a later state under the same number.
+            let then = stored
+                .get(&snapshot)
+                .filter(|then| group.taken_at.is_some_and(|at| then.created_at <= at));
+            let now = current
+                .get(&group.target_id)
+                .filter(|now| now.version > group.reference_version);
             explanations.insert(
-                *snapshot,
+                snapshot,
                 then.zip(now)
                     .map_or_else(unavailable, |(then, now)| compare(then, now)),
             );

@@ -121,6 +121,7 @@ pub(crate) async fn record_new(
 /// Writes the live state into its own version row, used while versioning is suspended.
 ///
 /// The number stays the same, so the newest row always describes the entity as it is now.
+/// `created_at` moves to this write, so a reader can tell that the row no longer holds what it held before.
 pub(crate) async fn overwrite_current(
     conn: &impl ConnectionTrait,
     entity: &EntityRecord,
@@ -130,6 +131,7 @@ pub(crate) async fn overwrite_current(
             schema_id: ActiveValue::Set(entity.schema_id),
             schema_version: ActiveValue::Set(entity.schema_version),
             data: ActiveValue::Set(entity.data.clone()),
+            created_at: ActiveValue::Set(crate::data::time::now().into()),
             ..Default::default()
         })
         .filter(Column::WorkspaceId.eq(entity.workspace_id))
