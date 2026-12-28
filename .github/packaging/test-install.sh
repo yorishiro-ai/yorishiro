@@ -117,7 +117,7 @@ probe_deb_ubuntu() {
       echo "PROBE_CORRUPTED_AFTER_MV"
     fi
     # Shell redirection overwrite attempt as yorishiro.
-    echo "tampered" > /var/lib/yorishiro/root-owned-probe 2>/dev/null && {
+    echo "tampered" 2>/dev/null > /var/lib/yorishiro/root-owned-probe && {
       echo "REDIRECTOVERWRITE_SUCCEEDED"
     } || echo "REDIRECTOVERWRITE_FAILED"
   '"'"'
