@@ -451,7 +451,7 @@ impl SearchResponse {
         control_entity_id: Option<Uuid>,
     ) -> Self {
         scope.effective_mode = Some(effective_mode);
-        scope.default_filter = found.default_filter.clone();
+        scope.default_filter.clone_from(&found.default_filter);
         let control = control_entity_id.map(|entity_id| SearchControl {
             entity_id,
             passed: Some(found.hits.iter().any(|hit| hit.entity.id == entity_id)),
