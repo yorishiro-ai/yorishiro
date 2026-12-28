@@ -14,6 +14,7 @@ mod migration;
 mod operations;
 mod patches;
 mod snapshots;
+pub(crate) mod thinning;
 pub(crate) use snapshots::require_job_snapshots;
 mod validation;
 
@@ -246,6 +247,38 @@ pub struct UnverifiedScope {
     pub reason: String,
 }
 
+/// How far a statement was agreed. A record that states none is read as `unverified`, the weakest.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Authority {
+    #[default]
+    Unverified,
+    Inferred,
+    Agreed,
+}
+
+/// One act of checking a record: who compared it with what, when, and how much of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProvenanceCheck {
+    pub by: String,
+    pub compared_with: String,
+    pub at: DateTime<Utc>,
+    pub scope: String,
+}
+
 /// Provenance attached to an entity when callers need to know how far a record can be used and what remains unverified.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -260,6 +293,32 @@ pub struct EntityProvenance {
     /// Scopes not seen or not checked, each with its reason.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unverified_scopes: Vec<UnverifiedScope>,
+    /// Carry this with a quotation or summary of the record. Raising it on an update takes a new check.
+    #[serde(default)]
+    pub authority: Authority,
+    /// Why the record holds that authority; carry it with `authority`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<ProvenanceCheck>,
+}
+
+impl EntityProvenance {
+    /// Refuses a replacement that claims more authority than `stored` without a check it did not have.
+    fn require_grounds_to_replace(&self, stored: Option<&Self>) -> Result<(), YorishiroError> {
+        let held = stored.map_or_else(Authority::default, |stored| stored.authority);
+        let checked_again = self
+            .checks
+            .iter()
+            .any(|check| stored.is_none_or(|stored| !stored.checks.contains(check)));
+        if self.authority <= held || checked_again {
+            return Ok(());
+        }
+        Err(YorishiroError::invalid_input(
+            "raising provenance authority takes a new observation",
+            "add a check naming who compared the record with what",
+        ))
+    }
 }
 
 // `EntityRecord` reads this column directly from query results.

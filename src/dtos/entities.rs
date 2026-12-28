@@ -285,3 +285,12 @@ pub(crate) struct PatchEachResponse {
 pub(crate) struct BulkPatchResponse {
     pub(crate) updated: usize,
 }
+
+/// A draft rewrite of a record, to check before writing it.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct PreviewThinningRequest {
+    /// The whole `data` the rewrite would store.
+    pub(crate) data: serde_json::Map<String, Value>,
+    /// The provenance the rewrite would store; omit to keep the stored one.
+    pub(crate) provenance: Option<entity_entities::EntityProvenance>,
+}
