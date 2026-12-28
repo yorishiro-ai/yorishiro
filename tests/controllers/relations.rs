@@ -796,6 +796,64 @@ async fn stale_report_does_not_compare_an_overwritten_version() {
     .await;
 }
 
+/// A snapshot with no recorded time is not dated by another relation holding the same version.
+#[tokio::test]
+async fn stale_report_does_not_date_a_snapshot_by_its_neighbour() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use yorishiro::models::_entities::entity_relations;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        request
+            .put(&format!(
+                "/api/workspaces/{}/versioning",
+                tenant.workspace_id
+            ))
+            .add_header("Authorization", &auth)
+            .json(&json!({"versioning": "enabled"}))
+            .await
+            .assert_status_ok();
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
+        let note = |title: &str| json!({"entity_type": "note", "data": {"title": title}});
+        let target = create_note(&request, &auth, note("before")).await["entity_id"].clone();
+        let mut relations = Vec::new();
+        for title in ["first", "second"] {
+            let source = create_note(&request, &auth, note(title)).await["entity_id"].clone();
+            relations.push(create_relation(&request, &auth, &source, &target).await);
+        }
+        // Direct write: only an import leaves a snapshot without its time.
+        let mut row: entity_relations::ActiveModel =
+            entity_relations::Entity::find_by_id(fixtures::uuid(&relations[0]["relation_id"]))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        row.referenced_at = Set(None);
+        row.update(&ctx.db).await.unwrap();
+
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        request
+            .put(&format!("/api/entities/{}", target.as_str().unwrap()))
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "after"}}))
+            .await
+            .assert_status_ok();
+
+        let report = request
+            .get("/api/relations/stale")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Value>();
+        assert_eq!(
+            report["by_reason"],
+            json!([{"reason": "history_unavailable", "count": 2}])
+        );
+    })
+    .await;
+}
+
 /// Writes the rows directly: only background jobs move an entity to another schema version.
 async fn move_to_schema_version_2(ctx: &loco_rs::app::AppContext, ids: &[&Value]) {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};

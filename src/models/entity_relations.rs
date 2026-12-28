@@ -584,7 +584,8 @@ pub(crate) async fn set_status(
         let target = entity_entities::get(conn, workspace_id, existing_model.target_id).await?;
         active.reference_version = ActiveValue::Set(Some(target.version));
         active.reference_updated_at = ActiveValue::Set(Some(target.updated_at.into()));
-        active.referenced_at = ActiveValue::Set(Some(now));
+        // Read after the lock: a time from before the wait could predate the state read here.
+        active.referenced_at = ActiveValue::Set(Some(crate::data::time::now().into()));
         let state = target_state(conn, workspace_id, existing_model.target_id).await?;
         active.reference_basis = ActiveValue::Set(state.map(|state| state.basis));
         state
