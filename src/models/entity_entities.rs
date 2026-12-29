@@ -269,6 +269,27 @@ pub enum Authority {
     Agreed,
 }
 
+/// Whether a record may only be opened, or also acted on. A record that states none may only be opened.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PermittedUse {
+    #[default]
+    OpenOnly,
+    Apply,
+}
+
 /// One act of checking a record: who compared it with what, when, and how much of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -277,6 +298,9 @@ pub struct ProvenanceCheck {
     pub compared_with: String,
     pub at: DateTime<Utc>,
     pub scope: String,
+    /// The sentence of the record this check covers, copied from its data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
 }
 
 /// Provenance attached to an entity when callers need to know how far a record can be used and what remains unverified.
@@ -296,6 +320,9 @@ pub struct EntityProvenance {
     /// Carry this with a quotation or summary of the record. Raising it on an update takes a new check.
     #[serde(default)]
     pub authority: Authority,
+    /// Raising it to `apply` takes a new check.
+    #[serde(default)]
+    pub permitted_use: PermittedUse,
     /// Why the record holds that authority; carry it with `authority`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -304,20 +331,70 @@ pub struct EntityProvenance {
 }
 
 impl EntityProvenance {
-    /// Refuses a replacement that claims more authority than `stored` without a check it did not have.
-    fn require_grounds_to_replace(&self, stored: Option<&Self>) -> Result<(), YorishiroError> {
-        let held = stored.map_or_else(Authority::default, |stored| stored.authority);
-        let checked_again = self
-            .checks
+    fn new_checks<'a>(
+        &'a self,
+        stored: Option<&'a Self>,
+    ) -> impl Iterator<Item = &'a ProvenanceCheck> {
+        self.checks
             .iter()
-            .any(|check| stored.is_none_or(|stored| !stored.checks.contains(check)));
-        if self.authority <= held || checked_again {
+            .filter(move |check| stored.is_none_or(|stored| !stored.checks.contains(check)))
+    }
+
+    /// Refuses a new check quoting text the record does not hold.
+    pub(super) fn require_quotes_in(
+        &self,
+        data: &Value,
+        stored: Option<&Self>,
+    ) -> Result<(), YorishiroError> {
+        if self
+            .new_checks(stored)
+            .filter_map(|check| check.quote.as_deref())
+            .all(|quote| !quote.trim().is_empty() && holds_text(data, quote))
+        {
             return Ok(());
         }
         Err(YorishiroError::invalid_input(
-            "raising provenance authority takes a new observation",
+            "a check quotes text the record does not hold",
+            "copy the sentence from the record's data, or omit quote",
+        ))
+    }
+
+    /// A new record may state its authority, but `apply` needs a check from the start.
+    pub(super) fn require_use_grounds(&self) -> Result<(), YorishiroError> {
+        if self.permitted_use == PermittedUse::OpenOnly || !self.checks.is_empty() {
+            return Ok(());
+        }
+        Err(YorishiroError::invalid_input(
+            "permitting apply takes an observation",
             "add a check naming who compared the record with what",
         ))
+    }
+
+    /// Refuses a replacement that claims more authority or use than `stored` without a check it did not have.
+    pub(super) fn require_grounds_to_replace(
+        &self,
+        stored: Option<&Self>,
+    ) -> Result<(), YorishiroError> {
+        let held = stored.map_or_else(Authority::default, |stored| stored.authority);
+        let held_use = stored.map_or_else(PermittedUse::default, |stored| stored.permitted_use);
+        if (self.authority <= held && self.permitted_use <= held_use)
+            || self.new_checks(stored).next().is_some()
+        {
+            return Ok(());
+        }
+        Err(YorishiroError::invalid_input(
+            "raising provenance authority or permitted use takes a new observation",
+            "add a check naming who compared the record with what",
+        ))
+    }
+}
+
+fn holds_text(data: &Value, text: &str) -> bool {
+    match data {
+        Value::String(value) => value.contains(text),
+        Value::Array(values) => values.iter().any(|value| holds_text(value, text)),
+        Value::Object(fields) => fields.values().any(|value| holds_text(value, text)),
+        _ => false,
     }
 }
 
@@ -329,6 +406,8 @@ impl sea_orm::TryGetableFromJson for EntityProvenance {}
 //
 // Distinct from the generated `Model` because it excludes `embedding` (stored separately in `entity_embeddings`), so SQLite deserialization does not trip on the PgVector type.
 #[derive(Debug, Clone, Serialize, Deserialize, sea_orm::FromQueryResult, schemars::JsonSchema)]
+#[serde(remote = "Self")]
+#[schemars(transform = describe_read_fields)]
 pub struct EntityRecord {
     #[serde(rename = "entity_id")]
     pub id: Uuid,
@@ -342,12 +421,92 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub data: Value,
     /// Provenance metadata describing origin, usable scope, invalidating events and unseen scopes.
+    /// Reads also carry `precedent`, true only for `agreed` authority, and `lapsed_quotes`, the checked sentences the data no longer holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<EntityProvenance>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub created_by: Option<Uuid>,
     pub updated_by: Option<Uuid>,
+    /// `lapsed_quotes` taken before `data` was cut down.
+    #[serde(skip)]
+    #[sea_orm(skip)]
+    lapsed_before_trim: Option<Vec<String>>,
+}
+
+/// `Serialize` adds these, so the derived schema cannot see them.
+fn describe_read_fields(schema: &mut schemars::Schema) {
+    let schema = schema.ensure_object();
+    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+        properties.insert(
+            "precedent".into(),
+            serde_json::json!({"type": "boolean", "readOnly": true}),
+        );
+        properties.insert(
+            "lapsed_quotes".into(),
+            serde_json::json!({"type": "array", "items": {"type": "string"}, "readOnly": true}),
+        );
+    }
+    if let Some(Value::Array(required)) = schema.get_mut("required") {
+        required.push("precedent".into());
+    }
+}
+
+impl EntityRecord {
+    /// Call before cutting `data` down, so the dropped text is not reported as lapsed.
+    pub(crate) fn keep_lapsed_quotes(&mut self) {
+        self.lapsed_before_trim = self.lapsed_quotes();
+    }
+
+    /// `None` when no check quotes the record or its data was not read, which is not the same as none lapsed.
+    fn lapsed_quotes(&self) -> Option<Vec<String>> {
+        if self.lapsed_before_trim.is_some() {
+            return self.lapsed_before_trim.clone();
+        }
+        let mut quotes = self
+            .provenance
+            .iter()
+            .flat_map(|provenance| &provenance.checks)
+            .filter_map(|check| check.quote.as_deref())
+            .peekable();
+        if matches!(self.data, Value::Null) || quotes.peek().is_none() {
+            return None;
+        }
+        Some(
+            quotes
+                .filter(|quote| !holds_text(&self.data, quote))
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+}
+
+impl<'de> Deserialize<'de> for EntityRecord {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
+    }
+}
+
+impl Serialize for EntityRecord {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Read<'a> {
+            #[serde(flatten, with = "EntityRecord")]
+            record: &'a EntityRecord,
+            precedent: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            lapsed_quotes: Option<Vec<String>>,
+        }
+        Read {
+            record: self,
+            precedent: self
+                .provenance
+                .as_ref()
+                .is_some_and(|provenance| provenance.authority == Authority::Agreed),
+            lapsed_quotes: self.lapsed_quotes(),
+        }
+        .serialize(serializer)
+    }
 }
 
 impl From<Model> for EntityRecord {
@@ -367,6 +526,7 @@ impl From<Model> for EntityRecord {
             updated_at: row.updated_at.into(),
             created_by: row.created_by,
             updated_by: row.updated_by,
+            lapsed_before_trim: None,
         }
     }
 }

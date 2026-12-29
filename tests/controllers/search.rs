@@ -1752,6 +1752,7 @@ async fn search_results_include_entity_provenance_over_rest_and_mcp() {
     let provenance = json!({
         "origin_kind": "researched",
         "authority": "unverified",
+        "permitted_use": "open_only",
         "usable_scope": "internal review",
         "invalidating_events": ["source superseded"],
         "unverified_scopes": [{
