@@ -77,7 +77,10 @@ async fn memory_provenance_and_relation_references_are_advertised() {
                 "{method} {path} advertises provenance"
             );
         }
-        assert!(response_body("/api/entities/{entity_id}", "get").contains_key("provenance"));
+        let entity = response_body("/api/entities/{entity_id}", "get");
+        for field in ["provenance", "precedent", "lapsed_quotes"] {
+            assert!(entity.contains_key(field), "{field}");
+        }
         let create_entity = body("/api/entities", "post");
         let provenance = object(&document, &create_entity["provenance"]);
         let origin = resolve(&document, &provenance["properties"]["origin_kind"]);

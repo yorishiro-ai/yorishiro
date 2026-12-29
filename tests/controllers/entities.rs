@@ -1172,6 +1172,8 @@ async fn provenance_rises_only_with_a_check_and_a_draft_names_what_it_drops() {
         )
         .await;
         assert_eq!(created["provenance"]["authority"], "unverified");
+        assert_eq!(created["provenance"]["permitted_use"], "open_only");
+        assert_eq!(created["precedent"], false);
         let path = format!("/api/entities/{}", created["entity_id"].as_str().unwrap());
         let replace = |provenance: Value| {
             let request = &request;
@@ -1206,11 +1208,41 @@ async fn provenance_rises_only_with_a_check_and_a_draft_names_what_it_drops() {
         replace(json!({"origin_kind": "decided", "authority": "agreed"}))
             .await
             .assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
-        replace(json!({"origin_kind": "decided", "authority": "agreed", "checks": [
-            {"by": "owner", "compared_with": "the request", "at": "2026-01-01T00:00:00Z", "scope": "all"}
-        ]}))
-        .await
-        .assert_status_ok();
+        let check = |quote: &str| {
+            json!({"by": "owner", "compared_with": "the request", "at": "2026-01-01T00:00:00Z", "scope": "all", "quote": quote})
+        };
+        replace(json!({"origin_kind": "decided", "permitted_use": "apply"}))
+            .await
+            .assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        replace(json!({"origin_kind": "decided", "checks": [check("weekends")]}))
+            .await
+            .assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        let checked = json!({"origin_kind": "decided", "authority": "agreed", "permitted_use": "apply", "checks": [check("weekdays")]});
+        let agreed = replace(checked).await.json::<Value>();
+        assert_eq!(agreed["precedent"], true, "{agreed}");
+        assert_eq!(agreed["lapsed_quotes"], json!([]), "{agreed}");
+
+        let rewritten = request
+            .put(&path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "every day"}}))
+            .await
+            .json::<Value>();
+        assert_eq!(rewritten["lapsed_quotes"], json!(["weekdays"]), "{rewritten}");
+        let listed = request
+            .get("/api/entities?omit_data=true")
+            .add_header("Authorization", &auth)
+            .await;
+        listed.assert_status_ok();
+        let listed = listed.json::<Value>();
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["entity_id"] == created["entity_id"])
+            .unwrap_or_else(|| panic!("the record is listed: {listed}"));
+        assert_eq!(row["precedent"], true, "{row}");
+        assert!(row.get("lapsed_quotes").is_none(), "{row}");
     })
     .await;
 }

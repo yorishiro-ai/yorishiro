@@ -327,6 +327,7 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
     let provenance = json!({
         "origin_kind": "researched",
         "authority": "unverified",
+        "permitted_use": "open_only",
         "usable_scope": "internal policy review",
         "invalidating_events": ["source superseded"],
         "unverified_scopes": [{
@@ -337,6 +338,7 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
     let target_provenance = json!({
         "origin_kind": "absent",
         "authority": "unverified",
+        "permitted_use": "open_only",
         "unverified_scopes": [{
             "scope": "primary evidence",
             "reason": "record could not be located"
@@ -419,6 +421,7 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
         let decided = json!({
             "origin_kind": "decided",
             "authority": "unverified",
+            "permitted_use": "open_only",
             "usable_scope": "team policy",
             "invalidating_events": ["policy revised"]
         });

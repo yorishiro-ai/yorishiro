@@ -74,6 +74,7 @@ fn shallow_copy(schema: &SchemaRecord, mut entity: EntityRecord) -> EntityRecord
             embedding_fields(&def.fields, &entity.data)
         });
 
+    entity.keep_lapsed_quotes();
     entity.data = Value::Object(fields);
     entity
 }

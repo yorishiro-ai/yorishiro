@@ -1027,7 +1027,10 @@ async fn inbox_observation_names_what_needs_a_look() {
                     .to_owned()
             }
         };
-        let source = create(json!({"entity_type": "source", "data": {"title": "one"}})).await;
+        let source = create(json!({"entity_type": "source", "data": {"title": "one"},
+            "provenance": {"origin_kind": "decided", "checks": [{"by": "owner", "compared_with": "the request",
+                "at": "2026-01-01T00:00:00Z", "scope": "title", "quote": "one"}]}}))
+        .await;
         let open = create(json!({"entity_type": "note", "data": {
             "due": "2026-01-01", "trigger": "a reply", "arrived": "2026-01-02T00:00:00Z",
             "planned": "reply", "effective": "review"
@@ -1050,7 +1053,7 @@ async fn inbox_observation_names_what_needs_a_look() {
         request
             .put(&format!("/api/entities/{source}"))
             .add_header("Authorization", &auth)
-            .json(&json!({"data": {"title": "two"}}))
+            .json(&json!({"data": {"title": "one, then two"}}))
             .await
             .assert_status_ok();
 
@@ -1138,6 +1141,8 @@ async fn inbox_observation_names_what_needs_a_look() {
             .await
             .json::<Value>();
         assert_eq!(recall["relations"][0]["stale"], true, "{recall}");
+        // The shallow neighbor drops `title`, which still holds the quoted text.
+        assert_eq!(recall["relations"][0]["neighbor"]["lapsed_quotes"], json!([]), "{recall}");
     })
     .await;
 }

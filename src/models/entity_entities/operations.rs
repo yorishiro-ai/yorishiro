@@ -149,6 +149,13 @@ pub(crate) async fn insert_entity(
     } else {
         validate_data(entity_type_def, &input.data)?;
     }
+    // An exact version is an import, which keeps the checks the record already had.
+    if matches!(version, SchemaVersion::Active)
+        && let Some(provenance) = &input.provenance
+    {
+        provenance.require_quotes_in(&input.data, None)?;
+        provenance.require_use_grounds()?;
+    }
 
     let provenance = input
         .provenance
@@ -316,6 +323,7 @@ pub(super) async fn write_update(
     validate_stored_data(entity_type_def, &data, &existing.data)?;
     if let Some(provenance) = &provenance {
         provenance.require_grounds_to_replace(existing.provenance.as_ref())?;
+        provenance.require_quotes_in(&data, existing.provenance.as_ref())?;
     }
 
     let workspace_versioning =
