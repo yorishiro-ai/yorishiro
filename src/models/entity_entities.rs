@@ -346,10 +346,13 @@ impl EntityProvenance {
         data: &Value,
         stored: Option<&Self>,
     ) -> Result<(), YorishiroError> {
+        // Membership is looked up only for quoted checks, so a long unquoted history costs nothing here.
         if self
-            .new_checks(stored)
-            .filter_map(|check| check.quote.as_deref())
-            .all(|quote| !quote.trim().is_empty() && holds_text(data, quote))
+            .checks
+            .iter()
+            .filter_map(|check| check.quote.as_deref().map(|quote| (check, quote)))
+            .filter(|(check, _)| stored.is_none_or(|stored| !stored.checks.contains(check)))
+            .all(|(_, quote)| !quote.trim().is_empty() && holds_text(data, quote))
         {
             return Ok(());
         }
