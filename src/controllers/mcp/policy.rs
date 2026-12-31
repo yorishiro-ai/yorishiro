@@ -49,6 +49,9 @@ const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
     "get_active_schema",
     "get_caller_identity",
     "get_entity",
+    "get_entities",
+    "get_embedding_health",
+    "search_entities_across",
     "get_entity_drift",
     "get_entity_type_json_schema",
     "get_entity_reference_summary",
@@ -220,9 +223,11 @@ pub(crate) fn action_for_tool(name: &str) -> Option<Action> {
         | "patch_each_entity"
         | "patch_entity"
         | "record_entity_retention" => Some(Action::UpdateEntity),
-        "get_entity_retention" | "preview_delete_entity" | "preview_entity_thinning" => {
-            Some(Action::GetEntity)
-        }
+        "get_entities"
+        | "get_entity_retention"
+        | "preview_delete_entity"
+        | "preview_entity_thinning" => Some(Action::GetEntity),
+        "search_entities_across" | "get_embedding_health" => Some(Action::SearchEntities),
         "list_stale_relations" => Some(Action::ListRelations),
         "list_failed_embeddings"
         | "list_entity_page"

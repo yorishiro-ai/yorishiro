@@ -179,6 +179,17 @@ async fn list_entity_page(
     ))
 }
 
+async fn get_entities(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Json(body): Json<crate::dtos::entities::GetEntitiesRequest>,
+) -> Result<Json<crate::dtos::entities::GetEntitiesResponse>, ApiError> {
+    Ok(Json(crate::dtos::entities::GetEntitiesResponse {
+        results: entity_entities::get_many_for_actor(&ctx, &actor, body.entity_ids, body.omit_data)
+            .await?,
+    }))
+}
+
 async fn get_entity_drift(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
@@ -521,6 +532,16 @@ pub fn embedding_failure_routes() -> Routes {
                     op.id("PreviewEntityThinning"),
                     "preview_entity_thinning",
                     "Before replacing a record with a summary, name the data and provenance fields the draft would lose, shorten or change. Nothing is written.",
+                )
+            }),
+        )
+        .add(
+            "/api/entities/batch-get",
+            aide::axum::routing::post_with(get_entities, |op| {
+                super::mcp::document_tool(
+                    op.id("GetEntities"),
+                    "get_entities",
+                    "Get up to 100 entities by ID in one call. results keeps the order of entity_ids, and each holds the entity or an error saying why it is missing, so one bad ID does not fail the rest.",
                 )
             }),
         )

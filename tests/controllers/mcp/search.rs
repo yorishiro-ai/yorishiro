@@ -235,3 +235,95 @@ fn without_observation_time(mut result: Value) -> Value {
     chrono::DateTime::parse_from_rfc3339(time.as_str().unwrap()).unwrap();
     result
 }
+
+#[tokio::test]
+async fn batch_read_cross_search_and_embedding_health() {
+    use crate::http_stub::{keyword_provider, unavailable_provider};
+    use crate::workers::query_embedding::harness::boot_with_query_worker;
+
+    let (provider, _server, _inputs) = keyword_provider(4096).await;
+    boot_with_query_worker(provider.clone(), |request, ctx| async move {
+        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", setup.api_key);
+        let first = setup.workspace_id;
+        let created = request
+            .post("/api/workspaces")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"resource_tags":{"Name":"second"}}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let second = crate::requests::fixtures::uuid(&created.json::<Value>()["workspace_id"]);
+        let ids =
+            crate::requests::jobs::embedded_notes(&request, &ctx, &setup, &["alpha plan"]).await;
+        let other = TestTenant {
+            workspace_id: second,
+            api_key: setup.api_key.clone(),
+            ..setup
+        };
+        let other_ids =
+            crate::requests::jobs::embedded_notes(&request, &ctx, &other, &["beta plan"]).await;
+        let member = issue_access_key(&ctx, first, other.owner_id).await;
+        let session = initialize(&request).await;
+        let call = async |key: &str, tool: &str, arguments: Value| {
+            tool_result_json(&call_tool(&request, &session, key, tool, arguments).await)
+        };
+
+        // Order is kept, and an ID that cannot be read does not fail the rest.
+        let missing = uuid::Uuid::now_v7();
+        let read = call(
+            &member,
+            "get_entities",
+            serde_json::json!({"workspace_id": first, "entity_ids":[other_ids[0], ids[0], missing], "omit_data": true}),
+        )
+        .await;
+        assert_eq!(read["results"][0]["error"]["code"], "not_found", "{read}");
+        assert_eq!(read["results"][1]["entity"]["entity_id"], ids[0].to_string());
+        assert!(read["results"][1]["entity"].get("data").is_none(), "{read}");
+        assert_eq!(read["results"][2]["error"]["code"], "not_found", "{read}");
+
+        let across = serde_json::json!({
+            "query_text": "beta", "workspace_ids": [first, second], "entity_types": ["note", "absent"]
+        });
+        let found = call(&other.api_key, "search_entities_across", across.clone()).await;
+        assert_eq!(found["distances_comparable"], true, "{found}");
+        assert_eq!(found["scopes"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            found["hits"][0]["entity"]["workspace_id"],
+            second.to_string(),
+            "the nearer hit of the other workspace ranks first: {found}"
+        );
+        assert_eq!(found["hits"].as_array().unwrap().len(), 2);
+
+        // A call that selects one workspace searches it and is refused the other.
+        let mut selected = across.clone();
+        selected["workspace_id"] = first.to_string().into();
+        let limited = call(&member, "search_entities_across", selected).await;
+        assert_eq!(limited["hits"].as_array().unwrap().len(), 1, "{limited}");
+        assert_eq!(limited["scopes"][2]["error"]["code"], "access_denied");
+
+        let health = request
+            .get("/api/search/health")
+            .add_header("Authorization", &auth)
+            .add_header("x-workspace-id", first.to_string())
+            .await;
+        health.assert_status_ok();
+        let health = health.json::<Value>();
+        assert_eq!(health["state"], "healthy", "{health}");
+        assert_eq!(health["failed_documents"], 0);
+
+        let (down, _down_server) = unavailable_provider().await;
+        ctx.shared_store.insert(down);
+        let fallback = call(
+            &member,
+            "search_entities",
+            serde_json::json!({"workspace_id": first, "query_text":"alpha","mode":"auto"}),
+        )
+        .await;
+        assert_eq!(fallback["search"]["degraded"], true, "{fallback}");
+        assert_eq!(
+            fallback["search"]["embedding_health"]["state"], "failing",
+            "{fallback}"
+        );
+    })
+    .await;
+}

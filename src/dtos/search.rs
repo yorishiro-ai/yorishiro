@@ -22,3 +22,24 @@ pub(crate) struct SearchEntitiesParams {
     #[serde(default)]
     pub(crate) omit_data: bool,
 }
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SearchAcrossRequest {
+    pub(crate) query_text: String,
+    /// Workspaces to search, at most 10. Omit to search the selected workspace.
+    pub(crate) workspace_ids: Option<Vec<uuid::Uuid>>,
+    /// Entity types to search separately in each workspace, at most 10, each with its own default filter. Omit to search all types together.
+    pub(crate) entity_types: Option<Vec<String>>,
+    /// JSON containment filter applied to every scope, e.g. `{"status":"active"}`.
+    pub(crate) filter: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Maximum number of results per workspace and entity type (defaults to 10).
+    pub(crate) limit: Option<i64>,
+    /// As in `search_entities`: `semantic` (default), `keyword` or `auto`.
+    pub(crate) mode: Option<crate::models::search::SearchMode>,
+    /// Set to false to search without each entity type's `x-search-default-filter`.
+    pub(crate) default_filter: Option<bool>,
+    /// Omit the entity data from each result.
+    #[serde(default)]
+    pub(crate) omit_data: bool,
+}

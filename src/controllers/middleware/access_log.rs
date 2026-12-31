@@ -199,6 +199,8 @@ pub(crate) fn is_read_only_post(path: &str) -> bool {
             .is_some_and(|id| !id.contains('/'))
     };
     path == "/api/simulate-principal-policy"
+        || path == "/api/entities/batch-get"
+        || path == "/api/search/across"
         || names_one("/api/workspaces/", "/inbox/observe")
         || names_one("/api/entities/", "/thinning")
 }
