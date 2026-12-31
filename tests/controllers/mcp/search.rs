@@ -334,3 +334,62 @@ async fn batch_read_cross_search_and_embedding_health() {
     })
     .await;
 }
+
+/// A provider slower than the search waits is reported while it is still working and after it answers.
+#[tokio::test]
+async fn embedding_health_reports_a_query_that_timed_out() {
+    use crate::workers::query_embedding::harness::boot_with_query_worker_and_drain;
+
+    let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
+        "/embeddings",
+        axum::routing::post(|| async {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let mut vector = vec![0.0_f32; 768];
+            vector[0] = 1.0;
+            axum::Json(json!({"data": [{"index": 0, "embedding": vector}]}))
+        }),
+    ))
+    .await;
+    let provider = crate::http_stub::openai_provider(&server.url, "slow-query-test", 768);
+    let overrides = [("settings.embedding.query_timeout_ms", 2000.into())];
+    boot_with_query_worker_and_drain(
+        Arc::new(provider),
+        &overrides,
+        |request, ctx| async move {
+            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let auth = format!("Bearer {}", setup.api_key);
+            let health = async || {
+                let response = request
+                    .get("/api/search/health")
+                    .add_header("Authorization", &auth)
+                    .await;
+                response.assert_status_ok();
+                response.json::<Value>()
+            };
+            let search = request
+                .get("/api/search?query_text=alpha&mode=auto")
+                .add_header("Authorization", &auth)
+                .await;
+            search.assert_status_ok();
+            let fallback = search.json::<Value>();
+            assert_eq!(
+                fallback["search"]["embedding_health"]["state"], "timing_out",
+                "{fallback}"
+            );
+            crate::requests::jobs::wait_until(
+                "the late query to finish",
+                std::time::Duration::from_secs(15),
+                || async {
+                    let report = health().await;
+                    (report["queries"]["max_latency_ms"].as_i64() >= Some(5000)).then(|| {
+                        assert_eq!(report["state"], "timing_out", "{report}");
+                        assert_eq!(report["queries"]["timed_out"], 1, "{report}");
+                    })
+                },
+            )
+            .await;
+        },
+        |_| async {},
+    )
+    .await;
+}

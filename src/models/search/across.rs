@@ -68,6 +68,9 @@ fn distinct<T: PartialEq>(
         if !kept.contains(&value) {
             kept.push(value);
         }
+        if kept.len() > most {
+            break;
+        }
     }
     if kept.is_empty() || kept.len() > most {
         return Err(YorishiroError::invalid_input(

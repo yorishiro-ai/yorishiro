@@ -285,7 +285,7 @@ pub async fn embed_query(
             None,
         )
         .with_invoker(args.invoked_by)
-        .with_resources(serde_json::json!([{"detail":{"dispatch_id": request_id}}]))
+        .with_resources(serde_json::json!([{"detail":{"dispatch_id": request_id, "deadline_ms": deadline_at.timestamp_millis()}}]))
         .with_latency(dispatch_started.elapsed()),
     )
     .await;

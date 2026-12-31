@@ -16,7 +16,7 @@ use crate::models::queue_job_lifecycles::LifecycleStatus;
 use crate::workers::embedding_sync::EmbeddingSyncArgs;
 
 const WINDOW_SECONDS: i64 = 3600;
-/// The newest trail rows examined, so a busy workspace costs no more than a quiet one.
+/// The newest trail rows examined of each kind, so a busy workspace costs no more than a quiet one.
 const EVENT_LIMIT: u64 = 500;
 const QUERY_JOB: &str = "query_embedding";
 const DISPATCH_EVENT: &str = "dispatch.publish";
@@ -27,8 +27,10 @@ pub(crate) enum HealthState {
     Healthy,
     /// The last successful query took more than half of the time a search waits.
     Slow,
-    /// The last finished query failed.
+    /// The latest query failed or the queue did not accept it.
     Failing,
+    /// The latest query outlasted the time its search waited.
+    TimingOut,
     /// A query has waited longer than a search does and no worker has started it.
     NotPickedUp,
     /// Nothing was observed in the window, so health cannot be told.
@@ -45,8 +47,10 @@ pub(crate) struct EmbeddingHealth {
     /// How long a semantic search waits for its query embedding.
     query_timeout_ms: u64,
     queries: JobFigures,
-    /// Queries sent to the queue that no worker has started.
+    /// Queries the queue accepted that no worker has started.
     queries_not_started: u64,
+    /// Queries whose submission the queue refused or did not confirm.
+    queries_not_accepted: u64,
     documents: JobFigures,
     /// Document embedding jobs queued or running now.
     pending_documents: u64,
@@ -59,21 +63,30 @@ pub(crate) struct EmbeddingHealth {
 struct JobFigures {
     succeeded: u64,
     failed: u64,
+    /// Queries that outlasted the time their search waited. Always zero for documents.
+    timed_out: u64,
     last_success_at: Option<DateTime<Utc>>,
     last_success_latency_ms: Option<i64>,
     max_latency_ms: Option<i64>,
     last_failure_at: Option<DateTime<Utc>>,
     /// The error code of the last failure, such as `provider_busy` or `provider_unavailable`.
     last_failure_code: Option<String>,
+    last_timeout_at: Option<DateTime<Utc>>,
+    /// True when the window holds more rows than were examined, so the counts are lower bounds.
+    truncated: bool,
 }
 
 impl JobFigures {
     /// `events` run newest first, so the first of a kind is the latest.
-    fn of(events: &[api_events::Model], name: &str) -> Self {
-        let mut figures = Self::default();
-        for event in events.iter().filter(|event| {
-            event.event_name == name && event.phase == TrailPhase::Completed.as_db_str()
-        }) {
+    fn of(events: &[api_events::Model]) -> Self {
+        let mut figures = Self {
+            truncated: is_truncated(events),
+            ..Self::default()
+        };
+        for event in events
+            .iter()
+            .filter(|event| event.phase == TrailPhase::Completed.as_db_str())
+        {
             let at = event.created_at.to_utc();
             figures.max_latency_ms = figures.max_latency_ms.max(event.latency_ms);
             if event.outcome.as_deref() == Some(TrailOutcome::Success.as_db_str()) {
@@ -92,6 +105,117 @@ impl JobFigures {
         }
         figures
     }
+
+    fn time_out(&mut self, at: DateTime<Utc>) {
+        self.timed_out += 1;
+        self.last_timeout_at = self.last_timeout_at.max(Some(at));
+    }
+}
+
+const fn is_truncated(events: &[api_events::Model]) -> bool {
+    events.len() as u64 >= EVENT_LIMIT
+}
+
+/// What the query trail says beyond its finished attempts.
+struct Submissions {
+    not_started: u64,
+    not_accepted: u64,
+    last_not_accepted_at: Option<DateTime<Utc>>,
+    /// A query is past its deadline, unstarted, and nothing has finished since it was sent.
+    unanswered: bool,
+}
+
+/// Adds the queries that timed out to `queries` and returns what happened to the submissions.
+fn submissions(
+    queries: &mut JobFigures,
+    attempts: &[api_events::Model],
+    dispatches: &[api_events::Model],
+    now: DateTime<Utc>,
+) -> Submissions {
+    let mut started = std::collections::HashSet::new();
+    let mut finished = std::collections::HashSet::new();
+    let mut latest_finished = None;
+    for event in attempts {
+        started.extend(event.job_id);
+        if event.phase == TrailPhase::Completed.as_db_str() {
+            finished.extend(event.job_id);
+            latest_finished = latest_finished.max(Some(event.created_at.to_utc()));
+            // The worker reports a result nobody was still waiting for as cancelled.
+            if event.outcome.as_deref() == Some(TrailOutcome::Cancelled.as_db_str()) {
+                queries.time_out(event.created_at.to_utc());
+            }
+        }
+    }
+    let mut seen = Submissions {
+        not_started: 0,
+        not_accepted: 0,
+        last_not_accepted_at: None,
+        unanswered: false,
+    };
+    for event in dispatches {
+        // Only a query submission records the deadline its caller waits until.
+        let Some(deadline) = event.resources[0]["detail"]["deadline_ms"]
+            .as_i64()
+            .and_then(DateTime::from_timestamp_millis)
+        else {
+            continue;
+        };
+        let Some(job_id) = event.job_id else { continue };
+        let at = event.created_at.to_utc();
+        if event.outcome.as_deref() != Some(TrailOutcome::Success.as_db_str()) {
+            seen.not_accepted += 1;
+            seen.last_not_accepted_at = seen.last_not_accepted_at.max(Some(at));
+        } else if !started.contains(&job_id) {
+            seen.not_started += 1;
+            seen.unanswered |= now >= deadline && latest_finished.is_none_or(|done| done < at);
+        } else if !finished.contains(&job_id) && now >= deadline {
+            queries.time_out(deadline);
+        }
+    }
+    queries.truncated |= is_truncated(dispatches);
+    seen
+}
+
+fn state_of(queries: &JobFigures, seen: &Submissions, query_timeout_ms: u64) -> HealthState {
+    if seen.unanswered {
+        return HealthState::NotPickedUp;
+    }
+    let success = queries.last_success_at;
+    let failure = queries.last_failure_at.max(seen.last_not_accepted_at);
+    let timeout = queries.last_timeout_at;
+    if timeout.is_some() && timeout >= success && timeout >= failure {
+        HealthState::TimingOut
+    } else if failure.is_some() && failure >= success {
+        HealthState::Failing
+    } else if let Some(latency) = queries.last_success_latency_ms {
+        if u64::try_from(latency).unwrap_or(0) > query_timeout_ms / 2 {
+            HealthState::Slow
+        } else {
+            HealthState::Healthy
+        }
+    } else {
+        HealthState::Unknown
+    }
+}
+
+/// The newest rows of one event name in the window.
+async fn newest(
+    ctx: &AppContext,
+    workspace_id: Uuid,
+    since: DateTime<chrono::FixedOffset>,
+    select: sea_orm::Select<api_events::Entity>,
+    name: &str,
+) -> Result<Vec<api_events::Model>, YorishiroError> {
+    select
+        .filter(api_events::Column::WorkspaceId.eq(workspace_id))
+        .filter(api_events::Column::CreatedAt.gte(since))
+        .filter(api_events::Column::EventName.eq(name))
+        .order_by_desc(api_events::Column::CreatedAt)
+        .order_by_desc(api_events::Column::Id)
+        .limit(EVENT_LIMIT)
+        .all(&ctx.db)
+        .await
+        .internal()
 }
 
 pub(crate) async fn health_for_actor(
@@ -114,57 +238,42 @@ pub(super) async fn observe(
         .query_timeout_ms;
     let since =
         crate::data::time::database_instant(now - chrono::Duration::seconds(WINDOW_SECONDS));
-    let events = api_events::Entity::find()
-        .filter(api_events::Column::WorkspaceId.eq(workspace_id))
-        .filter(api_events::Column::CreatedAt.gte(since))
-        .filter(api_events::Column::EventName.is_in([
-            QUERY_JOB,
-            DISPATCH_EVENT,
-            EmbeddingSyncArgs::JOB_NAME,
-        ]))
-        .order_by_desc(api_events::Column::CreatedAt)
-        .order_by_desc(api_events::Column::Id)
-        .limit(EVENT_LIMIT)
-        .all(&ctx.db)
-        .await
-        .internal()?;
+    let attempts = newest(
+        ctx,
+        workspace_id,
+        since,
+        api_events::Entity::find(),
+        QUERY_JOB,
+    )
+    .await?;
+    let documents = newest(
+        ctx,
+        workspace_id,
+        since,
+        api_events::Entity::find(),
+        EmbeddingSyncArgs::JOB_NAME,
+    )
+    .await?;
+    // Document dispatches name a lifecycle row and query dispatches do not, so documents cannot crowd queries out.
+    let lifecycles = sea_orm::QueryTrait::into_query(
+        queue_job_lifecycles::Entity::find()
+            .select_only()
+            .column(queue_job_lifecycles::Column::Id)
+            .filter(queue_job_lifecycles::Column::WorkspaceId.eq(workspace_id)),
+    );
+    let dispatches = newest(
+        ctx,
+        workspace_id,
+        since,
+        api_events::Entity::find().filter(api_events::Column::JobId.not_in_subquery(lifecycles)),
+        DISPATCH_EVENT,
+    )
+    .await?;
 
-    let queries = JobFigures::of(&events, QUERY_JOB);
-    let documents = JobFigures::of(&events, EmbeddingSyncArgs::JOB_NAME);
-    let started: std::collections::HashSet<Uuid> = events
-        .iter()
-        .filter(|event| event.event_name == QUERY_JOB)
-        .filter_map(|event| event.job_id)
-        .collect();
-    let overdue =
-        chrono::Duration::milliseconds(i64::try_from(query_timeout_ms).unwrap_or(i64::MAX));
-    // A query publishes under its request ID, which is also its job ID; document dispatches name a lifecycle instead.
-    let not_started: Vec<&api_events::Model> = events
-        .iter()
-        .filter(|event| event.event_name == DISPATCH_EVENT && is_query_dispatch(event))
-        .filter(|event| event.job_id.is_some_and(|id| !started.contains(&id)))
-        .collect();
-
-    let latest_finished = queries.last_success_at.max(queries.last_failure_at);
-    let waiting_unanswered = not_started.iter().any(|event| {
-        let at = event.created_at.to_utc();
-        now.signed_duration_since(at) > overdue && latest_finished.is_none_or(|done| done < at)
-    });
-    let state = if waiting_unanswered {
-        HealthState::NotPickedUp
-    } else if queries.last_failure_at.is_some()
-        && queries.last_failure_at >= queries.last_success_at
-    {
-        HealthState::Failing
-    } else if let Some(latency) = queries.last_success_latency_ms {
-        if u64::try_from(latency).unwrap_or(0) > query_timeout_ms / 2 {
-            HealthState::Slow
-        } else {
-            HealthState::Healthy
-        }
-    } else {
-        HealthState::Unknown
-    };
+    let mut queries = JobFigures::of(&attempts);
+    let seen = submissions(&mut queries, &attempts, &dispatches, now.to_utc());
+    let state = state_of(&queries, &seen, query_timeout_ms);
+    let documents = JobFigures::of(&documents);
 
     let pending_documents = queue_job_lifecycles::Entity::find()
         .filter(queue_job_lifecycles::Column::WorkspaceId.eq(workspace_id))
@@ -190,15 +299,10 @@ pub(super) async fn observe(
         state,
         query_timeout_ms,
         queries,
-        queries_not_started: not_started.len() as u64,
+        queries_not_started: seen.not_started,
+        queries_not_accepted: seen.not_accepted,
         documents,
         pending_documents,
         failed_documents,
     })
-}
-
-fn is_query_dispatch(event: &api_events::Model) -> bool {
-    event.resources[0]["detail"]["dispatch_id"]
-        .as_str()
-        .is_some_and(|id| event.job_id.is_some_and(|job| job.to_string() == id))
 }
