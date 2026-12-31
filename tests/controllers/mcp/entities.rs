@@ -174,6 +174,62 @@ async fn update_entity_rejects_misspelled_conflict_guard() {
 }
 
 #[tokio::test]
+async fn patch_entity_fills_fields_a_newer_schema_version_added() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let mut schema = json!({"name": "note", "entity_types": {"note": {"fields": {
+            "title": {"type": "string", "required": true}
+        }}}});
+        crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
+        let id = crate::requests::fixtures::create_entity(
+            &request,
+            &auth,
+            &json!({"entity_type": "note", "data": {"title": "release on Friday"}}),
+        )
+        .await["entity_id"]
+            .clone();
+        schema["entity_types"]["note"]["fields"]["topic"] = json!({"type": "string"});
+        schema["entity_types"]["note"]["fields"]["owner"] =
+            json!({"type": "string", "required": true});
+        crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
+
+        let session = initialize(&request).await;
+        let patch = async |arguments: Value| {
+            call_tool(
+                &request,
+                &session,
+                &tenant.api_key,
+                "patch_entity",
+                arguments,
+            )
+            .await
+        };
+        // Without the option the stored version still decides which fields exist.
+        let stored = patch(json!({"entity_id": id, "topic": "release"})).await;
+        assert!(stored.to_string().contains("topic"), "{stored}");
+        assert_eq!(stored["result"]["isError"], true, "{stored}");
+        // A required field of the active version cannot be left out.
+        let partial =
+            patch(json!({"entity_id": id, "to_active_schema": true, "topic": "release"})).await;
+        assert_eq!(partial["result"]["isError"], true, "{partial}");
+        assert!(partial.to_string().contains("owner"), "{partial}");
+
+        let filled = patch(json!({
+            "entity_id": id, "to_active_schema": true, "topic": "release", "owner": "ops"
+        }))
+        .await;
+        let filled = tool_result_json(&filled);
+        assert_eq!(filled["schema_version"], 2, "{filled}");
+        assert_eq!(
+            filled["data"],
+            json!({"title": "release on Friday", "topic": "release", "owner": "ops"})
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn migration_previews_and_fills_required_array_item_fields() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;

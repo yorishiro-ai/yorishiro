@@ -553,6 +553,8 @@ pub struct UpdateEntityInput {
 pub(crate) enum EntityDataUpdate {
     Replace(Value),
     Merge(serde_json::Map<String, Value>),
+    /// A merge validated against the active schema version, which the entity then claims.
+    MergeIntoActive(serde_json::Map<String, Value>),
 }
 
 /// A write that also changes the schema version an entity claims, as fill-defaults and undo do.

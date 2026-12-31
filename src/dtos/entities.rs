@@ -72,6 +72,9 @@ pub(crate) struct UpdateEntityRequest {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct PatchEntityParams {
+    /// Validate the result against the active schema version and move the entity to it, so fields that version added can be written.
+    #[serde(default)]
+    pub(crate) to_active_schema: bool,
     #[schemars(description = ENTITY_PRECONDITION_DESCRIPTION)]
     pub(crate) expected_updated_at: Option<DateTime<Utc>>,
 }

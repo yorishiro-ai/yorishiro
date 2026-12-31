@@ -270,6 +270,25 @@ fn stale_basis_after(
     }
 }
 
+/// The active schema when the write moves the entity to it, else the version the entity is stored at.
+async fn schema_to_write(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    existing: &EntityRecord,
+    into_active: bool,
+) -> Result<schema_schemas::SchemaRecord, YorishiroError> {
+    if into_active {
+        return schema_schemas::get_workspace_schema_locked(conn, workspace_id).await;
+    }
+    schema_schemas::get_exact_version(
+        conn,
+        workspace_id,
+        existing.schema_id,
+        existing.schema_version,
+    )
+    .await
+}
+
 pub(super) async fn write_update(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -302,19 +321,14 @@ pub(super) async fn write_update(
             ),
         });
     }
-    let schema = schema_schemas::get_exact_version(
-        conn,
-        workspace_id,
-        existing.schema_id,
-        existing.schema_version,
-    )
-    .await?;
+    let into_active = matches!(&change, EntityDataUpdate::MergeIntoActive(_));
+    let schema = schema_to_write(conn, workspace_id, &existing, into_active).await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
     let conditional =
-        expected_updated_at.is_some() || matches!(&change, EntityDataUpdate::Merge(_));
+        expected_updated_at.is_some() || !matches!(&change, EntityDataUpdate::Replace(_));
     let data = match change {
         EntityDataUpdate::Replace(data) => data,
-        EntityDataUpdate::Merge(patch) => {
+        EntityDataUpdate::Merge(patch) | EntityDataUpdate::MergeIntoActive(patch) => {
             let mut data = existing.data.clone();
             merge_patch(&mut data, patch);
             data
@@ -352,6 +366,14 @@ pub(super) async fn write_update(
         stale_basis,
         ..Default::default()
     };
+    if into_active {
+        active.schema_id = ActiveValue::Set(
+            schema
+                .schema_body_id
+                .or_internal("schema body is missing")?,
+        );
+        active.schema_version = ActiveValue::Set(schema.version);
+    }
     if let Some(provenance) = provenance {
         active.provenance = ActiveValue::Set(Some(serde_json::to_value(provenance).internal()?));
     }

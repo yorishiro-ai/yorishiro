@@ -96,7 +96,11 @@ async fn patch_entity(
         &ctx,
         &actor,
         entity_id,
-        EntityDataUpdate::Merge(patch),
+        if params.to_active_schema {
+            EntityDataUpdate::MergeIntoActive(patch)
+        } else {
+            EntityDataUpdate::Merge(patch)
+        },
         None,
         params.expected_updated_at,
     )
