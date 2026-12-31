@@ -37,7 +37,6 @@ db_enum! {
         Denied = "denied",
         Cancelled = "cancelled",
         Unavailable = "unavailable",
-        Timeout = "timeout",
     }
 }
 

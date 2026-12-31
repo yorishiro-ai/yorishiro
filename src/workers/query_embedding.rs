@@ -91,6 +91,8 @@ async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), Yoris
     let started = Instant::now();
     record_event(ctx, event(None)).await;
     let result = store_answer(ctx, &request).instrument(span).await;
+    // Taken before the trail write below, which can lag the answer the caller reads.
+    let answered = serde_json::json!([{"detail":{"answered_ms": crate::data::time::now().timestamp_millis()}}]);
     let (outcome, error) = match &result {
         Ok(true) => (TrailOutcome::Success, None),
         Ok(false) => (TrailOutcome::Cancelled, None),
@@ -103,6 +105,7 @@ async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), Yoris
         ctx,
         event(Some(outcome))
             .with_error(error)
+            .with_resources(answered)
             .with_latency(started.elapsed()),
     )
     .await;
@@ -251,6 +254,7 @@ pub async fn embed_query(
         ),
     )
     .await;
+    let timed_out = delivery.is_err();
     let (outcome, failure) = match delivery {
         Ok(Ok(Some(_))) => (TrailOutcome::Success, None),
         Ok(Ok(None)) => (
@@ -262,7 +266,7 @@ pub async fn embed_query(
             Some(format!("could not enqueue the query embedding: {error}")),
         ),
         Err(_) => (
-            TrailOutcome::Timeout,
+            TrailOutcome::Unavailable,
             Some("query embedding submission timed out; queue delivery is uncertain".to_owned()),
         ),
     };
@@ -285,13 +289,13 @@ pub async fn embed_query(
             None,
         )
         .with_invoker(args.invoked_by)
-        .with_resources(serde_json::json!([{"detail":{"dispatch_id": request_id}}]))
+        .with_resources(serde_json::json!([{"detail":{"dispatch_id": request_id, "deadline_ms": deadline_at.timestamp_millis()}}]))
         .with_latency(dispatch_started.elapsed()),
     )
     .await;
     if let Some(message) = failure {
         // A submission that outlasts the caller's own deadline is a slow queue, which the caller can retry.
-        if outcome == TrailOutcome::Timeout && Instant::now() >= deadline {
+        if timed_out && Instant::now() >= deadline {
             return Err(YorishiroError::ProviderBusy {
                 message: format!("the query embedding could not be queued within {timeout_ms} ms"),
                 retry_after: RETRY_AFTER,

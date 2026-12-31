@@ -41,8 +41,7 @@ The default polling interval is `1min` for pull requests and workflows, and `--i
 
 ## Merge strategy
 
-Prefer a merge commit to keep measurements and CI evidence in `develop`'s history.
-Squash a single mechanical change, such as a dependency bump or a CI action update.
+Squash merge pull requests into `develop`; do not rebase merge them.
 
 ## Versioning
 

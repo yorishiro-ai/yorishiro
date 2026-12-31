@@ -658,6 +658,72 @@ pub(crate) async fn get_for_actor(
     Ok(record)
 }
 
+/// The most records one batch read returns.
+const MAX_BATCH_GET: usize = 100;
+
+/// Why one entity of a batch read is missing from it.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct EntityReadFailure {
+    code: &'static str,
+    message: String,
+}
+
+/// What a batch read got for one requested ID: the record or the reason there is none.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct EntityReadOutcome {
+    entity_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entity: Option<EntityRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<EntityReadFailure>,
+}
+
+/// Reads each ID with the authorization of a single read, so a batch shows nothing a single read would not.
+/// A missing or refused entity is reported in its place; any other failure fails the whole call.
+pub(crate) async fn get_many_for_actor(
+    ctx: &loco_rs::app::AppContext,
+    actor: &crate::models::access_keys::AuthContext,
+    ids: Vec<Uuid>,
+    omit_data: bool,
+) -> Result<Vec<EntityReadOutcome>, YorishiroError> {
+    if ids.is_empty() || ids.len() > MAX_BATCH_GET {
+        return Err(YorishiroError::invalid_input(
+            format!("entity_ids must hold 1 to {MAX_BATCH_GET} IDs"),
+            "split the IDs over several calls",
+        ));
+    }
+    let mut outcomes = Vec::with_capacity(ids.len());
+    for entity_id in ids {
+        let (entity, error) = match get_for_actor(ctx, actor, entity_id).await {
+            Ok(mut record) => {
+                if omit_data {
+                    record.keep_lapsed_quotes();
+                    record.data = Json::Null;
+                }
+                (Some(record), None)
+            }
+            Err(
+                error @ (YorishiroError::NotFound { .. }
+                | YorishiroError::AccessDenied { .. }
+                | YorishiroError::WorkspaceAccessDenied),
+            ) => (
+                None,
+                Some(EntityReadFailure {
+                    code: error.trail_code(),
+                    message: error.trail_message(),
+                }),
+            ),
+            Err(error) => return Err(error),
+        };
+        outcomes.push(EntityReadOutcome {
+            entity_id,
+            entity,
+            error,
+        });
+    }
+    Ok(outcomes)
+}
+
 pub(crate) async fn create_for_actor(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,

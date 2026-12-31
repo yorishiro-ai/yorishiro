@@ -55,6 +55,7 @@ pub(crate) use operations::list_for_actor;
 pub(crate) use operations::page_for_actor;
 pub(crate) use operations::update_if_token_matches;
 pub(crate) use operations::{BulkPatchInput, bulk_patch_for_actor};
+pub(crate) use operations::{EntityReadOutcome, get_many_for_actor};
 pub(crate) use operations::{SchemaVersion, insert_entity};
 pub(crate) use operations::{delete_counting, delete_for_actor, update_for_actor};
 

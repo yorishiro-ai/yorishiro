@@ -297,3 +297,18 @@ pub(crate) struct PreviewThinningRequest {
     /// The provenance the rewrite would store; omit to keep the stored one.
     pub(crate) provenance: Option<entity_entities::EntityProvenance>,
 }
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GetEntitiesRequest {
+    /// The entities to read, at least one and at most 100. Results keep this order.
+    pub(crate) entity_ids: Vec<Uuid>,
+    /// Omit the entity data from each record.
+    #[serde(default)]
+    pub(crate) omit_data: bool,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct GetEntitiesResponse {
+    pub(crate) results: Vec<entity_entities::EntityReadOutcome>,
+}

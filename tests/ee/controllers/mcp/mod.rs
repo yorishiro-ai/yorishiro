@@ -69,6 +69,10 @@ async fn tool_names_match_the_policy_action_catalog() {
         // A page of the entity listing authorizes as ListEntities.
         expected.insert("list_entity_page".to_owned());
         expected.insert("observe_workspace_inbox".to_owned());
+        // Batch reads authorize as GetEntity, the cross search and its health report as SearchEntities.
+        expected.insert("get_entities".to_owned());
+        expected.insert("search_entities_across".to_owned());
+        expected.insert("get_embedding_health".to_owned());
         // Scene arrivals authorize as RecordEntityReference and GetEntityReferenceSummary.
         expected.insert("record_scene_arrival".to_owned());
         expected.insert("get_scene_arrival_summary".to_owned());
