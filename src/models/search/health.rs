@@ -125,42 +125,35 @@ struct Submissions {
 }
 
 /// Adds the queries that timed out to `queries` and returns what happened to the submissions.
-/// `recent` are the newest attempts; `sampled_attempts` are those of the sampled submissions, so none of them loses its attempt.
+/// `attempts` include those of every sampled submission, so none of them loses its attempt.
 fn submissions(
     queries: &mut JobFigures,
-    recent: &[api_events::Model],
-    sampled_attempts: &[api_events::Model],
+    attempts: &[api_events::Model],
     dispatches: &[api_events::Model],
     now: DateTime<Utc>,
 ) -> Submissions {
-    let mut latest_finished = None;
-    for event in recent
-        .iter()
-        .filter(|event| event.phase == TrailPhase::Completed.as_db_str())
-    {
-        let at = event.created_at.to_utc();
-        latest_finished = latest_finished.max(Some(at));
-        // The worker reports a result nobody was still waiting for as cancelled.
-        if event.outcome.as_deref() == Some(TrailOutcome::Cancelled.as_db_str()) {
-            queries.time_out(at);
-        }
-    }
     let mut started = std::collections::HashSet::new();
     let mut finished = std::collections::HashMap::new();
-    for event in sampled_attempts {
-        let Some(job_id) = event.job_id else { continue };
-        started.insert(job_id);
+    let mut latest_finished = None;
+    for event in attempts {
+        started.extend(event.job_id);
         if event.phase == TrailPhase::Completed.as_db_str() {
             let at = event.created_at.to_utc();
-            let answered = event.resources[0]["detail"]["answered_ms"]
-                .as_i64()
-                .and_then(DateTime::from_timestamp_millis)
-                .unwrap_or(at);
-            let failed = !matches!(
-                event.outcome.as_deref().map(TrailOutcome::from_db_str),
-                Some(Some(TrailOutcome::Success | TrailOutcome::Cancelled))
-            );
-            finished.insert(job_id, (at, answered, failed));
+            latest_finished = latest_finished.max(Some(at));
+            // The worker reports a result nobody was still waiting for as cancelled.
+            let cancelled = event.outcome.as_deref() == Some(TrailOutcome::Cancelled.as_db_str());
+            if cancelled {
+                queries.time_out(at);
+            }
+            if let Some(job_id) = event.job_id {
+                let answered = event.resources[0]["detail"]["answered_ms"]
+                    .as_i64()
+                    .and_then(DateTime::from_timestamp_millis)
+                    .unwrap_or(at);
+                let failed = !cancelled
+                    && event.outcome.as_deref() != Some(TrailOutcome::Success.as_db_str());
+                finished.insert(job_id, (at, answered, failed));
+            }
         }
     }
     let mut seen = Submissions {
@@ -300,7 +293,7 @@ async fn observe(ctx: &AppContext, workspace_id: Uuid) -> Result<EmbeddingHealth
     )
     .await?;
 
-    let recent = newest(
+    let mut attempts = newest(
         ctx,
         workspace_id,
         since,
@@ -308,8 +301,9 @@ async fn observe(ctx: &AppContext, workspace_id: Uuid) -> Result<EmbeddingHealth
         QUERY_JOB,
     )
     .await?;
+    let truncated = is_truncated(&attempts);
     // The newest attempts can miss a sampled submission's, so those are also read by job.
-    let sampled_attempts = api_events::Entity::find()
+    let sampled = api_events::Entity::find()
         .filter(api_events::Column::WorkspaceId.eq(workspace_id))
         .filter(api_events::Column::CreatedAt.gte(since))
         .filter(api_events::Column::EventName.eq(QUERY_JOB))
@@ -317,18 +311,16 @@ async fn observe(ctx: &AppContext, workspace_id: Uuid) -> Result<EmbeddingHealth
         .all(&ctx.db)
         .await
         .internal()?;
+    attempts.extend(sampled);
+    // Newest first, with a row both reads returned kept once.
+    attempts.sort_unstable_by_key(|event| std::cmp::Reverse((event.created_at, event.id)));
+    attempts.dedup_by_key(|event| event.id);
 
     let mut queries = JobFigures {
-        truncated: is_truncated(&recent),
-        ..JobFigures::of(&recent)
+        truncated,
+        ..JobFigures::of(&attempts)
     };
-    let seen = submissions(
-        &mut queries,
-        &recent,
-        &sampled_attempts,
-        &dispatches,
-        now.to_utc(),
-    );
+    let seen = submissions(&mut queries, &attempts, &dispatches, now.to_utc());
     let state = state_of(&queries, &seen, query_timeout_ms);
     let documents = JobFigures {
         truncated: is_truncated(&documents),
