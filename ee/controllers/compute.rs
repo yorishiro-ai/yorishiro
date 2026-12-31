@@ -168,15 +168,46 @@ pub fn routes() -> Routes {
     Routes::new()
         .tag("enterprise")
         .prefix("api/compute")
-        .add("/nodes", post_with(register, |op| op.id("RegisterComputeNode")))
-        .add("/nodes/{node_id}", get_with(availability, |op| op.id("GetComputeNode")))
-        .add("/nodes/renew", post_with(renew, |op| op.id("RenewComputeNode")))
-        .add("/nodes/stop", post_with(stop, |op| op.id("StopComputeNode")))
-        .add("/nodes/rejoin", post_with(rejoin, |op| op.id("RejoinComputeNode")))
-        .add("/nodes/remove", post_with(remove, |op| op.id("RemoveComputeNode")))
-        .add("/chunks/next", post_with(next, |op| op.id("FindReindexChunk")))
-        .add("/chunks/{chunk_id}/claim", post_with(claim, |op| op.id("ClaimReindexChunk")))
-        .add("/chunks/fail", post_with(fail, |op| op.id("FailReindexChunk")))
+        .add(
+            "/nodes",
+            post_with(register, |op| op.id("RegisterComputeNode")),
+        )
+        .add(
+            "/nodes/{node_id}",
+            get_with(availability, |op| op.id("GetComputeNode")),
+        )
+        .add(
+            "/nodes/renew",
+            post_with(renew, |op| op.id("RenewComputeNode")),
+        )
+        .add(
+            "/nodes/stop",
+            post_with(stop, |op| op.id("StopComputeNode")),
+        )
+        .add(
+            "/nodes/rejoin",
+            post_with(rejoin, |op| op.id("RejoinComputeNode")),
+        )
+        .add(
+            "/nodes/remove",
+            post_with(remove, |op| op.id("RemoveComputeNode")),
+        )
+        .add(
+            "/chunks/next",
+            post_with(next, |op| op.id("FindReindexChunk")),
+        )
+        .add(
+            "/chunks/{chunk_id}/claim",
+            post_with(claim, |op| op.id("ClaimReindexChunk")),
+        )
+        .add(
+            "/chunks/fail",
+            post_with(fail, |op| op.id("FailReindexChunk")),
+        )
         // A full chunk of high-dimensional vectors can exceed Axum's default JSON limit.
-        .add("/chunks/submit", post_with(submit, |op| op.id("SubmitReindexChunk")).layer(DefaultBodyLimit::max(8 * 1024 * 1024)))
+        .add(
+            "/chunks/submit",
+            post_with(submit, |op| op.id("SubmitReindexChunk"))
+                .layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
 }

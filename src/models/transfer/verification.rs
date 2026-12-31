@@ -100,7 +100,7 @@ impl EntityManifest {
         })
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.sha256_by_entity_id.len()
     }
 
