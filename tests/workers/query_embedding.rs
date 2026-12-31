@@ -312,6 +312,14 @@ async fn timed_out_submission_cannot_be_answered_by_a_late_delivery() {
             ));
             deliver_stale_request(&ctx, tenant.workspace_id, request_id).await;
             assert!(Requests::find_by_id(request_id).one(&ctx.db).await.unwrap().is_none());
+            let health = request
+                .get("/api/search/health")
+                .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+                .await;
+            health.assert_status_ok();
+            let health = health.json::<serde_json::Value>();
+            assert_eq!(health["queries_not_accepted"], 1, "{health}");
+            assert_eq!(health["state"], "failing", "{health}");
         },
     ).await;
 }
