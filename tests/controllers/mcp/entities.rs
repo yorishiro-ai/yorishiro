@@ -221,6 +221,19 @@ async fn patch_entity_fills_fields_a_newer_schema_version_added() {
         .await;
         let filled = tool_result_json(&filled);
         assert_eq!(filled["schema_version"], 2, "{filled}");
+
+        // A field the active version dropped must be removed before the entity can claim it.
+        schema["entity_types"]["note"]["fields"]
+            .as_object_mut()
+            .unwrap()
+            .remove("topic");
+        crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
+        let kept = patch(json!({"entity_id": id, "to_active_schema": true})).await;
+        assert_eq!(kept["result"]["isError"], true, "{kept}");
+        assert!(kept.to_string().contains("topic"), "{kept}");
+        let dropped =
+            patch(json!({"entity_id": id, "to_active_schema": true, "topic": null})).await;
+        assert_eq!(tool_result_json(&dropped)["schema_version"], 3, "{dropped}");
         assert_eq!(
             filled["data"],
             json!({"title": "release on Friday", "topic": "release", "owner": "ops"})

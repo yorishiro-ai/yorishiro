@@ -270,6 +270,24 @@ fn stale_basis_after(
     }
 }
 
+/// Refuse a write whose caller read an older state of the entity.
+fn require_unchanged(
+    existing: &EntityRecord,
+    expected_updated_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<(), YorishiroError> {
+    if let Some(expected) = expected_updated_at
+        && existing.updated_at != expected
+    {
+        return Err(YorishiroError::Conflict {
+            message: format!(
+                "entity '{}' changed while it was being edited (it is now {}); re-read it and retry",
+                existing.id, existing.updated_at
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// The active schema when the write moves the entity to it, else the version the entity is stored at.
 async fn schema_to_write(
     conn: &impl ConnectionTrait,
@@ -311,16 +329,7 @@ pub(super) async fn write_update(
     let current_token = row.embedding_sync_token.clone();
     let previous_basis = row.stale_basis;
     let existing = EntityRecord::from(row);
-    if let Some(expected) = expected_updated_at
-        && existing.updated_at != expected
-    {
-        return Err(YorishiroError::Conflict {
-            message: format!(
-                "entity '{id}' changed while it was being edited (it is now {}); re-read it and retry",
-                existing.updated_at
-            ),
-        });
-    }
+    require_unchanged(&existing, expected_updated_at)?;
     let into_active = matches!(&change, EntityDataUpdate::MergeIntoActive(_));
     let schema = schema_to_write(conn, workspace_id, &existing, into_active).await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
@@ -334,7 +343,13 @@ pub(super) async fn write_update(
             data
         }
     };
-    validate_stored_data(entity_type_def, &data, &existing.data)?;
+    // Claiming the active version means conforming to it, stored keys included.
+    let tolerated = if into_active {
+        &Value::Null
+    } else {
+        &existing.data
+    };
+    validate_stored_data(entity_type_def, &data, tolerated)?;
     if let Some(provenance) = &provenance {
         provenance.require_grounds_to_replace(existing.provenance.as_ref())?;
         provenance.require_quotes_in(&data, existing.provenance.as_ref())?;
