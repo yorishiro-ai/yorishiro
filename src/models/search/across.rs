@@ -5,8 +5,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::{
-    ObservationScope, SearchHit, SearchIndex, SearchInfo, SearchObservation, SearchQuery,
-    SearchResponse, run_workspace,
+    ObservationScope, SearchHit, SearchIndex, SearchInfo, SearchMode, SearchObservation,
+    SearchQuery, SearchResponse, run_workspace,
 };
 use crate::error::YorishiroError;
 use crate::models::access_keys::AuthContext;
@@ -83,7 +83,7 @@ struct WorkspaceResult {
     hits: Vec<SearchHit>,
     /// Absent when nothing in the workspace was ranked by meaning.
     embedding: Option<(String, crate::services::embedding::VectorSource, usize)>,
-    /// Whether the workspace returned hits that carry no distance.
+    /// Whether the workspace was searched by keyword, which has no distance.
     unranked: bool,
 }
 
@@ -196,6 +196,7 @@ async fn search_one(
             return Ok(result);
         }
     };
+    result.unranked = mode == SearchMode::Keyword;
     let health = match reason {
         Some(_) => Some(super::health::observe(ctx, workspace_id).await?),
         None => None,
@@ -215,7 +216,6 @@ async fn search_one(
         };
         let mut response = SearchResponse::new(found, scope, mode, reason, None);
         response.search.embedding_health.clone_from(&health);
-        result.unranked |= response.hits.iter().any(|hit| hit.distance.is_none());
         result.hits.append(&mut response.hits);
         result.scopes.push(AcrossScope {
             workspace_id,

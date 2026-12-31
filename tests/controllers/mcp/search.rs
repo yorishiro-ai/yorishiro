@@ -301,6 +301,13 @@ async fn batch_read_cross_search_and_embedding_health() {
         assert_eq!(limited["hits"].as_array().unwrap().len(), 1, "{limited}");
         assert_eq!(limited["scopes"][2]["error"]["code"], "access_denied");
 
+        let words = serde_json::json!({
+            "query_text": "nothing", "workspace_ids": [first], "mode": "keyword"
+        });
+        let none = call(&other.api_key, "search_entities_across", words).await;
+        assert_eq!(none["hits"].as_array().unwrap().len(), 0, "{none}");
+        assert_eq!(none["distances_comparable"], false, "{none}");
+
         let health = request
             .get("/api/search/health")
             .add_header("Authorization", &auth)
