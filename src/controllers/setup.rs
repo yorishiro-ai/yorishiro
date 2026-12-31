@@ -17,11 +17,8 @@ use crate::dtos::setup::{SetupRequest, SetupResponse, SetupStatusResponse};
 use crate::models::{tenancy, tenant_tenants};
 
 async fn status(State(ctx): State<AppContext>) -> Result<Json<SetupStatusResponse>, ApiError> {
-    let setup_required = if tenant_policy::cap(&ctx)?.is_some() {
-        tenant_tenants::count_tenants(&ctx.db).await? == 0
-    } else {
-        false
-    };
+    let setup_required =
+        tenant_policy::cap(&ctx)?.is_some() && tenant_tenants::count_tenants(&ctx.db).await? == 0;
     Ok(Json(SetupStatusResponse { setup_required }))
 }
 

@@ -3,7 +3,7 @@ resolver = "2"
 exclude = ["patches/loco-rs/source"]
 
 [workspace.package]
-rust-version = "1.100.0"
+rust-version = "1.101.0"
 
 # Rust lints also run in ordinary builds.
 # The strict Clippy targets use `-D warnings`.
@@ -101,14 +101,14 @@ sea-orm-migration = { version = "2.0.4", features = [
 # Compile every supported queue backend so operators can select SQLite, PostgreSQL, or Redis at runtime.
 loco-rs = { version = "=1.4.0", default-features = false, features = ["cli", "with-db", "auth", "db-sqlite", "db-postgres", "worker_redis", "compression"] }
 axum = { version = "0.8.9" }
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 chrono-tz = "0.10.4"
-reqwest = { version = "0.13.5", features = ["json", "rustls", "form"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.157" }
+reqwest = { version = "0.13.6", features = ["json", "rustls", "form"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.158" }
 serial_test = { version = "4.0.1" }
-tracing = { version = "0.1.44" }
-tracing-subscriber = { version = "0.3.23", features = ["json"] }
+tracing = { version = "0.1.45" }
+tracing-subscriber = { version = "0.3.24", features = ["json"] }
 sea-orm = { version = "2.0.4", features = [
   "sqlx-sqlite",
   "sqlx-postgres",
@@ -117,8 +117,8 @@ sea-orm = { version = "2.0.4", features = [
   "postgres-vector",
   "with-bigdecimal",
 ] }
-uuid = { version = "1.29.0", features = ["v4", "v7", "serde"] }
-redis = { version = "1.8.4", features = ["aio", "tokio-comp"] }
+uuid = { version = "1.30.1", features = ["v4", "v7", "serde"] }
+redis = { version = "1.8.6", features = ["aio", "tokio-comp"] }
 
 [dependencies]
 loco-rs = { workspace = true }
@@ -127,7 +127,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror = "2"
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
-tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "time", "macros", "sync", "fs", "io-util"] }
+tokio = { version = "1.55.1", features = ["rt", "rt-multi-thread", "time", "macros", "sync", "fs", "io-util"] }
 futures = "0.3.34"
 hex = "0.4.3"
 axum.workspace = true
@@ -136,11 +136,11 @@ sea-orm.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 uuid.workspace = true
-aws-lc-rs = "1.19.0"
-ipnet = { version = "2.12.2", features = ["serde"] }
+aws-lc-rs = "1.20.0"
+ipnet = { version = "2.12.3", features = ["serde"] }
 # The application builds schemas locally and does not resolve external references.
-jsonschema = { version = "0.65.0", default-features = false, features = ["idna"] }
-rmcp = { version = "3.13.0", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
+jsonschema = { version = "0.68.0", default-features = false, features = ["idna"] }
+rmcp = { version = "3.17.1", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3", features = ["uuid1", "chrono04"] }
 # OpenAI-compatible embedding clients use HTTP.
 reqwest.workspace = true

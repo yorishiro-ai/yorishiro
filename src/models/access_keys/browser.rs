@@ -347,12 +347,12 @@ fn approval_hash(ticket: &str, request: &str) -> Vec<u8> {
 
 async fn consume_code(txn: &DatabaseTransaction, id: Uuid) -> Result<(), YorishiroError> {
     if Entity::delete_by_id(id)
-            // The code may expire between the active check and this delete.
-            .filter(Column::ExpiresAt.gt(crate::data::time::now().fixed_offset()))
-            .exec(txn)
-            .await
-            .internal()?
-            .rows_affected
+        // The code may expire between the active check and this delete.
+        .filter(Column::ExpiresAt.gt(crate::data::time::now().fixed_offset()))
+        .exec(txn)
+        .await
+        .internal()?
+        .rows_affected
         == 0
     {
         return Err(YorishiroError::Unauthenticated);

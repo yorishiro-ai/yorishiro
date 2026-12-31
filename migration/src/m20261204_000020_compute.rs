@@ -224,7 +224,11 @@ async fn up_compute_chunks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                         .integer()
                         .not_null(),
                 )
-                .col(ColumnDef::new(Alias::new("model_version")).text().not_null())
+                .col(
+                    ColumnDef::new(Alias::new("model_version"))
+                        .text()
+                        .not_null(),
+                )
                 .col(helpers::json_col(manager, Alias::new("split")).not_null())
                 .col(ColumnDef::new(Alias::new("status")).text().not_null())
                 .col(helpers::uuid_col(manager, Alias::new("claimed_node_id")))

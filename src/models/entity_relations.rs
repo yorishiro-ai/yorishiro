@@ -929,14 +929,12 @@ fn stale_condition() -> sea_orm::Condition {
                 .add(
                     sea_orm::Condition::all()
                         .add(Expr::col((Entity, Column::ReferenceBasis)).is_not_null())
-                        .add(
-                            Expr::col((Entity, Column::ReferenceBasis)).eq(
-                                sea_orm::sea_query::Func::coalesce([
-                                    Expr::col((target::Entity, target::Column::StaleBasis)),
-                                    Expr::col((target::Entity, target::Column::UpdatedAt)),
-                                ]),
-                            ),
-                        ),
+                        .add(Expr::col((Entity, Column::ReferenceBasis)).eq(
+                            sea_orm::sea_query::Func::coalesce([
+                                Expr::col((target::Entity, target::Column::StaleBasis)),
+                                Expr::col((target::Entity, target::Column::UpdatedAt)),
+                            ]),
+                        )),
                 ),
         )
         .to_owned();
