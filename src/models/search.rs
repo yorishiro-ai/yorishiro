@@ -369,7 +369,8 @@ pub(crate) async fn search_for_actor(
             })?;
             let mut response = SearchResponse::new(found, scope, mode, reason, control_entity_id);
             if response.search.degraded {
-                response.search.embedding_health = Some(health::observe(ctx, workspace_id).await?);
+                response.search.embedding_health =
+                    health::observe_for_fallback(ctx, workspace_id).await;
             }
             Ok(response)
         }

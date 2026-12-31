@@ -201,7 +201,7 @@ async fn search_one(
     };
     result.unranked = mode == SearchMode::Keyword;
     let health = match reason {
-        Some(_) => Some(super::health::observe(ctx, workspace_id).await?),
+        Some(_) => super::health::observe_for_fallback(ctx, workspace_id).await,
         None => None,
     };
     for (query, mut found) in queries.iter().zip(found) {

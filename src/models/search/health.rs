@@ -79,10 +79,7 @@ struct JobFigures {
 impl JobFigures {
     /// `events` run newest first, so the first of a kind is the latest.
     fn of(events: &[api_events::Model]) -> Self {
-        let mut figures = Self {
-            truncated: is_truncated(events),
-            ..Self::default()
-        };
+        let mut figures = Self::default();
         for event in events
             .iter()
             .filter(|event| event.phase == TrailPhase::Completed.as_db_str())
@@ -126,6 +123,7 @@ struct Submissions {
 }
 
 /// Adds the queries that timed out to `queries` and returns what happened to the submissions.
+/// `attempts` are those of the dispatched jobs, so a sampled submission is never missing its attempt.
 fn submissions(
     queries: &mut JobFigures,
     attempts: &[api_events::Model],
@@ -133,17 +131,19 @@ fn submissions(
     now: DateTime<Utc>,
 ) -> Submissions {
     let mut started = std::collections::HashSet::new();
-    let mut finished = std::collections::HashSet::new();
+    let mut finished = std::collections::HashMap::new();
     let mut latest_finished = None;
     for event in attempts {
         started.extend(event.job_id);
         if event.phase == TrailPhase::Completed.as_db_str() {
-            finished.extend(event.job_id);
-            latest_finished = latest_finished.max(Some(event.created_at.to_utc()));
-            // The worker reports a result nobody was still waiting for as cancelled.
-            if event.outcome.as_deref() == Some(TrailOutcome::Cancelled.as_db_str()) {
-                queries.time_out(event.created_at.to_utc());
+            let at = event.created_at.to_utc();
+            if let Some(job_id) = event.job_id {
+                // The worker reports a result nobody was still waiting for as cancelled.
+                let cancelled =
+                    event.outcome.as_deref() == Some(TrailOutcome::Cancelled.as_db_str());
+                finished.insert(job_id, (at, cancelled));
             }
+            latest_finished = latest_finished.max(Some(at));
         }
     }
     let mut seen = Submissions {
@@ -168,11 +168,16 @@ fn submissions(
         } else if !started.contains(&job_id) {
             seen.not_started += 1;
             seen.unanswered |= now >= deadline && latest_finished.is_none_or(|done| done < at);
-        } else if !finished.contains(&job_id) && now >= deadline {
-            queries.time_out(deadline);
+        } else {
+            match finished.get(&job_id) {
+                // A late answer or failure outlasted the caller as much as a discarded one.
+                Some(&(at, cancelled)) if cancelled || at > deadline => queries.time_out(at),
+                None if now >= deadline => queries.time_out(deadline),
+                _ => {}
+            }
         }
     }
-    queries.truncated |= is_truncated(dispatches);
+    queries.truncated = is_truncated(dispatches);
     seen
 }
 
@@ -226,11 +231,21 @@ pub(crate) async fn health_for_actor(
     observe(ctx, workspace_id).await
 }
 
-/// The caller must already hold permission to search `workspace_id`.
-pub(super) async fn observe(
+/// The report a fallback carries, left out if it cannot be read so the results found are still returned.
+pub(super) async fn observe_for_fallback(
     ctx: &AppContext,
     workspace_id: Uuid,
-) -> Result<EmbeddingHealth, YorishiroError> {
+) -> Option<EmbeddingHealth> {
+    observe(ctx, workspace_id)
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(%workspace_id, %error, "could not read embedding health");
+        })
+        .ok()
+}
+
+/// The caller must already hold permission to search `workspace_id`.
+async fn observe(ctx: &AppContext, workspace_id: Uuid) -> Result<EmbeddingHealth, YorishiroError> {
     let now = crate::data::time::now();
     let query_timeout_ms = crate::data::settings::configured(ctx)
         .internal()?
@@ -238,14 +253,6 @@ pub(super) async fn observe(
         .query_timeout_ms;
     let since =
         crate::data::time::database_instant(now - chrono::Duration::seconds(WINDOW_SECONDS));
-    let attempts = newest(
-        ctx,
-        workspace_id,
-        since,
-        api_events::Entity::find(),
-        QUERY_JOB,
-    )
-    .await?;
     let documents = newest(
         ctx,
         workspace_id,
@@ -270,10 +277,23 @@ pub(super) async fn observe(
     )
     .await?;
 
+    let attempts = api_events::Entity::find()
+        .filter(api_events::Column::WorkspaceId.eq(workspace_id))
+        .filter(api_events::Column::EventName.eq(QUERY_JOB))
+        .filter(api_events::Column::JobId.is_in(dispatches.iter().filter_map(|event| event.job_id)))
+        .order_by_desc(api_events::Column::CreatedAt)
+        .order_by_desc(api_events::Column::Id)
+        .all(&ctx.db)
+        .await
+        .internal()?;
+
     let mut queries = JobFigures::of(&attempts);
     let seen = submissions(&mut queries, &attempts, &dispatches, now.to_utc());
     let state = state_of(&queries, &seen, query_timeout_ms);
-    let documents = JobFigures::of(&documents);
+    let documents = JobFigures {
+        truncated: is_truncated(&documents),
+        ..JobFigures::of(&documents)
+    };
 
     let pending_documents = queue_job_lifecycles::Entity::find()
         .filter(queue_job_lifecycles::Column::WorkspaceId.eq(workspace_id))
