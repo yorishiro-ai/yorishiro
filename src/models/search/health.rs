@@ -151,7 +151,7 @@ fn submissions(
                     .unwrap_or(at);
                 let failed = !cancelled
                     && event.outcome.as_deref() != Some(TrailOutcome::Success.as_db_str());
-                finished.insert(job_id, (answered, failed));
+                finished.insert(job_id, (at, answered, failed));
             }
             latest_finished = latest_finished.max(Some(at));
         }
@@ -181,7 +181,8 @@ fn submissions(
         } else {
             match finished.get(&job_id) {
                 // A failure that arrived late outlasted the caller too; a success was stored while the caller waited.
-                Some(&(answered, true)) if answered > deadline => queries.time_out(answered),
+                // The row's own time orders it against `last_failure_at`, which the same row sets.
+                Some(&(at, answered, true)) if answered > deadline => queries.time_out(at),
                 None if now >= deadline => queries.time_out(deadline),
                 _ => {}
             }

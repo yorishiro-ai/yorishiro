@@ -338,15 +338,32 @@ async fn batch_read_cross_search_and_embedding_health() {
 /// A provider slower than the search waits is reported while it is still working and after it answers.
 #[tokio::test]
 async fn embedding_health_reports_a_query_that_timed_out() {
+    slow_query_times_out(StatusCode::OK).await;
+}
+
+/// A failure that arrives after the search gave up is a timeout, not the latest ordinary failure.
+#[tokio::test]
+async fn embedding_health_reports_a_late_failure_as_a_timeout() {
+    slow_query_times_out(StatusCode::SERVICE_UNAVAILABLE).await;
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn slow_query_times_out(answer: StatusCode) {
     use crate::workers::query_embedding::harness::boot_with_query_worker_and_drain;
 
     let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
         "/embeddings",
-        axum::routing::post(|| async {
+        axum::routing::post(move || async move {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             let mut vector = vec![0.0_f32; 768];
             vector[0] = 1.0;
-            axum::Json(json!({"data": [{"index": 0, "embedding": vector}]}))
+            (
+                answer,
+                axum::Json(json!({"data": [{"index": 0, "embedding": vector}]})),
+            )
         }),
     ))
     .await;
