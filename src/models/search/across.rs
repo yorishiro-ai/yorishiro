@@ -19,7 +19,7 @@ const MAX_ENTITY_TYPES: usize = 10;
 pub(crate) struct AcrossResponse {
     hits: Vec<SearchHit>,
     scopes: Vec<AcrossScope>,
-    /// True when every searched scope ranked by meaning with the same model, endpoint and dimensions.
+    /// True when every searched scope ranked by meaning with the same model, endpoint and query vector.
     /// Only then are `hits` ordered by distance; otherwise they stay grouped in the order of `scopes`.
     distances_comparable: bool,
 }
@@ -81,11 +81,29 @@ fn distinct<T: PartialEq>(
     Ok(kept)
 }
 
+/// What ranked one workspace's hits.
+type Embedding = (
+    String,
+    crate::services::embedding::VectorSource,
+    std::sync::Arc<[f32]>,
+);
+
+/// Query vectors this close came from the same input to the same model, so a different query instruction shows here.
+fn same_space(a: &Embedding, b: &Embedding) -> bool {
+    a.0 == b.0
+        && a.1 == b.1
+        && a.2.len() == b.2.len()
+        && a.2
+            .iter()
+            .zip(b.2.iter())
+            .all(|(x, y)| (x - y).abs() < 1e-3)
+}
+
 struct WorkspaceResult {
     scopes: Vec<AcrossScope>,
     hits: Vec<SearchHit>,
     /// Absent when nothing in the workspace was ranked by meaning.
-    embedding: Option<(String, crate::services::embedding::VectorSource, usize)>,
+    embedding: Option<Embedding>,
     /// Whether the workspace was searched by keyword, which has no distance.
     unranked: bool,
 }
@@ -147,7 +165,7 @@ pub(crate) async fn search_across(
             response.distances_comparable = false;
         }
         if let Some(embedding) = result.embedding
-            && first.get_or_insert_with(|| embedding.clone()) != &embedding
+            && !same_space(first.get_or_insert_with(|| embedding.clone()), &embedding)
         {
             response.distances_comparable = false;
         }

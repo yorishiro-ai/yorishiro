@@ -16,6 +16,8 @@ use crate::models::queue_job_lifecycles::LifecycleStatus;
 use crate::workers::embedding_sync::EmbeddingSyncArgs;
 
 const WINDOW_SECONDS: i64 = 3600;
+/// How long a fallback that already has results waits for the report.
+const FALLBACK_READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// The newest trail rows examined of each kind, so a busy workspace costs no more than a quiet one.
 const EVENT_LIMIT: u64 = 500;
 const QUERY_JOB: &str = "query_embedding";
@@ -123,7 +125,7 @@ struct Submissions {
 }
 
 /// Adds the queries that timed out to `queries` and returns what happened to the submissions.
-/// `attempts` are those of the dispatched jobs, so a sampled submission is never missing its attempt.
+/// `attempts` holds every attempt in the window, so a sampled submission is never missing its attempt.
 fn submissions(
     queries: &mut JobFigures,
     attempts: &[api_events::Model],
@@ -137,11 +139,19 @@ fn submissions(
         started.extend(event.job_id);
         if event.phase == TrailPhase::Completed.as_db_str() {
             let at = event.created_at.to_utc();
+            // The worker reports a result nobody was still waiting for as cancelled.
+            let cancelled = event.outcome.as_deref() == Some(TrailOutcome::Cancelled.as_db_str());
+            if cancelled {
+                queries.time_out(at);
+            }
             if let Some(job_id) = event.job_id {
-                // The worker reports a result nobody was still waiting for as cancelled.
-                let cancelled =
-                    event.outcome.as_deref() == Some(TrailOutcome::Cancelled.as_db_str());
-                finished.insert(job_id, (at, cancelled));
+                let answered = event.resources[0]["detail"]["answered_ms"]
+                    .as_i64()
+                    .and_then(DateTime::from_timestamp_millis)
+                    .unwrap_or(at);
+                let failed = !cancelled
+                    && event.outcome.as_deref() != Some(TrailOutcome::Success.as_db_str());
+                finished.insert(job_id, (answered, failed));
             }
             latest_finished = latest_finished.max(Some(at));
         }
@@ -170,8 +180,8 @@ fn submissions(
             seen.unanswered |= now >= deadline && latest_finished.is_none_or(|done| done < at);
         } else {
             match finished.get(&job_id) {
-                // A late answer or failure outlasted the caller as much as a discarded one.
-                Some(&(at, cancelled)) if cancelled || at > deadline => queries.time_out(at),
+                // A failure that arrived late outlasted the caller too; a success was stored while the caller waited.
+                Some(&(answered, true)) if answered > deadline => queries.time_out(answered),
                 None if now >= deadline => queries.time_out(deadline),
                 _ => {}
             }
@@ -236,12 +246,17 @@ pub(super) async fn observe_for_fallback(
     ctx: &AppContext,
     workspace_id: Uuid,
 ) -> Option<EmbeddingHealth> {
-    observe(ctx, workspace_id)
-        .await
-        .inspect_err(|error| {
+    match tokio::time::timeout(FALLBACK_READ_LIMIT, observe(ctx, workspace_id)).await {
+        Ok(Ok(report)) => Some(report),
+        Ok(Err(error)) => {
             tracing::warn!(%workspace_id, %error, "could not read embedding health");
-        })
-        .ok()
+            None
+        }
+        Err(_) => {
+            tracing::warn!(%workspace_id, "reading embedding health took too long");
+            None
+        }
+    }
 }
 
 /// The caller must already hold permission to search `workspace_id`.
@@ -277,10 +292,11 @@ async fn observe(ctx: &AppContext, workspace_id: Uuid) -> Result<EmbeddingHealth
     )
     .await?;
 
+    // Every attempt in the window, unsampled: a sampled submission must not lose its attempt, and the time bound keeps the read on the creation index.
     let attempts = api_events::Entity::find()
         .filter(api_events::Column::WorkspaceId.eq(workspace_id))
+        .filter(api_events::Column::CreatedAt.gte(since))
         .filter(api_events::Column::EventName.eq(QUERY_JOB))
-        .filter(api_events::Column::JobId.is_in(dispatches.iter().filter_map(|event| event.job_id)))
         .order_by_desc(api_events::Column::CreatedAt)
         .order_by_desc(api_events::Column::Id)
         .all(&ctx.db)

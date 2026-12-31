@@ -150,7 +150,7 @@ struct Found {
     default_filter: Option<Value>,
     excluded: Option<Excluded>,
     /// What ranked the hits: distances compare only between equal values. Absent for keyword search.
-    embedding: Option<(String, VectorSource, usize)>,
+    embedding: Option<(String, VectorSource, std::sync::Arc<[f32]>)>,
 }
 
 /// Embeds the text once and runs every query of one workspace against it.
@@ -193,7 +193,7 @@ async fn search_text(
             let embedding = (
                 embedded.model.clone(),
                 embedded.source.clone(),
-                embedded.vector.len(),
+                std::sync::Arc::<[f32]>::from(embedded.vector.as_slice()),
             );
             let mut found = Vec::with_capacity(queries.len());
             for query in queries {

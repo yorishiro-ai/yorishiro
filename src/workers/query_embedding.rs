@@ -91,6 +91,8 @@ async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), Yoris
     let started = Instant::now();
     record_event(ctx, event(None)).await;
     let result = store_answer(ctx, &request).instrument(span).await;
+    // Taken before the trail write below, which can lag the answer the caller reads.
+    let answered = serde_json::json!([{"detail":{"answered_ms": crate::data::time::now().timestamp_millis()}}]);
     let (outcome, error) = match &result {
         Ok(true) => (TrailOutcome::Success, None),
         Ok(false) => (TrailOutcome::Cancelled, None),
@@ -103,6 +105,7 @@ async fn answer(ctx: &AppContext, args: &QueryEmbeddingArgs) -> Result<(), Yoris
         ctx,
         event(Some(outcome))
             .with_error(error)
+            .with_resources(answered)
             .with_latency(started.elapsed()),
     )
     .await;
