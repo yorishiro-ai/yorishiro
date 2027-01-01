@@ -561,6 +561,7 @@ pub(crate) async fn next_version_row(
 }
 
 /// Refuses a version that changes what omitting a field means, compared with the newest version of the same schema.
+/// An import that appends to an existing schema is held to this too, so replayed history never drops a declaration the schema already holds.
 async fn require_kept_omissions(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

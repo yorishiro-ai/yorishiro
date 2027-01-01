@@ -352,34 +352,32 @@ async fn a_retried_redis_job_returns_to_the_queue_it_failed_on() {
         let running = queue.clone();
         let worker =
             tokio::spawn(async move { running.run(vec![WorkerTarget::Shared.tag()]).await });
-        // Catch a failed assertion, so the worker is drained either way.
-        let outcome = std::panic::AssertUnwindSafe(async {
-            crate::requests::jobs::wait_until(
-                "the delivery to fail",
-                Duration::from_secs(10),
-                || async {
-                    let mut conn = conn.clone();
-                    let job: String = conn.get(format!("job:{id}")).await.unwrap();
-                    job.contains(r#""status":"failed""#).then_some(())
-                },
-            )
-            .await;
-            assert_eq!(queue.retry_failed(Some(&id)).await.unwrap(), 1);
-            let score: Option<f64> = conn
-                .zscore(format!("queue:{}", WorkerTarget::Shared.queue()), &id)
-                .await
-                .unwrap();
-            assert!(score.is_some(), "the job must wait on its own queue");
-        })
+        // A running worker would take the retried job again, so drain it before the retry.
+        let failed = std::panic::AssertUnwindSafe(crate::requests::jobs::wait_until(
+            "the delivery to fail",
+            Duration::from_secs(10),
+            || async {
+                let mut conn = conn.clone();
+                let job: String = conn.get(format!("job:{id}")).await.unwrap();
+                job.contains(r#""status":"failed""#).then_some(())
+            },
+        ))
         .catch_unwind()
         .await;
         queue.shutdown().unwrap();
         worker.await.unwrap().unwrap();
         yorishiro::App::on_shutdown(&worker_ctx).await;
-        queue.close().await.unwrap();
-        if let Err(panic) = outcome {
+        if let Err(panic) = failed {
             std::panic::resume_unwind(panic);
         }
+
+        assert_eq!(queue.retry_failed(Some(&id)).await.unwrap(), 1);
+        let score: Option<f64> = conn
+            .zscore(format!("queue:{}", WorkerTarget::Shared.queue()), &id)
+            .await
+            .unwrap();
+        assert!(score.is_some(), "the job must wait on its own queue");
+        queue.close().await.unwrap();
     })
     .await;
 }
