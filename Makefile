@@ -85,7 +85,7 @@ test-sqlite: $(if $(TEST_BINARY),,patch-check)
 
 # A filtered run passes with zero tests, so each filter must still name one.
 require_tests = @for filter in $(1); do \
-		$(TEST_RUN) $(TEST_SEPARATOR) --list "$$filter" | grep ': test$$' >/dev/null || { echo "ERROR: no test matches $$filter" >&2; exit 1; }; \
+		$(TEST_RUN) $(TEST_SEPARATOR) --list $(2) "$$filter" | grep ': test$$' >/dev/null || { echo "ERROR: no test matches $$filter" >&2; exit 1; }; \
 	done
 
 # Verify that a signed `YORISHIRO_LICENSE_KEY` activates the enterprise edition at boot.
@@ -93,7 +93,7 @@ test-licence: override EDITION = ee
 test-licence: LICENCE_TEST = ee::controllers::middleware::edition::a_signed_licence_key_activates_enterprise_at_boot
 test-licence: $(if $(TEST_BINARY),,patch-check)
 	@test -n "$$YORISHIRO_LICENSE_KEY" || { echo 'YORISHIRO_LICENSE_KEY is required' >&2; exit 1; }
-	$(call require_tests,$(LICENCE_TEST))
+	$(call require_tests,$(LICENCE_TEST),--exact)
 	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' $(TEST_RUN) $(TEST_SEPARATOR) --exact $(LICENCE_TEST)
 
 # Run queue-provider tests against Valkey with SQLite for application data.
