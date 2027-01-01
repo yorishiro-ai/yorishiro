@@ -127,16 +127,19 @@ pub struct CreateInput {
     pub source_schema_version: i32,
 }
 
-#[derive(Clone, Deserialize, schemars::JsonSchema)]
-#[schemars(rename = "UpdateForkRequest")]
 pub struct UpdateInput {
-    #[schemars(with = "Option<serde_json::Value>")]
-    pub definition: Option<MetaSchemaDefinition>,
-    pub action: Option<String>,
-    #[serde(default)]
-    pub force: bool,
+    pub change: ForkChange,
     pub expected_fork_schema_version: Option<i32>,
-    pub expected_source_schema_version: Option<i32>,
+}
+
+pub enum ForkChange {
+    /// Replace the fork's definition with a local edit.
+    Edit(Box<MetaSchemaDefinition>),
+    /// Take the source workspace's latest active version.
+    Follow {
+        force: bool,
+        expected_source_schema_version: Option<i32>,
+    },
 }
 
 #[derive(FromQueryResult)]
@@ -280,16 +283,6 @@ async fn current_source<C: ConnectionTrait>(
         ));
     }
     Ok(source)
-}
-
-async fn latest_source<C: ConnectionTrait>(
-    conn: &C,
-    tenant_id: Uuid,
-    source_workspace_id: Uuid,
-) -> Result<schema_schemas::Model, YorishiroError> {
-    latest_source_by_name(conn, tenant_id, source_workspace_id)
-        .await?
-        .or_not_found("source schema was not found")
 }
 
 async fn get_fork<C: ConnectionTrait>(
@@ -457,12 +450,6 @@ pub async fn update<C: ConnectionTrait>(
     fork_id: Uuid,
     input: UpdateInput,
 ) -> Result<ForkRecord, YorishiroError> {
-    if input.definition.is_some() == input.action.is_some() {
-        return Err(YorishiroError::invalid_input(
-            "provide exactly one of definition or action=follow",
-            "local updates use definition; synchronization uses action=follow",
-        ));
-    }
     crate::db::lock_for_update(conn, &format!("schema-fork:{workspace_id}:{fork_id}"))
         .await
         .internal()?;
@@ -474,35 +461,37 @@ pub async fn update<C: ConnectionTrait>(
             "the schema fork changed since it was read",
         ));
     }
-    let (definition, source_update) = if let Some(definition) = input.definition {
-        validate_definition(&definition)?;
-        (definition, None)
-    } else {
-        if input.action.as_deref() != Some("follow") {
-            return Err(YorishiroError::invalid_input(
-                "the only supported fork action is follow",
-                "use action=follow",
-            ));
+    let (definition, source_update) = match input.change {
+        ForkChange::Edit(definition) => {
+            validate_definition(&definition)?;
+            (*definition, None)
         }
-        if fork.customized && !input.force {
-            return Err(YorishiroError::conflict(
-                "following would discard local fork edits; set force=true",
-            ));
+        ForkChange::Follow {
+            force,
+            expected_source_schema_version,
+        } => {
+            if fork.customized && !force {
+                return Err(YorishiroError::conflict(
+                    "following would discard local fork edits; set force=true",
+                ));
+            }
+            let source = latest_source_by_name(conn, tenant_id, fork.source_workspace_id)
+                .await?
+                .or_not_found("source schema was not found")?;
+            if source.schema_body_id != fork.source_schema_body_id {
+                return Err(YorishiroError::conflict(
+                    "the source workspace has a different schema body",
+                ));
+            }
+            if let Some(expected) = expected_source_schema_version
+                && expected != source.version
+            {
+                return Err(YorishiroError::conflict(
+                    "the source schema changed since it was read",
+                ));
+            }
+            (parse_definition(source.definition.clone())?, Some(source))
         }
-        let source = latest_source(conn, tenant_id, fork.source_workspace_id).await?;
-        if source.schema_body_id != fork.source_schema_body_id {
-            return Err(YorishiroError::conflict(
-                "the source workspace has a different schema body",
-            ));
-        }
-        if let Some(expected) = input.expected_source_schema_version
-            && expected != source.version
-        {
-            return Err(YorishiroError::conflict(
-                "the source schema changed since it was read",
-            ));
-        }
-        (parse_definition(source.definition.clone())?, Some(source))
     };
     let previous_head = (fork.fork_schema_body_id, fork.fork_schema_version);
     let head = insert_fork_head(conn, tenant_id, workspace_id, &definition).await?;

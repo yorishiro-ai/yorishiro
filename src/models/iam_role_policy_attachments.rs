@@ -106,9 +106,6 @@ impl Model {
         role_id: Uuid,
         policy_id: Uuid,
     ) -> Result<Self, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         let attached = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::RoleId.eq(role_id))
@@ -121,11 +118,7 @@ impl Model {
                 message: format!("a role can have at most {limit} managed policies attached"),
             });
         }
-        if !crate::models::iam_roles::Model::exists(txn, tenant_id, role_id).await?
-            || crate::models::iam_policies::Model::find(txn, tenant_id, policy_id)
-                .await?
-                .is_none()
-        {
+        if !crate::models::iam_roles::Model::exists(txn, tenant_id, role_id).await? {
             return Err(YorishiroError::not_found(
                 "role or IAM policy was not found",
             ));
@@ -149,9 +142,6 @@ impl Model {
         role_id: Uuid,
         policy_id: Uuid,
     ) -> Result<bool, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         Ok(Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::RoleId.eq(role_id))

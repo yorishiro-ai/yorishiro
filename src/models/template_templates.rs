@@ -46,17 +46,6 @@ pub struct TemplateRecord {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// A template's categories as the JSON array the `categories` column holds on both backends.
-pub(crate) fn string_list_to_json(categories: &[String]) -> serde_json::Value {
-    serde_json::Value::Array(
-        categories
-            .iter()
-            .cloned()
-            .map(serde_json::Value::String)
-            .collect(),
-    )
-}
-
 /// The category list a `categories` column value holds.
 pub(crate) fn string_list_from_json(
     value: serde_json::Value,
@@ -325,17 +314,6 @@ async fn upsert_official(
     Ok(row.id)
 }
 
-/// Resolves a library template's definition, and the id to record as the schema's origin.
-pub(crate) async fn resolve_template_definition(
-    conn: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    shared: Option<Condition>,
-    template_id: Uuid,
-) -> Result<(MetaSchemaDefinition, Uuid), YorishiroError> {
-    let template = get_template(conn, tenant_id, shared, template_id).await?;
-    Ok((template.definition, template.id))
-}
-
 /// Input for updating an existing template.
 /// Omitted fields leave the existing value unchanged.
 #[derive(Clone, serde::Deserialize)]
@@ -368,9 +346,9 @@ pub(crate) async fn create_template(
         title: ActiveValue::Set(input.title),
         description: ActiveValue::Set(input.description),
         definition: ActiveValue::Set(definition),
-        categories: ActiveValue::Set(string_list_to_json(&input.categories)),
+        categories: ActiveValue::Set(serde_json::json!(input.categories)),
         listing_description: ActiveValue::Set(input.listing_description),
-        listing_tags: ActiveValue::Set(Some(string_list_to_json(&input.listing_tags))),
+        listing_tags: ActiveValue::Set(Some(serde_json::json!(input.listing_tags))),
         resource_tags: ActiveValue::Set(crate::models::resource_tags::from_map(
             input.resource_tags,
             crate::models::resource_tags::Keys::Exact,
@@ -562,13 +540,13 @@ pub async fn update_template(
         active.definition = ActiveValue::Set(definition);
     }
     if let Some(categories) = input.categories {
-        active.categories = ActiveValue::Set(string_list_to_json(&categories));
+        active.categories = ActiveValue::Set(serde_json::json!(categories));
     }
     if let crate::dtos::common::NullableUpdate::Replace(description) = input.listing_description {
         active.listing_description = ActiveValue::Set(description);
     }
     if let Some(tags) = input.listing_tags {
-        active.listing_tags = ActiveValue::Set(Some(string_list_to_json(&tags)));
+        active.listing_tags = ActiveValue::Set(Some(serde_json::json!(tags)));
     }
     if let crate::dtos::common::NullableUpdate::Replace(locale) = input.locale {
         active.locale = ActiveValue::Set(locale);
@@ -577,12 +555,7 @@ pub async fn update_template(
     let record = active
         .update(conn)
         .await
-        .map_err(|error| match error {
-            DbErr::RecordNotFound(_) | DbErr::RecordNotUpdated => {
-                YorishiroError::not_found("template was not found")
-            }
-            error => YorishiroError::Internal(error.into()),
-        })?
+        .map_err(|error| YorishiroError::not_found_on_missing(error, "template was not found"))?
         .try_into()?;
 
     // Following schemas learn of the upstream edit through a pending origin mark.
@@ -656,7 +629,7 @@ pub(crate) async fn fork_template(
         title: ActiveValue::Set(new_title),
         description: ActiveValue::Set(source.description),
         definition: ActiveValue::Set(definition),
-        categories: ActiveValue::Set(string_list_to_json(&source.categories)),
+        categories: ActiveValue::Set(serde_json::json!(source.categories)),
         resource_tags: ActiveValue::Set(serde_json::json!({})),
         locale: ActiveValue::Set(source.locale),
         author: ActiveValue::Set(source.author),

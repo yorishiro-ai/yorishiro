@@ -149,10 +149,6 @@ impl LocalEmbeddingProvider {
 
 impl Inner {
     fn embed_blocking(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, YorishiroError> {
-        if texts.is_empty() {
-            return Ok(Vec::new());
-        }
-
         let encodings = self
             .tokenizer
             .encode_batch(texts.iter().map(String::as_str).collect::<Vec<_>>(), true)
@@ -337,7 +333,7 @@ impl EmbeddingProvider for LocalEmbeddingProvider {
             .await
             .map_err(|err| internal(format!("embedding task panicked: {err}")))?
         };
-        let timeout = (self.timeouts).local_embedding();
+        let timeout = std::time::Duration::from_secs(self.timeouts.local_embedding_seconds);
         tokio::time::timeout(timeout, task).await.map_err(|_| {
             internal(format!(
                 "embedding timed out after {}s (inference queue congested?)",

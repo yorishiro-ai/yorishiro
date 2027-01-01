@@ -97,15 +97,14 @@ impl Model {
     pub(crate) async fn require_active(
         conn: &impl ConnectionTrait,
         id: Uuid,
-    ) -> Result<(), crate::error::YorishiroError> {
+    ) -> Result<Self, crate::error::YorishiroError> {
         use crate::error::{ResultExt, YorishiroError};
         Entity::find_by_id(id)
             .one(conn)
             .await
             .internal()?
             .filter(|tenant| tenant.disabled_at.is_none())
-            .ok_or(YorishiroError::Unauthenticated)?;
-        Ok(())
+            .ok_or(YorishiroError::Unauthenticated)
     }
 
     /// Fetches a tenant by its primary key.

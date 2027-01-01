@@ -140,9 +140,6 @@ impl Model {
         group_id: Uuid,
         policy_id: Uuid,
     ) -> Result<Self, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         let attached = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::GroupId.eq(group_id))
@@ -174,9 +171,6 @@ impl Model {
         group_id: Uuid,
         policy_id: Uuid,
     ) -> Result<bool, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         Ok(Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::GroupId.eq(group_id))

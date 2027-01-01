@@ -25,6 +25,7 @@ use crate::edition::ee::services::oauth;
 
 /// Name of the CSRF cookie `authorize` sets and `callback` reads back.
 const CSRF_COOKIE_NAME: &str = "ysr_oauth_csrf";
+const LOGIN_FAILED: &str = "/#/login?error=oauth_failed";
 
 fn not_found() -> ApiError {
     YorishiroError::not_found("OAuth login is not configured on this deployment").into()
@@ -99,11 +100,11 @@ async fn callback(
 
     if params.error.is_some() {
         tracing::warn!("identity provider returned an error on the OAuth callback");
-        return Ok(login_failure_redirect(clear_cookie));
+        return Ok(login_redirect(LOGIN_FAILED, clear_cookie));
     }
 
     let (Some(code), Some(request_state)) = (params.code, params.state) else {
-        return Ok(login_failure_redirect(clear_cookie));
+        return Ok(login_redirect(LOGIN_FAILED, clear_cookie));
     };
 
     let identity =
@@ -124,28 +125,16 @@ async fn callback(
 
     let (created, _) =
         crate::models::tenancy::issue_login_key(&ctx.db, user_id, None, None).await?;
-    Ok(login_success_redirect(&created.plaintext, clear_cookie))
-}
-
-fn login_success_redirect(access_key: &str, clear_cookie: String) -> Response {
     // Generated keys contain only alphanumeric characters and underscores, so no fragment encoding is needed.
-    let location = format!("/#access_key={access_key}");
-    (
-        StatusCode::FOUND,
-        AppendHeaders([
-            (header::LOCATION, location),
-            (header::SET_COOKIE, clear_cookie),
-        ]),
-    )
-        .into_response()
+    let location = format!("/#access_key={}", created.plaintext);
+    Ok(login_redirect(&location, clear_cookie))
 }
 
-fn login_failure_redirect(clear_cookie: String) -> Response {
-    let location = "/#/login?error=oauth_failed".to_string();
+fn login_redirect(location: &str, clear_cookie: String) -> Response {
     (
         StatusCode::FOUND,
         AppendHeaders([
-            (header::LOCATION, location),
+            (header::LOCATION, location.to_string()),
             (header::SET_COOKIE, clear_cookie),
         ]),
     )

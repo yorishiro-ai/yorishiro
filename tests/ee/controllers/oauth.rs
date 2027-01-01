@@ -1,21 +1,25 @@
-//! Covers what is reachable without a live identity provider: the `status` shape, the unconfigured `404`s, an unreachable issuer failing loudly, `callback`'s rejection paths, and `find_or_create`'s provisioning rules called directly against `ctx.db` (matching how `tests/ee/controllers/stripe.rs` calls `tenant_billing::` functions).
+//! Covers what is reachable without a live identity provider: the `status` shape, the unconfigured `404`s, an unreachable issuer failing loudly, and `callback`'s rejection paths.
 
 use crate::requests::boot_request;
+
 use crate::requests::boot_request_with;
 use axum::http::StatusCode;
 use axum::http::header;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use yorishiro::App;
-use yorishiro::edition::ee::models::user_users::find_or_create;
 use yorishiro::models::_entities::user_users;
-use yorishiro::models::_entities::workspace_workspaces;
 
 /// A loopback address nothing listens on, so `authorize`'s discovery fetch fails fast with a connection refusal rather than depending on real DNS/network reachability in CI.
 const ISSUER_URL: &str = "http://127.0.0.1:1";
+
 const CLIENT_ID: &str = "test-client";
+
 const CLIENT_SECRET: &str = "test-client-secret";
+
 const ISSUER_PATH: &str = "initializers.oauth.issuer_url";
+
 const CLIENT_ID_PATH: &str = "initializers.oauth.client_id";
+
 const CLIENT_SECRET_PATH: &str = "initializers.oauth.client_secret";
 
 /// The OAuth provider the apps boot with.
@@ -265,103 +269,6 @@ async fn callback_rejects_an_expired_state() {
             401,
             "response: {:?}",
             response.text()
-        );
-    })
-    .await;
-}
-
-/// A new identity at the tenant cap is refused without leaving a user row behind.
-#[tokio::test]
-async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
-
-        for max_tenants in [Some(1), None] {
-            if max_tenants.is_none() && crate::require_postgres_backend() {
-                continue;
-            }
-            let result = find_or_create(
-                &ctx.db,
-                "oidc",
-                "a-brand-new-subject",
-                Some("newcomer@example.com"),
-                None,
-                max_tenants,
-            )
-            .await;
-            match result {
-                Err(yorishiro::YorishiroError::Conflict { message }) => {
-                    assert!(
-                        message.contains("tenant limit"),
-                        "wrong Conflict message: {message}"
-                    );
-                }
-                _ => panic!(
-                    "a new identity past the cap must be refused with Conflict naming the \
-                 tenant limit"
-                ),
-            }
-            assert!(
-                user_users::Entity::find()
-                    .filter(user_users::Column::Email.eq("newcomer@example.com"))
-                    .one(&ctx.db)
-                    .await
-                    .unwrap()
-                    .is_none()
-            );
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn first_oauth_login_creates_a_tenant_root_without_a_workspace() {
-    boot_request::<App, _, _>(|_request, ctx| async move {
-        let user_id = find_or_create(
-            &ctx.db,
-            "oidc",
-            "a-first-login-subject",
-            Some("firstlogin@example.com"),
-            None,
-            Some(1),
-        )
-        .await
-        .expect("first login provisioning");
-
-        let returning_user_id = find_or_create(
-            &ctx.db,
-            "oidc",
-            "a-first-login-subject",
-            None,
-            None,
-            Some(1),
-        )
-        .await
-        .expect("returning login at the tenant cap");
-        assert_eq!(returning_user_id, user_id);
-
-        let (_, tenant_id) =
-            yorishiro::models::tenancy::issue_login_key(&ctx.db, user_id, None, None)
-                .await
-                .expect("first login can issue a tenant key without a workspace");
-        let root = yorishiro::models::iam_tenant_roots::Entity::find_by_id(tenant_id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .expect("OAuth tenant root");
-        assert_eq!(root.user_id, user_id);
-        assert_eq!(
-            workspace_workspaces::Entity::find()
-                .filter(workspace_workspaces::Column::TenantId.eq(tenant_id))
-                .count(&ctx.db)
-                .await
-                .unwrap(),
-            0
         );
     })
     .await;

@@ -341,10 +341,6 @@ fn reject_shared_sqlite_file(config: &Config, queue: &QueueConfig) -> Result<()>
     let QueueConfig::Sqlite(queue) = queue else {
         return Ok(());
     };
-    if !is_sqlite_uri(&config.database.uri) {
-        return Ok(());
-    }
-
     let Some(database_file) = sqlite_file_identity(&config.database.uri)? else {
         return Ok(());
     };

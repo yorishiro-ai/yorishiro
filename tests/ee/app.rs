@@ -1,6 +1,7 @@
 //! Verifies `App::seed`'s official-templates publisher tenant does not make base's `/setup` wizard read as already set up.
 
 use crate::requests::boot_request_with;
+
 use axum::http::StatusCode;
 use loco_rs::app::Hooks;
 use yorishiro::App;
@@ -37,28 +38,4 @@ async fn setup_still_works_after_hooks_seed_has_run() {
         );
     })
     .await;
-}
-
-#[tokio::test]
-async fn unlicensed_ee_cannot_raise_the_tenant_cap() {
-    if !crate::require_postgres_backend() {
-        return;
-    }
-    let overrides = [
-        crate::requests::unlicensed(),
-        crate::requests::max_tenants(100),
-    ];
-    boot_request_with::<App, _, _>(&overrides, |request, _ctx| async move {
-            let first = request
-                .post("/auth/signup")
-                .json(&serde_json::json!({"email":"first-ee@example.com","password":"correct-horse-battery-staple"}))
-                .await;
-            assert_eq!(first.status_code(), StatusCode::CREATED);
-            let second = request
-                .post("/auth/signup")
-                .json(&serde_json::json!({"email":"second-ee@example.com","password":"correct-horse-battery-staple"}))
-                .await;
-            assert_eq!(second.status_code(), StatusCode::CONFLICT);
-        })
-        .await;
 }

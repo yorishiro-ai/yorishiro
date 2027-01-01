@@ -190,12 +190,6 @@ impl TemplateVersionStatus {
     }
 }
 
-fn stored_visibility(value: &str) -> Result<TemplateVisibility, YorishiroError> {
-    TemplateVisibility::from_db_str(value).ok_or_else(|| {
-        YorishiroError::Internal(format!("unknown template visibility: {value}").into())
-    })
-}
-
 #[derive(FromQueryResult)]
 struct MarketplaceListingDbRecord {
     template_id: Uuid,
@@ -237,40 +231,6 @@ struct TemplateVersionDbRecord {
     created_at: DateTime<Utc>,
     source_tenant_id: Option<Uuid>,
     source_schema_name: Option<String>,
-}
-
-#[derive(FromQueryResult)]
-struct AuthorizedTemplateVersionDbRecord {
-    // Visibility is projected only after the query's authorization predicate.
-    // An inaccessible corrupt row must remain indistinguishable from a missing row.
-    template_id: Uuid,
-    version: i32,
-    definition: Value,
-    changelog: Option<String>,
-    status: String,
-    created_at: DateTime<Utc>,
-    template_visibility: String,
-    source_tenant_id: Option<Uuid>,
-    source_schema_name: Option<String>,
-}
-
-impl TryFrom<AuthorizedTemplateVersionDbRecord> for TemplateVersionRecord {
-    type Error = YorishiroError;
-
-    fn try_from(row: AuthorizedTemplateVersionDbRecord) -> Result<Self, Self::Error> {
-        stored_visibility(&row.template_visibility)?;
-        TemplateVersionDbRecord {
-            template_id: row.template_id,
-            version: row.version,
-            definition: row.definition,
-            changelog: row.changelog,
-            status: row.status,
-            created_at: row.created_at,
-            source_tenant_id: row.source_tenant_id,
-            source_schema_name: row.source_schema_name,
-        }
-        .try_into()
-    }
 }
 
 impl TryFrom<TemplateVersionDbRecord> for TemplateVersionRecord {
@@ -348,35 +308,6 @@ impl From<crate::models::_entities::template_reviews::Model> for TemplateReviewR
     }
 }
 
-#[derive(FromQueryResult)]
-struct AuthorizedTemplateReviewDbRecord {
-    id: Uuid,
-    template_id: Uuid,
-    tenant_id: Uuid,
-    rating: i16,
-    comment: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-    template_visibility: String,
-}
-
-impl TryFrom<AuthorizedTemplateReviewDbRecord> for TemplateReviewRecord {
-    type Error = YorishiroError;
-
-    fn try_from(row: AuthorizedTemplateReviewDbRecord) -> Result<Self, Self::Error> {
-        stored_visibility(&row.template_visibility)?;
-        Ok(Self {
-            id: row.id,
-            template_id: row.template_id,
-            tenant_id: row.tenant_id,
-            rating: row.rating,
-            comment: row.comment,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-        })
-    }
-}
-
 #[derive(Deserialize)]
 pub struct PublishVersionRequest {
     pub definition: Option<Value>,
@@ -413,14 +344,12 @@ struct ForkSourceDbRecord {
     categories: Value,
     author: Option<String>,
     locale: Option<String>,
-    template_visibility: String,
 }
 
 impl TryFrom<ForkSourceDbRecord> for ForkSource {
     type Error = YorishiroError;
 
     fn try_from(row: ForkSourceDbRecord) -> Result<Self, Self::Error> {
-        stored_visibility(&row.template_visibility)?;
         Ok(Self {
             title: row.title,
             description: row.description,
@@ -581,6 +510,19 @@ fn listing(row: MarketplaceListingDbRecord) -> Result<MarketplaceListing, Yorish
     })
 }
 
+/// The templates `tenant_id` may read: its own, and community or unlisted ones.
+fn own_or_shared(tenant_id: Uuid) -> sea_orm::Condition {
+    use crate::models::_entities::template_templates::Column;
+    use sea_orm::ColumnTrait;
+
+    sea_orm::Condition::any()
+        .add(Column::TenantId.eq(tenant_id))
+        .add(Column::Visibility.is_in([
+            TemplateVisibility::Community.as_db_str(),
+            TemplateVisibility::Unlisted.as_db_str(),
+        ]))
+}
+
 /// Versions of a template that `tenant_id` is allowed to see.
 ///
 /// **Drafts are the caller's own only.** `template_versions` carries no RLS, so this WHERE clause is the only enforcement.
@@ -616,7 +558,6 @@ async fn visible_versions(
         .column(Column::CreatedAt)
         .column(Column::SourceTenantId)
         .column(Column::SourceSchemaName)
-        .column_as(TemplateColumn::Visibility, "template_visibility")
         .filter(Column::TemplateId.eq(template_id))
         .apply_if(version, |query, number| {
             query.filter(Column::Version.eq(number))
@@ -625,14 +566,7 @@ async fn visible_versions(
             sea_orm::JoinType::InnerJoin,
             Relation::TemplateTemplates.def(),
         )
-        .filter(
-            Condition::any()
-                .add(TemplateColumn::TenantId.eq(tenant_id))
-                .add(TemplateColumn::Visibility.is_in([
-                    TemplateVisibility::Community.as_db_str(),
-                    TemplateVisibility::Unlisted.as_db_str(),
-                ])),
-        )
+        .filter(own_or_shared(tenant_id))
         .filter(
             Condition::any()
                 .add(Column::Status.ne("draft"))
@@ -641,7 +575,7 @@ async fn visible_versions(
         .order_by_desc(Column::Version)
         .limit(page.limit())
         .offset(page.offset())
-        .into_model::<AuthorizedTemplateVersionDbRecord>()
+        .into_model::<TemplateVersionDbRecord>()
         .all(conn)
         .await
         .internal()?;
@@ -731,10 +665,9 @@ pub async fn list_reviews(
     page: ListParams,
 ) -> Result<Vec<TemplateReviewRecord>, YorishiroError> {
     use crate::models::_entities::template_reviews::{Column, Entity, Relation};
-    use crate::models::_entities::template_templates::Column as TemplateColumn;
-    use sea_orm::{ColumnTrait, Condition, QueryFilter, QueryOrder, QuerySelect, RelationTrait};
+    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait};
 
-    let rows = Entity::find()
+    Entity::find()
         .select_only()
         .column(Column::Id)
         .column(Column::TemplateId)
@@ -743,32 +676,20 @@ pub async fn list_reviews(
         .column(Column::Comment)
         .column(Column::CreatedAt)
         .column(Column::UpdatedAt)
-        .column_as(TemplateColumn::Visibility, "template_visibility")
         .filter(Column::TemplateId.eq(template_id))
         .join(
             sea_orm::JoinType::InnerJoin,
             Relation::TemplateTemplates.def(),
         )
-        .filter(
-            Condition::any()
-                .add(TemplateColumn::TenantId.eq(tenant_id))
-                .add(TemplateColumn::Visibility.is_in([
-                    TemplateVisibility::Community.as_db_str(),
-                    TemplateVisibility::Unlisted.as_db_str(),
-                ])),
-        )
+        .filter(own_or_shared(tenant_id))
         .order_by_desc(Column::CreatedAt)
         .order_by_asc(Column::Id)
         .limit(page.limit())
         .offset(page.offset())
-        .into_model::<AuthorizedTemplateReviewDbRecord>()
+        .into_model::<TemplateReviewRecord>()
         .all(conn)
         .await
-        .internal()?;
-
-    rows.into_iter()
-        .map(TemplateReviewRecord::try_from)
-        .collect()
+        .internal()
 }
 
 pub(crate) async fn is_visible(
@@ -777,18 +698,11 @@ pub(crate) async fn is_visible(
     template_id: Uuid,
 ) -> Result<bool, YorishiroError> {
     use crate::models::_entities::template_templates::{Column, Entity};
-    use sea_orm::{ColumnTrait, Condition, QueryFilter};
+    use sea_orm::{ColumnTrait, QueryFilter};
 
     Entity::find()
         .filter(Column::Id.eq(template_id))
-        .filter(
-            Condition::any()
-                .add(Column::TenantId.eq(tenant_id))
-                .add(Column::Visibility.is_in([
-                    TemplateVisibility::Community.as_db_str(),
-                    TemplateVisibility::Unlisted.as_db_str(),
-                ])),
-        )
+        .filter(own_or_shared(tenant_id))
         .exists(conn)
         .await
         .internal()
@@ -826,15 +740,7 @@ pub(crate) async fn upsert_review(
         .await
         .internal()?;
 
-    Ok(TemplateReviewRecord {
-        id: row.id,
-        template_id: row.template_id,
-        tenant_id: row.tenant_id,
-        rating: row.rating,
-        comment: row.comment,
-        created_at: row.created_at.into(),
-        updated_at: row.updated_at.into(),
-    })
+    Ok(row.into())
 }
 
 /// The source template's copyable columns, if `tenant_id` may see it.
@@ -844,7 +750,7 @@ pub(crate) async fn find_fork_source(
     template_id: Uuid,
 ) -> Result<Option<ForkSource>, YorishiroError> {
     use crate::models::_entities::template_templates::{Column, Entity};
-    use sea_orm::{ColumnTrait, Condition, QueryFilter, QuerySelect};
+    use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
 
     Entity::find()
         .select_only()
@@ -853,16 +759,8 @@ pub(crate) async fn find_fork_source(
         .column(Column::Categories)
         .column(Column::Author)
         .column(Column::Locale)
-        .column_as(Column::Visibility, "template_visibility")
         .filter(Column::Id.eq(template_id))
-        .filter(
-            Condition::any()
-                .add(Column::TenantId.eq(tenant_id))
-                .add(Column::Visibility.is_in([
-                    TemplateVisibility::Community.as_db_str(),
-                    TemplateVisibility::Unlisted.as_db_str(),
-                ])),
-        )
+        .filter(own_or_shared(tenant_id))
         .into_model::<ForkSourceDbRecord>()
         .one(conn)
         .await
@@ -886,29 +784,22 @@ pub(crate) async fn find_forkable_definition(
         status: String,
     }
 
-    let row = match version {
-        Some(version) => Entity::find()
-            .select_only()
-            .column(Column::Definition)
-            .column(Column::Status)
-            .filter(Column::TemplateId.eq(template_id))
-            .filter(Column::Version.eq(version))
-            .into_model::<Definition>()
-            .one(conn)
-            .await
-            .internal()?,
-        None => Entity::find()
-            .select_only()
-            .column(Column::Definition)
-            .column(Column::Status)
-            .filter(Column::TemplateId.eq(template_id))
+    let query = Entity::find()
+        .select_only()
+        .column(Column::Definition)
+        .column(Column::Status)
+        .filter(Column::TemplateId.eq(template_id));
+    let query = match version {
+        Some(version) => query.filter(Column::Version.eq(version)),
+        None => query
             .filter(Column::Status.eq(TemplateVersionStatus::Stable.as_db_str()))
-            .order_by_desc(Column::Version)
-            .into_model::<Definition>()
-            .one(conn)
-            .await
-            .internal()?,
+            .order_by_desc(Column::Version),
     };
+    let row = query
+        .into_model::<Definition>()
+        .one(conn)
+        .await
+        .internal()?;
 
     let Some(row) = row else {
         return Ok(None);
@@ -948,9 +839,7 @@ pub(crate) async fn insert_fork(
         title: sea_orm::ActiveValue::Set(source.title.clone()),
         description: sea_orm::ActiveValue::Set(source.description.clone()),
         definition: sea_orm::ActiveValue::Set(definition.clone()),
-        categories: sea_orm::ActiveValue::Set(
-            crate::models::template_templates::string_list_to_json(&source.categories),
-        ),
+        categories: sea_orm::ActiveValue::Set(serde_json::json!(source.categories)),
         author: sea_orm::ActiveValue::Set(source.author.clone()),
         locale: sea_orm::ActiveValue::Set(source.locale.clone()),
         visibility: sea_orm::ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),

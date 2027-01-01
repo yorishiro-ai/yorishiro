@@ -1,3 +1,4 @@
+use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 
@@ -48,8 +49,10 @@ async fn provider_settings_reject_invalid_base_urls_before_saving() {
     )
     .await;
 }
+
 use axum::http::StatusCode;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, SelectExt};
+use serde_json::{Value, json};
 use yorishiro::App;
 use yorishiro::models::_entities::queue_job_lifecycles::{Column, Entity};
 
@@ -117,10 +120,7 @@ async fn document_prefix_revision_contract() {
             .get("/api/workspace/embedding-provider")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
             .await;
-        assert_eq!(
-            response.json::<serde_json::Value>()["document_prefix"],
-            "new passage: "
-        );
+        assert_eq!(response.json::<Value>()["document_prefix"], "new passage: ");
         assert!(!response.text().contains("test-key"));
     })
     .await;
@@ -173,7 +173,7 @@ async fn embedding_key_set_get_and_clear_round_trip() {
             "response: {:?}",
             get.text()
         );
-        let body: serde_json::Value = get.json();
+        let body: Value = get.json();
         assert_eq!(body["base_url"], provider.url);
         assert_eq!(body["model"], "text-embedding-3-small");
         assert_eq!(body["dimensions"], 1536);
@@ -376,7 +376,6 @@ async fn set_accepts_arbitrary_positive_widths_without_creating_tables() {
 
 #[tokio::test]
 async fn embedding_provider_tools_keep_secrets_private_and_match_rest() {
-    use crate::controllers::mcp::provider_tools_keep_secrets_private_and_match_rest;
     use serde_json::json;
     let (_, provider, _) = crate::http_stub::keyword_provider(32).await;
     provider_tools_keep_secrets_private_and_match_rest(
@@ -387,5 +386,98 @@ async fn embedding_provider_tools_keep_secrets_private_and_match_rest() {
         ("dimensions", json!(32)),
         ("dimensions", json!(0)),
     )
+    .await;
+}
+
+#[cfg(feature = "enterprise")]
+/// One provider kind's MCP tools: the secret never comes back, REST agrees with MCP, a read key cannot write, and an invalid input leaves the saved value untouched.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
+    kind: &str,
+    rest_path: &str,
+    input: Value,
+    secret: &str,
+    shown: (&str, Value),
+    invalid: (&str, Value),
+) {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let session = initialize(&request).await;
+        let tool = |action: &str| format!("{action}_workspace_{kind}_provider");
+        let saved = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            &tool("update"),
+            input.clone(),
+        )
+        .await;
+        assert_ne!(saved["result"]["isError"], true, "{saved}");
+        assert!(!saved.to_string().contains(secret));
+        let reader =
+            crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await;
+        let read_key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
+        let current = call_tool(
+            &request,
+            &session,
+            &read_key,
+            &tool("get"),
+            serde_json::json!({}),
+        )
+        .await;
+        let metadata = tool_result_json(&current);
+        assert!(metadata.get("api_key").is_none());
+        assert!(!current.to_string().contains(secret));
+        assert_eq!(metadata[shown.0], shown.1);
+        let http_response = request
+            .get(rest_path)
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .await;
+        http_response.assert_status_ok();
+        assert_eq!(metadata, http_response.json::<Value>());
+        for (name, arguments) in [(tool("update"), input.clone()), (tool("delete"), json!({}))] {
+            let denied = call_tool(&request, &session, &read_key, &name, arguments).await;
+            assert_eq!(denied["result"]["isError"], true);
+        }
+        let mut bad = input;
+        bad[invalid.0] = invalid.1;
+        let rejected = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            &tool("update"),
+            bad.clone(),
+        )
+        .await;
+        assert_eq!(rejected["result"]["isError"], true);
+        let unchanged = call_tool(
+            &request,
+            &session,
+            &read_key,
+            &tool("get"),
+            serde_json::json!({}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&unchanged), metadata);
+        let reset = call_tool(
+            &request,
+            &session,
+            &tenant.api_key,
+            &tool("delete"),
+            serde_json::json!({}),
+        )
+        .await;
+        assert_eq!(tool_result_json(&reset)["deleted"], true);
+        request
+            .get(rest_path)
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    })
     .await;
 }

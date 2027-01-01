@@ -224,7 +224,12 @@ impl TenantDb {
         isolation: Option<sea_orm::IsolationLevel>,
     ) -> Result<DatabaseTransaction, DbErr> {
         let txn = self.orm.begin_with_config(isolation, None).await?;
-        set_workspace_scope(&txn, tenant_id, workspace_id).await?;
+        let scope = select_calls([
+            set_local("app.current_tenant", tenant_id.to_string()),
+            set_local("app.current_workspace", workspace_id.to_string()),
+        ]);
+        txn.execute_raw(sea_orm::DatabaseBackend::Postgres.build(&scope))
+            .await?;
 
         Ok(txn)
     }
@@ -280,22 +285,6 @@ async fn scope_session(
     Ok(())
 }
 
-/// It sets the transaction-local `app.current_tenant` and `app.current_workspace`.
-/// `set_config` is a function call, so the statement is an ordinary `SELECT` built with `sea-query`.
-pub async fn set_workspace_scope(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    workspace_id: Uuid,
-) -> Result<(), DbErr> {
-    let scope = sea_orm::sea_query::Query::select()
-        .expr(set_local("app.current_tenant", tenant_id.to_string()))
-        .expr(set_local("app.current_workspace", workspace_id.to_string()))
-        .to_owned();
-    txn.execute_raw(sea_orm::DatabaseBackend::Postgres.build(&scope))
-        .await?;
-    Ok(())
-}
-
 /// A `SELECT` of PostgreSQL function calls, such as `set_config` or an advisory lock.
 /// A function call has no `SeaORM` entity form, so the statement is built with `sea-query` and its arguments are bound.
 pub(crate) fn select_calls(
@@ -325,11 +314,12 @@ fn lock_key(key: &str) -> sea_orm::sea_query::SimpleExpr {
 }
 
 fn set_local(name: &str, value: String) -> sea_orm::sea_query::SimpleExpr {
-    use sea_orm::sea_query::{Alias, Expr, Func};
+    use sea_orm::sea_query::Expr;
 
-    Func::cust(Alias::new("set_config"))
-        .args([Expr::val(name), Expr::val(value), Expr::val(true)])
-        .into()
+    call(
+        "set_config",
+        [Expr::val(name), Expr::val(value), Expr::val(true)],
+    )
 }
 
 /// PostgreSQL scopes it to the tenant and workspace through the tenant pool, so row-level security applies.

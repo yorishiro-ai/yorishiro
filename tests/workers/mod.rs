@@ -1,10 +1,10 @@
 mod dispatch;
-mod queue;
-
 mod embedding_sync;
 mod fill_defaults;
 mod import;
 pub(crate) mod query_embedding;
+mod queue;
 mod reindex;
+mod start;
 mod startup_reindex;
 mod target;

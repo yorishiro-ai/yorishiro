@@ -1,11 +1,18 @@
+use crate::requests::boot_request;
+use crate::requests::fixtures::{TenantArgs, TestTenant};
+#[cfg(feature = "enterprise")]
 use serde_json::json;
+#[cfg(feature = "enterprise")]
 use uuid::Uuid;
+use yorishiro::App;
+#[cfg(feature = "enterprise")]
 use yorishiro::models::template_templates as templates;
 
 fn note_definition(name: &str) -> serde_json::Value {
     crate::requests::fixtures::note_schema(name, false)
 }
 
+#[cfg(feature = "enterprise")]
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -117,6 +124,144 @@ async fn list_and_get_respect_tenant_and_community_visibility() {
             denied.is_err(),
             "another tenant's private template must 404, got {denied:?}"
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn seeding_drops_an_official_template_that_is_no_longer_built_in() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    use yorishiro::models::template_templates::{ActiveModel, Entity, seed_official_library};
+
+    boot_request::<App, _, _>(|_request, ctx| async move {
+        let built_in = seed_official_library(&ctx.db).await.unwrap();
+        let tenant_id = Entity::find_by_id(built_in[0].id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .tenant_id;
+        let retired = ActiveModel {
+            tenant_id: Set(tenant_id),
+            title: Set("retired".into()),
+            definition: Set(note_definition("library-note")),
+            visibility: Set("community".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+
+        seed_official_library(&ctx.db).await.unwrap();
+
+        assert!(
+            Entity::find_by_id(retired.id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            Entity::find_by_id(built_in[0].id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_a_template_waits_for_a_version_being_created_from_it() {
+    use sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DbBackend, EntityTrait, Statement,
+        TransactionTrait,
+    };
+    use yorishiro::models::_entities::schema_schemas;
+    use yorishiro::models::schema_schemas::{SchemaOrigin, create_schema};
+    use yorishiro::models::template_templates::{ActiveModel, Entity, seed_official_library};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        // SQLite has one writer at a time, so the two cannot overlap there.
+        if ctx.db.get_database_backend() != DbBackend::Postgres {
+            return;
+        }
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let built_in = seed_official_library(&ctx.db).await.unwrap();
+        let official = Entity::find_by_id(built_in[0].id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let retired = ActiveModel {
+            tenant_id: Set(official.tenant_id),
+            title: Set("retired".into()),
+            definition: Set(note_definition("library-note")),
+            visibility: Set("community".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let definition: yorishiro::models::schema_schemas::metaschema::MetaSchemaDefinition =
+            serde_json::from_value(note_definition("library-note")).unwrap();
+        let (first, _) = create_schema(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            definition.clone(),
+            SchemaOrigin::FromTemplate {
+                id: retired.id,
+                snapshot: definition.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+        // The new version archives the first one, which the deletion also has to update.
+        let versioning = ctx.db.begin().await.unwrap();
+        let (second, _) = create_schema(
+            &versioning,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            definition,
+            SchemaOrigin::Inherit,
+        )
+        .await
+        .unwrap();
+        let (seeded, ()) = tokio::join!(seed_official_library(&ctx.db), async {
+            let waiting = Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            );
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while ctx
+                    .db
+                    .query_one_raw(waiting.clone())
+                    .await
+                    .unwrap()
+                    .is_none()
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("the deletion did not wait for the version being created");
+            versioning.commit().await.unwrap();
+        });
+        seeded.unwrap();
+
+        for id in [first.id, second.id] {
+            let stored = schema_schemas::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.origin_template_id, None);
+            assert_eq!(stored.origin_status, "detached");
+        }
     })
     .await;
 }

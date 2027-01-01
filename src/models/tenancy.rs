@@ -406,19 +406,13 @@ async fn create_workspace_with_quota(
     max_entities: Option<i32>,
     workspace_quota: Option<i32>,
 ) -> Result<workspace_workspaces::Model, YorishiroError> {
-    use crate::models::_entities::tenant_tenants;
     use crate::models::iam::names;
     use crate::models::workspace_workspaces::WorkspaceStatus;
 
     crate::db::lock_tenant_membership(conn, tenant_id)
         .await
         .internal()?;
-    crate::models::tenant_tenants::Model::require_active(conn, tenant_id).await?;
-    let tenant = tenant_tenants::Entity::find_by_id(tenant_id)
-        .one(conn)
-        .await
-        .internal()?
-        .or_not_found(format!("tenant '{tenant_id}' was not found"))?;
+    let tenant = crate::models::tenant_tenants::Model::require_active(conn, tenant_id).await?;
 
     if let Some(max) = crate::data::quotas::effective_limit(tenant.max_workspaces, workspace_quota)
     {

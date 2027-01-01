@@ -1,3 +1,4 @@
+use crate::controllers::mcp::{call_tool, initialize};
 use axum::http::StatusCode;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{Value, json};
@@ -7,8 +8,6 @@ use yorishiro::models::_entities::entity_entities::{Column, Entity};
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
-
-use super::*;
 
 #[tokio::test]
 async fn export_jsonl_tool_matches_the_rest_export() {

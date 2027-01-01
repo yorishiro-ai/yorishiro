@@ -61,7 +61,6 @@ pub(crate) async fn archive(
 ) -> Result<SchemaRecord, YorishiroError> {
     use crate::models::_entities::schema_schemas::Column;
 
-    get_by_id(conn, workspace_id, schema_id).await?;
     lock_version(conn, workspace_id).await?;
     Entity::update_many()
         .col_expr(
@@ -89,7 +88,6 @@ pub(crate) async fn delete(
 ) -> Result<(), YorishiroError> {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-    get_by_id(conn, workspace_id, schema_id).await?;
     lock_version(conn, workspace_id).await?;
     // The row lock also fences reference writers that rely on the foreign key rather than the version lock.
     let row = Entity::find_by_id(schema_id)
@@ -120,15 +118,10 @@ pub(crate) async fn delete(
             ),
         });
     }
-    let deleted = Entity::delete_by_id(schema_id)
+    Entity::delete_by_id(schema_id)
         .exec(conn)
         .await
         .internal()?;
-    if deleted.rows_affected == 0 {
-        return Err(YorishiroError::not_found(format!(
-            "schema '{schema_id}' was not found"
-        )));
-    }
     Ok(())
 }
 
@@ -650,7 +643,12 @@ pub(crate) async fn create_schema_with_status(
         )
     })?;
 
-    crate::models::workspace_workspaces::mark_active(conn, workspace_id).await?;
+    crate::models::workspace_workspaces::set_schema_status(
+        conn,
+        workspace_id,
+        crate::models::workspace_workspaces::WorkspaceStatus::Active,
+    )
+    .await?;
 
     Ok((row.try_into()?, diff))
 }
@@ -782,16 +780,16 @@ pub(crate) async fn create_for_actor(
                     template_id,
                     schema_name,
                 } => {
-                    let (definition, origin) =
-                        crate::models::template_templates::resolve_template_definition(
-                            &ctx.db,
-                            tenant_id,
-                            crate::models::template_templates::shared_templates(ctx),
-                            template_id,
-                        )
-                        .await?;
+                    let definition = crate::models::template_templates::get_template(
+                        &ctx.db,
+                        tenant_id,
+                        crate::models::template_templates::shared_templates(ctx),
+                        template_id,
+                    )
+                    .await?
+                    .definition;
                     let origin = SchemaOrigin::FromTemplate {
-                        id: origin,
+                        id: template_id,
                         snapshot: definition.clone(),
                     };
                     (definition, origin, schema_name)

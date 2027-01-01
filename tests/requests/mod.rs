@@ -165,12 +165,6 @@ pub(crate) async fn close_app_pools(ctx: &loco_rs::app::AppContext) {
     }
 }
 
-/// Whether `DATABASE_URL` names a SQLite backend (file or in-memory).
-fn is_sqlite_backend() -> bool {
-    let url = std::env::var("DATABASE_URL").unwrap_or_default();
-    url.starts_with("sqlite:")
-}
-
 /// Entry point for request tests on either backend.
 /// SQLite boots on its own database file per test.
 /// PostgreSQL gets a throwaway database created from `template1` per test, so tests never share tenants or state.
@@ -199,7 +193,7 @@ where
 {
     let _environment = crate::EnvironmentRead::enter();
     let mut config = request_config(overrides);
-    if is_sqlite_backend() {
+    if crate::require_sqlite_backend() {
         boot_sqlite::<H, _, _>(config, callback).await;
         return;
     }

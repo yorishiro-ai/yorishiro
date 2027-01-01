@@ -262,18 +262,14 @@ impl Entity {
         let key = Self::find_by_id(access_key_id)
             .filter(Column::TenantId.eq(actor.tenant_id))
             .filter(Column::RevokedAt.is_null())
+            // Sessions end by expiry or by ending what issued them, as in AWS.
+            .filter(Column::Kind.eq(super::CredentialKind::LongTerm.as_db_str()))
             .one(txn)
             .await
             .internal()?
             .ok_or_else(|| {
                 YorishiroError::not_found(format!("access key '{access_key_id}' was not found"))
             })?;
-        if key.kind != super::CredentialKind::LongTerm.as_db_str() {
-            // Sessions end by expiry or by ending what issued them, as in AWS.
-            return Err(YorishiroError::not_found(format!(
-                "access key '{access_key_id}' was not found"
-            )));
-        }
         if key.has_root_principal(txn).await?
             && !Model::is_root_credential(txn, actor.access_key_id).await?
         {

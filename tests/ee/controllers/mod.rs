@@ -9,4 +9,3 @@ mod origin;
 mod schema_forks;
 mod stripe;
 mod worker_class;
-mod workspaces;

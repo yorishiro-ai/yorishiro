@@ -4,6 +4,9 @@ use axum::http::StatusCode;
 use chrono::{Offset, TimeZone};
 use uuid::Uuid;
 use yorishiro::App;
+#[cfg(feature = "enterprise")]
+mod embedding_metadata;
+mod mcp;
 
 #[tokio::test]
 #[expect(

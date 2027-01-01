@@ -6,7 +6,6 @@ mod lock;
 mod persistence;
 mod recovery;
 pub(crate) mod reindex;
-mod resolution;
 mod results;
 mod stamp;
 mod write;

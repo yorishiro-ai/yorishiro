@@ -1,5 +1,4 @@
 mod load;
-mod local_embedding_resolution;
 
 pub(crate) use crate::EnvGuard;
 

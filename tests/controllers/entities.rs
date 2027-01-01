@@ -1,11 +1,13 @@
 use crate::requests::boot_request;
+use crate::requests::fixtures::{TenantArgs, TestTenant};
 #[cfg(feature = "enterprise")]
 use sea_orm::{ColumnTrait, QueryFilter};
 use uuid::Uuid;
 use yorishiro::App;
 use yorishiro::models::{entity_entities, schema_schemas};
-
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+mod mcp;
+pub(crate) mod recall;
+mod versions;
 
 #[tokio::test]
 async fn lists_due_entities_without_data_over_rest_and_mcp() {
@@ -643,21 +645,6 @@ async fn sqlite_write_contention_is_a_retryable_service_unavailable() {
         blocker.close().await.unwrap();
     })
     .await;
-}
-
-#[test]
-fn a_cached_validator_follows_the_definition_it_was_built_from() {
-    use yorishiro::models::schema_schemas::metaschema::EntityTypeDef;
-    let definition = |max_length: u64| -> EntityTypeDef {
-        serde_json::from_value(
-            serde_json::json!({"fields":{"title":{"type":"string","maxLength":max_length}}}),
-        )
-        .unwrap()
-    };
-    let data = serde_json::json!({"title":"abcde"});
-    assert!(entity_entities::validate_data(&definition(3), &data).is_err());
-    assert!(entity_entities::validate_data(&definition(10), &data).is_ok());
-    assert!(entity_entities::validate_data(&definition(3), &data).is_err());
 }
 
 #[tokio::test]

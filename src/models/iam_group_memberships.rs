@@ -155,9 +155,6 @@ impl Model {
         group_id: Uuid,
         user_id: Uuid,
     ) -> Result<Self, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         if crate::models::iam_tenant_roots::Model::contains(txn, tenant_id, user_id).await? {
             return Err(YorishiroError::Conflict {
                 message: "the tenant root cannot join IAM groups".into(),
@@ -182,9 +179,6 @@ impl Model {
         group_id: Uuid,
         user_id: Uuid,
     ) -> Result<bool, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         Ok(Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::GroupId.eq(group_id))

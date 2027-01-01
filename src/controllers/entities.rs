@@ -317,15 +317,15 @@ pub(crate) async fn reindex_workspace(
 async fn list_failed_embeddings(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Query(params): Query<crate::dtos::entities::ListFailedEmbeddingsParams>,
+    Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<crate::models::entity_embeddings::FailedEmbeddingsPage>, ApiError> {
     let to_u64 = |value: Option<i64>| value.map(|value| u64::try_from(value).unwrap_or(0));
     Ok(Json(
         crate::models::entity_embeddings::list_failures_for_actor(
             &ctx,
             &actor,
-            to_u64(params.page.limit),
-            to_u64(params.page.offset),
+            to_u64(page.limit),
+            to_u64(page.offset),
         )
         .await?,
     ))

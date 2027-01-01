@@ -215,12 +215,6 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
     }
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-pub(crate) struct ListFailedEmbeddingsParams {
-    #[serde(flatten)]
-    pub(crate) page: crate::dtos::common::PageParams,
-}
-
 #[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RetryFailedEmbeddingsRequest {

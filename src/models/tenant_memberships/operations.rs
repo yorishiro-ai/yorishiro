@@ -119,9 +119,6 @@ pub(crate) async fn remove_member_in_transaction(
     user_id: Uuid,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::access_keys;
-    crate::db::lock_tenant_membership(txn, tenant_id)
-        .await
-        .internal()?;
     protect_root(txn, tenant_id, user_id).await?;
     Entity::delete_many()
         .filter(Column::TenantId.eq(tenant_id))

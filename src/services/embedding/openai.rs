@@ -49,7 +49,10 @@ impl OpenAiCompatibleProvider {
         config: OpenAiCompatibleConfig,
         timeouts: crate::data::settings::HttpTimeouts,
     ) -> Self {
-        Self::with_client(config, shared_client(timeouts.embedding_request()))
+        Self::with_client(
+            config,
+            shared_client(Duration::from_secs(timeouts.embedding_request_seconds)),
+        )
     }
 
     #[must_use]

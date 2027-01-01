@@ -173,9 +173,6 @@ impl Model {
         tenant_id: Uuid,
         policy_id: Uuid,
     ) -> Result<iam_policies::Model, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         let policy = iam_policies::Model::find(txn, tenant_id, policy_id)
             .await?
             .or_not_found("IAM policy was not found")?;

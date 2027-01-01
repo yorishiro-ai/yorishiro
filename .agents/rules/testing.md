@@ -67,16 +67,18 @@ See `.github/workflows/` for the remaining jobs.
 
 The integration tests form one Loco test binary rooted at `tests/mod.rs`, without `#[path]` includes.
 A test file sits at the same path as the source file it covers; not every source file has tests.
+A large test file may split into sub-modules under its own stem (`controllers/entities/mcp.rs`); an MCP tool's tests follow the controller that declares it.
+`tests/requests/`, `tests/http_stub.rs`, `tests/integration/` and `tests/db/migrations.rs` have no single source file.
 
 - `tests/controllers/`: REST handlers, MCP tools, middleware, route inventory, OpenAPI assembly
 - `tests/data/`: configuration loading and validation (`config/`), typed settings
 - `tests/db.rs`, `tests/db/`: connection primitives and migrations
 - `tests/initializers/`: process-lifetime initializers
-- `tests/models/`: one file per table module, with sub-modules for backend-specific or sub-module coverage (`tenancy/sqlite.rs`, `schema_schemas/metaschema/`)
+- `tests/models/`: one file per table module, with sub-modules for backend-specific or sub-module coverage (`tenant_tenants/retirement.rs`, `schema_schemas/metaschema/`)
 - `tests/requests/`: shared `boot_request` harness, queue/job harness (`jobs.rs`), and public-path fixtures
 - `tests/services/`: embedding providers
 - `tests/tasks/`: task commands, named after the task they run
-- `tests/workers/`: embedding sync, reindex, queue, dispatch, import, fill defaults, query embedding, startup reindex, targets
+- `tests/workers/`: embedding sync, reindex, queue, dispatch, import, fill defaults, query embedding, startup reindex, targets, start roles
 - `tests/integration/`: real child processes
 - `tests/ee/`: mirrors `ee/`, including REST and MCP tests under `ee/controllers/`; compiled only with the `enterprise` feature
 
