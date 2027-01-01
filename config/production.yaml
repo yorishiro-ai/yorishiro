@@ -232,7 +232,8 @@ settings:
     # Zero turns the guard off.
     threshold: <%= get_env(name="YORISHIRO_DB_LOAD_GUARD_THRESHOLD", default="0") %>
   credentials:
-    # Base64 32-byte key that encrypts credential secrets at rest.
+    # Base64 32-byte key that encrypts access key secrets and workspace embedding provider API keys at rest.
+    # Without it neither long-term access keys can sign requests nor a workspace can save a provider that needs an API key.
     secret_key: '<%= get_env(name="YORISHIRO_CREDENTIAL_SECRET_KEY", default="") %>'
 database:
   # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.

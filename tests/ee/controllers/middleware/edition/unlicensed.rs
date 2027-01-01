@@ -41,7 +41,6 @@ async fn assert_enterprise_surface(request: &TestServer, served: bool) {
     let id = Uuid::now_v7();
     for (method, path) in [
         ("get", "/api/workspace/embedding-provider".to_owned()),
-        ("delete", "/api/workspace/embedding-provider".to_owned()),
         ("get", "/api/workspace/entity-columns".to_owned()),
         ("delete", "/api/workspace/entity-columns/note".to_owned()),
         ("get", "/api/workspace/worker-class".to_owned()),
@@ -67,6 +66,14 @@ async fn assert_enterprise_surface(request: &TestServer, served: bool) {
             "{method} {path}"
         );
     }
+    // Removal is served without a licence, so a stored API key can always be taken back.
+    assert_eq!(
+        request
+            .delete("/api/workspace/embedding-provider")
+            .await
+            .status_code(),
+        401
+    );
 
     let response = request.get("/docs/openapi.json").await;
     assert_eq!(response.status_code(), 200);

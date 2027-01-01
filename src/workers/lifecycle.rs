@@ -274,7 +274,7 @@ async fn release_for_retry(
     let target = WorkerTarget::for_job(&ctx.db, class, workspace_id)
         .await
         .map_err(loco_rs::Error::wrap)?;
-    let tag = super::registry::routing_tag(ctx, worker_name, target)?;
+    let tag = super::registry::routing_tag(worker_name, target);
     let txn = crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
         .await
         .map_err(loco_rs::Error::wrap)?;
@@ -305,7 +305,7 @@ async fn defer_and_requeue(
     Entity::defer_for_capacity(&txn, lifecycle_id, attempt, SATURATED)
         .await
         .map_err(|error| message(&error))?;
-    let tag = super::registry::routing_tag(ctx, worker_name, target)?;
+    let tag = super::registry::routing_tag(worker_name, target);
     crate::models::queue_job_dispatch_outbox::rearm(&txn, lifecycle_id, tag)
         .await
         .map_err(|error| message(&error))?;

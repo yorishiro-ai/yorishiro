@@ -1,4 +1,5 @@
 # Enable with `systemctl enable --now yorishiro`.
+# Enable yorishiro-scheduler too: without it expired credentials and finished jobs are never purged.
 #
 # The binary embeds production defaults; /etc/yorishiro/production.yaml states what differs from them.
 # Package operations preserve administrator configuration.

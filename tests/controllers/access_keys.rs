@@ -250,6 +250,35 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .unwrap()
             .unwrap();
         assert_eq!(purged.secret_ciphertext, None);
+        // An expired key cannot be extended, so its secret goes as well.
+        let mut expired: yorishiro::models::access_keys::ActiveModel = purged.into();
+        expired.secret_ciphertext = sea_orm::ActiveValue::Set(Some(vec![1]));
+        expired.revoked_at = sea_orm::ActiveValue::Set(None);
+        expired.expires_at = sea_orm::ActiveValue::Set(Some(
+            (chrono::Utc::now() - chrono::Duration::minutes(1)).fixed_offset(),
+        ));
+        let expired = sea_orm::ActiveModelTrait::update(expired, &ctx.db)
+            .await
+            .unwrap();
+        loco_rs::boot::run_task::<App>(
+            &ctx,
+            Some(&"purge_expired_sessions".to_owned()),
+            &loco_rs::task::Vars::default(),
+        )
+        .await
+        .unwrap();
+        let purged = yorishiro::models::access_keys::Entity::find_by_id(expired.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(purged.secret_ciphertext, None);
+        // Back to revoked for the checks below.
+        let mut restored: yorishiro::models::access_keys::ActiveModel = purged.into();
+        restored.revoked_at = sea_orm::ActiveValue::Set(Some(chrono::Utc::now().fixed_offset()));
+        sea_orm::ActiveModelTrait::update(restored, &ctx.db)
+            .await
+            .unwrap();
 
         let no_longer_authenticated = request
             .get("/api/caller-identity")

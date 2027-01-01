@@ -280,6 +280,7 @@ pub(crate) async fn delete_version(
             .exec(conn)
             .await
             .internal()?;
+        crate::models::entity_entities::forget_entity(conn, workspace_id, entity_id).await?;
         crate::models::entity_entities::touch_content_revision(conn, workspace_id)
             .await
             .internal()?;

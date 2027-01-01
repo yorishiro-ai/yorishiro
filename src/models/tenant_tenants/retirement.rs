@@ -130,6 +130,20 @@ async fn disable_in_transaction(
     )
     .await?;
     cancel_work(txn, tenant_id).await?;
+    // No request can be served for this tenant again, so its providers' API keys have no further use.
+    crate::models::workspace_embedding_keys::Entity::delete_many()
+        .filter(
+            crate::models::_entities::workspace_embedding_keys::Column::WorkspaceId.in_subquery(
+                sea_orm::sea_query::Query::select()
+                    .column(workspace_workspaces::Column::Id)
+                    .from(workspace_workspaces::Entity)
+                    .and_where(workspace_workspaces::Column::TenantId.eq(tenant_id))
+                    .to_owned(),
+            ),
+        )
+        .exec(txn)
+        .await
+        .internal()?;
     if newly_disabled {
         crate::models::tenant_retirement_events::ActiveModel {
             tenant_id: Set(tenant_id),

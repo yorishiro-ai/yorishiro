@@ -99,7 +99,7 @@ test-licence: $(if $(TEST_BINARY),,patch-check)
 # Run queue-provider tests against Valkey with SQLite for application data.
 # The tests run FLUSHDB, so VALKEY_URL must name a disposable instance.
 VALKEY_URL ?= redis://localhost:6379
-VALKEY_TESTS = workers::dispatch workers::query_embedding workers::queue::upstream_fixes tasks::inspect_queue_job tasks::recover_worker_dispatches \
+VALKEY_TESTS = workers::dispatch workers::query_embedding workers::queue::upstream_fixes tasks::inspect_queue_job tasks::recover_worker_dispatches tasks::purge_queue_lifecycles \
 	$(if $(filter ce,$(EDITION)),,workers::queue::configured_queue_orders_competing_jobs_by_priority)
 test-valkey: $(if $(TEST_BINARY),,patch-check)
 	$(call require_tests,$(VALKEY_TESTS))

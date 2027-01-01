@@ -37,7 +37,7 @@ The workspace has two packages, `.` and `migration/`; `ee/` is not one, and ther
 
 
 **There is one `Hooks` impl, in `src/app.rs`, re-exported as `yorishiro::App`.**
-It keeps base behaviour in `src/app.rs` and takes overlay contributions from the `edition` module in `src/lib.rs`, using `RouteMounts`, `McpToolSet` and the worker registry.
+It keeps base behaviour in `src/app.rs` and takes overlay contributions from the `edition` module in `src/lib.rs`, using `RouteMounts` and `McpToolSet`.
 
 The active contribution is `ee/app.rs` with the `enterprise` feature and the inline community module otherwise.
 They expose identical functions, checked by both builds.
@@ -45,10 +45,6 @@ No wiring trait is needed for compile-time selection.
 Runtime differences use traits in `shared_store`: `QueuePolicy`, `Authenticator`, `WorkerClassResolver`, `TenantPolicy`, `DocumentPolicy` and `TemplateSharing`, and `McpToolPolicy` on the MCP tool set.
 An absent `DocumentPolicy` or `TemplateSharing` hides nothing from the document and shares no template.
 A route that changes state although it arrives as a read method is declared with `Routes::add_write_on_read`.
-
-`WorkerRegistry::community()` supplies the registry; an edition can add workers through `register::<Args, Worker>()`.
-Each worker declares its tags and queue through `BackgroundWorker::tags()` and `queue()`.
-Loco registration and the Redis queue configuration use the registry installed in `shared_store`; do not maintain separate lists.
 
 The overlay calls base wiring directly, as when `ee/app.rs` uses `RouteMounts::guard_credentials` to rate-limit OAuth entry points.
 

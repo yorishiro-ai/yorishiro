@@ -15,7 +15,7 @@ mod operations;
 mod patches;
 mod snapshots;
 pub(crate) mod thinning;
-pub(crate) use snapshots::require_job_snapshots;
+pub(crate) use snapshots::{forget_entity, require_job_snapshots};
 mod validation;
 
 use crate::models::_entities::entity_entities::Column;

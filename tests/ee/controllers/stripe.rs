@@ -5,6 +5,7 @@ use crate::requests::boot_request_with;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 use axum::http::{HeaderValue, StatusCode};
 use chrono::Utc;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::json;
 use serial_test::serial;
 use uuid::Uuid;
@@ -445,6 +446,21 @@ async fn subscription_update_uses_the_plan_after_an_add_on() {
                 .and_then(|record| record.plan)
                 .as_deref(),
             Some("pro")
+        );
+        // The webhook is anonymous, so only the note puts the change in the tenant's trail.
+        let row = yorishiro::models::_entities::api_events::Entity::find()
+            .filter(yorishiro::models::_entities::api_events::Column::TenantId.eq(tenant_id))
+            .filter(
+                yorishiro::models::_entities::api_events::Column::EventName
+                    .eq("POST /api/stripe/webhook"),
+            )
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .expect("the plan change is in the tenant's trail");
+        assert_eq!(
+            row.resources,
+            json!([{"action": "tenant:UpdateTenant", "detail": {"tenant_id": tenant_id, "plan": "pro"}}])
         );
     })
     .await;

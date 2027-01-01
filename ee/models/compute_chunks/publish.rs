@@ -224,20 +224,17 @@ pub(super) async fn copy_staged_vectors(
     use sea_orm::{ConnectionTrait, ExprTrait, QueryTrait};
     use vectors::Column as VectorColumn;
 
+    let chunks = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::ParentJobId.eq(parent_id))
+        .filter(Column::TenantId.eq(tenant))
+        .filter(Column::WorkspaceId.eq(workspace))
+        .into_query();
     let scope = results::Entity::find()
         .filter(results::Column::TenantId.eq(tenant))
         .filter(results::Column::WorkspaceId.eq(workspace))
-        .filter(
-            results::Column::ChunkId.in_subquery(
-                Entity::find()
-                    .select_only()
-                    .column(Column::Id)
-                    .filter(Column::ParentJobId.eq(parent_id))
-                    .filter(Column::TenantId.eq(tenant))
-                    .filter(Column::WorkspaceId.eq(workspace))
-                    .into_query(),
-            ),
-        );
+        .filter(results::Column::ChunkId.in_subquery(chunks.clone()));
     let staged = scope.clone().count(txn).await.internal()?;
     vectors::Entity::delete_many()
         .filter(vectors::Column::WorkspaceId.eq(workspace))
@@ -291,6 +288,14 @@ pub(super) async fn copy_staged_vectors(
             "an entity changed since its vector was staged",
         ));
     }
+    // The copy is the published one, so the staged vectors have no further reader.
+    results::Entity::delete_many()
+        .filter(results::Column::TenantId.eq(tenant))
+        .filter(results::Column::WorkspaceId.eq(workspace))
+        .filter(results::Column::ChunkId.in_subquery(chunks))
+        .exec(txn)
+        .await
+        .internal()?;
     Ok(())
 }
 

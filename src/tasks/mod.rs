@@ -117,6 +117,10 @@ impl<T: loco_rs::task::Task> loco_rs::task::Task for Audited<T> {
             i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
         )
         .await;
+        // The task's own error is returned first, so a lost record would otherwise go unreported.
+        if let Err(error) = &recorded {
+            tracing::error!(%error, "the task run could not be recorded");
+        }
         // A run the trail cannot show is an error, even when the task itself succeeded.
         result.and_then(|()| recorded.map_err(loco_rs::Error::wrap))
     }

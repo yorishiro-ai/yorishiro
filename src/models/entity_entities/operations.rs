@@ -149,13 +149,14 @@ pub(crate) async fn insert_entity(
     } else {
         validate_data(entity_type_def, &input.data)?;
     }
-    // An exact version is an import, which keeps the checks the record already had.
-    if matches!(version, SchemaVersion::Active)
-        && let Some(provenance) = &input.provenance
-    {
-        provenance.require_quotes_in(&input.data, None)?;
-        provenance.require_use_grounds()?;
+    if let Some(provenance) = &input.provenance {
+        // No later write can add an upstream, so every exported record passes this.
         provenance.require_named_upstream()?;
+        // An exact version is an import. Later updates can drop checks or quoted text, so it accepts both.
+        if matches!(version, SchemaVersion::Active) {
+            provenance.require_quotes_in(&input.data, None)?;
+            provenance.require_use_grounds()?;
+        }
     }
 
     let provenance = input
@@ -603,6 +604,7 @@ pub(crate) async fn delete_counting(
                 .exec(conn)
                 .await
                 .internal()?;
+            super::forget_entity(conn, workspace_id, id).await?;
         }
     }
 

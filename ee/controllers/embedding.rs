@@ -62,6 +62,13 @@ pub fn routes() -> Routes {
                 crate::controllers::mcp::document_tool(op.id("GetWorkspaceEmbeddingProvider"), "get_workspace_embedding_provider", "Read the workspace's embedding provider settings without its secret. Returns not found when the workspace uses the deployment default.")
             }),
         )
+}
+
+/// Removal stays available when the licence lapses, so a tenant can always take its stored API key back.
+pub fn removal_routes() -> Routes {
+    Routes::new()
+        .tag("enterprise")
+        .prefix("api/workspace")
         .add(
             "/embedding-provider",
             aide::axum::routing::delete_with(delete_embedding_key, |op| {

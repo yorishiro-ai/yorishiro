@@ -1,6 +1,4 @@
 //! Queue scheduling policy shared by every Loco queue provider.
-//!
-//! The list of tags a worker process can request through `--worker=...` is not kept here: it is derived from [`crate::workers::registry::WorkerRegistry`].
 
 use std::sync::Arc;
 

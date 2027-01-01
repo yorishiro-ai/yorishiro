@@ -4,6 +4,7 @@
 //!
 //! A missing assignment leaves the deployment-provider fallback to the caller.
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -220,16 +221,31 @@ fn dimension_count(dimensions: i32) -> Result<usize, YorishiroError> {
         })
 }
 
+/// The key a stored value holds.
+fn open_api_key(stored: String) -> Result<String, YorishiroError> {
+    let Some(sealed) = stored.strip_prefix(crate::models::workspace_embedding_keys::SEALED) else {
+        return Ok(stored);
+    };
+    crate::models::access_keys::secret::decrypt(&STANDARD.decode(sealed).internal()?)
+}
+
 async fn save(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     config: OpenAiCompatibleConfig,
 ) -> Result<(), YorishiroError> {
+    let api_key =
+        crate::models::workspace_embedding_keys::seal(&config.api_key)?.ok_or_else(|| {
+            YorishiroError::invalid_input(
+                "the deployment cannot store an API key: no credential master key is configured",
+                "set YORISHIRO_CREDENTIAL_SECRET_KEY to a base64 32-byte key",
+            )
+        })?;
     let active = ActiveModel {
         workspace_id: ActiveValue::Set(workspace_id),
         base_url: ActiveValue::Set(config.base_url),
         model: ActiveValue::Set(config.model),
-        api_key: ActiveValue::Set(config.api_key),
+        api_key: ActiveValue::Set(api_key),
         dimensions: ActiveValue::Set(i32::try_from(config.dimensions).internal()?),
         send_dimensions_param: ActiveValue::Set(config.send_dimensions_param),
         query_instruction: ActiveValue::Set(config.query_instruction),
@@ -440,7 +456,7 @@ pub(crate) async fn get(
     row.map(|row| {
         Ok(OpenAiCompatibleConfig {
             base_url: row.base_url,
-            api_key: row.api_key,
+            api_key: open_api_key(row.api_key)?,
             model: row.model,
             dimensions: usize::try_from(row.dimensions).internal()?,
             send_dimensions_param: row.send_dimensions_param,

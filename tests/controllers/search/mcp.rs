@@ -1,5 +1,6 @@
 use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 use axum::http::StatusCode;
+use sea_orm::EntityTrait;
 use serde_json::{Value, json};
 
 use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
@@ -238,6 +239,10 @@ fn without_observation_time(mut result: Value) -> Value {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario covers batch reads, cross search, its trail and embedding health"
+)]
 async fn batch_read_cross_search_and_embedding_health() {
     use crate::http_stub::{keyword_provider, unavailable_provider};
     use crate::workers::query_embedding::harness::boot_with_query_worker;
@@ -301,6 +306,20 @@ async fn batch_read_cross_search_and_embedding_health() {
         let limited = call(&member, "search_entities_across", selected).await;
         assert_eq!(limited["hits"].as_array().unwrap().len(), 1, "{limited}");
         assert_eq!(limited["scopes"][2]["error"]["code"], "access_denied");
+        let trail = yorishiro::models::_entities::api_events::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        let refusal = serde_json::json!({
+            "action": "entity:SearchEntities",
+            "detail": {"workspace_id": second, "error": "access_denied"}
+        });
+        assert!(
+            trail
+                .iter()
+                .any(|row| row.resources.as_array().unwrap().contains(&refusal)),
+            "the trail names the refused workspace: {trail:?}"
+        );
 
         let words = serde_json::json!({
             "query_text": "nothing", "workspace_ids": [first], "mode": "keyword"

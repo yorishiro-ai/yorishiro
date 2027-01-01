@@ -71,7 +71,7 @@
          Commands::Watch {
              worker,
              server_and_worker,
-@@ -961,7 +948,7 @@
+@@ -961,13 +948,19 @@
                  ))
              })?;
          }
@@ -80,60 +80,19 @@
          // delegating here. Map them to an explicit error instead of a
          // wildcard arm so the match stays exhaustive against future
          // `Commands` variants.
-@@ -971,6 +958,12 @@
-                  `dispatch_common`",
-             ));
-         }
-+        Commands::Version {} => {
-+            return Err(Error::string(
-+                "internal error: `Version` command must be handled by the caller, not \
+         Commands::Start { .. } => {
+             return Err(Error::string(
+                 "internal error: `Start` command must be handled by the caller, not \
 +                 `dispatch_common`",
 +            ));
 +        }
-         #[cfg(feature = "with-db")]
-         Commands::Db { .. } => {
-             return Err(Error::string(
-@@ -985,31 +978,26 @@
- #[cfg(not(feature = "with-db"))]
- pub async fn main<H: Hooks>() -> crate::Result<()> {
-     let cli = Cli::parse();
-+    if matches!(cli.command, Commands::Version {}) {
-+        println!("{}", H::app_version());
-+        return Ok(());
-+    }
-     let environment: Environment = cli.environment.unwrap_or_else(resolve_from_env).into();
- 
--    let config = H::load_config(&environment).await?;
--    let app_context = create_context::<H>(&environment, config).await?;
--
--    if !H::init_logger(&app_context)? {
--        logger::init::<H>(&app_context.config.logger)?;
--    }
-+    let (app_context, start_mode) = cli_context::<H>(&environment, &cli.command).await?;
- 
-     let task_span = create_root_span(&environment);
-     let _guard = task_span.enter();
- 
-     match cli.command {
-         Commands::Start {
--            worker,
--            server_and_worker,
--            all,
--            scheduler,
-             binding,
-             port,
-             no_banner,
-+            ..
-         } => {
--            let start_mode = start_mode_from_flags(all, server_and_worker, worker, scheduler);
--
--            let boot_result = create_app::<H>(start_mode, &environment, app_context.config).await?;
-+            let mode = start_mode.expect("start command has a start mode");
-+            let boot_result = boot_context::<H>(&mode, app_context).await?;
-             let serve_params = ServeParams {
-                 port: port.unwrap_or(boot_result.app_context.config.server.port),
-                 binding: binding
-@@ -1018,6 +1006,38 @@
++        Commands::Version {} => {
++            return Err(Error::string(
++                "internal error: `Version` command must be handled by the caller, not \
+                  `dispatch_common`",
+             ));
+         }
+@@ -1018,6 +1011,38 @@
              start::<H>(boot_result, serve_params, no_banner).await?;
          }
          command => dispatch_common::<H>(command, &environment, app_context).await?,

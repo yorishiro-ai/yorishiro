@@ -6,6 +6,7 @@ pub(crate) mod disable_tenant;
 mod inspect_legacy_keys;
 pub(crate) mod inspect_queue_job;
 pub(crate) mod inspect_tenant_retirement;
+mod maintenance;
 mod purge_audit_events;
 mod purge_oauth_clients;
 mod purge_queue_lifecycles;

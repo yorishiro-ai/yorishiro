@@ -107,6 +107,16 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
             .filter(compute_chunks::Column::ParentJobId.eq(id)).one(&ctx.db).await.unwrap().unwrap();
         assert!(chunk.completed_at.is_some());
         assert_eq!(chunk.id, waiting_chunk);
+        assert_eq!(
+            sea_orm::PaginatorTrait::count(
+                yorishiro::models::compute_chunk_results::Entity::find(),
+                &ctx.db
+            )
+            .await
+            .unwrap(),
+            0,
+            "published vectors are not kept twice"
+        );
         assert_eq!(*calls.lock().unwrap(), 1);
         let workspace = workspace_workspaces::Entity::find_by_id(setup.workspace_id)
             .one(&ctx.db).await.unwrap().unwrap();
