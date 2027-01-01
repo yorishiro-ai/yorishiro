@@ -225,6 +225,31 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             .add_header("Authorization", format!("Bearer {owner_key}"))
             .await;
         assert_eq!(revoked.status_code(), StatusCode::NO_CONTENT);
+        let row = yorishiro::models::access_keys::Entity::find_by_id(access_key_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.secret_ciphertext, None, "a deleted key keeps no secret");
+        // A key revoked by an earlier release still holds its secret until the scheduled purge.
+        let mut earlier: yorishiro::models::access_keys::ActiveModel = row.into();
+        earlier.secret_ciphertext = sea_orm::ActiveValue::Set(Some(vec![1]));
+        let earlier = sea_orm::ActiveModelTrait::update(earlier, &ctx.db)
+            .await
+            .unwrap();
+        loco_rs::boot::run_task::<App>(
+            &ctx,
+            Some(&"purge_expired_sessions".to_owned()),
+            &loco_rs::task::Vars::default(),
+        )
+        .await
+        .unwrap();
+        let purged = yorishiro::models::access_keys::Entity::find_by_id(earlier.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(purged.secret_ciphertext, None);
 
         let no_longer_authenticated = request
             .get("/api/caller-identity")
