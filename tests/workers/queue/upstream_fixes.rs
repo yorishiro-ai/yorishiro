@@ -315,3 +315,69 @@ async fn an_idle_redis_worker_starts_an_enqueued_job_without_waiting_for_the_pol
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_retried_redis_job_returns_to_the_queue_it_failed_on() {
+    use futures::FutureExt;
+    use loco_rs::app::Hooks;
+    use yorishiro::workers::query_embedding::QueryEmbeddingWorker;
+    use yorishiro::workers::target::WorkerTarget;
+
+    crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
+        if !crate::requests::uses_redis_queue(&ctx) {
+            return;
+        }
+        let mut worker_ctx = ctx.clone();
+        let queue = crate::requests::jobs::shared_target_queue(&mut worker_ctx).await;
+        // Arguments the worker cannot read fail the delivery.
+        let id = queue
+            .enqueue(
+                QueryEmbeddingWorker::class_name(),
+                Some(WorkerTarget::Shared.queue()),
+                json!({}),
+                Some(vec![WorkerTarget::Shared.tag()]),
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let loco_rs::config::QueueConfig::Redis(config) = ctx.config.queue.as_ref().unwrap() else {
+            panic!("Redis lane must configure Redis");
+        };
+        let mut conn = redis::Client::open(config.uri.as_str())
+            .unwrap()
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        let running = queue.clone();
+        let worker =
+            tokio::spawn(async move { running.run(vec![WorkerTarget::Shared.tag()]).await });
+        // A running worker would take the retried job again, so drain it before the retry.
+        let failed = std::panic::AssertUnwindSafe(crate::requests::jobs::wait_until(
+            "the delivery to fail",
+            Duration::from_secs(10),
+            || async {
+                let mut conn = conn.clone();
+                let job: String = conn.get(format!("job:{id}")).await.unwrap();
+                job.contains(r#""status":"failed""#).then_some(())
+            },
+        ))
+        .catch_unwind()
+        .await;
+        queue.shutdown().unwrap();
+        worker.await.unwrap().unwrap();
+        yorishiro::App::on_shutdown(&worker_ctx).await;
+        if let Err(panic) = failed {
+            std::panic::resume_unwind(panic);
+        }
+
+        assert_eq!(queue.retry_failed(Some(&id)).await.unwrap(), 1);
+        let score: Option<f64> = conn
+            .zscore(format!("queue:{}", WorkerTarget::Shared.queue()), &id)
+            .await
+            .unwrap();
+        assert!(score.is_some(), "the job must wait on its own queue");
+        queue.close().await.unwrap();
+    })
+    .await;
+}

@@ -301,6 +301,26 @@ pub struct ProvenanceCheck {
     pub quote: Option<String>,
 }
 
+/// When an upstream was named, relative to using the record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamStated {
+    /// Only a plan: it does not count towards independence.
+    BeforeUse,
+    AfterUse,
+}
+
+/// The point the record's material branched off from.
+/// Records naming the same name and fingerprint are not independent of each other.
+/// It is named when the record is created; an update keeps or drops it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Upstream {
+    pub name: String,
+    pub fingerprint: String,
+    pub stated: UpstreamStated,
+}
+
 /// Provenance attached to an entity when callers need to know how far a record can be used and what remains unverified.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -326,6 +346,8 @@ pub struct EntityProvenance {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<ProvenanceCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<Upstream>,
 }
 
 impl EntityProvenance {
@@ -368,6 +390,35 @@ impl EntityProvenance {
         Err(YorishiroError::invalid_input(
             "permitting apply takes an observation",
             "add a check naming who compared the record with what",
+        ))
+    }
+
+    /// An upstream names where the material came from, so a blank half identifies nothing.
+    pub(super) fn require_named_upstream(&self) -> Result<(), YorishiroError> {
+        if self.upstream.as_ref().is_none_or(|upstream| {
+            !upstream.name.trim().is_empty() && !upstream.fingerprint.trim().is_empty()
+        }) {
+            return Ok(());
+        }
+        Err(YorishiroError::invalid_input(
+            "an upstream needs a name and a fingerprint",
+            "name both, or omit upstream",
+        ))
+    }
+
+    /// Refuses naming an upstream after the record was made: only a stamp from that time counts towards independence.
+    pub(super) fn require_kept_upstream(
+        &self,
+        stored: Option<&Self>,
+    ) -> Result<(), YorishiroError> {
+        if self.upstream.is_none()
+            || self.upstream.as_ref() == stored.and_then(|stored| stored.upstream.as_ref())
+        {
+            return Ok(());
+        }
+        Err(YorishiroError::invalid_input(
+            "an upstream is named only when the record is created",
+            "keep or omit the stored upstream, or create a new record",
         ))
     }
 

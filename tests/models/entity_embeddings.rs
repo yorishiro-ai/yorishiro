@@ -197,8 +197,11 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
             format!("SELECT tableoid::regclass::text AS name FROM entity_embeddings WHERE workspace_id='{}' LIMIT 1", fixture.workspace_id)))
             .await.unwrap().unwrap().try_get::<String>("", "name").unwrap();
         ctx.db.execute_unprepared(&format!("CREATE INDEX \"{abandoned}\" ON {partition}(workspace_id)")).await.unwrap();
+        let by_hand = "ysr_hnsw_by_hand";
+        ctx.db.execute_unprepared(&format!("CREATE INDEX {by_hand} ON {partition}(tenant_id)")).await.unwrap();
         entity_embeddings::maintain_workspace_indexes(&ctx.db).await.unwrap();
         assert!(exists(abandoned.clone()).await.unwrap().is_none());
+        assert!(exists(by_hand.into()).await.unwrap().is_some(), "an index this maintenance did not name survives");
         assert!(exists(high_index.clone()).await.unwrap().unwrap().try_get::<bool>("", "indisvalid").unwrap(), "the width change must build the halfvec index");
         assert!(exists(index.clone()).await.unwrap().is_none(), "the old width's index must be retired");
         let tenant = yorishiro::db::begin_workspace(&ctx, fixture.tenant_id, fixture.workspace_id).await.unwrap();

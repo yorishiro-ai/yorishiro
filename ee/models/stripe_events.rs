@@ -3,6 +3,8 @@
 //! Stripe retries deliveries and does not guarantee ordering, so the same event can arrive twice and an older one can arrive after a newer one.
 //! These functions make applying an event idempotent and monotonic, and the controller asks here whether an event should be applied at all.
 
+use std::collections::HashSet;
+
 use sea_orm::{QuerySelect, QueryTrait, SelectExt};
 
 use crate::error::{ResultExt, YorishiroError};
@@ -68,8 +70,8 @@ pub(super) async fn was_canceled(
         .internal()
 }
 
-/// Picks the latest known update among surviving subscriptions.
-/// Stripe does not order events within a second, so event ID breaks ties consistently across deliveries.
+/// Picks the latest paid plan among the latest known states of the surviving subscriptions.
+/// Stripe does not order events within a second: an update follows the creation, and event ID breaks the remaining ties consistently across deliveries.
 pub(super) async fn surviving_plan(
     conn: &impl ConnectionTrait,
     customer_id: &str,
@@ -80,7 +82,7 @@ pub(super) async fn surviving_plan(
         .filter(Column::CustomerId.eq(customer_id))
         .filter(Column::SubscriptionId.is_not_null())
         .filter(Column::EventType.eq(EventKind::SubscriptionDeleted.as_db_str()));
-    let event = Entity::find()
+    let events = Entity::find()
         .filter(Column::CustomerId.eq(customer_id))
         .filter(Column::SubscriptionId.is_not_null())
         .filter(Column::SubscriptionPlan.is_not_null())
@@ -90,13 +92,24 @@ pub(super) async fn surviving_plan(
         ]))
         .filter(Column::SubscriptionId.not_in_subquery(canceled.into_query()))
         .order_by_desc(Column::StripeCreated)
+        .order_by_desc(Column::EventType)
         .order_by_desc(Column::EventId)
-        .one(conn)
+        .all(conn)
         .await
         .internal()?;
-    event
-        .and_then(|row| row.subscription_plan)
-        .map_or(Ok(Plan::Free), |plan| Plan::from_db_str(&plan))
+    let mut seen = HashSet::new();
+    for event in events {
+        if !seen.insert(event.subscription_id) {
+            continue;
+        }
+        if let Some(plan) = event.subscription_plan {
+            let plan = Plan::from_db_str(&plan)?;
+            if plan != Plan::Free {
+                return Ok(plan);
+            }
+        }
+    }
+    Ok(Plan::Free)
 }
 
 /// Records that `event_id` has been applied, together with the plan established by a paid update.

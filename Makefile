@@ -97,6 +97,7 @@ test-licence: $(if $(TEST_BINARY),,patch-check)
 	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' $(TEST_RUN) $(TEST_SEPARATOR) --exact $(LICENCE_TEST)
 
 # Run queue-provider tests against Valkey with SQLite for application data.
+# The tests run FLUSHDB, so VALKEY_URL must name a disposable instance.
 VALKEY_URL ?= redis://localhost:6379
 VALKEY_TESTS = workers::dispatch workers::query_embedding workers::queue::upstream_fixes tasks::inspect_queue_job tasks::recover_worker_dispatches \
 	$(if $(filter ce,$(EDITION)),,workers::queue::configured_queue_orders_competing_jobs_by_priority)

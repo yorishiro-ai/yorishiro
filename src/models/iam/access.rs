@@ -286,7 +286,10 @@ pub(crate) async fn read_workspace(
     actor: &AuthContext,
     action: crate::models::iam::policy::Action,
 ) -> Result<Uuid, YorishiroError> {
-    let workspaces = read_workspaces(db, actor, action).await?;
+    only_workspace(read_workspaces(db, actor, action).await?)
+}
+
+pub(crate) fn only_workspace(workspaces: Vec<Uuid>) -> Result<Uuid, YorishiroError> {
     match workspaces.as_slice() {
         [workspace] => Ok(*workspace),
         [] => Err(YorishiroError::WorkspaceAccessDenied),

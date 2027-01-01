@@ -19,6 +19,8 @@ use crate::models::entity_embeddings::{MAX_EMBEDDING_DIMENSIONS, hnsw_halfvec_di
 
 /// Name prefix of every index this maintenance creates and retires.
 const INDEX_PREFIX: &str = "ysr_hnsw_";
+/// The names this maintenance owns, with the suffix a retired layout used; an index named by hand is left alone.
+const OWNED_INDEX: &str = "^ysr_hnsw_[0-9a-f]{32}_d[0-9]+(_[a-z0-9]+)?$";
 /// A workspace earns an index once it stores at least this many vectors.
 const PROMOTION_THRESHOLD: i64 = 2000;
 /// HNSW graph degree and construction effort for every index this maintenance builds.
@@ -57,16 +59,16 @@ pub async fn maintain_workspace_indexes(db: &DatabaseConnection) -> Result<(), Y
         let candidates = CandidateRow::find_by_statement(Statement::from_string(
             DatabaseBackend::Postgres,
             format!(
-                "SELECT w.id AS workspace_id, w.embedding_dimensions AS dimensions, w.embedding_reindexing AS reindexing, count(DISTINCT e.entity_id) AS embedded, bool_or(owned.index_name IS NOT NULL) AS indexed FROM workspace_workspaces w LEFT JOIN entity_embeddings e ON e.workspace_id = w.id AND e.embedding IS NOT NULL LEFT JOIN (SELECT c.relname AS index_name, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_inherits h ON h.inhrelid = i.indrelid WHERE n.nspname = 'public' AND h.inhparent = 'entity_embeddings'::regclass AND c.relname LIKE 'ysr_hnsw_%') owned ON owned.index_name LIKE 'ysr_hnsw_' || replace(w.id::text, '-', '') || '_d%' GROUP BY w.id, w.embedding_dimensions, w.embedding_reindexing HAVING count(DISTINCT e.entity_id) >= {PROMOTION_THRESHOLD} OR bool_or(owned.index_name IS NOT NULL)"
+                "SELECT w.id AS workspace_id, w.embedding_dimensions AS dimensions, w.embedding_reindexing AS reindexing, count(DISTINCT e.entity_id) AS embedded, bool_or(owned.index_name IS NOT NULL) AS indexed FROM workspace_workspaces w LEFT JOIN entity_embeddings e ON e.workspace_id = w.id AND e.embedding IS NOT NULL LEFT JOIN (SELECT c.relname AS index_name, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_inherits h ON h.inhrelid = i.indrelid WHERE n.nspname = 'public' AND h.inhparent = 'entity_embeddings'::regclass AND c.relname ~ '{OWNED_INDEX}') owned ON owned.index_name LIKE 'ysr_hnsw_' || replace(w.id::text, '-', '') || '_d%' GROUP BY w.id, w.embedding_dimensions, w.embedding_reindexing HAVING count(DISTINCT e.entity_id) >= {PROMOTION_THRESHOLD} OR bool_or(owned.index_name IS NOT NULL)"
             ),
         ))
         .all(db)
         .await
         .internal()?;
         // Every owned index in the catalog, valid or not: the cleanup pass retires the ones no candidate wants.
-        let existing: Vec<(String, bool)> = sea_orm::sqlx::query_as(
-            "SELECT c.relname::text, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_inherits h ON h.inhrelid=t.oid WHERE n.nspname='public' AND h.inhparent='entity_embeddings'::regclass AND c.relname LIKE 'ysr_hnsw_%'",
-        )
+        let existing: Vec<(String, bool)> = sea_orm::sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT c.relname::text, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_inherits h ON h.inhrelid=t.oid WHERE n.nspname='public' AND h.inhparent='entity_embeddings'::regclass AND c.relname ~ '{OWNED_INDEX}'"
+        )))
         .fetch_all(&mut conn)
         .await
         .internal()?;
@@ -116,15 +118,13 @@ pub async fn maintain_workspace_indexes(db: &DatabaseConnection) -> Result<(), Y
             if wanted.contains(name) {
                 continue;
             }
-            // Catalog names are not trusted as SQL identifiers.
-            if name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
-                sea_orm::sqlx::query(AssertSqlSafe(format!(
-                    "DROP INDEX CONCURRENTLY public.\"{name}\""
-                )))
-                .execute(&mut conn)
-                .await
-                .internal()?;
-            }
+            // `OWNED_INDEX` admits no character that needs quoting.
+            sea_orm::sqlx::query(AssertSqlSafe(format!(
+                "DROP INDEX CONCURRENTLY public.\"{name}\""
+            )))
+            .execute(&mut conn)
+            .await
+            .internal()?;
         }
         Ok(())
     }

@@ -212,6 +212,7 @@ fn any_field() -> impl Strategy<Value = FieldDef> {
                 properties: None,
                 x_embed: false,
                 x_stale: None,
+                x_omitted_means: None,
                 x_ui: None,
                 extra: serde_json::Map::new(),
             },
@@ -258,6 +259,7 @@ fn any_field() -> impl Strategy<Value = FieldDef> {
                     properties,
                     x_embed: false,
                     x_stale: None,
+                    x_omitted_means: None,
                     x_ui: None,
                     extra: serde_json::Map::new(),
                 })

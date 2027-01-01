@@ -191,7 +191,8 @@ impl Model {
         id: Uuid,
     ) -> Result<(), YorishiroError> {
         use crate::models::_entities::{
-            iam_group_policy_attachments as groups, iam_user_policy_attachments as users,
+            iam_group_policy_attachments as groups, iam_role_policy_attachments as roles,
+            iam_user_policy_attachments as users,
         };
 
         crate::models::iam::access::run_tenant(db, actor, Action::DeletePolicy, async |txn| {
@@ -215,9 +216,16 @@ impl Model {
                     .exists(txn)
                     .await
                     .internal()?
+                || roles::Entity::find()
+                    .filter(roles::Column::TenantId.eq(actor.tenant_id))
+                    .filter(roles::Column::PolicyId.eq(id))
+                    .exists(txn)
+                    .await
+                    .internal()?
             {
                 return Err(YorishiroError::Conflict {
-                    message: "detach the policy from users and groups before deletion".into(),
+                    message: "detach the policy from users, groups and roles before deletion"
+                        .into(),
                 });
             }
             Self::delete(txn, actor.tenant_id, id).await?;

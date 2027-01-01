@@ -7,7 +7,7 @@ Run commands from the repository root, or use `make -C /path/to/repo <target>`.
 | Command | What it does | Backend |
 |---|---|---|
 | `make test-sqlite` | Full suite; `EDITION=ce` selects community, and `ee` is the default | SQLite |
-| `make test-valkey` | Valkey queue tests; override the default Compose endpoint with `VALKEY_URL` | SQLite + Valkey |
+| `make test-valkey` | Valkey queue tests; override the default Compose endpoint with `VALKEY_URL`, only with a disposable instance: the tests run `FLUSHDB` on it | SQLite + Valkey |
 | `make test-postgres` | Full suite; request tests use disposable databases | PostgreSQL |
 | `make check-ce` | `cargo check --locked --no-default-features --features community --workspace` | CE |
 | `make check-ee` | `cargo check --locked --features enterprise --workspace` | EE |

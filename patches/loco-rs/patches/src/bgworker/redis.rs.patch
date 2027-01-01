@@ -1,15 +1,18 @@
 --- a/src/bgworker/redis.rs
 +++ b/src/bgworker/redis.rs
-@@ -27,6 +27,8 @@
+@@ -26,7 +26,11 @@
+ 
  const QUEUE_KEY_PREFIX: &str = "queue:";
  const JOB_KEY_PREFIX: &str = "job:";
++// Bug fix: remembers the queue a failed job came from, so that a retry returns it there.
++const ORIGIN_KEY_PREFIX: &str = "origin:";
  const PROCESSING_KEY_PREFIX: &str = "processing:";
 +// Outside `queue:`, whose keys are all scanned as sorted sets.
 +const WAKE_KEY_PREFIX: &str = "wake:";
  
  // Implementation for job creation and serialization
  impl Job {
-@@ -140,7 +142,7 @@
+@@ -140,7 +144,7 @@
                          }
                      };
  
@@ -18,7 +21,7 @@
                          debug!(job_id = job.id, name = job.name, "working on job");
                          if let Some(handler) = handlers.get(&job.name) {
                              match handler(job.id.clone(), job.data.clone()).await {
-@@ -150,18 +152,32 @@
+@@ -150,18 +154,32 @@
                                          &job.id,
                                          &queue_name,
                                          job.interval,
@@ -56,7 +59,7 @@
                                      }
                                  }
                              }
-@@ -175,7 +191,7 @@
+@@ -175,7 +193,7 @@
                                  trace!(worker_num = idx, "cancellation received during sleep, stopping worker");
                                  break;
                              }
@@ -65,7 +68,7 @@
                          }
                      }
                  }
-@@ -315,31 +331,16 @@
+@@ -315,31 +333,16 @@
      tags: Option<Vec<String>>,
      priority: Option<i32>,
  ) -> Result<JobId> {
@@ -107,7 +110,7 @@
  }
  
  /// Enqueue multiple jobs in a single atomic pipeline operation.
-@@ -383,8 +384,14 @@
+@@ -383,8 +386,14 @@
          pipe.set(&job_key, &job_json).ignore();
          pipe.zadd(&queue_key, &job.id, calculate_score(job.priority))
              .ignore();
@@ -122,7 +125,7 @@
  
      pipe.query_async::<()>(&mut conn).await?;
      Ok(ids)
-@@ -405,22 +412,41 @@
+@@ -405,22 +414,41 @@
  local queue_key = KEYS[1]
  local processing_key = KEYS[2]
  local job_id = ARGV[1]
@@ -167,7 +170,7 @@
      // Paging bounds for scanning the priority-ordered queue.
      const BATCH_SIZE: isize = 50;
      const MAX_SEARCH: isize = 1000;
-@@ -438,7 +464,7 @@
+@@ -438,7 +466,7 @@
          // Page through the queue (ordered by ZSET score = priority) collecting
          // jobs whose tags match the worker's tag filter.
          let mut offset = 0;
@@ -176,7 +179,7 @@
          while offset < MAX_SEARCH {
              let job_ids: Vec<String> = conn
                  .zrange(&queue_key, offset, offset + BATCH_SIZE - 1)
-@@ -483,7 +509,7 @@
+@@ -483,7 +511,7 @@
                                      "Job not due yet, skipping"
                                  );
                              } else {
@@ -185,7 +188,7 @@
                              }
                          }
                          Err(err) => {
-@@ -509,7 +535,7 @@
+@@ -509,7 +537,7 @@
          // 1. Higher priority first.
          // 2. Earlier `run_at` first for equal priority.
          // 3. Smaller id first as a final deterministic tiebreaker.
@@ -194,7 +197,7 @@
              job_b
                  .priority
                  .cmp(&job_a.priority)
-@@ -517,18 +543,26 @@
+@@ -517,18 +545,26 @@
                  .then_with(|| id_a.cmp(id_b))
          });
  
@@ -223,7 +226,7 @@
              }
          }
      }
-@@ -540,6 +574,7 @@
+@@ -540,6 +576,7 @@
      id: &JobId,
      queue_name: &str,
      interval_ms: Option<i64>,
@@ -231,7 +234,7 @@
  ) -> Result<()> {
      let job_key = format!("{JOB_KEY_PREFIX}{id}");
      let processing_key = format!("{PROCESSING_KEY_PREFIX}{queue_name}");
-@@ -554,18 +589,22 @@
+@@ -554,18 +591,23 @@
              let new_json = job.to_json()?;
              let queue_key = format!("{QUEUE_KEY_PREFIX}{queue_name}");
              let score = calculate_score(job.priority);
@@ -248,6 +251,7 @@
 +                claim,
 +                &new_json,
 +                Some(score),
++                "",
 +            )
 +            .await?;
          } else {
@@ -257,12 +261,12 @@
 -            let _: () = conn.set(&job_key, &updated_json).await?;
 -        }
 -        let _: () = conn.srem(&processing_key, id).await?;
-+            finish_claim(conn, id, &processing_key, "", claim, &updated_json, None).await?;
++            finish_claim(conn, id, &processing_key, "", claim, &updated_json, None, "").await?;
 +        }
      }
      Ok(())
  }
-@@ -575,6 +614,7 @@
+@@ -575,6 +617,7 @@
      id: &JobId,
      queue_name: &str,
      error: &crate::Error,
@@ -270,14 +274,24 @@
  ) -> Result<()> {
      let job_key = format!("{JOB_KEY_PREFIX}{id}");
      let processing_key = format!("{PROCESSING_KEY_PREFIX}{queue_name}");
-@@ -597,9 +637,41 @@
+@@ -597,9 +640,55 @@
          job.status = JobStatus::Failed;
          job.updated_at = Some(Utc::now());
          let updated_json = job.to_json()?;
 -        let _: () = conn.set(&job_key, &updated_json).await?;
 -    }
 -    let _: () = conn.srem(&processing_key, id).await?;
-+        finish_claim(conn, id, &processing_key, "", claim, &updated_json, None).await?;
++        finish_claim(
++            conn,
++            id,
++            &processing_key,
++            "",
++            claim,
++            &updated_json,
++            None,
++            queue_name,
++        )
++        .await?;
 +    }
 +    Ok(())
 +}
@@ -291,6 +305,7 @@
 +    claim: &str,
 +    json: &str,
 +    score: Option<f64>,
++    origin: &str,
 +) -> Result<()> {
 +    let _: i64 = Script::new(
 +        r"
@@ -299,6 +314,7 @@
 +        redis.call('SREM', KEYS[3], ARGV[1])
 +        redis.call('DEL', KEYS[2])
 +        if ARGV[4] ~= '' then redis.call('ZADD', KEYS[4], ARGV[4], ARGV[1]) end
++        if ARGV[5] ~= '' then redis.call('SET', KEYS[5], ARGV[5]) end
 +        return 1
 +    ",
 +    )
@@ -306,70 +322,144 @@
 +    .key(format!("claim:{id}"))
 +    .key(processing_key)
 +    .key(queue_key)
++    .key(format!("{ORIGIN_KEY_PREFIX}{id}"))
 +    .arg(id)
 +    .arg(claim)
 +    .arg(json)
 +    .arg(score.map(|value| value.to_string()).unwrap_or_default())
++    .arg(origin)
 +    .invoke_async(conn)
 +    .await?;
      Ok(())
  }
  
-@@ -745,7 +817,7 @@
+@@ -745,7 +834,7 @@
                  && status.contains(&job.status)
              {
                  let _: () = conn.zrem(&queue_key, &job_id).await?;
 -                let _: () = conn.del(&job_key).await?;
-+                let _: () = conn.del(&[job_key, format!("claim:{job_id}")]).await?;
++                let _: () = conn.del(&[job_key, format!("claim:{job_id}"), format!("{ORIGIN_KEY_PREFIX}{job_id}")]).await?;
              }
          }
      }
-@@ -763,7 +835,7 @@
+@@ -763,7 +852,7 @@
                  }
                  if status.contains(&job.status) {
                      let _: () = conn.srem(&processing_key, &job_id).await?;
 -                    let _: () = conn.del(&job_key).await?;
-+                    let _: () = conn.del(&[job_key, format!("claim:{job_id}")]).await?;
++                    let _: () = conn.del(&[job_key, format!("claim:{job_id}"), format!("{ORIGIN_KEY_PREFIX}{job_id}")]).await?;
                  }
              }
          }
-@@ -775,7 +847,7 @@
+@@ -775,7 +864,7 @@
              && let Ok(job) = Job::from_json(&json)
              && status.contains(&job.status)
          {
 -            let _: () = conn.del(&job_key).await?;
-+            let _: () = conn.del(&[job_key, format!("claim:{}", job.id)]).await?;
++            let _: () = conn.del(&[job_key, format!("claim:{}", job.id), format!("{ORIGIN_KEY_PREFIX}{}", job.id)]).await?;
          }
      }
  
-@@ -837,7 +909,7 @@
+@@ -837,7 +926,7 @@
                  });
                  if should_remove {
                      let _: () = conn.zrem(&queue_key, &job_id).await?;
 -                    let _: () = conn.del(&job_key).await?;
-+                    let _: () = conn.del(&[job_key, format!("claim:{job_id}")]).await?;
++                    let _: () = conn.del(&[job_key, format!("claim:{job_id}"), format!("{ORIGIN_KEY_PREFIX}{job_id}")]).await?;
                  }
              }
          }
-@@ -859,7 +931,7 @@
+@@ -859,7 +948,7 @@
                  });
                  if should_remove {
                      let _: () = conn.srem(&processing_key, &job_id).await?;
 -                    let _: () = conn.del(&job_key).await?;
-+                    let _: () = conn.del(&[job_key, format!("claim:{job_id}")]).await?;
++                    let _: () = conn.del(&[job_key, format!("claim:{job_id}"), format!("{ORIGIN_KEY_PREFIX}{job_id}")]).await?;
                  }
              }
          }
-@@ -874,7 +946,7 @@
+@@ -874,7 +963,7 @@
                  created_at < cutoff_date && status.is_none_or(|s| s.contains(&job.status))
              });
              if should_remove {
 -                let _: () = conn.del(&job_key).await?;
-+                let _: () = conn.del(&[job_key, format!("claim:{}", job.id)]).await?;
++                let _: () = conn.del(&[job_key, format!("claim:{}", job.id), format!("{ORIGIN_KEY_PREFIX}{}", job.id)]).await?;
              }
          }
      }
-@@ -935,6 +1007,39 @@
+@@ -888,11 +977,9 @@
+ /// in no queue and no processing set, so retrying it means writing the status
+ /// back and re-adding the id to a queue ZSET.
+ ///
+-/// It goes to `default`. The queue a job was submitted to is not recoverable:
+-/// `Job` carries no queue field, and the only record of the association — the
+-/// id's membership in that queue's ZSET — is what `fail_job` removed. Retrying
+-/// onto `default` is therefore a real behaviour change for a multi-queue setup,
+-/// and the CLI says so.
++/// It goes back to the queue it failed on, or to `default` when it failed
++/// before that queue was recorded. The status and the queue entry are written
++/// by one script, so an interrupted retry leaves the job failed.
+ ///
+ /// # Errors
+ ///
+@@ -902,24 +989,48 @@
+     let failed = get_jobs(client, Some(&vec![JobStatus::Failed]), None).await?;
+ 
+     let mut retried = 0;
+-    for mut job in failed {
++    for job in failed {
+         if let Some(id) = id
+             && job.id != id
+         {
+             continue;
+         }
+ 
++        let job_key = format!("{JOB_KEY_PREFIX}{}", job.id);
++        let origin_key = format!("{ORIGIN_KEY_PREFIX}{}", job.id);
++        let Some(original) = conn.get::<_, Option<String>>(&job_key).await? else {
++            continue;
++        };
++        // Another retry may have moved the job since the listing; the script then compares against this failed state.
++        let mut job = Job::from_json(&original)?;
++        if job.status != JobStatus::Failed {
++            continue;
++        }
++        let origin: Option<String> = conn.get(&origin_key).await?;
++        let queue_name = origin.unwrap_or_else(|| "default".to_string());
+         job.status = JobStatus::Queued;
+         job.run_at = Utc::now();
+         job.updated_at = Some(Utc::now());
+ 
+-        let job_key = format!("{JOB_KEY_PREFIX}{}", job.id);
+-        let queue_key = format!("{QUEUE_KEY_PREFIX}default");
+-        let _: () = conn.set(&job_key, job.to_json()?).await?;
+-        let _: () = conn
+-            .zadd(&queue_key, &job.id, calculate_score(job.priority))
+-            .await?;
+-        retried += 1;
++        let changed: i64 = Script::new(
++            r"
++            if redis.call('GET', KEYS[1]) ~= ARGV[2] then return 0 end
++            redis.call('SET', KEYS[1], ARGV[3])
++            redis.call('ZADD', KEYS[2], ARGV[4], ARGV[1])
++            redis.call('DEL', KEYS[3])
++            return 1
++        ",
++        )
++        .key(&job_key)
++        .key(format!("{QUEUE_KEY_PREFIX}{queue_name}"))
++        .key(&origin_key)
++        .arg(&job.id)
++        .arg(original)
++        .arg(job.to_json()?)
++        .arg(calculate_score(job.priority))
++        .invoke_async(&mut conn)
++        .await?;
++        retried += u64::from(changed == 1);
+     }
+ 
+     debug!(retried = retried, "Retried failed jobs");
+@@ -935,6 +1046,39 @@
  /// # Errors
  ///
  /// This function will return an error if it fails to interact with Redis
@@ -409,7 +499,7 @@
  pub async fn requeue(client: &RedisPool, age_minutes: &i64) -> Result<()> {
      let mut conn = get_connection(client).await?;
      let cutoff_time = Utc::now() - chrono::Duration::minutes(*age_minutes);
-@@ -965,22 +1070,32 @@
+@@ -965,22 +1109,32 @@
              if let Some(json) = job_json
                  && let Ok(mut job) = Job::from_json(&json)
              {
@@ -453,7 +543,7 @@
                  }
              }
          }
-@@ -1013,10 +1128,19 @@
+@@ -1013,10 +1167,19 @@
                      job.updated_at = Some(Utc::now());
                      let updated_json = job.to_json()?;
                      let score = calculate_score(job.priority);
@@ -477,7 +567,7 @@
                  }
              }
          }
-@@ -1220,6 +1344,12 @@
+@@ -1220,6 +1383,12 @@
  
      fn shutdown(&self) -> Result<()> {
          self.token.cancel();
@@ -490,7 +580,7 @@
          Ok(())
      }
  }
-@@ -1532,7 +1662,7 @@
+@@ -1532,7 +1701,7 @@
  
          let queues = vec!["default".to_string()];
          for expected_user in [2, 1, 3] {
@@ -499,7 +589,7 @@
                  .await
                  .expect("dequeue")
                  .expect("a batched job must be dequeueable");
-@@ -1541,7 +1671,7 @@
+@@ -1541,7 +1710,7 @@
                  Some(&serde_json::json!(expected_user)),
                  "batched jobs must be dequeued by priority"
              );
@@ -508,7 +598,7 @@
                  .await
                  .expect("complete job");
          }
-@@ -1594,13 +1724,13 @@
+@@ -1594,13 +1763,13 @@
              "an untagged worker must not see tagged jobs"
          );
          for _ in 0..2 {
@@ -524,7 +614,7 @@
                  .await
                  .expect("complete job");
          }
-@@ -1624,12 +1754,14 @@
+@@ -1624,12 +1793,14 @@
          let job_opt = dequeue_with_conn(&mut conn, &queues, &[])
              .await
              .expect("dequeue");
@@ -543,7 +633,7 @@
  
          // Verify job is not in processing set
          let processing_key = format!("{PROCESSING_KEY_PREFIX}{queue}");
-@@ -1668,11 +1800,11 @@
+@@ -1668,11 +1839,11 @@
          let job_opt = dequeue_with_conn(&mut conn, &queues, &[])
              .await
              .expect("dequeue");
@@ -557,7 +647,7 @@
                  .await
                  .is_ok()
          );
-@@ -1713,13 +1845,15 @@
+@@ -1713,13 +1884,15 @@
          let job_opt = dequeue_with_conn(&mut conn, &queues, &[])
              .await
              .expect("dequeue");
@@ -577,7 +667,7 @@
  
          // Verify job is not in processing set
          let processing_key = format!("{PROCESSING_KEY_PREFIX}{queue}");
-@@ -1762,13 +1896,19 @@
+@@ -1762,13 +1935,19 @@
          .expect("enqueue");
  
          let mut conn = get_test_connection(&client).await;
@@ -601,7 +691,7 @@
  
          let failed = get_jobs(&client, Some(&vec![JobStatus::Failed]), None)
              .await
-@@ -1794,13 +1934,19 @@
+@@ -1794,13 +1973,19 @@
          .expect("enqueue");
  
          let mut conn = get_test_connection(&client).await;
@@ -625,7 +715,7 @@
  
          assert_eq!(retry_failed(&client, None).await.expect("retry"), 1);
          assert!(get_jobs(&client, Some(&vec![JobStatus::Failed]), None)
-@@ -1810,7 +1956,7 @@
+@@ -1810,7 +1995,7 @@
  
          // Queued is not enough: the id must be back in a queue ZSET, or no
          // worker will ever see it again.
@@ -634,7 +724,7 @@
              .await
              .expect("dequeue")
              .expect("the retried job is dequeueable");
-@@ -2201,7 +2347,7 @@
+@@ -2201,7 +2386,7 @@
  
          let queues = vec!["default".to_string()];
          for expected_index in [1, 2, 3, 4, 5] {
@@ -643,7 +733,7 @@
                  .await
                  .expect("dequeue failed")
                  .expect("expected a job");
-@@ -2209,7 +2355,7 @@
+@@ -2209,7 +2394,7 @@
                  job.data.get("index"),
                  Some(&serde_json::json!(expected_index))
              );
@@ -652,7 +742,7 @@
                  .await
                  .expect("complete job");
          }
-@@ -2295,17 +2441,17 @@
+@@ -2295,17 +2480,17 @@
          let mut conn = get_test_connection(&client).await;
  
          // Zero priority is dequeued before the negative one.
@@ -673,7 +763,7 @@
              .await
              .expect("dequeue failed")
              .expect("expected a job");
-@@ -2352,7 +2498,7 @@
+@@ -2352,7 +2537,7 @@
          let _: () = conn.zadd(&queue_key, "job2", score2).await.unwrap();
  
          let queues = vec!["default".to_string()];

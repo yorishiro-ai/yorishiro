@@ -347,6 +347,14 @@ pub(crate) async fn restore(
     if needs_new_version {
         active.version = ActiveValue::Set(entity.version + 1);
     }
+    // The upstream was stamped on the current material, not on the state being put back.
+    if selected.data != entity.data
+        && let Some(mut provenance) = entity.provenance.clone()
+        && let Some(fields) = provenance.as_object_mut()
+        && fields.remove("upstream").is_some()
+    {
+        active.provenance = ActiveValue::Set(Some(provenance));
+    }
     active.data = ActiveValue::Set(selected.data);
     active.schema_id = ActiveValue::Set(selected.schema_id);
     active.schema_version = ActiveValue::Set(selected.schema_version);

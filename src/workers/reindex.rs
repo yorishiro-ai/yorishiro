@@ -254,7 +254,7 @@ pub(crate) async fn enqueue_requested_for_actor(
         crate::models::iam::access::WorkspaceTarget::Permission(
             crate::models::iam::policy::Action::ReindexWorkspace,
         ),
-        None,
+        Some(crate::models::iam::policy::Action::ReindexWorkspace),
         async |session| enqueue_requested(ctx, session.txn(), &session.ctx).await,
     )
     .await
@@ -272,17 +272,6 @@ async fn enqueue_requested(
                 .into(),
         });
     }
-    let authorization = crate::db::begin_authorization(&ctx.db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        authorization.as_ref().unwrap_or(txn),
-        actor,
-        crate::models::iam::policy::Action::ReindexWorkspace,
-        crate::models::iam::policy::Resource::Workspace {
-            tenant_id: actor.tenant_id,
-            workspace_id: actor.require_workspace()?,
-        },
-    )
-    .await?;
     let worker_class =
         crate::workers::target::resolve_worker_class(ctx, actor.require_workspace()?).await?;
     let id = crate::workers::dispatch::dispatch_reindex(
@@ -302,9 +291,6 @@ async fn enqueue_requested(
     )
     .await
     .internal()?;
-    if let Some(authorization) = authorization {
-        authorization.commit().await.internal()?;
-    }
     Ok(id)
 }
 

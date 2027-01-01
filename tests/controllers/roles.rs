@@ -70,6 +70,12 @@ async fn role_policy_attachments_can_be_managed() {
             .await;
         listed.assert_status_ok();
         assert_eq!(listed.json::<Value>()[0]["policy_id"], policy_id);
+        // A policy a role holds is not deleted out from under it.
+        request
+            .delete(&format!("/api/policies/{policy_id}"))
+            .add_header("Authorization", &root)
+            .await
+            .assert_status(StatusCode::CONFLICT);
         request
             .delete(&format!("/api/roles/{role_id}/policies/{policy_id}"))
             .add_header("Authorization", &root)

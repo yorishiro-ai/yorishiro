@@ -118,11 +118,52 @@ pub(crate) async fn delete(
             ),
         });
     }
+    require_kept_omissions_around(conn, &schema).await?;
     Entity::delete_by_id(schema_id)
         .exec(conn)
         .await
         .internal()?;
     Ok(())
+}
+
+/// Refuses removing the version that separates two declarations of one field, because an import replays the remaining versions in order.
+async fn require_kept_omissions_around(
+    conn: &impl ConnectionTrait,
+    schema: &SchemaRecord,
+) -> Result<(), YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+
+    let body = || Entity::find().filter(Column::SchemaBodyId.eq(schema.schema_body_id));
+    let before = body()
+        .filter(Column::Version.lt(schema.version))
+        .order_by_desc(Column::Version)
+        .one(conn)
+        .await
+        .internal()?;
+    let after = body()
+        .filter(Column::Version.gt(schema.version))
+        .order_by_asc(Column::Version)
+        .one(conn)
+        .await
+        .internal()?;
+    let Some((before, after)) = before.zip(after) else {
+        return Ok(());
+    };
+    let redeclared = metaschema::redeclared_omissions(
+        &SchemaRecord::try_from(before)?.definition,
+        &SchemaRecord::try_from(after)?.definition,
+    );
+    if redeclared.is_empty() {
+        return Ok(());
+    }
+    Err(YorishiroError::Conflict {
+        message: format!(
+            "schema '{}' version {} separates two x-omitted-means declarations of: {}",
+            schema.name,
+            schema.version,
+            redeclared.join(", ")
+        ),
+    })
 }
 
 async fn deletion_blockers(
@@ -496,6 +537,7 @@ pub(crate) async fn next_version_row(
 ) -> Result<ActiveModel, YorishiroError> {
     let (body_id, version) =
         super::schema_bodies::issue_version(conn, tenant_id, workspace_id, schema_name).await?;
+    require_kept_omissions(conn, workspace_id, body_id, definition).await?;
     Ok(ActiveModel {
         id: ActiveValue::Set(if version == 1 {
             body_id
@@ -516,6 +558,40 @@ pub(crate) async fn next_version_row(
         origin_updated_at: ActiveValue::Set(None),
         ..Default::default()
     })
+}
+
+/// Refuses a version that changes what omitting a field means, compared with the newest version of the same schema.
+/// An import that appends to an existing schema is held to this too, so replayed history never drops a declaration the schema already holds.
+async fn require_kept_omissions(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    body_id: Uuid,
+    definition: &MetaSchemaDefinition,
+) -> Result<(), YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+
+    let Some(latest) = Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::SchemaBodyId.eq(body_id))
+        .order_by_desc(Column::Version)
+        .one(conn)
+        .await
+        .internal()?
+    else {
+        return Ok(());
+    };
+    let latest = SchemaRecord::try_from(latest)?;
+    let redeclared = metaschema::redeclared_omissions(&latest.definition, definition);
+    if redeclared.is_empty() {
+        return Ok(());
+    }
+    Err(YorishiroError::invalid_input(
+        format!(
+            "x-omitted-means cannot change or be removed: {}",
+            redeclared.join(", ")
+        ),
+        "keep the declaration, or give the new meaning to a field with another name",
+    ))
 }
 
 /// Creates the next version of a schema and archives the previous active one.

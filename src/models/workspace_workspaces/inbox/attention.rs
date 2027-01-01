@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use super::{Disposition, Item, Scope};
 use crate::error::{ResultExt, YorishiroError};
-use crate::models::entity_entities::{Authority, EntityRecord};
+use crate::models::entity_entities::{Authority, EntityRecord, UpstreamStated};
 
-/// Every list and count below covers only undecided items, except `authority` and `stages`.
+/// Every list and count below covers only undecided items, except `authority`, `upstreams` and `stages`.
 #[derive(Default, Serialize, schemars::JsonSchema)]
 pub(crate) struct Attention {
     /// The review date has come.
@@ -29,6 +29,9 @@ pub(crate) struct Attention {
     reappearances: BTreeMap<String, usize>,
     /// Items by the provenance authority they carry.
     authority: BTreeMap<Authority, usize>,
+    /// Items by upstream name and then fingerprint, counting only declarations made after use.
+    /// Items naming none, or naming it only before use, are not counted.
+    upstreams: BTreeMap<String, BTreeMap<String, usize>>,
     /// Items by stage.
     stages: BTreeMap<String, usize>,
     /// Marked `verified` without a live record as evidence, so not counted as verified.
@@ -133,7 +136,29 @@ pub(super) async fn collect(
             *attention.reappearances.entry(kind.to_owned()).or_default() += 1;
         }
     }
+    attention.upstreams = count_upstreams(records);
     Ok(attention)
+}
+
+fn count_upstreams(records: &[EntityRecord]) -> BTreeMap<String, BTreeMap<String, usize>> {
+    let mut counts = BTreeMap::<String, BTreeMap<String, usize>>::new();
+    for upstream in records
+        .iter()
+        .filter_map(|record| record.provenance.as_ref()?.upstream.as_ref())
+    {
+        let (name, fingerprint) = (upstream.name.trim(), upstream.fingerprint.trim());
+        if upstream.stated == UpstreamStated::AfterUse
+            && !name.is_empty()
+            && !fingerprint.is_empty()
+        {
+            *counts
+                .entry(name.to_owned())
+                .or_default()
+                .entry(fingerprint.to_owned())
+                .or_default() += 1;
+        }
+    }
+    counts
 }
 
 /// The evidence records that still exist, among those the scope's records name.

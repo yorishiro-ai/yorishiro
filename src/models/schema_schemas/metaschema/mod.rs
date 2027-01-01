@@ -14,6 +14,7 @@ pub use types::{
     RequiredWhen,
 };
 pub use validate::validate_definition;
+pub(crate) use versioning::redeclared_omissions;
 pub use versioning::{VersioningDiff, diff};
 
 #[doc(hidden)]
