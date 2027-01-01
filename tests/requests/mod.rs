@@ -1,8 +1,6 @@
 pub(crate) mod jobs;
 pub(crate) mod postgres;
 mod sqlite;
-#[cfg(feature = "enterprise")]
-pub(crate) use sqlite::close_app_pools_sqlite;
 use sqlite::{boot_sqlite, remove_sqlite_files, sqlite_queue_path};
 pub(crate) mod fixtures;
 
@@ -149,7 +147,7 @@ fn request_config(overrides: &[Override]) -> Config {
     apply_config_overrides(config, &overrides)
 }
 
-/// Close every connection pool this app opens on a PostgreSQL test database.
+/// Closes every connection pool this app opens, and removes a SQLite queue's files.
 pub(crate) async fn close_app_pools(ctx: &loco_rs::app::AppContext) {
     yorishiro::App::on_shutdown(ctx).await;
     if let Some(queue) = &ctx.queue_provider {

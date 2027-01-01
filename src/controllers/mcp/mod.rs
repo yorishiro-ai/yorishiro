@@ -17,6 +17,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::http::request::Parts;
 use loco_rs::app::AppContext;
+use loco_rs::controller::middleware::secure_headers::SecureHeaders;
 use rmcp::ErrorData;
 use rmcp::RoleServer;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -147,6 +148,15 @@ pub fn mount<F>(router: Router, ctx: &AppContext, server_factory: F) -> Router
 where
     F: Fn(AppContext) -> YorishiroMcpServer + Clone + Send + Sync + 'static,
 {
+    // Loco's middleware is already applied to `router`, so what is mounted here needs the headers of its own.
+    let secure_headers = ctx
+        .config
+        .server
+        .middlewares
+        .secure_headers
+        .as_ref()
+        .filter(|headers| headers.enable)
+        .map(|headers| SecureHeaders::new(headers).expect("invalid secure headers configuration"));
     let ctx = ctx.clone();
     let transport_config = transport_config(&ctx.config).expect("invalid MCP configuration");
     let settings = ctx
@@ -165,10 +175,14 @@ where
     );
 
     let transport = Router::new().fallback_service(mcp_service);
-    match oauth {
-        Some(oauth) => oauth.mount(router, transport),
-        None => router.nest("/mcp", transport),
+    let mut mounted = match oauth {
+        Some(oauth) => oauth.mount(Router::new(), transport),
+        None => Router::new().nest("/mcp", transport),
+    };
+    if let Some(secure_headers) = secure_headers {
+        mounted = mounted.layer(secure_headers);
     }
+    router.merge(mounted)
 }
 
 /// Derives MCP HTTP security settings from the server's shared network configuration.

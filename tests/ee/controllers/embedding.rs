@@ -481,3 +481,60 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
     })
     .await;
 }
+
+#[tokio::test]
+async fn stored_api_keys_are_sealed_and_removed_with_the_tenant() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    use yorishiro::models::workspace_embedding_keys;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let stub = crate::http_stub::HttpStub::start(axum::Router::new().route(
+            "/embeddings",
+            axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+                crate::http_stub::embeddings(&body, |_| vec![1.0; 4])
+            }),
+        ))
+        .await;
+        request
+            .put("/api/workspace/embedding-provider")
+            .add_header("Authorization", &auth)
+            .json(&json!({"base_url": stub.url, "model": "own",
+                "api_key": "provider-secret", "dimensions": 4}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        let stored = || async {
+            workspace_embedding_keys::Entity::find_by_id(tenant.workspace_id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+        };
+        let row = stored().await.unwrap();
+        assert!(row.api_key.starts_with("\u{1}sealed:"), "{}", row.api_key);
+
+        // A row an earlier release wrote holds the key as it was.
+        let mut earlier: workspace_embedding_keys::ActiveModel = row.into();
+        earlier.api_key = Set("provider-secret".into());
+        earlier.update(&ctx.db).await.unwrap();
+        loco_rs::boot::run_task::<App>(
+            &ctx,
+            Some(&"purge_expired_sessions".to_owned()),
+            &loco_rs::task::Vars::default(),
+        )
+        .await
+        .unwrap();
+        assert!(stored().await.unwrap().api_key.starts_with("\u{1}sealed:"));
+
+        yorishiro::models::tenant_tenants::retirement::disable_by_operator(
+            &ctx.db,
+            tenant.tenant_id,
+            tenant.tenant_id,
+        )
+        .await
+        .unwrap();
+        assert!(stored().await.is_none());
+    })
+    .await;
+}

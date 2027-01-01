@@ -41,7 +41,6 @@ async fn assert_enterprise_surface(request: &TestServer, served: bool) {
     let id = Uuid::now_v7();
     for (method, path) in [
         ("get", "/api/workspace/embedding-provider".to_owned()),
-        ("delete", "/api/workspace/embedding-provider".to_owned()),
         ("get", "/api/workspace/entity-columns".to_owned()),
         ("delete", "/api/workspace/entity-columns/note".to_owned()),
         ("get", "/api/workspace/worker-class".to_owned()),
@@ -67,6 +66,14 @@ async fn assert_enterprise_surface(request: &TestServer, served: bool) {
             "{method} {path}"
         );
     }
+    // Removal is served without a licence, so a stored API key can always be taken back.
+    assert_eq!(
+        request
+            .delete("/api/workspace/embedding-provider")
+            .await
+            .status_code(),
+        401
+    );
 
     let response = request.get("/docs/openapi.json").await;
     assert_eq!(response.status_code(), 200);
@@ -736,7 +743,21 @@ async fn a_partitioned_reindex_crossing_a_lapse_does_not_publish_the_other_endpo
         let mut legacy = chunk.into_active_model();
         legacy.split = sea_orm::Set(split);
         legacy.update(&ctx.db).await.unwrap();
-        assert_ne!(prepare().await, reissued, "an unknown endpoint is not reused");
+        let latest = prepare().await;
+        assert_ne!(latest, reissued, "an unknown endpoint is not reused");
+
+        // A second run of the same job, after its lease lapsed, publishes what is already published.
+        assert!(try_reindex_fallback(&configured, &actor, latest[0]).await.unwrap());
+        let vectors = async || {
+            yorishiro::models::entity_embeddings::Entity::find()
+                .count(&ctx.db)
+                .await
+                .unwrap()
+        };
+        assert!(publish_reindex(&configured, &actor, parent).await.unwrap());
+        assert_eq!(vectors().await, 1);
+        assert!(publish_reindex(&configured, &actor, parent).await.unwrap());
+        assert_eq!(vectors().await, 1, "the published index is kept");
     })
     .await;
 }

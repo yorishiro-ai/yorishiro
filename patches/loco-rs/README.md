@@ -13,6 +13,8 @@ The upstream files, including their original whitespace and `Cargo.lock`, are re
 The `.gitattributes` whitespace exception preserves the unified diff's required context prefixes; the verifier still compares every byte.
 `source/Cargo.lock` is archival upstream material, not the application's resolution; builds and audits use the root `Cargo.lock`.
 The root `[patch.crates-io]` selects this source for both editions.
+The diffs cover only the `with-db` feature, which this application enables: the patched crate does not compile without it.
+Upstream's unit tests are not adapted to the changed signatures, because this repository never builds them.
 
 Run `python3 patches/loco-rs/verify.py` to check the pinned archive, apply the diff with no fuzz in a temporary directory, and compare every source file.
 The verifier downloads the archive only if it is absent from Cargo's cache.
@@ -27,7 +29,7 @@ Changing the pinned version requires reviewing these fixes against the new upstr
 | LQ-02 | Claiming a job does not refresh its processing timestamp, so the reaper can redeliver it immediately. | Atomically claim the unchanged candidate, record `processing` and the claim time, and assign an attempt token. | `redis_claim_refreshes_age_and_fences_reaped_completion_and_failure`. |
 | LQ-03 | A reaper or stale worker can overwrite a newer job state. | Atomically compare the record and set membership on reap, and the attempt token on completion or failure. | The LQ-02 test also checks stale success and failure across redelivery. |
 | LQ-04 | Persistence errors on completion or failure log the whole job, including import bodies and credentials. | Log only the job ID. | Review the worker diffs. |
-| LQ-05 | Queue shutdown stops polling without releasing SQL pools or handlers that hold `AppContext`. | Clear handlers and close SQL pools when `close()` runs after workers drain. | `sql_queue_close_releases_pool_and_retained_worker_context` and request teardown. |
+| LQ-05 | Queue shutdown stops polling without releasing SQL pools or handlers that hold `AppContext`. | Add `close()`, which clears handlers and closes SQL pools after workers drain. Loco itself does not call it, because its process exits after the drain; the request test teardown does. | `sql_queue_close_releases_pool_and_retained_worker_context` and request teardown. |
 | LQ-06 | A new SQLite queue database is created with ten columns and then given `attempts` and `unique_key` by `ALTER TABLE`, so a connection that prepared `SELECT *` between the two steps reads a row of twelve values through ten or eleven column descriptors and panics. | Create the table with every column. The `ALTER` steps stay for databases created by older releases. | `a_new_sqlite_queue_is_created_with_every_column_and_no_alter`. |
 | LQ-07 | An idle Redis worker sleeps for a hard-coded second, so a job a caller is waiting for starts hundreds of milliseconds late. | Enqueue pushes a wake token in the same transaction, and an idle worker blocks on it for at most that second. | `an_idle_redis_worker_starts_an_enqueued_job_without_waiting_for_the_poll`. |
 | LQ-08 | A retried Redis job always lands on `default`, and a retry interrupted between its two writes leaves the job marked queued but in no queue. | Record the queue of a failed job under `origin:<id>`, and write the status and the queue entry in one script. | `a_retried_redis_job_returns_to_the_queue_it_failed_on`. |
@@ -36,7 +38,7 @@ LQ-07 wakes per queue, not per tag: where workers with different tag filters sha
 Yorishiro gives each worker target its own queue.
 
 `shutdown()` remains a stop signal.
-Call `close().await` after `run()` drains the workers.
+An embedder that outlives its workers calls `close().await` after `run()` drains them.
 The force-quit signal bypasses graceful draining.
 These fixes do not make job effects exactly-once: application transactions and idempotence remain necessary.
 Do not mix patched and unpatched Redis workers during rollout: drain and replace the worker fleet because unpatched workers do not participate in attempt fencing.

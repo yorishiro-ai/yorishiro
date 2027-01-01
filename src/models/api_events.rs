@@ -14,6 +14,7 @@ use sea_orm::{
 
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::access_keys::AuthContext;
+use crate::models::system_maintenance::MaintenanceMode;
 
 crate::models::stamped::stamped_behavior!(ordered_id, created);
 
@@ -430,7 +431,14 @@ pub(crate) async fn record_task(
         .iter()
         .map(|(key, value)| (key.as_str(), serde_json::Value::String(value.clone())))
         .collect::<Vec<_>>();
-    let request_parameters = identifiers(values.iter().map(|(key, value)| (*key, value)));
+    let mut request_parameters = identifiers(values.iter().map(|(key, value)| (*key, value)));
+    // A maintenance mode is one of a few fixed words, so keeping it cannot hold content.
+    if let Some(mode) = arguments
+        .get("mode")
+        .filter(|mode| MaintenanceMode::from_db_str(mode).is_some())
+    {
+        request_parameters["mode"] = mode.as_str().into();
+    }
     let request_id = crate::db::new_id().to_string();
     let caller = if identity == TrailIdentity::Operator {
         format!("yrn:yorishiro:operator/{}", crate::data::env::operator())

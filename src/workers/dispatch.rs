@@ -326,7 +326,7 @@ async fn dispatch_to_target(
                 .map_err(loco_rs::Error::wrap)?,
         ),
     };
-    let tag = super::registry::routing_tag(ctx, &spec.worker_name, target)?;
+    let tag = super::registry::routing_tag(&spec.worker_name, target);
     crate::models::queue_job_dispatch_outbox::record_in_transaction(
         txn,
         Enqueue {

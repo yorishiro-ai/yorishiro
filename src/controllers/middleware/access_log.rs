@@ -240,9 +240,9 @@ pub(crate) fn user_agent(headers: &axum::http::HeaderMap) -> &str {
         .unwrap_or_default()
 }
 
-/// A call that can change something is refused, before it runs, when its start cannot be recorded.
+/// A call that can change something is refused, before it runs for its caller, when its start cannot be recorded.
 /// A read is refused, before its data is returned, when its completion cannot be recorded.
-/// A write that already took effect keeps its response when only its completion is lost: the `started` row marks it and the full record goes to the error log.
+/// A write that already took effect keeps its response when only its completion is lost: the `started` row marks it and the error log names its request.
 pub(crate) async fn track<T>(
     call: Call<'_>,
     db: &DatabaseConnection,

@@ -123,6 +123,7 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
     ] {
         mounts.mount(routes.layer(gate.clone()));
     }
+    mounts.mount(controllers::embedding::removal_routes());
     mounts
         .guard_credentials("/auth/oauth/authorize")
         .guard_credentials("/auth/oauth/callback");

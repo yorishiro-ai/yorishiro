@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::requests::boot_request_with;
 #[cfg(feature = "enterprise")]
-use crate::requests::close_app_pools_sqlite;
+use crate::requests::close_app_pools;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 use crate::tasks::inspect_queue_job::{cli_config, inspect_output, submit_import};
 #[cfg(feature = "enterprise")]
@@ -198,11 +198,7 @@ where
         if let Some(ref queue) = b.app_context.queue_provider {
             let _ = queue.shutdown();
         }
-        close_app_pools_sqlite(
-            &b.app_context,
-            dir.path().join("app.sqlite3").to_str().unwrap(),
-        )
-        .await;
+        close_app_pools(&b.app_context).await;
     }
     if let Some(pool) = queue_pool {
         pool.close().await;

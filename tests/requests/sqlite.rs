@@ -5,7 +5,7 @@ use futures::FutureExt;
 use loco_rs::{TestServer, app::Hooks, config::Config};
 use sea_orm::sqlx::sqlite::SqliteConnectOptions;
 
-use super::serve;
+use super::{close_app_pools, serve};
 
 pub(super) fn sqlite_queue_path(config: &Config) -> Option<String> {
     let loco_rs::config::QueueConfig::Sqlite(queue) = config.queue.as_ref()? else {
@@ -23,21 +23,6 @@ pub(super) fn remove_sqlite_files(path: &str) {
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let _ = std::fs::remove_file(format!("{path}{suffix}"));
     }
-}
-
-/// SQLite variant of `close_app_pools`.
-/// On SQLite `after_context` builds no `DbHandle` (no RLS, no second tenant).
-/// The configured queue provider is shut down before SQLite files are removed.
-pub(crate) async fn close_app_pools_sqlite(ctx: &loco_rs::app::AppContext, db_path: &str) {
-    yorishiro::App::on_shutdown(ctx).await;
-    if let Some(queue) = &ctx.queue_provider {
-        queue.close().await.expect("close sqlite test queue");
-    }
-    ctx.db.get_sqlite_connection_pool().close().await;
-    if let Some(path) = sqlite_queue_path(&ctx.config) {
-        remove_sqlite_files(&path);
-    }
-    remove_sqlite_files(db_path);
 }
 
 pub(super) async fn boot_sqlite<H: Hooks, F, Fut>(config: Config, callback: F)
@@ -58,7 +43,7 @@ where
             std::panic::AssertUnwindSafe(Box::pin(callback(request, ctx.clone()))).catch_unwind();
         async move {
             let outcome = result.await;
-            close_app_pools_sqlite(&ctx, &db_path).await;
+            close_app_pools(&ctx).await;
             if let Err(panic) = outcome {
                 std::panic::resume_unwind(panic);
             }

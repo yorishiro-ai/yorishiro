@@ -800,3 +800,48 @@ async fn importing_an_export_keeps_a_generated_name_when_the_source_name_is_take
     })
     .await;
 }
+
+/// Creation refuses a blank upstream, and no later write can add one, so an import refuses it too.
+#[tokio::test]
+async fn importing_a_blank_upstream_is_refused() {
+    use serde_json::json;
+    use yorishiro::models::transfer::import::import_jsonl;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let schema_id = uuid::Uuid::new_v4();
+        let now = chrono::Utc::now();
+        let schema = json!({"kind":"schema", "record":{
+            "schema_id":schema_id, "tenant_id":tenant.tenant_id, "workspace_id":tenant.workspace_id,
+            "name":"upstream-test", "version":1,
+            "definition":{"name":"upstream-test","entity_types":{"note":{
+                "fields":{"title":{"type":"string"}}
+            }},"relation_types":{}},
+            "status":"active", "origin_template_id":null, "origin_status":"detached",
+            "origin_snapshot":null, "origin_updated_at":null, "created_at":now
+        }});
+        let entity = json!({"kind":"entity", "record":{
+            "entity_id":uuid::Uuid::new_v4(), "workspace_id":tenant.workspace_id,
+            "schema_id":schema_id, "schema_version":1, "entity_type":"note",
+            "data":{"title":"first"}, "created_at":now, "updated_at":now,
+            "provenance":{"origin_kind":"researched",
+                "upstream":{"name":" ", "fingerprint":"", "stated":"after_use"}}
+        }});
+        let txn = ctx.db.begin().await.unwrap();
+        let error = import_jsonl(
+            &txn,
+            tenant.tenant_id,
+            tenant.workspace_id,
+            None,
+            format!("{schema}\n{entity}\n").as_bytes(),
+        )
+        .await
+        .err()
+        .expect("a blank upstream is refused");
+        assert!(
+            error.to_string().contains("an upstream needs a name"),
+            "{error}"
+        );
+    })
+    .await;
+}

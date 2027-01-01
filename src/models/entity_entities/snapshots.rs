@@ -1,6 +1,7 @@
 //! Per-job entity snapshots and the undo that restores them.
 
 use sea_orm::entity::prelude::*;
+use sea_orm::sea_query::Expr;
 use sea_orm::{ActiveValue, QueryOrder, QuerySelect, SelectExt};
 use uuid::Uuid;
 
@@ -65,6 +66,25 @@ pub async fn delete_snapshot(
         .filter(entity_snapshots::Column::WorkspaceId.eq(workspace_id))
         .filter(entity_snapshots::Column::EntityId.eq(entity_id))
         .filter(entity_snapshots::Column::JobId.eq(job_id))
+        .exec(conn)
+        .await
+        .internal()?;
+    Ok(())
+}
+
+/// Empties the undo snapshots of a permanently deleted entity.
+///
+/// The rows stay, so an undo still counts the entity as missing.
+pub(crate) async fn forget_entity(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+) -> Result<(), YorishiroError> {
+    use crate::models::_entities::entity_snapshots::{Column, Entity};
+    Entity::update_many()
+        .col_expr(Column::Data, Expr::value(serde_json::json!({})))
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::EntityId.eq(entity_id))
         .exec(conn)
         .await
         .internal()?;

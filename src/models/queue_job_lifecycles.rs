@@ -4,6 +4,7 @@ use crate::error::{OptionExt, ResultExt, YorishiroError};
 pub use crate::models::_entities::queue_job_lifecycles::{ActiveModel, Column, Entity, Model};
 use sea_orm::ActiveValue::Set;
 use sea_orm::entity::prelude::*;
+use sea_orm::sea_query::Query;
 use sea_orm::{DatabaseTransaction, ExprTrait, PaginatorTrait, QuerySelect};
 
 use crate::models::db_enum::db_enum;
@@ -172,8 +173,54 @@ impl Entity {
             .exec(db)
             .await
             .internal()?;
+        delete_orphans(db).await?;
         Ok(deleted.rows_affected)
     }
+}
+
+/// Removes what only a job or entity that no longer exists could read, including rows left by earlier releases.
+async fn delete_orphans(db: &DatabaseConnection) -> Result<(), YorishiroError> {
+    use crate::models::_entities::{
+        compute_chunk_results, compute_chunks, entity_entities, entity_snapshots,
+        queue_job_dispatch_outbox,
+    };
+    let jobs = || Query::select().column(Column::Id).from(Entity).to_owned();
+    queue_job_dispatch_outbox::Entity::delete_many()
+        .filter(queue_job_dispatch_outbox::Column::LifecycleId.not_in_subquery(jobs()))
+        .exec(db)
+        .await
+        .internal()?;
+    compute_chunk_results::Entity::delete_many()
+        .filter(
+            compute_chunk_results::Column::ChunkId.in_subquery(
+                Query::select()
+                    .column(compute_chunks::Column::Id)
+                    .from(compute_chunks::Entity)
+                    .and_where(compute_chunks::Column::ParentJobId.not_in_subquery(jobs()))
+                    .to_owned(),
+            ),
+        )
+        .exec(db)
+        .await
+        .internal()?;
+    entity_snapshots::Entity::update_many()
+        .col_expr(
+            entity_snapshots::Column::Data,
+            Expr::value(serde_json::json!({})),
+        )
+        .filter(entity_snapshots::Column::Data.ne(serde_json::json!({})))
+        .filter(
+            entity_snapshots::Column::EntityId.not_in_subquery(
+                Query::select()
+                    .column(entity_entities::Column::Id)
+                    .from(entity_entities::Entity)
+                    .to_owned(),
+            ),
+        )
+        .exec(db)
+        .await
+        .internal()?;
+    Ok(())
 }
 
 impl LifecycleStatus {

@@ -109,10 +109,14 @@ impl Entity {
             .exec(db)
             .await
             .internal()?;
-        // Keys revoked before revocation cleared the signing secret still hold it.
+        // Neither a revoked key nor an expired one signs again, and an expiry cannot be extended.
         Self::update_many()
             .col_expr(Column::SecretCiphertext, Expr::val(None::<Vec<u8>>))
-            .filter(Column::RevokedAt.is_not_null())
+            .filter(
+                sea_orm::Condition::any()
+                    .add(Column::RevokedAt.is_not_null())
+                    .add(Column::ExpiresAt.lte(crate::data::time::now().fixed_offset())),
+            )
             .filter(Column::SecretCiphertext.is_not_null())
             .exec(db)
             .await

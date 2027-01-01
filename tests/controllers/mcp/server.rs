@@ -35,3 +35,35 @@ async fn initialize_guidance_requires_a_selected_workspace_for_search() {
     })
     .await;
 }
+
+/// `/mcp` and the OAuth pages are mounted after Loco's middleware, which therefore does not reach them.
+#[tokio::test]
+async fn the_mcp_mount_sends_the_configured_secure_headers() {
+    use yorishiro::App;
+
+    let overrides = [
+        (
+            "server.middlewares.secure_headers",
+            json!({"enable": true, "preset": "empty",
+                "overrides": {"Strict-Transport-Security": "max-age=31536000"}}),
+        ),
+        (
+            "settings.mcp.oauth",
+            json!({"origin": "https://yorishiro.example"}),
+        ),
+    ];
+    crate::requests::boot_request_with::<App, _, _>(&overrides, |request, _ctx| async move {
+        for path in ["/mcp", "/auth/mcp/authorize.js"] {
+            let response = request.get(path).await;
+            assert_eq!(
+                response
+                    .headers()
+                    .get("strict-transport-security")
+                    .and_then(|value| value.to_str().ok()),
+                Some("max-age=31536000"),
+                "{path}"
+            );
+        }
+    })
+    .await;
+}

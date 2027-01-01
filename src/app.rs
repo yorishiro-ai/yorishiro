@@ -1,7 +1,7 @@
 //! The application: the single Loco `Hooks` implementation and the wiring it uses.
 //!
 //! [`App`] is the type Loco boots. Its `Hooks` methods keep the base behaviour in this module and take whatever the compiled edition contributes from [`crate::edition`].
-//! Nothing here knows which editions exist: the types this module hands out (`RouteMounts`, [`crate::workers::registry::WorkerRegistry`], [`McpToolSet`]) are how an edition adds to the base.
+//! Nothing here knows which editions exist: the types this module hands out (`RouteMounts`, [`McpToolSet`]) are how an edition adds to the base.
 
 use std::path::Path;
 
@@ -97,9 +97,6 @@ impl Hooks for App {
             .insert(crate::data::quotas::default_policy());
         ctx.shared_store
             .insert(crate::workers::target::default_resolver());
-        ctx.shared_store.insert(std::sync::Arc::new(
-            crate::workers::registry::WorkerRegistry::community(),
-        ));
         let settings = crate::data::settings::configured(&ctx)?;
         let tenants: std::sync::Arc<dyn crate::data::tenant_policy::TenantPolicy> =
             std::sync::Arc::new(crate::data::tenant_policy::SingleTenantPolicy::new(
@@ -147,9 +144,7 @@ impl Hooks for App {
         if role == crate::data::settings::ConsumerRole::Embedding {
             initializers::embedding::install_provider(ctx).await?;
         }
-        crate::workers::registry::configured(ctx)?
-            .connect(ctx, queue, role)
-            .await?;
+        crate::workers::registry::connect(ctx, queue, role).await?;
         initializers::queue::start_relay(ctx)?;
         if role == crate::data::settings::ConsumerRole::Embedding {
             crate::workers::startup_reindex::run(ctx).await;

@@ -4,6 +4,8 @@ name: yorishiro-test
 services:
   testdb:
     image: pgvector/pgvector:1.0.0-pg18
+    # Parallel test databases on a many-core machine need more than the default 100.
+    command: ["postgres", "-c", "max_connections=200"]
     shm_size: 1gb
     init: true
     container_name: testdb
