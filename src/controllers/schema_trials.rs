@@ -53,7 +53,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("RecordSchemaTrial"),
                     "record_schema_trial",
-                    "Note that the existing types or choices did not fit: name the type, field or choice to try, with a one-word scene and the reason. It creates the trial on its first sighting and adds to it afterwards, without changing the schema or any record.",
+                    "Record a type, field or choice to try when the existing ones do not fit. The schema and records stay unchanged.",
                 )
             }),
         )
@@ -63,7 +63,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("ListSchemaTrials"),
                     "list_schema_trials",
-                    "List types and choices on trial with their reasons and scenes. recurred=true keeps those seen in two or more scenes, the candidates to adopt. Trials are kept apart from records and entity lists.",
+                    "List schema trials.",
                 )
             }),
         )
@@ -73,7 +73,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("DecideSchemaTrial"),
                     "decide_schema_trial",
-                    "Record the decision on a trial: adopted, shelved, or trial to watch it again, with the reason. It records the decision only; add an adopted type or choice with update_schema.",
+                    "Record the decision on a trial with its reason. To adopt it, send the full new definition to create_schema.",
                 )
             }),
         )

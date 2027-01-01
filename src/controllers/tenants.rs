@@ -55,7 +55,7 @@ pub(crate) fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("GetTenant"),
                     "get_tenant",
-                    "Read the tenant's metadata and manual workspace cap.",
+                    "Get the current tenant.",
                 )
             }),
         )
@@ -85,7 +85,7 @@ pub(crate) fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("DisableTenant"),
                     "disable_tenant",
-                    "Confirm the tenant UUID to disable it, revoke its credentials and cancel its work. Data, identities and quota usage remain.",
+                    "Disable the current tenant, cancel its work and revoke all its credentials, including yours. No tool or API re-enables it. Data is kept.",
                 )
             }),
         )

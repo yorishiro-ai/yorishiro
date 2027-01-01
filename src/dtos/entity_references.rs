@@ -46,7 +46,7 @@ pub(crate) struct SceneArrivalQuery {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct SummaryQuery {
     /// Comma-separated record IDs, at most 100.
-    /// Omit to take an inventory of the workspace instead; the filters below then apply and cannot be combined with this.
+    /// Omit to take an inventory of the workspace instead. Cannot be combined with `entity_type`, `never_referenced`, `last_used_before`, `limit` or `offset`.
     #[serde(default, deserialize_with = "comma_separated")]
     #[schemars(with = "Option<String>")]
     pub(crate) entity_ids: Option<Vec<Uuid>>,

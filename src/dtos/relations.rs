@@ -9,7 +9,7 @@ pub struct CreateRelationRequest {
     pub source_id: Uuid,
     pub target_id: Uuid,
     #[expect(clippy::doc_markdown, reason = "MCP exposes this description verbatim")]
-    /// relation_type name declared in the schema's `relation_types` definition.
+    /// A relation_type declared in the source entity's schema version.
     pub relation_type: String,
     /// Arbitrary properties attached to the relation (JSON object, defaults to an empty object if omitted).
     pub properties: Option<Value>,
@@ -41,7 +41,7 @@ pub(crate) struct StaleRelationsParams {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateRelationRequest {
     /// `active`, `deprecated`, `archived`, or `reference`.
-    /// Traversal follows `active` relations only; `reference` marks a weakened, reference-only relation. Demoting to `reference` requires `demotion_reason`.
+    /// Demoting to `reference` requires `demotion_reason`.
     pub(crate) status: Option<RelationStatus>,
     /// Records a verification stamp: the server stores this method, the authenticated actor, and the current time.
     pub(crate) verification_method: Option<String>,

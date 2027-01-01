@@ -14,10 +14,10 @@ use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::entities::{
-    BulkPatchRequest, BulkPatchResponse, CreateEntityRequest, ENTITY_PRECONDITION_DESCRIPTION,
-    ENTITY_PROVENANCE_DESCRIPTION, EntityVersionPath, FillDefaultsResponse, ListEntitiesParams,
-    MERGE_ENTITY_DATA_DESCRIPTION, PatchEntityParams, REPLACE_ENTITY_DATA_DESCRIPTION,
-    RecallParams, ReindexResponse, UndoResponse, UpdateEntityRequest,
+    BulkPatchRequest, BulkPatchResponse, CreateEntityRequest, EntityVersionPath,
+    FillDefaultsResponse, ListEntitiesParams, MERGE_ENTITY_DATA_DESCRIPTION, PatchEntityParams,
+    REPLACE_ENTITY_DATA_DESCRIPTION, RecallParams, ReindexResponse, UndoResponse,
+    UpdateEntityRequest,
 };
 use crate::models::entity_entities::{
     self, EntityDataUpdate, EntityDrift, EntityRecord, MigrationDryRun,
@@ -412,7 +412,7 @@ pub fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(list_entities, |op| {
-                super::mcp::document_tool(op.id("ListEntities"), "list_entities", "List entities. Sort with order_by (created_at or updated_at) and order (asc or desc); for a total count or a cursor use list_entity_page.")
+                super::mcp::document_tool(op.id("ListEntities"), "list_entities", "List entities. For a total count or cursor paging use list_entity_page.")
             }),
         )
         .add(
@@ -421,7 +421,7 @@ pub fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("BulkPatchEntities"),
                     "bulk_patch_entities",
-                    "Apply one JSON Merge Patch to every selected record (entity_ids, entity_type and/or a JSON filter), at most 100, in one transaction.",
+                    "Apply one JSON Merge Patch (null deletes a field) in one transaction to the records matching entity_ids, entity_type and filter (a JSON object as a string), combined with AND. With no selector it patches every record. Fails above 100 matches. Without entity_ids, select a workspace.",
                 )
             }),
         )
@@ -437,7 +437,7 @@ pub fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("UpdateEntity"),
                     "update_entity",
-                    &format!("{REPLACE_ENTITY_DATA_DESCRIPTION}\n\n{ENTITY_PROVENANCE_DESCRIPTION}\n\n{ENTITY_PRECONDITION_DESCRIPTION}"),
+                    REPLACE_ENTITY_DATA_DESCRIPTION,
                 )
             }),
         )
@@ -454,14 +454,14 @@ pub fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("PatchEntity"),
                     "patch_entity",
-                    &format!("{MERGE_ENTITY_DATA_DESCRIPTION}\n\n{ENTITY_PRECONDITION_DESCRIPTION}"),
+                    MERGE_ENTITY_DATA_DESCRIPTION,
                 )
             }),
         )
         .add(
             "/{entity_id}",
             aide::axum::routing::delete_with(delete_entity, |op| {
-                super::mcp::document_tool(op.id("DeleteEntity"), "delete_entity", "Delete an entity.")
+                super::mcp::document_tool(op.id("DeleteEntity"), "delete_entity", "Delete an entity and permanently remove its relations. With versioning enabled it can be restored from its versions, otherwise the deletion is permanent. Call preview_delete_entity first.")
             }),
         )
         .add(
@@ -491,13 +491,13 @@ pub fn routes() -> Routes {
         .add(
             "/{entity_id}/versions/{version}",
             aide::axum::routing::delete_with(delete_entity_version, |op| {
-                super::mcp::document_tool(op.id("DeleteEntityVersion"), "delete_entity_version", "Permanently delete one stored version of an entity. This cannot be undone, and restore_entity_version can no longer return to it. A live entity's current version cannot be deleted.")
+                super::mcp::document_tool(op.id("DeleteEntityVersion"), "delete_entity_version", "Permanently delete one stored version. A live entity's current version is refused. Deleting the last version of a deleted entity removes the entity for good.")
             }),
         )
         .add(
             "/{entity_id}/versions/{version}/restore",
             aide::axum::routing::post_with(restore_entity_version, |op| {
-                super::mcp::document_tool(op.id("RestoreEntityVersion"), "restore_entity_version", "Write a stored version back as the entity's newest state, validated against the schema version recorded in that stored version.")
+                super::mcp::document_tool(op.id("RestoreEntityVersion"), "restore_entity_version", "Write a stored version back as the current state, also restoring a deleted entity. Fails when versioning is disabled. While versioning is suspended, a live entity's current state is lost. Restoring different data drops provenance.upstream, and deleted relations do not come back.")
             }),
         )
 }
@@ -531,7 +531,7 @@ pub fn embedding_failure_routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("PreviewEntityThinning"),
                     "preview_entity_thinning",
-                    "Before replacing a record with a summary, name the data and provenance fields the draft would lose, shorten or change. Nothing is written.",
+                    "List the data and provenance fields a draft rewrite would lose, shorten or change. Nothing is written.",
                 )
             }),
         )
@@ -541,7 +541,7 @@ pub fn embedding_failure_routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("GetEntities"),
                     "get_entities",
-                    "Get up to 100 entities by ID in one call. results keeps the order of entity_ids, and each holds the entity or an error saying why it is missing, so one bad ID does not fail the rest.",
+                    "Get 1 to 100 entities by ID. A missing or forbidden ID returns an error in its place instead of failing the call.",
                 )
             }),
         )
@@ -551,7 +551,7 @@ pub fn embedding_failure_routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("ListEntityPage"),
                     "list_entity_page",
-                    "List entities one page at a time with the filters of list_entities. Returns items, next_cursor (pass it as cursor for the next page, keeping the filters and order) and, with include_total, total_count. Sort with order_by (created_at or updated_at) and order (asc or desc).",
+                    "List entities one page at a time.",
                 )
             }),
         )
@@ -561,32 +561,32 @@ pub fn embedding_failure_routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("PatchEachEntity"),
                     "patch_each_entity",
-                    "Apply a different JSON Merge Patch to each of up to 100 records, given as patches: [{entity_id, patch}]. Each record is written on its own: one that fails validation, conflicts or does not exist is reported in results with its error, and the others are still written.",
+                    "Apply a separate JSON Merge Patch (null deletes a field) to each of up to 100 records. Not atomic: failures are reported in results and the other records are still written.",
                 )
             }),
         )
         .add(
             "/api/entities/{entity_id}/deletion-preview",
             aide::axum::routing::get_with(preview_delete_entity, |op| {
-                super::mcp::document_tool(op.id("PreviewDeleteEntity"), "preview_delete_entity", "Show what delete_entity would do without doing it: whether the record is removed for good or kept restorable, how many relations go, how many versions stay, and why it would be refused.")
+                super::mcp::document_tool(op.id("PreviewDeleteEntity"), "preview_delete_entity", "Preview delete_entity without writing.")
             }),
         )
         .add(
             "/api/entities/{entity_id}/versions/{version}/deletion-preview",
             aide::axum::routing::get_with(preview_delete_entity_version, |op| {
-                super::mcp::document_tool(op.id("PreviewDeleteEntityVersion"), "preview_delete_entity_version", "Show what delete_entity_version would do without doing it: how many versions remain, whether the last version of a deleted record would remove the record for good, and why it would be refused.")
+                super::mcp::document_tool(op.id("PreviewDeleteEntityVersion"), "preview_delete_entity_version", "Preview delete_entity_version without writing.")
             }),
         )
         .add(
             "/api/entities/embedding-failures",
             aide::axum::routing::get_with(list_failed_embeddings, |op| {
-                super::mcp::document_tool(op.id("ListFailedEmbeddings"), "list_failed_embeddings", "List entities missing from semantic search because their embedding failed, each with a reason code, fixed guidance on what to do, when it failed and whether retrying unchanged can succeed. Entity content is not returned.")
+                super::mcp::document_tool(op.id("ListFailedEmbeddings"), "list_failed_embeddings", "List entities missing from semantic search because their embedding failed.")
             }),
         )
         .add(
             "/api/entities/embedding-failures/retry",
             aide::axum::routing::post_with(retry_failed_embeddings, |op| {
-                super::mcp::document_tool(op.id("RetryFailedEmbeddings"), "retry_failed_embeddings", "Queue the failed embeddings again without rebuilding the whole workspace. By default only failures that can succeed unchanged are queued. A success clears the entity's failure.")
+                super::mcp::document_tool(op.id("RetryFailedEmbeddings"), "retry_failed_embeddings", "Queue failed embeddings again. By default only failures that can succeed unchanged are queued.")
             }),
         )
 }
@@ -610,26 +610,26 @@ pub fn migration_routes() -> Routes {
         .add(
             "/{migration_job_id}/undo-preview",
             aide::axum::routing::get_with(preview_undo_migration_job, |op| {
-                super::mcp::document_tool(op.id("PreviewUndoMigrationJob"), "preview_undo_migration_job", "Show what undo_migration_job would restore without restoring anything: the records it would write, those missing or edited since the job, whether later edits are kept, and why it would be refused.")
+                super::mcp::document_tool(op.id("PreviewUndoMigrationJob"), "preview_undo_migration_job", "Preview undo_migration_job without writing. When keeps_later_edits is false, the undo overwrites later edits.")
             }),
         )
         .add_action(
             "/{migration_job_id}",
             ":undo",
             aide::axum::routing::post_with(undo_migration_job, |op| {
-                super::mcp::document_tool(op.id("UndoMigrationJob"), "undo_migration_job", "Queue a job that restores entities from a migration job's snapshots.")
+                super::mcp::document_tool(op.id("UndoMigrationJob"), "undo_migration_job", "Queue a job that restores the entities a migration job changed. Some jobs' undo overwrites later edits, so call preview_undo_migration_job first.")
             }),
         )
         .add(
             "/reindex",
             aide::axum::routing::post_with(reindex_workspace, |op| {
-                super::mcp::document_tool(op.id("ReindexWorkspace"), "reindex_workspace", "Queue a rebuild of the workspace's embeddings. The worker rechecks authorization before execution and publication.")
+                super::mcp::document_tool(op.id("ReindexWorkspace"), "reindex_workspace", "Queue a rebuild of all the workspace's embeddings. Semantic search is unavailable while it runs and stays unavailable after a failure until a reindex succeeds. Keyword search keeps working.")
             }),
         )
         .add(
             "/fill-defaults",
             aide::axum::routing::post_with(fill_defaults, |op| {
-                super::mcp::document_tool(op.id("FillEntityDefaults"), "fill_entity_defaults", "Enqueue a job to fill absent required fields and bring entities to the active schema version, taking undo snapshots. Completed counts appear in the audit log.")
+                super::mcp::document_tool(op.id("FillEntityDefaults"), "fill_entity_defaults", "Queue a job that moves entities to the active schema version and fills absent required fields. A field without a default gets an empty value (0, false, \"\", [] or {}). Entities that would still be invalid are left unchanged. Undo with undo_migration_job.")
             }),
         )
 }

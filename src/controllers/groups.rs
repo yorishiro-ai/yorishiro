@@ -136,11 +136,11 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/groups")
         .add(
             "/",
-            aide::axum::routing::get_with(list_groups, |op| super::mcp::document_tool(op.id("ListGroups"), "list_groups", "List groups; pass limit and offset to page, otherwise every group is returned.")),
+            aide::axum::routing::get_with(list_groups, |op| super::mcp::document_tool(op.id("ListGroups"), "list_groups", "List groups.")),
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_group, |op| super::mcp::document_tool(op.id("CreateGroup"), "create_group", "Create a group; names are unique ignoring case.")),
+            aide::axum::routing::post_with(create_group, |op| super::mcp::document_tool(op.id("CreateGroup"), "create_group", "Create a group.")),
         )
         .add(
             "/{group_id}",
@@ -148,7 +148,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{group_id}",
-            aide::axum::routing::patch_with(update_group, |op| super::mcp::document_tool(op.id("UpdateGroup"), "update_group", "Update a group's resource tags, including its display name (Name). Omitted keys stay unchanged; null removes a key.")),
+            aide::axum::routing::patch_with(update_group, |op| super::mcp::document_tool(op.id("UpdateGroup"), "update_group", "Update a group's tags. The group name cannot change.")),
         )
         .add(
             "/{group_id}",

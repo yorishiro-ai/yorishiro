@@ -425,6 +425,21 @@ async fn rest_and_mcp_list_entities_apply_json_filter_before_pagination() {
             )
             .await;
             assert_eq!(records, tool_result_json(&mcp), "filter {filter}");
+            let encoded = call_tool(
+                &request,
+                &session,
+                &setup.api_key,
+                "list_entities",
+                json!({
+                    "filter":filter.to_string(),"limit":1,"offset":offset
+                }),
+            )
+            .await;
+            assert_eq!(
+                records,
+                tool_result_json(&encoded),
+                "encoded filter {filter}"
+            );
             let titles: Vec<_> = records
                 .as_array()
                 .unwrap()

@@ -89,7 +89,7 @@ fn recommended_permissions(profile: Option<&str>) -> Result<GetPromptResult, Err
         ));
     }
     let header = String::from(
-        "Least-privilege policy documents for an access key. Create one with create_policy and attach it with attach_user_policy.\n\
+        "Least-privilege policy documents for an IAM user. Create one with create_policy and attach it with attach_user_policy.\n\
          Neither profile can delete, administer IAM, or change schemas. Each document has a tenant statement and, where it applies, a workspace statement. To limit the key to one workspace, replace Resource with that workspace's YRN in the workspace statement only; the tenant statement must keep a tenant resource such as \"*\".\n",
     );
     let sections = chosen
@@ -176,7 +176,7 @@ pub(super) fn get(request: &GetPromptRequestParams) -> Result<GetPromptResult, E
         format!(
             "Design the schema for a Yorishiro workspace that will keep: {purpose}\n\n\
              1. Call list_template_library_items for a template close to this purpose; the official templates are listed. \
-             A marketplace template (list_marketplace_templates, when available) must be forked into the library first.\n\
+             An unlisted marketplace template (get_marketplace_template, when available) must be forked into the library first.\n\
              2. If one fits, call create_schema with its template_id and say what you would change.\n\
              3. Otherwise write a definition (entity types, fields, relations) and call create_schema with it.\n\n\
              A workspace has one schema; what you create becomes its next version. Say which changes break existing entities before applying them."

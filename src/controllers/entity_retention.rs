@@ -61,7 +61,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("RecordEntityRetention"),
                     "record_entity_retention",
-                    "Record a decision about how a record is kept, with its reason: reviewed, demoted (reference only, optionally with revisit_when), folded (after demoted), restored, needed (it was missed while demoted or folded) or dismissed (set a restore candidacy aside). The record itself is neither changed, hidden nor deleted.",
+                    "Record a retention decision with its reason. demoted requires an active record, folded requires a demoted one, and restored, needed and dismissed require a demoted or folded one. The record itself is not changed, hidden or deleted.",
                 )
             }),
         )
@@ -71,7 +71,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("GetEntityRetention"),
                     "get_entity_retention",
-                    "Read how one record is kept: active, reference or folded, when it was last reviewed, when it last changed a decision, and the history with reasons.",
+                    "Read one record's retention state and history.",
                 )
             }),
         )
@@ -81,7 +81,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("ListRetentionCandidates"),
                     "list_retention_candidates",
-                    "List records to consider demoting (kind=demote: declared about over quiet_days with no changed decision) or restoring (kind=restore: missed, come up again or depending on changed records), each with its reasons. For demotion, records with no declarations are not candidates. Nothing is demoted or restored automatically.",
+                    "List records to consider demoting or restoring. Records with no declarations are never demotion candidates. Nothing changes.",
                 )
             }),
         )

@@ -91,7 +91,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("ListSchemaForks"),
                     "list_schema_forks",
-                    "List schema forks, optionally for one workspace.",
+                    "List schema forks.",
                 )
             }),
         )
@@ -101,7 +101,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("CreateSchemaFork"),
                     "create_schema_fork",
-                    "Create a fork of a source schema in the same tenant; the source is not modified.",
+                    "Fork the active schema version of another workspace in the same tenant. The fork does not become this workspace's active schema.",
                 )
             }),
         )
@@ -111,7 +111,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("GetSchemaFork"),
                     "get_schema_fork",
-                    "Read a schema fork, including its current head.",
+                    "Get a schema fork.",
                 )
             }),
         )
@@ -131,7 +131,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("FollowSchemaFork"),
                     "follow_schema_fork",
-                    "Follow the fork's upstream source, applying upstream changes; refuses to discard local edits unless force is true.",
+                    "Replace the fork's definition with the source workspace's active schema. A locally edited fork needs force=true, which discards the edits.",
                 )
             }),
         )
@@ -141,7 +141,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("DeleteSchemaFork"),
                     "delete_schema_fork",
-                    "Delete a fork association; the source schema is kept.",
+                    "Delete a fork association; the source schema is kept. Refused while entities use a fork version.",
                 )
             }),
         )

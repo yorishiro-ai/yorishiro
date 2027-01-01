@@ -1292,14 +1292,19 @@ pub(crate) async fn create_for_actor(
     input: CreateRelationInput,
 ) -> Result<RelationRecord, YorishiroError> {
     let target = crate::models::iam::access::WorkspaceTarget::Entity(input.source_id);
-    crate::models::iam::session::WorkspaceSession::run(
+    let done = crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
         target,
         Some(crate::models::iam::policy::Action::CreateRelation),
         async |session| create(session.txn(), session.workspace_id()?, input).await,
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::CreateRelation,
+        &serde_json::json!({"relation_id": done.id, "source_id": done.source_id, "target_id": done.target_id}),
+    );
+    Ok(done)
 }
 
 pub(crate) async fn get_for_actor(
@@ -1329,7 +1334,12 @@ pub(crate) async fn delete_for_actor(
         Some(crate::models::iam::policy::Action::DeleteRelation),
         async |session| delete(session.txn(), session.workspace_id()?, id).await,
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::DeleteRelation,
+        &serde_json::json!({"relation_id": id}),
+    );
+    Ok(())
 }
 
 pub(crate) async fn set_status_for_actor(
@@ -1338,7 +1348,7 @@ pub(crate) async fn set_status_for_actor(
     input: UpdateRelationInput,
 ) -> Result<RelationRecord, YorishiroError> {
     let id = input.id;
-    crate::models::iam::session::WorkspaceSession::run(
+    let done = crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
         crate::models::iam::access::WorkspaceTarget::Relation(id),
@@ -1353,5 +1363,10 @@ pub(crate) async fn set_status_for_actor(
             .await
         },
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::UpdateRelation,
+        &serde_json::json!({"relation_id": id}),
+    );
+    Ok(done)
 }

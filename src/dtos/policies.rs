@@ -9,7 +9,7 @@ use uuid::Uuid;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreatePolicy {
-    /// Unique within the tenant: 1 to 128 characters from letters, digits and `+ = , . @ _ -`.
+    /// Unique within the tenant, ignoring case: 1 to 128 characters from letters, digits and `+ = , . @ _ -`.
     /// A name cannot change, and the names of the managed policies are reserved.
     pub name: String,
     /// The first version of the policy, which becomes its default version.

@@ -10,8 +10,8 @@ pub(crate) struct SearchEntitiesParams {
     /// Maximum number of results requested (defaults to 10). Search considers at most 1,000 candidates.
     pub(crate) limit: Option<i64>,
     /// `semantic` (default) ranks by meaning and fails while embeddings are unavailable.
-    /// `keyword` matches every word in the entity data without embeddings.
-    /// `auto` searches semantically and falls back to keyword search when semantic search is temporarily unavailable; `search.degraded` says so.
+    /// `keyword` matches every word (at most 8) in the entity data without embeddings.
+    /// `auto` searches semantically and falls back to keyword search when semantic search is temporarily unavailable.
     pub(crate) mode: Option<crate::models::search::SearchMode>,
     /// Set to false to search without the entity type's `x-search-default-filter`.
     /// The default filter applies only when `entity_type` is given and `filter` is not.

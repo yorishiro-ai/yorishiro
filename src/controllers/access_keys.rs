@@ -110,18 +110,18 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/access-keys")
         .add(
             "/",
-            aide::axum::routing::post_with(create, |op| super::mcp::document_tool(op.id("CreateAccessKey"), "create_access_key", "Issue a long-term key for the calling IAM user, at most two per user; the tenant root cannot issue one, and an MCP OAuth session must use a password or access-key sign-in instead. The secret is returned once. A key issued with a long-term or delegated key cannot outlast it; one issued from a login session can.")),
+            aide::axum::routing::post_with(create, |op| super::mcp::document_tool(op.id("CreateAccessKey"), "create_access_key", "Issue a long-term key for the calling IAM user. A user holds at most two, counting disabled and expired ones. The secret is returned once. The tenant root and OAuth sessions cannot issue one. A key issued from an expiring credential expires with it, except after a password sign-in.")),
         )
         .add(
             "/",
-            aide::axum::routing::get_with(list, |op| super::mcp::document_tool(op.id("ListAccessKeys"), "list_access_keys", "List long-term access keys, including revoked and expired ones, without secrets.")),
+            aide::axum::routing::get_with(list, |op| super::mcp::document_tool(op.id("ListAccessKeys"), "list_access_keys", "List every long-term access key in the tenant, including revoked ones.")),
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::patch_with(update, |op| super::mcp::document_tool(op.id("UpdateAccessKey"), "update_access_key", "Change a long-term key's tags or enabled flag; a disabled key no longer authenticates.")),
+            aide::axum::routing::patch_with(update, |op| super::mcp::document_tool(op.id("UpdateAccessKey"), "update_access_key", "Change a long-term key's tags or enabled flag. Disabling it also ends the sessions issued from it, and enabling it again does not restore them. Revoked keys cannot be changed.")),
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::delete_with(delete, |op| super::mcp::document_tool(op.id("DeleteAccessKey"), "delete_access_key", "Delete a long-term access key so it can no longer authenticate; its history is kept without the secret.")),
+            aide::axum::routing::delete_with(delete, |op| super::mcp::document_tool(op.id("DeleteAccessKey"), "delete_access_key", "Permanently delete a long-term access key. It stops authenticating and the sessions issued from it end.")),
         )
 }

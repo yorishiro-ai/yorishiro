@@ -717,6 +717,13 @@ pub(crate) async fn get_many_for_actor(
             ),
             Err(error) => return Err(error),
         };
+        // The batch succeeds, so the refused read is only visible if it is noted.
+        if let Some(failure) = &error {
+            crate::controllers::middleware::access_log::noted(
+                Action::GetEntity,
+                &serde_json::json!({"entity_id": entity_id, "error": failure.code}),
+            );
+        }
         outcomes.push(EntityReadOutcome {
             entity_id,
             entity,
@@ -856,7 +863,7 @@ pub(crate) async fn bulk_patch_for_actor(
             for id in &ids {
                 crate::models::entity_versions::lock_entity(txn, workspace_id, *id).await?;
             }
-            let mut updated = 0;
+            let mut updated = Vec::new();
             for id in &ids {
                 // The selection was read before the locks; a record that no longer matches is left alone.
                 if !selection_matches(txn, workspace_id, &input, *id).await? {
@@ -879,7 +886,7 @@ pub(crate) async fn bulk_patch_for_actor(
                     txn,
                 )
                 .await?;
-                updated += 1;
+                updated.push(record.id);
             }
             Ok(updated)
         },
@@ -887,9 +894,16 @@ pub(crate) async fn bulk_patch_for_actor(
     .await?;
     crate::controllers::middleware::access_log::noted(
         Action::UpdateEntity,
-        &serde_json::json!({"updated": updated}),
+        &serde_json::json!({"updated": updated.len()}),
     );
-    Ok(updated)
+    // One note per record, so the trail can be searched by the record that changed.
+    for entity_id in &updated {
+        crate::controllers::middleware::access_log::noted(
+            Action::UpdateEntity,
+            &serde_json::json!({"entity_id": entity_id}),
+        );
+    }
+    Ok(updated.len())
 }
 
 /// Whether a locked record still satisfies the selection's type and filter.
@@ -1005,7 +1019,12 @@ pub(crate) async fn delete_for_actor(
         Some(Action::DeleteEntity),
         async |session| delete(session.txn(), session.workspace_id()?, id).await,
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::DeleteEntity,
+        &serde_json::json!({"entity_id": id}),
+    );
+    Ok(())
 }
 
 /// The rows a listing selects: scope, type, schema version, ordering and cursor, with the content filter applied in SQL where the backend can.

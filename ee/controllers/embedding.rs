@@ -53,7 +53,7 @@ pub fn routes() -> Routes {
         .add(
             "/embedding-provider",
             aide::axum::routing::put_with(set_embedding_key, |op| {
-                crate::controllers::mcp::document_tool(op.id("UpdateWorkspaceEmbeddingProvider"), "update_workspace_embedding_provider", "Set the workspace's embedding provider after checking the endpoint and dimensions with sample text. Changing document embeddings needs a reindex; changing the query instruction does not. The response omits the secret.")
+                crate::controllers::mcp::document_tool(op.id("UpdateWorkspaceEmbeddingProvider"), "update_workspace_embedding_provider", "Set the workspace's embedding provider. The endpoint is tested with sample text before saving. Any change other than query_instruction queues a reindex automatically.")
             }),
         )
         .add(
@@ -65,7 +65,7 @@ pub fn routes() -> Routes {
         .add(
             "/embedding-provider",
             aide::axum::routing::delete_with(delete_embedding_key, |op| {
-                crate::controllers::mcp::document_tool(op.id("DeleteWorkspaceEmbeddingProvider"), "delete_workspace_embedding_provider", "Remove the workspace's embedding provider override, so it uses the deployment default.")
+                crate::controllers::mcp::document_tool(op.id("DeleteWorkspaceEmbeddingProvider"), "delete_workspace_embedding_provider", "Remove the workspace's embedding provider override and queue a reindex with the deployment default.")
             }),
         )
 }

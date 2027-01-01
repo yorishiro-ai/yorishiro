@@ -97,7 +97,6 @@ fn invalid_operation(name: &str, reason: &str) -> loco_rs::Error {
 struct Parameter {
     name: String,
     path: bool,
-    json: bool,
 }
 
 impl Parameter {
@@ -128,13 +127,12 @@ impl Parameter {
         }
         let json = schema[JSON_QUERY] == true;
         if json {
-            schema = json!({"description": "JSON containment filter matched against entity data."});
+            schema = json!({"description": "JSON containment filter matched against entity data. Pass a JSON object such as {\"status\":\"active\"}."});
         }
         Ok(Some((
             Self {
                 name: name.to_owned(),
                 path,
-                json,
             },
             schema,
         )))
@@ -377,13 +375,10 @@ impl RestOperation {
                 })?;
                 path = path.replace(&format!("{{{}}}", parameter.name), &segment);
             } else {
-                let encoded = if parameter.json {
-                    value.to_string()
-                } else {
-                    value
-                        .as_str()
-                        .map_or_else(|| value.to_string(), str::to_owned)
-                };
+                // A string is passed as it is, so an already encoded JSON filter is not encoded again.
+                let encoded = value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned);
                 url.query_pairs_mut().append_pair(&parameter.name, &encoded);
             }
         }

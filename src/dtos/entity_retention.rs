@@ -18,7 +18,7 @@ pub(crate) struct RecordRetentionRequest {
 pub(crate) struct CandidateParams {
     /// `demote` names records in ordinary use; `restore` names demoted or folded ones.
     pub(crate) kind: CandidateKind,
-    /// For `demote`: the days without a declared changed decision; 90 when omitted.
+    /// For `demote`: days without a declared changed decision, 1 to 3650 (default 90).
     #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
     #[schemars(with = "Option<u32>")]
     pub(crate) quiet_days: Option<u32>,

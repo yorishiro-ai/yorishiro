@@ -51,9 +51,9 @@ pub(crate) fn routes() -> Routes {
             "/api/api-events",
             aide::axum::routing::get_with(list_api_events, |op| {
                 super::mcp::document_tool(
-                    op.id("ListApiEvents").description("List recorded REST and MCP calls: who, when, from where, what and the outcome."),
+                    op.id("ListApiEvents").description("List the tenant's audit trail: REST and MCP calls, background jobs and CLI tasks."),
                     "list_api_events",
-                    "List recorded REST and MCP calls: who, when, from where, what and the outcome.",
+                    "List the tenant's audit trail: REST and MCP calls, background jobs and CLI tasks.",
                 )
             }),
         )
@@ -61,9 +61,9 @@ pub(crate) fn routes() -> Routes {
             "/api/simulate-principal-policy",
             aide::axum::routing::post_with(simulate_principal_policy, |op| {
                 super::mcp::document_tool(
-                    op.id("SimulatePrincipalPolicy").description("Evaluate whether a user's policies allow an action on a resource, as real requests are evaluated; the user defaults to the caller. Returns allowed, implicit_deny or explicit_deny and the matching policies."),
+                    op.id("SimulatePrincipalPolicy").description("Check whether a user's policies allow an action on a resource. The user defaults to the caller."),
                     "simulate_principal_policy",
-                    "Evaluate whether a user's policies allow an action on a resource, as real requests are evaluated; the user defaults to the caller. Returns allowed, implicit_deny or explicit_deny and the matching policies.",
+                    "Check whether a user's policies allow an action on a resource. The user defaults to the caller.",
                 )
             }),
         )

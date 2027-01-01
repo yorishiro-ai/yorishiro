@@ -153,11 +153,11 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/policies")
         .add(
             "/",
-            aide::axum::routing::get_with(list_policies, |op| super::mcp::document_tool(op.id("ListPolicies"), "list_policies", "List policies, including managed ones; pass limit and offset to page, otherwise every policy is returned.")),
+            aide::axum::routing::get_with(list_policies, |op| super::mcp::document_tool(op.id("ListPolicies"), "list_policies", "List policies, including managed ones.")),
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_policy, |op| super::mcp::document_tool(op.id("CreatePolicy"), "create_policy", "Create a policy whose first version is the default; its name cannot change, and the document changes through versions. A document holds Version 2012-10-17 and Statements (Effect, Action or NotAction, Resource); an explicit Deny wins.")),
+            aide::axum::routing::post_with(create_policy, |op| super::mcp::document_tool(op.id("CreatePolicy"), "create_policy", "Create a policy with its first version as the default. The name cannot change. A document holds Version 2012-10-17 and Statement (Effect, Action or NotAction, Resource). Resource is *, yrn:tenant:<tenant_id>, yrn:workspace:<tenant_id>:<workspace_id> or yrn:workspace:<tenant_id>:*. An explicit Deny wins. An Allow of Action * on Resource * requires AdministratorAccess or the tenant root.")),
         )
         .add(
             "/{policy_id}",
@@ -165,7 +165,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{policy_id}",
-            aide::axum::routing::patch_with(update_policy, |op| super::mcp::document_tool(op.id("UpdatePolicy"), "update_policy", "Update the resource tags of a tenant policy. Name is the display name; omitted keys stay unchanged and null removes a key. Product-managed policies cannot be tagged.")),
+            aide::axum::routing::patch_with(update_policy, |op| super::mcp::document_tool(op.id("UpdatePolicy"), "update_policy", "Update a tenant policy's tags. Managed policies cannot be tagged.")),
         )
         .add(
             "/{policy_id}",
@@ -181,13 +181,13 @@ pub(crate) fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("CreatePolicyVersion"),
                     "create_policy_version",
-                    "Add a version to a policy (at most 5; managed policies cannot be versioned). A document holds Version 2012-10-17 and Statements (Effect, Action or NotAction, Resource); an explicit Deny wins.",
+                    "Add a version to a policy, at most 5. Managed policies cannot be versioned. With set_as_default it takes effect for everyone holding the policy. A document holds Version 2012-10-17 and Statement. An Allow of Action * on Resource * requires AdministratorAccess or the tenant root.",
                 )
             }),
         )
         .add(
             "/{policy_id}/versions/{version_id}",
-            aide::axum::routing::get_with(get_policy_version, |op| super::mcp::document_tool(op.id("GetPolicyVersion"), "get_policy_version", "Get one version of a policy; a managed policy has one virtual version, whose id is the policy's default_version_id or an id from its version list")),
+            aide::axum::routing::get_with(get_policy_version, |op| super::mcp::document_tool(op.id("GetPolicyVersion"), "get_policy_version", "Get one version of a policy.")),
         )
         .add(
             "/{policy_id}/versions/{version_id}",
@@ -206,7 +206,7 @@ pub(crate) fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("SetDefaultPolicyVersion"),
                     "set_default_policy_version",
-                    "Make a version the default one, which evaluation uses",
+                    "Make a version the default, which changes the permissions of everyone holding the policy. A version allowing Action * on Resource * requires AdministratorAccess or the tenant root. Managed policies cannot be changed.",
                 )
             }),
         )

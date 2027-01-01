@@ -736,7 +736,7 @@ pub(crate) async fn archive_for_actor(
     schema_id: Uuid,
     version: i32,
 ) -> Result<SchemaRecord, YorishiroError> {
-    crate::models::iam::session::WorkspaceSession::run(
+    let done = crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
         crate::models::iam::access::WorkspaceTarget::SchemaBody(schema_id),
@@ -749,7 +749,12 @@ pub(crate) async fn archive_for_actor(
             archive(session.txn(), workspace_id, id).await
         },
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::ArchiveSchema,
+        &serde_json::json!({"schema_id": schema_id, "version": version}),
+    );
+    Ok(done)
 }
 
 /// Deletes an unreferenced schema body, or one unreferenced archived version.
@@ -779,7 +784,12 @@ pub(crate) async fn delete_for_actor(
             }
         },
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::DeleteSchema,
+        &serde_json::json!({"schema_id": schema_id, "version": version}),
+    );
+    Ok(())
 }
 
 async fn delete_body(
@@ -838,7 +848,7 @@ pub(crate) async fn create_for_actor(
     actor: crate::models::access_keys::AuthContext,
     source: CreateSchemaSource,
 ) -> Result<crate::dtos::schemas::CreateSchemaResponse, YorishiroError> {
-    crate::models::iam::session::WorkspaceSession::run(
+    let done = crate::models::iam::session::WorkspaceSession::run(
         ctx,
         actor,
         crate::models::iam::access::WorkspaceTarget::Permission(
@@ -884,7 +894,12 @@ pub(crate) async fn create_for_actor(
             Ok(crate::dtos::schemas::CreateSchemaResponse { schema, diff })
         },
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::CreateSchema,
+        &serde_json::json!({"schema_id": done.schema.schema_body_id, "version": done.schema.version}),
+    );
+    Ok(done)
 }
 
 /// Reads the workspace's schema.
@@ -984,7 +999,7 @@ pub(crate) async fn update_body_for_actor(
     use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
     use crate::models::resource_tags::{Keys, apply_changes};
 
-    WorkspaceSession::run(
+    let done = WorkspaceSession::run(
         ctx,
         actor,
         WorkspaceTarget::SchemaBody(schema_id),
@@ -1007,7 +1022,12 @@ pub(crate) async fn update_body_for_actor(
             body_record(conn, body).await
         },
     )
-    .await
+    .await?;
+    crate::controllers::middleware::access_log::noted(
+        Action::UpdateSchema,
+        &serde_json::json!({"schema_id": schema_id}),
+    );
+    Ok(done)
 }
 
 pub(crate) async fn get_version_for_actor(

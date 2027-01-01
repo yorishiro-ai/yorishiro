@@ -97,19 +97,19 @@ pub fn routes() -> Routes {
         .add(
             "/across",
             aide::axum::routing::post_with(search_entities_across, |op| {
-                super::mcp::document_tool(op.id("SearchEntitiesAcross"), "search_entities_across", "Search several workspaces and entity types in one call. The query is embedded once per workspace. hits merges the results, each naming its workspace_id and entity_type, ordered by distance only when distances_comparable is true. scopes reports every workspace and type separately, with an error where it could not be searched, so check it before treating an absence as real.")
+                super::mcp::document_tool(op.id("SearchEntitiesAcross"), "search_entities_across", "Search several workspaces and entity types in one call. A workspace that cannot be searched is reported in scopes.")
             }),
         )
         .add(
             "/health",
             aide::axum::routing::get_with(get_embedding_health, |op| {
-                super::mcp::document_tool(op.id("GetEmbeddingHealth"), "get_embedding_health", "Report what the server observed of embedding in one workspace over the last hour: query latency and failures, queries no worker has started, pending and failed document embeddings. Use it when search is slow or unavailable. state is unknown when nothing was observed, which does not mean healthy.")
+                super::mcp::document_tool(op.id("GetEmbeddingHealth"), "get_embedding_health", "Report one workspace's embedding latency and failures over the last hour, and its current backlog. state=unknown means nothing was observed, not healthy.")
             }),
         )
         .add(
         "/",
         aide::axum::routing::get_with(search_entities, |op| {
-            super::mcp::document_tool(op.id("SearchEntities"), "search_entities", "Search entities within one workspace. mode=semantic (default) ranks by embedding similarity; mode=keyword matches words in the data without embeddings; mode=auto falls back to keyword search while embeddings are unavailable and sets search.degraded. Pass control_entity_id to check whether a known entity appears in the same results. observation records the search scope and what remains unverified; empty hits do not prove absence. Backend errors can carry an unavailable observation. When the entity type default filter applies, search.default_filter_excluded_count says how many records it left out. index.indexing indicates pending document embedding jobs; index.has_failed_embeddings indicates known unresolved document embedding failures.")
+            super::mcp::document_tool(op.id("SearchEntities"), "search_entities", "Search entities in one workspace. With entity_type and no filter, that type's default filter may hide records. Empty hits do not prove absence.")
         }),
     )
 }

@@ -108,7 +108,7 @@ pub fn routes() -> Routes {
         .add(
             "/{workspace_id}/inbox/observe",
             aide::axum::routing::post_with(observe_inbox, |op| {
-                super::mcp::document_tool(op.id("ObserveWorkspaceInbox"), "observe_workspace_inbox", "Observe the entities of one declared type: counts by category, changes since a previous observation, waits and escalations, due and arrived-but-unopened items, unwatched triggers, waits by addressee, stages with their evidence, and items resting on relations that no longer hold. Name the data fields to read in scope; anything unnamed is not measured.",
+                super::mcp::document_tool(op.id("ObserveWorkspaceInbox"), "observe_workspace_inbox", "Summarize the work outstanding on one entity type. Only the data fields named in scope are measured. At most 1,000 records are read; snapshot.exact is false beyond that.",
                 )
             }),
         )
@@ -122,7 +122,7 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{workspace_id}",
-            aide::axum::routing::get_with(get_workspace, |op| super::mcp::document_tool(op.id("GetWorkspace"), "get_workspace", "Get workspace details, counts, effective entity cap and the embedding in use")),
+            aide::axum::routing::get_with(get_workspace, |op| super::mcp::document_tool(op.id("GetWorkspace"), "get_workspace", "Get one workspace.")),
         )
         .add(
             "/{workspace_id}",
@@ -130,7 +130,7 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{workspace_id}",
-            aide::axum::routing::delete_with(delete_workspace, |op| super::mcp::document_tool(op.id("DeleteWorkspace"), "delete_workspace", "Permanently delete a workspace and its data. This cannot be undone, so call preview_delete_workspace first. The tenant's last workspace cannot be deleted.")),
+            aide::axum::routing::delete_with(delete_workspace, |op| super::mcp::document_tool(op.id("DeleteWorkspace"), "delete_workspace", "Permanently delete a workspace and all its data; call preview_delete_workspace first. Refused for the tenant's last workspace or while schema forks still reference it.")),
         )
         .add(
             "/{workspace_id}/deletion-preview",
@@ -138,7 +138,7 @@ pub fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("PreviewDeleteWorkspace"),
                     "preview_delete_workspace",
-                    "Show how many entities, relations and schemas delete_workspace would remove and whether it would be refused now, without deleting anything. Deletion cannot be undone.",
+                    "Preview delete_workspace without deleting anything. Schema forks are not checked and can still make the delete fail.",
                 )
             }),
         )
@@ -158,7 +158,7 @@ pub fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("PutWorkspaceVersioning"),
                     "put_workspace_versioning",
-                    "Enable, suspend or resume entity versioning for a workspace. Enabling is one-way; `suspended` keeps history and overwrites the live state.",
+                    "Enable, suspend or resume entity versioning. Once enabled it cannot be disabled. While suspended, each write overwrites the entity's newest stored version and entity deletion is permanent.",
                 )
             }),
         )

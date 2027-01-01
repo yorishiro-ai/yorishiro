@@ -340,15 +340,7 @@ impl ServerHandler for YorishiroMcpServer {
         )
             .with_server_info(server_info())
             .with_instructions(
-            "Yorishiro is a multi-tenant knowledge store with user-defined schemas. \
-             Every tool call requires authentication via the `Authorization` header: `Bearer <key>` for a temporary (`YSIA...`) or legacy (`ysr_...`) key, \
-             and HTTP Basic with the key ID as username and the secret as password for a long-term (`YKIA...`) key. \
-             For interactive access, `yorishiro login https://<server>` obtains a 15-minute Bearer token through browser sign-in. \
-             IAM policies decide which operations a key's user or IAM role may perform. \
-             Select a workspace with the `workspace_id` tool argument or `x-workspace-id` header. \
-             Without selection, a tenant with one workspace acts on it, lists span permitted workspaces, while search needs one selected workspace, resource IDs resolve their workspace, \
-             and destination operations select a workspace only when exactly one is permitted. \
-             Keys of the tenant root user have full tenant access; prefer keys of users limited by IAM policies, which keep the grants of their user.",
+            "Yorishiro is a knowledge store with user-defined schemas. Select a workspace with the workspace_id argument when the tenant has several. Entity, relation and schema lists span permitted workspaces, while search_entities needs one selected workspace, and so do reports such as failed embeddings, retention candidates and schema trials. A resource ID resolves its own workspace.",
         )
     }
 }

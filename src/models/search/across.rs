@@ -200,6 +200,10 @@ async fn search_one(
         selected.workspace_id = Some(workspace_id);
         run_workspace(ctx, &selected, workspace_id, text, queries, limiter).await
     } else {
+        crate::controllers::middleware::access_log::noted(
+            Action::SearchEntities,
+            &serde_json::json!({"workspace_id": workspace_id, "error": "access_denied"}),
+        );
         Err(YorishiroError::WorkspaceAccessDenied)
     };
     let mut result = WorkspaceResult {

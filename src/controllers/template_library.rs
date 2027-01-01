@@ -82,7 +82,7 @@ pub fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::post_with(create_template, |op| {
-                super::mcp::document_tool(op.id("CreateTemplateLibraryItem"), "create_template_library_item", "Create a template in the tenant library; no workspace schema is created. The definition name only has to contain a character other than whitespace, and the official templates name themselves in lowercase words joined by hyphens, such as general-notes; follow that form so templates sort and read alike.")
+                super::mcp::document_tool(op.id("CreateTemplateLibraryItem"), "create_template_library_item", "Create a template in your library without creating a workspace schema. definition has the same shape as in create_schema.")
             }),
         )
         .add(
@@ -92,13 +92,13 @@ pub fn routes() -> Routes {
         .add(
             "/{template_id}",
             aide::axum::routing::patch_with(update_template, |op| {
-                super::mcp::document_tool(op.id("UpdateTemplateLibraryItem"), "update_template_library_item", "Update a template you own; existing workspace schemas are unchanged.")
+                super::mcp::document_tool(op.id("UpdateTemplateLibraryItem"), "update_template_library_item", "Update a template you own. A supplied definition replaces the whole definition. Existing workspace schemas are unchanged.")
             }),
         )
         .add(
             "/{template_id}",
             aide::axum::routing::delete_with(delete_template, |op| {
-                super::mcp::document_tool(op.id("DeleteTemplateLibraryItem"), "delete_template_library_item", "Delete a template you own; existing workspace schemas are kept.")
+                super::mcp::document_tool(op.id("DeleteTemplateLibraryItem"), "delete_template_library_item", "Permanently delete a template you own, including its marketplace versions and reviews. Workspace schemas created from it are kept but can no longer merge its updates.")
             }),
         )
         .add(

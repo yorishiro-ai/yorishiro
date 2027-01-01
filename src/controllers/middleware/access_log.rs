@@ -136,6 +136,10 @@ pub(crate) fn noted(action: Action, detail: &serde_json::Value) {
     let _ = OPERATION.try_with(|operation| {
         let note = serde_json::json!({"action": action.qualified(), "detail": detail});
         let mut operation = operation.borrow_mut();
+        // A call without an authenticated caller belongs to the tenant it changed.
+        if let Some(tenant_id) = detail["tenant_id"].as_str().and_then(|id| id.parse().ok()) {
+            operation.tenant_id = Some(tenant_id);
+        }
         if !operation.resources.contains(&note) {
             operation.resources.push(note);
         }
