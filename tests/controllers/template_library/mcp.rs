@@ -1,3 +1,4 @@
+use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -5,8 +6,6 @@ use yorishiro::App;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
-
-use super::*;
 
 #[tokio::test]
 async fn template_library_mutations_match_rest_and_remain_tenant_owned() {

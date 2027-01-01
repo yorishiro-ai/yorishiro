@@ -1,128 +1,21 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-mod access_keys;
-mod annotations;
 mod authorize;
-mod caller_identity;
-mod entities;
 mod export;
-mod iam;
 mod import;
 mod oauth;
-mod parity;
-mod recall;
-mod schemas;
-mod search;
-mod template_library;
-mod tenants;
-mod workspaces;
+mod policy;
+mod prompts;
+mod rest;
+mod server;
 
-#[cfg(feature = "enterprise")]
-use crate::requests::{
-    boot_request,
-    fixtures::{TenantArgs, TestTenant},
-};
 use axum::http::StatusCode;
 use loco_rs::TestServer;
 use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::model::{CallToolResult, Tool};
 use serde_json::{Value, json};
-use yorishiro::App;
 use yorishiro::controllers::mcp::{community_tool_router, compose_tool_routers};
-
-#[cfg(feature = "enterprise")]
-/// One provider kind's MCP tools: the secret never comes back, REST agrees with MCP, a read key cannot write, and an invalid input leaves the saved value untouched.
-#[expect(
-    clippy::future_not_send,
-    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
-)]
-pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
-    kind: &str,
-    rest_path: &str,
-    input: Value,
-    secret: &str,
-    shown: (&str, Value),
-    invalid: (&str, Value),
-) {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
-        let tool = |action: &str| format!("{action}_workspace_{kind}_provider");
-        let saved = call_tool(
-            &request,
-            &session,
-            &tenant.api_key,
-            &tool("update"),
-            input.clone(),
-        )
-        .await;
-        assert_ne!(saved["result"]["isError"], true, "{saved}");
-        assert!(!saved.to_string().contains(secret));
-        let reader =
-            crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant.tenant_id).await;
-        let read_key =
-            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, reader).await;
-        let current = call_tool(
-            &request,
-            &session,
-            &read_key,
-            &tool("get"),
-            serde_json::json!({}),
-        )
-        .await;
-        let metadata = tool_result_json(&current);
-        assert!(metadata.get("api_key").is_none());
-        assert!(!current.to_string().contains(secret));
-        assert_eq!(metadata[shown.0], shown.1);
-        let http_response = request
-            .get(rest_path)
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .await;
-        http_response.assert_status_ok();
-        assert_eq!(metadata, http_response.json::<Value>());
-        for (name, arguments) in [(tool("update"), input.clone()), (tool("delete"), json!({}))] {
-            let denied = call_tool(&request, &session, &read_key, &name, arguments).await;
-            assert_eq!(denied["result"]["isError"], true);
-        }
-        let mut bad = input;
-        bad[invalid.0] = invalid.1;
-        let rejected = call_tool(
-            &request,
-            &session,
-            &tenant.api_key,
-            &tool("update"),
-            bad.clone(),
-        )
-        .await;
-        assert_eq!(rejected["result"]["isError"], true);
-        let unchanged = call_tool(
-            &request,
-            &session,
-            &read_key,
-            &tool("get"),
-            serde_json::json!({}),
-        )
-        .await;
-        assert_eq!(tool_result_json(&unchanged), metadata);
-        let reset = call_tool(
-            &request,
-            &session,
-            &tenant.api_key,
-            &tool("delete"),
-            serde_json::json!({}),
-        )
-        .await;
-        assert_eq!(tool_result_json(&reset)["deleted"], true);
-        request
-            .get(rest_path)
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .await
-            .assert_status(StatusCode::NOT_FOUND);
-    })
-    .await;
-}
 
 pub(crate) fn rpc_body(text: &str) -> Value {
     let payload = text
@@ -353,7 +246,7 @@ pub(crate) fn tool_inventory(response: &Value) -> &[Value] {
         .expect("tools/list result")
 }
 
-fn documented_operations(spec: &Value) -> impl Iterator<Item = (&str, &Value)> {
+pub(crate) fn documented_operations(spec: &Value) -> impl Iterator<Item = (&str, &Value)> {
     spec["paths"]
         .as_object()
         .expect("OpenAPI paths")
@@ -437,37 +330,4 @@ fn composition_rejects_duplicate_registered_names_even_when_disabled() {
         result.is_err(),
         "duplicate registered names must be rejected"
     );
-}
-
-/// Listing spans the permitted workspaces, but search needs one selected workspace, so the initialize guidance must not describe them as one behaviour.
-#[tokio::test]
-async fn initialize_guidance_requires_a_selected_workspace_for_search() {
-    use crate::requests::boot_request;
-
-    boot_request::<App, _, _>(|request, _ctx| async move {
-        let response = request
-            .post("/mcp")
-            .add_header("Accept", "application/json, text/event-stream")
-            .json(&json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {},
-                    "clientInfo": { "name": "yorishiro-test", "version": "1.0" }
-                }
-            }))
-            .await;
-        assert_eq!(response.status_code(), StatusCode::OK);
-        let body = rpc_body(&response.text());
-        let instructions = body["result"]["instructions"]
-            .as_str()
-            .expect("initialize reports its guidance");
-        assert!(
-            instructions.contains("search needs one selected workspace"),
-            "guidance must separate search from cross-workspace listing: {instructions}"
-        );
-    })
-    .await;
 }

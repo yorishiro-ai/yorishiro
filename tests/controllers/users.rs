@@ -2,6 +2,8 @@ use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
 use axum::http::StatusCode;
 use yorishiro::App;
+mod mcp;
+
 #[tokio::test]
 async fn root_removal_conflicts_and_preserves_the_root() {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};

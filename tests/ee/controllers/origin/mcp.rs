@@ -1,3 +1,4 @@
+use crate::controllers::mcp::{initialize, mcp_call, tool_inventory, tool_result_json};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -7,8 +8,6 @@ use yorishiro::models::schema_schemas;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
-
-use super::*;
 
 /// A server instance is retained by rmcp for the whole session.
 #[tokio::test]

@@ -1,8 +1,9 @@
 /// Tests for metaschema definition validation.
 use proptest::prelude::*;
-use serde_json::json;
 
+use serde_json::json;
 use yorishiro::error::YorishiroError;
+use yorishiro::models::schema_schemas::metaschema::MAX_OBJECT_DEPTH;
 use yorishiro::models::schema_schemas::metaschema::{
     ArrayItemType, ArrayItems, EntityTypeDef, FieldDef, FieldTypeName, MetaSchemaDefinition,
     RelationTypeDef, validate_definition,
@@ -347,4 +348,50 @@ fn bounds_what_one_definition_can_ask_the_validator_to_hold() {
         "name": "deep", "entity_types": {"item": {"fields": many_fields}}, "relation_types": {}
     }));
     assert!(validate_definition(&too_many_fields).is_err());
+}
+
+/// Builds an object-typed field nested `depth` levels deep.
+fn nested_object(depth: usize) -> serde_json::Value {
+    let mut field = serde_json::json!({ "type": "string" });
+    for _ in 0..depth {
+        field = serde_json::json!({
+            "type": "object",
+            "properties": { "inner": field }
+        });
+    }
+    serde_json::json!({
+        "name": "deep",
+        "entity_types": {
+            "thing": { "fields": { "root": field } }
+        }
+    })
+}
+
+/// `MAX_OBJECT_DEPTH` is the point of the nesting check: a definition may nest object fields up to it, and one level further must be rejected.
+#[test]
+fn object_nesting_is_allowed_up_to_the_limit_and_rejected_past_it() {
+    // The check is `depth >= MAX_OBJECT_DEPTH` as the walker descends, so the deepest accepted definition nests one level fewer than the constant.
+    validate_definition(&parse(nested_object(MAX_OBJECT_DEPTH - 1)))
+        .expect("nesting just inside the limit must be accepted");
+
+    let error = validate_definition(&parse(nested_object(MAX_OBJECT_DEPTH)))
+        .expect_err("nesting at the limit must be rejected");
+
+    assert!(matches!(error, YorishiroError::ValidationFailed { .. }));
+}
+
+/// The rejection has to say which field was too deep.
+/// A bare "invalid schema" leaves the author hunting through a nested definition by hand.
+#[test]
+fn a_too_deep_definition_reports_the_offending_field() {
+    let error = validate_definition(&parse(nested_object(MAX_OBJECT_DEPTH))).unwrap_err();
+
+    let (status, body) = error.into_http_parts();
+    assert_eq!(status, 422);
+
+    let rendered = body.to_string();
+    assert!(
+        rendered.contains("root"),
+        "the error should name the field that nests too deeply: {rendered}"
+    );
 }

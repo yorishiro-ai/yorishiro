@@ -1,11 +1,11 @@
 use crate::requests::boot_request;
+use crate::requests::fixtures::{TenantArgs, TestTenant};
 use axum::http::StatusCode;
 use sea_orm::TransactionTrait;
 use serde_json::json;
 use uuid::Uuid;
 use yorishiro::App;
-
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+mod mcp;
 
 #[expect(
     clippy::future_not_send,

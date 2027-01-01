@@ -1,11 +1,12 @@
+use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 
-use super::*;
-
 /// High-dimensional HNSW retains the nearest original cosine through both transports.
+use std::sync::Arc;
+
 #[tokio::test]
 async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_recovery() {
     use crate::workers::query_embedding::harness::boot_with_query_worker;

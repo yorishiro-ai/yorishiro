@@ -1,15 +1,13 @@
+mod entity_embeddings;
+mod entity_entities;
+mod iam;
 mod previews;
 mod query_embedding_requests;
 mod queue_job_lifecycles;
-
-mod iam;
+mod schema_schemas;
 #[cfg(feature = "enterprise")]
 mod search;
 mod system_maintenance;
-#[cfg(feature = "enterprise")]
 mod template_templates;
-mod tenancy;
-
-mod entity_entities;
-mod schema_schemas;
 mod tenant_tenants;
+mod user_users;

@@ -1,10 +1,9 @@
 use crate::requests::boot_request;
+use crate::requests::fixtures::{TenantArgs, TestTenant};
 use axum::http::StatusCode;
 use yorishiro::App;
-
-use crate::requests::fixtures::{TenantArgs, TestTenant};
-
 mod deletion;
+mod mcp;
 
 #[tokio::test]
 async fn schema_fixed_names_are_immutable_and_unique_in_the_tenant() {

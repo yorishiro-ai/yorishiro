@@ -1,9 +1,9 @@
+use crate::requests::boot_request;
+use crate::requests::fixtures::{self, TenantArgs, TestTenant};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use yorishiro::App;
-
-use crate::requests::boot_request;
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+mod mcp;
 
 fn allow(action: &str) -> Value {
     fixtures::policy_document("Allow", &[action], &["*".to_owned()])

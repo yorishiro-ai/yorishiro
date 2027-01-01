@@ -1,12 +1,11 @@
-use std::time::Duration;
-
-use axum::http::StatusCode;
-use serde_json::{Value, json};
-use yorishiro::App;
-use yorishiro::models::iam::policy::Action;
-
 use crate::requests::boot_request;
 use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use std::time::Duration;
+use yorishiro::App;
+use yorishiro::models::iam::policy::Action;
+mod mcp;
 
 #[expect(
     clippy::future_not_send,

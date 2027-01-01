@@ -1,3 +1,5 @@
+use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::{boot_request, boot_request_with_timezone};
 use axum::http::StatusCode;
 use chrono::{Offset, TimeZone};
 use sea_orm::{EntityTrait, QueryOrder};
@@ -5,11 +7,8 @@ use serde_json::Value;
 use uuid::Uuid;
 use yorishiro::App;
 use yorishiro::models::access_keys::WORKSPACE_HEADER;
-
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
-use crate::requests::{boot_request, boot_request_with_timezone};
-
 mod issuance_race;
+mod mcp;
 
 #[tokio::test]
 async fn root_cannot_create_access_keys_and_a_session_is_not_an_access_key() {

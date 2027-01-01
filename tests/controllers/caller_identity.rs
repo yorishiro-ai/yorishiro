@@ -1,12 +1,10 @@
+use crate::controllers::mcp::{call_tool, initialize, mcp_call, tool_inventory, tool_result_json};
+use crate::requests::boot_request;
+use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use yorishiro::App;
-
-use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
-
-use super::*;
 
 #[tokio::test]
 async fn mcp_caller_identity_matches_rest_without_secrets() {
@@ -122,65 +120,6 @@ async fn viewer_discovery_agrees_across_login_rest_and_mcp() {
             tenant.tenant_id.to_string()
         );
         assert!(!candidates.to_string().contains(&sibling_id));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn an_object_result_is_structured_content_and_a_list_stays_text() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let key = issue_access_key(&ctx, tenant.workspace_id, tenant.owner_id).await;
-        let session = initialize(&request).await;
-        let identity = call_tool(&request, &session, &key, "get_caller_identity", json!({})).await;
-        assert_eq!(
-            identity["result"]["structuredContent"]["tenant_id"],
-            tenant.tenant_id.to_string(),
-            "{identity}"
-        );
-        assert!(identity["result"]["content"][0]["text"].is_string());
-        let list = call_tool(&request, &session, &key, "list_schemas", json!({})).await;
-        assert_ne!(list["result"]["isError"], true, "{list}");
-        assert!(list["result"].get("structuredContent").is_none(), "{list}");
-        assert!(list["result"]["content"][0]["text"].is_string());
-    })
-    .await;
-}
-
-/// The bridge does not pass the client's `Accept-Encoding` to the inner REST call, so gzip negotiation cannot break its JSON reader.
-#[tokio::test]
-async fn an_accept_encoding_header_does_not_break_the_bridge() {
-    // Compression is off by default; this test needs it on to exercise the header path.
-    let overrides = [(
-        "server.middlewares.compression.enable",
-        serde_json::json!(true),
-    )];
-    crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
-        let response = request
-            .post("/mcp")
-            .add_header("Accept", "application/json, text/event-stream")
-            .add_header("Accept-Encoding", "gzip")
-            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
-            .add_header("MCP-Session-Id", session)
-            .add_header("MCP-Protocol-Version", "2025-03-26")
-            .json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_caller_identity","arguments":{}}}))
-            .await;
-        assert_eq!(
-            response.status_code(),
-            StatusCode::OK,
-            "{}",
-            response.text()
-        );
-        let body = rpc_body(&response.text());
-        assert!(body.get("error").is_none(), "{body}");
-        let identity = tool_result_json(&body);
-        assert_eq!(
-            identity["tenant_id"],
-            serde_json::json!(tenant.tenant_id.to_string()),
-            "{identity}"
-        );
     })
     .await;
 }

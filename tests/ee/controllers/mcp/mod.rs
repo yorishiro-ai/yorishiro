@@ -1,6 +1,3 @@
-mod origin;
-mod worker_class;
-
 pub(crate) use crate::controllers::mcp::{initialize, mcp_call, tool_inventory, tool_result_json};
 
 use std::collections::HashSet;

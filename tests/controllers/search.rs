@@ -14,6 +14,7 @@ use yorishiro::App;
 use yorishiro::models::entity_entities;
 use yorishiro::models::query_embedding_requests;
 use yorishiro::services::embedding::EmbeddingProvider;
+mod mcp;
 
 async fn rows_left(ctx: &loco_rs::app::AppContext, workspace_id: uuid::Uuid) -> u64 {
     use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};

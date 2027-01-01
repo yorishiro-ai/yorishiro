@@ -1,11 +1,10 @@
+use crate::controllers::mcp::{initialize, mcp_call, tool_inventory, tool_result_json};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use yorishiro::App;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant};
-
-use super::*;
 
 #[tokio::test]
 async fn worker_class_tools_match_rest_and_enforce_schema_scope() {

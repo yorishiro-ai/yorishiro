@@ -1,3 +1,4 @@
+use crate::controllers::mcp::{call_tool, initialize, rpc_body, tool_result_json};
 use axum::http::{HeaderValue, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -6,8 +7,6 @@ use yorishiro::models::schema_schemas;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
-
-use super::*;
 
 #[tokio::test]
 async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp() {
