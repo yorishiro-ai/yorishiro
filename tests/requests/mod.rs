@@ -255,6 +255,8 @@ async fn serve<H: Hooks>(mut config: Config) -> (TestServer, loco_rs::app::AppCo
             _ => uri,
         };
         queue.uri = format!("{base}/{database}");
+        // A logical database outlives the run that filled it.
+        queue.dangerously_flush = true;
     }
     config.server.port = loco_rs::testing::prelude::get_available_port().await;
     let boot = H::boot(

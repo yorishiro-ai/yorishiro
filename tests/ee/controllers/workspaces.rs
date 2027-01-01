@@ -58,6 +58,7 @@ async fn listing_workspaces_resolves_embedding_metadata_once() {
     boot_request_with::<App, _, _>(
         &[("database.enable_logging", true.into())],
         |request, ctx| async move {
+            crate::requests::require_licence(&ctx);
             let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
             let key = crate::requests::fixtures::issue_tenant_key(
                 &ctx,
@@ -86,9 +87,9 @@ async fn listing_workspaces_resolves_embedding_metadata_once() {
             let count = queries.0.load(Ordering::Relaxed);
             drop(guard);
 
-            assert!(
-                count <= 1,
-                "the workspace list ran {count} embedding-key queries for three workspaces"
+            assert_eq!(
+                count, 1,
+                "the workspace list must run one embedding-key query for three workspaces"
             );
         },
     )

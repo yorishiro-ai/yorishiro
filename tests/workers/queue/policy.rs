@@ -49,20 +49,25 @@ async fn unlicensed_policy_bypasses_plan_and_workspace_resolution() {
     use std::sync::Arc;
     use yorishiro::edition::ee::controllers::middleware::edition::LicenceState;
 
-    crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
-        let _ = ctx.shared_store.remove::<Arc<LicenceState>>();
-        for class in [
-            WorkerClass::Shared,
-            WorkerClass::Official,
-            WorkerClass::TenantPrivate,
-        ] {
-            let policy = concurrency_for(&ctx, uuid::Uuid::new_v4(), class)
-                .await
-                .unwrap();
-            assert_eq!(policy.plan, "community");
-            assert_eq!(policy.limit, None);
-        }
-    })
+    // Plan policy stays enabled so that only the missing licence can bypass it.
+    let overrides = [("initializers.plan_policy_enabled", "true".into())];
+    crate::requests::boot_request_with::<yorishiro::App, _, _>(
+        &overrides,
+        |_request, ctx| async move {
+            let _ = ctx.shared_store.remove::<Arc<LicenceState>>();
+            for class in [
+                WorkerClass::Shared,
+                WorkerClass::Official,
+                WorkerClass::TenantPrivate,
+            ] {
+                let policy = concurrency_for(&ctx, uuid::Uuid::new_v4(), class)
+                    .await
+                    .unwrap();
+                assert_eq!(policy.plan, "community");
+                assert_eq!(policy.limit, None);
+            }
+        },
+    )
     .await;
 }
 
