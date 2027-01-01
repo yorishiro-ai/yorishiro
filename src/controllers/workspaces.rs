@@ -108,7 +108,7 @@ pub fn routes() -> Routes {
         .add(
             "/{workspace_id}/inbox/observe",
             aide::axum::routing::post_with(observe_inbox, |op| {
-                super::mcp::document_tool(op.id("ObserveWorkspaceInbox"), "observe_workspace_inbox", "Summarize the work outstanding on one entity type. Only the data fields named in scope are measured. At most 1,000 records are read; snapshot.exact is false beyond that.",
+                super::mcp::document_tool(op.id("ObserveWorkspaceInbox"), "observe_workspace_inbox", "Summarize the work outstanding on one entity type. Only the data fields named in scope are measured. At most 1,000 entities are analyzed; snapshot.exact is false beyond that.",
                 )
             }),
         )

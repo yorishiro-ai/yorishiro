@@ -192,7 +192,7 @@ pub fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("ArchiveSchema"),
                     "archive_schema",
-                    "Archive a schema version. Entities, history and fork references are kept, and no older version is reactivated. Archiving the active version stops entity creation until create_schema runs, and that new version no longer follows the origin template.",
+                    "Archive a schema version. Entities, history and fork references are kept, and no older version is reactivated. Archiving the active version stops entity creation until a schema is active again. A version then created from an inline definition no longer follows the origin template.",
                 )
             }),
         )
