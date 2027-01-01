@@ -109,6 +109,14 @@ impl Entity {
             .exec(db)
             .await
             .internal()?;
+        // Keys revoked before revocation cleared the signing secret still hold it.
+        Self::update_many()
+            .col_expr(Column::SecretCiphertext, Expr::val(None::<Vec<u8>>))
+            .filter(Column::RevokedAt.is_not_null())
+            .filter(Column::SecretCiphertext.is_not_null())
+            .exec(db)
+            .await
+            .internal()?;
         // A refresh token with no expiry is kept for the retention window after it is used, so a replay still ends its chain.
         Self::delete_many()
             .filter(Column::Kind.eq(super::CredentialKind::McpRefresh.as_db_str()))
@@ -305,6 +313,8 @@ impl Entity {
         let result = Self::update_many()
             .col_expr(Column::RevokedAt, Expr::val(crate::data::time::now()))
             .col_expr(Column::KeyHash, Expr::val(hash_key(&generate_key().1)))
+            // A revoked key never signs again, so nothing may keep what would let it.
+            .col_expr(Column::SecretCiphertext, Expr::val(None::<Vec<u8>>))
             .filter(Column::Id.eq(access_key_id))
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::RevokedAt.is_null())

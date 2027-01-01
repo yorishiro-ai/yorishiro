@@ -7,7 +7,7 @@ impl Task for PurgeExpiredSessions {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "purge_expired_sessions".into(),
-            detail: "Remove expired temporary credentials".into(),
+            detail: "Remove expired temporary credentials and the secrets of revoked keys".into(),
         }
     }
 
