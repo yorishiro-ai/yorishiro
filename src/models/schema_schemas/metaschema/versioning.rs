@@ -55,6 +55,48 @@ pub fn diff(old: &MetaSchemaDefinition, new: &MetaSchemaDefinition) -> Versionin
     }
 }
 
+/// The fields whose `x-omitted-means` declaration `new` changes or removes, as paths.
+/// A field that `new` no longer has is not listed.
+pub(crate) fn redeclared_omissions(
+    old: &MetaSchemaDefinition,
+    new: &MetaSchemaDefinition,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for (type_name, old_type) in &old.entity_types {
+        if let Some(new_type) = new.entity_types.get(type_name) {
+            omissions_in(type_name, &old_type.fields, &new_type.fields, &mut found);
+        }
+    }
+    found
+}
+
+fn omissions_in(
+    path: &str,
+    old: &BTreeMap<String, FieldDef>,
+    new: &BTreeMap<String, FieldDef>,
+    found: &mut Vec<String>,
+) {
+    for (name, old_field) in old {
+        let Some(new_field) = new.get(name) else {
+            continue;
+        };
+        let path = format!("{path}.{name}");
+        if old_field.x_omitted_means.is_some()
+            && old_field.x_omitted_means != new_field.x_omitted_means
+        {
+            found.push(path.clone());
+        }
+        if let (Some(old), Some(new)) = (&old_field.properties, &new_field.properties) {
+            omissions_in(&path, old, new, found);
+        }
+        if let (Some(old), Some(new)) = (&old_field.items, &new_field.items)
+            && let (Some(old), Some(new)) = (&old.properties, &new.properties)
+        {
+            omissions_in(&format!("{path}[]"), old, new, found);
+        }
+    }
+}
+
 /// Whether an upper bound got stricter: a lower ceiling, or a ceiling where there was none.
 ///
 /// Comparing the two `Option`s directly gets both directions backwards, because `None` sorts below every `Some`.

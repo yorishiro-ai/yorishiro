@@ -155,6 +155,7 @@ pub(crate) async fn insert_entity(
     {
         provenance.require_quotes_in(&input.data, None)?;
         provenance.require_use_grounds()?;
+        provenance.require_named_upstream()?;
     }
 
     let provenance = input
@@ -352,6 +353,7 @@ pub(super) async fn write_update(
     validate_stored_data(entity_type_def, &data, tolerated)?;
     if let Some(provenance) = &provenance {
         provenance.require_grounds_to_replace(existing.provenance.as_ref())?;
+        provenance.require_kept_upstream(existing.provenance.as_ref())?;
         provenance.require_quotes_in(&data, existing.provenance.as_ref())?;
     }
 

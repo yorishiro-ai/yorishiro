@@ -127,6 +127,14 @@ pub struct FieldDef {
     /// Omitted or true keeps the default: any change counts.
     #[serde(default, rename = "x-stale", skip_serializing_if = "Option::is_none")]
     pub x_stale: Option<bool>,
+    /// What leaving this field out means, such as `not judged yet`.
+    /// Once declared, later versions cannot change or remove it while the field exists.
+    #[serde(
+        default,
+        rename = "x-omitted-means",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub x_omitted_means: Option<String>,
     #[serde(default, rename = "x-ui", skip_serializing_if = "Option::is_none")]
     pub x_ui: Option<Value>,
     #[serde(flatten)]

@@ -185,6 +185,7 @@ async fn embed(
     );
     let vector = vector?;
     search::check_query_width(&ctx.db, workspace_id, vector.len()).await?;
+    crate::models::entity_embeddings::validate_vector(&vector, vector.len())?;
     Ok(QueryEmbeddingResult {
         vector,
         model: provider.model_name(),

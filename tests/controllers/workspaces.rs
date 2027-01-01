@@ -981,6 +981,113 @@ async fn deletion_preview_counts_retained_data_and_reports_permission_refusals()
     .await;
 }
 
+#[tokio::test]
+async fn inbox_observation_counts_independent_upstreams() {
+    use crate::requests::fixtures;
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
+        for upstream in [
+            Some(("log", "a1", "after_use")),
+            Some(("log", "a1", "after_use")),
+            Some(("log", "b2", "after_use")),
+            Some(("log@a1", "b2", "after_use")),
+            Some(("log", "a1@b2", "after_use")),
+            Some(("survey", "c3", "before_use")),
+            None,
+        ] {
+            let mut provenance = json!({"origin_kind": "researched"});
+            if let Some((name, fingerprint, stated)) = upstream {
+                provenance["upstream"] =
+                    json!({"name": name, "fingerprint": fingerprint, "stated": stated});
+            }
+            fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({"entity_type": "note", "data": {"title": "material"}, "provenance": provenance}),
+            )
+            .await;
+        }
+        let response = request
+            .post(&format!(
+                "/api/workspaces/{}/inbox/observe",
+                tenant.workspace_id
+            ))
+            .add_header("Authorization", &auth)
+            .json(&json!({"scope": {
+                "entity_type": "note", "status_field": "status", "dispositions": {}
+            }}))
+            .await;
+        response.assert_status_ok();
+        assert_eq!(
+            response.json::<Value>()["attention"]["upstreams"],
+            json!({"log": {"a1": 2, "b2": 1, "a1@b2": 1}, "log@a1": {"b2": 1}})
+        );
+
+        // An upstream is stamped when the record is made: it cannot be blank, added or changed later.
+        let material = |upstream: Value| {
+            let mut provenance = json!({"origin_kind": "researched"});
+            if !upstream.is_null() {
+                provenance["upstream"] = upstream;
+            }
+            json!({"entity_type": "note", "data": {"title": "material"}, "provenance": provenance})
+        };
+        let stamp = |name: &str| json!({"name": name, "fingerprint": "a1", "stated": "after_use"});
+        request
+            .post("/api/entities")
+            .add_header("Authorization", &auth)
+            .json(&material(stamp(" ")))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        for (first, later, status) in [
+            (Value::Null, stamp("log"), StatusCode::UNPROCESSABLE_ENTITY),
+            (stamp("log"), stamp("survey"), StatusCode::UNPROCESSABLE_ENTITY),
+            (stamp("log"), stamp("log"), StatusCode::OK),
+            (stamp("log"), Value::Null, StatusCode::OK),
+        ] {
+            let created = fixtures::create_entity(&request, &auth, &material(first)).await;
+            request
+                .put(&format!(
+                    "/api/entities/{}",
+                    created["entity_id"].as_str().unwrap()
+                ))
+                .add_header("Authorization", &auth)
+                .json(&json!({
+                    "data": {"title": "material"},
+                    "provenance": material(later)["provenance"]
+                }))
+                .await
+                .assert_status(status);
+        }
+
+        // A restored state is other material than the one the upstream was stamped on.
+        let versioned = request
+            .put(&format!("/api/workspaces/{}/versioning", tenant.workspace_id))
+            .add_header("Authorization", &auth)
+            .json(&json!({"versioning": "enabled"}))
+            .await;
+        versioned.assert_status_ok();
+        let created = fixtures::create_entity(&request, &auth, &material(stamp("log"))).await;
+        let path = format!("/api/entities/{}", created["entity_id"].as_str().unwrap());
+        request
+            .put(&path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"data": {"title": "rewritten"}}))
+            .await
+            .assert_status_ok();
+        let restored = request
+            .post(&format!("{path}/versions/1/restore"))
+            .add_header("Authorization", &auth)
+            .await;
+        restored.assert_status_ok();
+        assert!(restored.json::<Value>()["provenance"]["upstream"].is_null());
+    })
+    .await;
+}
+
 /// An observation names what needs a look, and a claim without evidence or an identity key is not counted as settled.
 #[tokio::test]
 #[expect(

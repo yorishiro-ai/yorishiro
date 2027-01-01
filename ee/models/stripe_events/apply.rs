@@ -44,8 +44,15 @@ async fn subscription_change<'a>(
     let tenant = tenant_billing::get_by_stripe_customer(txn, customer_id)
         .await?
         .ok_or_else(unlinked_customer)?;
+    // `past_due` keeps its plan while Stripe is still retrying the payment.
+    let entitled = matches!(
+        object.get("status").and_then(Value::as_str),
+        Some("active" | "trialing" | "past_due")
+    );
     let plan = if deleted {
         None
+    } else if !entitled {
+        Some(Plan::Free)
     } else {
         let Some(plan) = object
             .pointer("/items/data")

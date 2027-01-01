@@ -56,6 +56,67 @@ async fn schema_fixed_names_are_immutable_and_unique_in_the_tenant() {
 }
 
 #[tokio::test]
+async fn an_omission_declaration_is_fixed_while_the_field_exists() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let post = |fields: Value| {
+            request
+                .post("/api/schemas")
+                .add_header("Authorization", &auth)
+                .json(&json!({"name": "omits", "entity_types": {"note": {"fields": fields}}}))
+        };
+        let verdict = |means: &str| {
+            json!({"type": "object", "properties": {
+                "verdict": {"type": "string", "x-omitted-means": means}
+            }})
+        };
+        post(json!({"review": {"type": "object", "properties": {"verdict": {"type": "string"}}}}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        post(json!({"review": verdict(" ")}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        // Adding the declaration later is allowed; changing or dropping it is not.
+        post(json!({"review": verdict("not judged")}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        for changed in [
+            verdict("rejected"),
+            json!({"type": "object", "properties": {"verdict": {"type": "string"}}}),
+        ] {
+            post(json!({"review": changed}))
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        // Removing the field removes the declaration with it.
+        let removed = post(json!({"title": {"type": "string"}})).await;
+        removed.assert_status(StatusCode::CREATED);
+        post(json!({"review": verdict("rejected")}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        // Deleting the version that removed the field would put the two meanings side by side, and an export could not be imported.
+        let schema = removed.json::<Value>()["schema"]["schema_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let response = request
+            .delete(&format!("/api/schemas/{schema}/versions/3"))
+            .add_header("Authorization", &auth)
+            .await;
+        response.assert_status(StatusCode::CONFLICT);
+        assert!(
+            response.text().contains("x-omitted-means"),
+            "{}",
+            response.text()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn introducing_an_enum_is_reported_as_breaking() {
     use serde_json::json;
 

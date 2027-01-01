@@ -195,11 +195,11 @@ async fn search_text(
                 embedded.source.clone(),
                 std::sync::Arc::<[f32]>::from(embedded.vector.as_slice()),
             );
+            let index = index_state(txn, workspace_id, revision).await?;
             let mut found = Vec::with_capacity(queries.len());
             for query in queries {
                 let mut query = query.clone();
                 query.prefilter = resolve_default_filter(txn, workspace_id, &query).await?;
-                let index = index_state(txn, workspace_id, revision).await?;
                 let started = std::time::Instant::now();
                 let default_filter = query.prefilter.clone();
                 let (hits, excluded) =
@@ -211,7 +211,7 @@ async fn search_text(
                 );
                 found.push(Found {
                     hits,
-                    index,
+                    index: index.clone(),
                     default_filter,
                     excluded,
                     embedding: Some(embedding.clone()),
@@ -285,6 +285,7 @@ async fn keyword_text(
             let txn = session.txn();
             let revision =
                 super::workspace_workspaces::embedding_revision(txn, workspace_id).await?;
+            let index = index_state(txn, workspace_id, revision).await?;
             let mut found = Vec::with_capacity(queries.len());
             for query in queries {
                 let mut query = query.clone();
@@ -293,7 +294,7 @@ async fn keyword_text(
                 mark_retention(txn, workspace_id, &mut hits).await?;
                 found.push(Found {
                     hits,
-                    index: index_state(txn, workspace_id, revision).await?,
+                    index: index.clone(),
                     default_filter: query.prefilter,
                     excluded,
                     embedding: None,
@@ -632,7 +633,7 @@ struct SearchInfo {
     embedding_health: Option<EmbeddingHealth>,
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Serialize, schemars::JsonSchema, Clone)]
 struct SearchIndex {
     workspace_id: Uuid,
     embedding_revision: i64,

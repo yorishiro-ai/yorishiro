@@ -224,3 +224,137 @@ async fn an_archived_memory_card_is_left_out_of_an_ordinary_search() {
     })
     .await;
 }
+
+/// Each record type of the observation template meets what it is for through the ordinary write, relation and inbox calls.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one schema created from the template serves every record type"
+)]
+async fn the_observation_records_template_keeps_unsettled_things_visible() {
+    use serde_json::{Value, json};
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let listed = request
+            .get("/api/template-library")
+            .add_header("Authorization", &auth)
+            .await
+            .json::<Vec<Value>>();
+        let template = listed
+            .iter()
+            .find(|template| template["title"] == "observation-records")
+            .expect("the observation-records template is listed");
+        fixtures::create_schema(
+            &request,
+            &auth,
+            &json!({"template_id": template["template_id"]}),
+        )
+        .await;
+        let create = async |entity_type: &str, data: Value| {
+            let created = fixtures::create_entity(
+                &request,
+                &auth,
+                &json!({"entity_type": entity_type, "data": data}),
+            )
+            .await;
+            created["entity_id"].as_str().unwrap().to_owned()
+        };
+        let refused = async |entity_type: &str, data: Value| {
+            request
+                .post("/api/entities")
+                .add_header("Authorization", &auth)
+                .json(&json!({"entity_type": entity_type, "data": data}))
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        };
+        let observe = async |query: Value| {
+            let response = request
+                .post(&format!(
+                    "/api/workspaces/{}/inbox/observe",
+                    tenant.workspace_id
+                ))
+                .add_header("Authorization", &auth)
+                .json(&query)
+                .await;
+            response.assert_status_ok();
+            response.json::<Value>()
+        };
+
+        // A reason placed beforehand is due for promotion on its second occasion; one found afterwards never is.
+        let missed = |reason: &str, stated: &str| json!({"reason": reason, "stated": stated, "occasion": "a meeting", "status": "open"});
+        let first = create("missed_reason", missed("too fast", "before")).await;
+        create("missed_reason", missed("too fast", "after")).await;
+        create("missed_reason", missed("too loud", "before")).await;
+        let reasons = json!({
+            "scope": {"entity_type": "missed_reason", "status_field": "status",
+                "category_field": "reason", "filter": {"stated": "before"},
+                "dispositions": {"promoted": "decided"}},
+            "limits": {"items": 2}
+        });
+        assert_eq!(observe(reasons.clone()).await["escalated"], json!([]));
+        let second = create("missed_reason", missed("too fast", "before")).await;
+        let mut due: Vec<String> = observe(reasons).await["escalated"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["item_id"].as_str().unwrap().to_owned())
+            .collect();
+        due.sort_unstable();
+        let mut expected = [first, second];
+        expected.sort_unstable();
+        assert_eq!(due, expected);
+
+        // The two directions are counted apart and an unread stretch is not nothing new.
+        for direction in ["yes", "yes", "no"] {
+            create("passage", json!({"what": "a proposal", "direction": direction, "status": "unjudged"})).await;
+        }
+        let passages = observe(json!({"scope": {"entity_type": "passage", "status_field": "status",
+            "category_field": "direction", "dispositions": {"judged": "decided", "uncounted": "closed"}}}))
+        .await;
+        assert_eq!(passages["by_category"]["yes"]["undecided"], 2);
+        assert_eq!(passages["by_category"]["no"]["undecided"], 1);
+        refused("read_interval", json!({"from": "10", "until": "20", "status": "unread"})).await;
+        create("read_interval", json!({"from": "1", "until": "9", "status": "read"})).await;
+        create("read_interval", json!({"from": "10", "until": "20", "status": "unread", "reason": "skipped"})).await;
+        let intervals = observe(json!({"scope": {"entity_type": "read_interval", "status_field": "status",
+            "category_field": "status", "dispositions": {"read": "decided"}}}))
+        .await;
+        assert_eq!(intervals["by_category"]["unread"]["undecided"], 1);
+        assert_eq!(intervals["by_category"]["read"]["undecided"], 0);
+
+        // An unobserved patrol says why, and a received signal says when.
+        refused("poll", json!({"polled_at": "2027-01-01T00:00:00Z", "status": "unobserved"})).await;
+        let deadline = |status: &str| json!({"what": "report", "kind": "external_deadline",
+            "due": "2027-01-01", "recipient": "reviewer", "status": status});
+        refused("deadline", deadline("received")).await;
+        create("deadline", deadline("pending")).await;
+        refused("doubt", json!({"content": "stale", "dropped_if": "it updates"})).await;
+
+        // A lapsed permission comes back to whoever granted it.
+        create("permission", json!({"what": "post", "strength": "weak", "granted_by": "owner",
+            "lapses_when": "a month passes", "after_lapse": "ask", "review_on": "2027-01-01",
+            "status": "lapsed"}))
+        .await;
+        let permissions = observe(json!({"scope": {"entity_type": "permission", "status_field": "status",
+            "due_field": "review_on", "addressee_field": "granted_by", "as_of": "2027-01-02",
+            "dispositions": {"renewed": "decided", "ended": "closed"}}}))
+        .await;
+        assert_eq!(permissions["attention"]["due"].as_array().unwrap().len(), 1);
+        assert_eq!(permissions["attention"]["by_addressee"]["owner"]["count"], 1);
+
+        // A move between kinds keeps the original words and stays traceable, with the way it was checked.
+        let before = create("statement", json!({"wording": "I like mornings", "kind": "preference"})).await;
+        let after = create("statement", json!({"wording": "I like mornings", "kind": "promise",
+            "moved_on": "2027-01-01", "how_confirmed": "asked again"}))
+        .await;
+        request
+            .post("/api/relations")
+            .add_header("Authorization", &auth)
+            .json(&json!({"relation_type": "became", "source_id": before, "target_id": after}))
+            .await
+            .assert_status(StatusCode::CREATED);
+    })
+    .await;
+}

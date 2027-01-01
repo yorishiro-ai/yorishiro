@@ -440,3 +440,36 @@ async fn a_failure_is_recorded_on_the_request_and_returned_to_loco() {
     .await;
 }
 pub(crate) mod harness;
+
+/// A vector with no direction ranks nothing, so it is a failed embedding rather than a result.
+#[tokio::test]
+async fn a_zero_query_vector_is_recorded_as_a_failure() {
+    let server = crate::http_stub::HttpStub::start(axum::Router::new().route(
+        "/embeddings",
+        axum::routing::post(
+            |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                crate::http_stub::embeddings(&body, |_| vec![0.0_f32; 768])
+            },
+        ),
+    ))
+    .await;
+    let provider = Arc::new(crate::http_stub::openai_provider(
+        &server.url,
+        "zero-model",
+        768,
+    )) as Arc<dyn EmbeddingProvider>;
+    harness::boot_with_query_worker(provider, |request, ctx| async move {
+        let ws = workspace(&request, &ctx).await;
+        let tenant = yorishiro::models::_entities::workspace_workspaces::Entity::find_by_id(ws)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .tenant_id;
+        let error = yorishiro::workers::query_embedding::embed_query(&ctx, tenant, ws, "alpha")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("all zeros"), "{error}");
+    })
+    .await;
+}

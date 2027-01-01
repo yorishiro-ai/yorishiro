@@ -190,6 +190,19 @@ fn validate_field(
     depth: usize,
     details: &mut Vec<ValidationDetail>,
 ) {
+    if field
+        .x_omitted_means
+        .as_deref()
+        .is_some_and(|meaning| meaning.trim().is_empty())
+    {
+        details.push(ValidationDetail {
+            field: format!("{field_path}/x-omitted-means"),
+            problem: "x-omitted-means must not be blank".into(),
+            code: ValidationErrorCode::EmptyRequired,
+            expected: None,
+            actual: None,
+        });
+    }
     validate_nested_fields(field, field_path, depth, details);
     validate_scalar_constraints(field, field_path, details);
     validate_string_and_array_constraints(field, field_path, details);

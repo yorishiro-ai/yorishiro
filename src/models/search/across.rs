@@ -10,7 +10,10 @@ use super::{
 };
 use crate::error::YorishiroError;
 use crate::models::access_keys::AuthContext;
-use crate::models::iam::{access::read_workspaces, policy::Action};
+use crate::models::iam::{
+    access::{only_workspace, read_workspaces},
+    policy::Action,
+};
 
 const MAX_WORKSPACES: usize = 10;
 const MAX_ENTITY_TYPES: usize = 10;
@@ -127,10 +130,7 @@ pub(crate) async fn search_across(
     let permitted = read_workspaces(&ctx.db, actor, Action::SearchEntities).await?;
     let workspaces = match workspace_ids {
         Some(ids) => distinct(ids, MAX_WORKSPACES, "workspace_ids")?,
-        None => vec![
-            super::super::iam::access::read_workspace(&ctx.db, actor, Action::SearchEntities)
-                .await?,
-        ],
+        None => vec![only_workspace(permitted.clone())?],
     };
     let queries: Vec<SearchQuery> = types
         .into_iter()
@@ -172,6 +172,8 @@ pub(crate) async fn search_across(
         response.scopes.extend(result.scopes);
         response.hits.extend(result.hits);
     }
+    // Nothing was compared when every scope failed.
+    response.distances_comparable &= response.scopes.iter().any(|scope| scope.error.is_none());
     if response.distances_comparable {
         response.hits.sort_by(|a, b| {
             a.distance

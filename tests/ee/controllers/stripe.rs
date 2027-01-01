@@ -669,3 +669,56 @@ async fn a_refused_webhook_leaves_a_tenantless_trail_row() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn only_a_subscription_in_good_standing_grants_its_plan() {
+    boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
+        crate::requests::fixtures::install_licence(&ctx, "pro");
+        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
+            .await
+            .tenant_id;
+        let customer = "cus_standing";
+        tenant_billing::link_stripe_customer(&ctx.db, tenant_id, customer)
+            .await
+            .unwrap();
+        // The update's id sorts first, so only the event type can order the two events of one second.
+        for (event_id, event_type, created, subscription, status, plan) in [
+            ("evt_b", "created", 1_000, "sub_one", "incomplete", "free"),
+            ("evt_a", "updated", 1_000, "sub_one", "active", "pro"),
+            ("evt_c", "created", 1_001, "sub_two", "incomplete", "pro"),
+            ("evt_d", "updated", 1_002, "sub_one", "past_due", "pro"),
+            ("evt_e", "updated", 1_003, "sub_one", "unpaid", "free"),
+        ] {
+            let mut object = subscription_object(created, customer);
+            object["id"] = json!(subscription);
+            object["status"] = json!(status);
+            let body = event_body(
+                event_id,
+                &format!("customer.subscription.{event_type}"),
+                created,
+                &object,
+            );
+            let now = Utc::now().timestamp();
+            request
+                .post("/api/stripe/webhook")
+                .add_header(
+                    "stripe-signature",
+                    format!("t={now},v1={}", sign(WEBHOOK_SECRET, now, &body)),
+                )
+                .bytes(body.into())
+                .await
+                .assert_status_ok();
+            assert_eq!(
+                tenant_billing::get_billing(&ctx.db, tenant_id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .plan
+                    .as_deref(),
+                Some(plan),
+                "after {event_id}"
+            );
+        }
+    })
+    .await;
+}

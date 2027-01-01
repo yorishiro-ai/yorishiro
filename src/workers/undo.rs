@@ -88,29 +88,18 @@ pub(crate) async fn enqueue_for_actor(
             snapshot_job_id,
             crate::models::iam::policy::Action::UndoMigrationJob,
         ),
-        None,
+        Some(crate::models::iam::policy::Action::UndoMigrationJob),
         async |session| enqueue(ctx, session.txn(), &session.ctx, snapshot_job_id).await,
     )
     .await
 }
 
-pub(crate) async fn enqueue(
+async fn enqueue(
     ctx: &AppContext,
     txn: &sea_orm::DatabaseTransaction,
     auth: &AuthContext,
     snapshot_job_id: Uuid,
 ) -> Result<Uuid, YorishiroError> {
-    let authorization = crate::db::begin_authorization(&ctx.db).await.internal()?;
-    crate::models::iam::access::require_iam_action(
-        authorization.as_ref().unwrap_or(txn),
-        auth,
-        crate::models::iam::policy::Action::UndoMigrationJob,
-        crate::models::iam::policy::Resource::Workspace {
-            tenant_id: auth.tenant_id,
-            workspace_id: auth.require_workspace()?,
-        },
-    )
-    .await?;
     entity_entities::require_job_snapshots(txn, auth.require_workspace()?, snapshot_job_id).await?;
     let worker_class =
         crate::workers::target::resolve_worker_class(ctx, auth.require_workspace()?).await?;
@@ -134,8 +123,5 @@ pub(crate) async fn enqueue(
     )
     .await
     .internal()?;
-    if let Some(authorization) = authorization {
-        authorization.commit().await.internal()?;
-    }
     id.parse().internal()
 }

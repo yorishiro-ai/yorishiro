@@ -1,0 +1,398 @@
+{
+  "id": "70eecb93-8f10-4c31-a54b-9d10bf014db8",
+  "name": "observation-records",
+  "description": "Records that keep what was seen apart from what was judged, and what was not observed apart from nothing new",
+  "entity_types": {
+    "statement": {
+      "description": "Something said or held, such as a preference or a promise; a move to another kind is a new record linked with `became`",
+      "fields": {
+        "wording": {
+          "type": "string",
+          "description": "The original words, kept as they were",
+          "required": true,
+          "x-embed": true
+        },
+        "kind": {
+          "type": "string",
+          "description": "What it is now, such as preference or promise",
+          "required": true
+        },
+        "moved_on": {
+          "type": "string",
+          "description": "When it was moved to this kind",
+          "format": "date"
+        },
+        "how_confirmed": {
+          "type": "string",
+          "description": "How the move was checked, and what it costs if the kind is wrong"
+        }
+      }
+    },
+    "passage": {
+      "description": "The fact that something passed, stamped at the time and judged later. Observe with `category_field` `direction`, so that the two directions are counted apart",
+      "fields": {
+        "what": {
+          "type": "string",
+          "description": "What passed",
+          "required": true,
+          "x-embed": true
+        },
+        "direction": {
+          "type": "string",
+          "description": "Which way it went",
+          "required": true
+        },
+        "status": {
+          "type": "string",
+          "description": "`uncounted` is a band that is not counted in the remainder",
+          "enum": [
+            "unjudged",
+            "judged",
+            "uncounted"
+          ],
+          "required": true,
+          "default": "unjudged"
+        },
+        "doubt_if_lopsided": {
+          "type": "string",
+          "description": "What to doubt first if only one direction grows, written beforehand"
+        },
+        "former_direction": {
+          "type": "string",
+          "description": "The direction under the previous classification, kept until one judgment has run on both"
+        }
+      }
+    },
+    "judgment": {
+      "description": "A later judgment of a passage, linked with `judges`",
+      "fields": {
+        "verdict": {
+          "type": "string",
+          "description": "What was judged",
+          "required": true,
+          "x-embed": true
+        },
+        "judged_on": {
+          "type": "string",
+          "description": "When",
+          "format": "date",
+          "required": true
+        }
+      }
+    },
+    "missed_reason": {
+      "description": "Why something could not be said, one record per occasion. Observe with `category_field` `reason`, `filter` `{\"stated\":\"before\"}` and `limits` `{\"items\":2}` to list the reasons to promote",
+      "fields": {
+        "reason": {
+          "type": "string",
+          "description": "The reason, worded the same way each time it recurs",
+          "required": true
+        },
+        "stated": {
+          "type": "string",
+          "description": "Whether the reason was placed beforehand or found afterwards",
+          "enum": [
+            "before",
+            "after"
+          ],
+          "required": true
+        },
+        "occasion": {
+          "type": "string",
+          "description": "Where it happened",
+          "required": true,
+          "x-embed": true
+        },
+        "failed_at": {
+          "type": "string",
+          "description": "Whether it failed before or after looking at the check list",
+          "enum": [
+            "before_check",
+            "after_check"
+          ],
+          "x-omitted-means": "not known"
+        },
+        "status": {
+          "type": "string",
+          "description": "`promoted` once the reason is on the check list",
+          "enum": [
+            "open",
+            "promoted"
+          ],
+          "required": true,
+          "default": "open"
+        }
+      }
+    },
+    "read_interval": {
+      "description": "A stretch that was or was not read, so that an unread middle is not counted as nothing new. Observe with `category_field` `status`",
+      "fields": {
+        "from": {
+          "type": "string",
+          "description": "Where the stretch starts, in the source's own positions",
+          "required": true
+        },
+        "until": {
+          "type": "string",
+          "description": "Where it ends",
+          "required": true
+        },
+        "status": {
+          "type": "string",
+          "description": "State of the stretch",
+          "enum": [
+            "read",
+            "unread",
+            "unobserved"
+          ],
+          "required": true
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why there is a seam here",
+          "required_when": {
+            "field": "status",
+            "equals": "unread"
+          },
+          "x-embed": true
+        },
+        "grade": {
+          "type": "string",
+          "description": "How much the seam matters"
+        },
+        "close_by": {
+          "type": "string",
+          "description": "How to take the seam out"
+        }
+      }
+    },
+    "poll": {
+      "description": "One patrol of a source. When the source could not be observed, record `unobserved` and do not advance the read position",
+      "fields": {
+        "polled_at": {
+          "type": "string",
+          "description": "When the patrol ran",
+          "format": "date-time",
+          "required": true
+        },
+        "status": {
+          "type": "string",
+          "description": "`nothing_new` only when a known positive control was found",
+          "enum": [
+            "new_items",
+            "nothing_new",
+            "unobserved"
+          ],
+          "required": true
+        },
+        "position": {
+          "type": "string",
+          "description": "Read position after this patrol"
+        },
+        "outside_response_at": {
+          "type": "string",
+          "description": "When the outside of the intake last answered",
+          "format": "date-time"
+        },
+        "control_entity_id": {
+          "type": "string",
+          "description": "The known record used as the positive control"
+        },
+        "reason": {
+          "type": "string",
+          "description": "What disagreed or was unreachable",
+          "required_when": {
+            "field": "status",
+            "equals": "unobserved"
+          },
+          "x-embed": true
+        }
+      }
+    },
+    "deadline": {
+      "description": "A date to be noticed. A deadline only its own writer can see is a `delay_estimate`. Observe with `due_field` `due` and `addressee_field` `recipient`",
+      "fields": {
+        "what": {
+          "type": "string",
+          "description": "What is due",
+          "required": true,
+          "x-embed": true
+        },
+        "kind": {
+          "type": "string",
+          "description": "`external_deadline` reaches someone other than the writer",
+          "enum": [
+            "external_deadline",
+            "delay_estimate"
+          ],
+          "required": true
+        },
+        "due": {
+          "type": "string",
+          "description": "When",
+          "format": "date",
+          "required": true
+        },
+        "recipient": {
+          "type": "string",
+          "description": "Who is to notice",
+          "required": true
+        },
+        "shares_cause_with_writer": {
+          "type": "string",
+          "description": "What would stop the recipient and the writer together"
+        },
+        "status": {
+          "type": "string",
+          "description": "State",
+          "enum": [
+            "pending",
+            "received",
+            "closed"
+          ],
+          "required": true,
+          "default": "pending"
+        },
+        "received_at": {
+          "type": "string",
+          "description": "When the signal arrived",
+          "required_when": {
+            "field": "status",
+            "equals": "received"
+          },
+          "format": "date-time"
+        }
+      }
+    },
+    "permission": {
+      "description": "A permission held as a promise with conditions that end it. Observe with `due_field` `review_on`, `addressee_field` `granted_by`; a `lapsed` one stays undecided until it is asked again",
+      "fields": {
+        "what": {
+          "type": "string",
+          "description": "What is allowed",
+          "required": true,
+          "x-embed": true
+        },
+        "strength": {
+          "type": "string",
+          "description": "How strong the permission is",
+          "required": true
+        },
+        "granted_by": {
+          "type": "string",
+          "description": "Who started it",
+          "required": true
+        },
+        "lapses_when": {
+          "type": "string",
+          "description": "What ends it",
+          "required": true
+        },
+        "after_lapse": {
+          "type": "string",
+          "description": "What applies once it has ended",
+          "required": true
+        },
+        "unused_days": {
+          "type": "string",
+          "description": "What a day without use does to it"
+        },
+        "review_on": {
+          "type": "string",
+          "description": "When to ask again",
+          "format": "date"
+        },
+        "status": {
+          "type": "string",
+          "description": "State",
+          "enum": [
+            "held",
+            "lapsed",
+            "renewed",
+            "ended"
+          ],
+          "required": true,
+          "default": "held"
+        }
+      }
+    },
+    "doubt": {
+      "description": "A doubt with the way to drop it and the way to check it",
+      "fields": {
+        "content": {
+          "type": "string",
+          "description": "What is doubted",
+          "required": true,
+          "x-embed": true
+        },
+        "dropped_if": {
+          "type": "string",
+          "description": "What would remove the doubt",
+          "required": true
+        },
+        "check_at": {
+          "type": "string",
+          "description": "Where to check",
+          "required": true
+        }
+      }
+    },
+    "evaluation": {
+      "description": "An occasion for judging character or memory; record what was looked at with `record_entity_reference`",
+      "fields": {
+        "occasion": {
+          "type": "string",
+          "description": "The situation",
+          "required": true,
+          "x-embed": true
+        },
+        "judgment": {
+          "type": "string",
+          "description": "What was decided",
+          "required": true,
+          "x-embed": true
+        }
+      }
+    },
+    "pointer": {
+      "description": "A short resident entry pointing to its details; check a shorter rewrite with `preview_entity_thinning`",
+      "fields": {
+        "summary": {
+          "type": "string",
+          "description": "The few words to keep resident",
+          "required": true,
+          "maxLength": 200,
+          "x-embed": true
+        }
+      }
+    },
+    "detail": {
+      "description": "The details behind a pointer",
+      "fields": {
+        "body": {
+          "type": "string",
+          "description": "The full text",
+          "required": true,
+          "x-embed": true
+        }
+      }
+    }
+  },
+  "relation_types": {
+    "became": {
+      "source": "statement",
+      "target": "statement",
+      "description": "The earlier statement moved to this kind"
+    },
+    "judges": {
+      "source": "judgment",
+      "target": "passage",
+      "description": "This judgment is about that passage"
+    },
+    "points_to": {
+      "source": "pointer",
+      "target": "detail",
+      "description": "The details of this entry"
+    }
+  }
+}

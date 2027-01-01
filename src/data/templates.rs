@@ -59,6 +59,10 @@ const TEMPLATES: &[BuiltinTemplate] = &[
         slug: "meeting-assistant",
         source: include_str!("../templates/meeting-assistant.json"),
     },
+    BuiltinTemplate {
+        slug: "observation-records",
+        source: include_str!("../templates/observation-records.json"),
+    },
 ];
 
 #[derive(serde::Deserialize)]
