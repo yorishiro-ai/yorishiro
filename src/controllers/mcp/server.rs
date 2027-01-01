@@ -340,7 +340,7 @@ impl ServerHandler for YorishiroMcpServer {
         )
             .with_server_info(server_info())
             .with_instructions(
-            "Yorishiro is a knowledge store with user-defined schemas. Select a workspace with the workspace_id argument when the tenant has several. Without workspace_id or x-workspace-id, entity, relation and schema lists span permitted workspaces, while search_entities needs one selected workspace, and so do reports such as failed embeddings, retention candidates and schema trials. A resource ID resolves its own workspace.",
+            "Yorishiro is a knowledge store with user-defined schemas. When the tenant has several workspaces, select one with the workspace_id argument or the x-workspace-id header; a selection limits the call to that workspace. Leave both out to list entities, relations or schemas across permitted workspaces, to call search_entities_across, or to let a resource ID resolve its own workspace. search_entities needs one selected workspace, and so do reports such as failed embeddings, retention candidates and schema trials.",
         )
     }
 }
