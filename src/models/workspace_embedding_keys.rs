@@ -34,7 +34,8 @@ impl fmt::Debug for Model {
 crate::models::stamped::stamped_behavior!(created, updated);
 
 /// Marks a stored key that is encrypted; rows written by earlier releases hold the key itself.
-pub(crate) const SEALED: &str = "sealed:";
+/// The control character cannot appear in an HTTP header, so no key that passed the provider check starts with it.
+pub(crate) const SEALED: &str = "\u{1}sealed:";
 
 /// The stored form of `api_key`, or `None` when no master key is installed to encrypt it.
 /// An endpoint without a key has nothing to protect.

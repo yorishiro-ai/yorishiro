@@ -512,7 +512,7 @@ async fn stored_api_keys_are_sealed_and_removed_with_the_tenant() {
                 .unwrap()
         };
         let row = stored().await.unwrap();
-        assert!(row.api_key.starts_with("sealed:"), "{}", row.api_key);
+        assert!(row.api_key.starts_with("\u{1}sealed:"), "{}", row.api_key);
 
         // A row an earlier release wrote holds the key as it was.
         let mut earlier: workspace_embedding_keys::ActiveModel = row.into();
@@ -525,7 +525,7 @@ async fn stored_api_keys_are_sealed_and_removed_with_the_tenant() {
         )
         .await
         .unwrap();
-        assert!(stored().await.unwrap().api_key.starts_with("sealed:"));
+        assert!(stored().await.unwrap().api_key.starts_with("\u{1}sealed:"));
 
         yorishiro::models::tenant_tenants::retirement::disable_by_operator(
             &ctx.db,

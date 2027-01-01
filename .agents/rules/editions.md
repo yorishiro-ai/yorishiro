@@ -84,6 +84,7 @@ Once the licence lapses, new work from every workspace targets shared compute, s
 
 SQLite limits both builds to one tenant.
 Gated REST routes return 404 without a licence, and gated MCP tools are omitted from listings and cannot be called.
+The one exception is `DELETE /api/workspace/embedding-provider`, which an EE build serves without a licence so a stored API key can always be removed.
 
 Set `scheduler.jobs.reindex_scheduler.schedule` to change the UTC cron for automatic reindexing across all tenants and workspaces.
 Provider changes can queue reindexes immediately, independent of this schedule.

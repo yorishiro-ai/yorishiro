@@ -156,6 +156,10 @@ pub async fn publish_reindex(
     {
         return Ok(false);
     }
+    // Another run of this job published already and dropped the staged vectors, so publishing again would empty the index.
+    if !workspaces::embedding_reindexing(&txn, workspace).await? {
+        return Ok(true);
+    }
 
     let first_split = reindex_split(first)?;
     workspaces::fence_embedding(&txn, workspace, first_split.revision).await?;
