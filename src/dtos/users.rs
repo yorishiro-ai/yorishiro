@@ -47,7 +47,7 @@ pub(crate) struct CreateUserRequest {
     pub(crate) user_name: String,
     /// At least 12 characters.
     pub(crate) password: String,
-    /// Password sign-in lifetime in seconds, from 1 hour to 90 days. Omit to use 12 hours.
+    /// Lifetime in seconds of sessions from password sign-in and access key exchange, from 1 hour to 90 days. Omit to use 12 hours.
     pub(crate) session_seconds: Option<i32>,
     /// Tags for the new user; `Name` is its display name.
     #[serde(default)]
@@ -72,7 +72,7 @@ impl CreateUserRequest {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateUserRequest {
-    /// Set the password sign-in lifetime in seconds, from 1 hour to 90 days. Omit to keep the current value.
+    /// Lifetime in seconds of sessions from password sign-in and access key exchange, from 1 hour to 90 days. Omit to keep the current value.
     pub(crate) session_seconds: Option<i32>,
     /// Tag changes; keys are compared ignoring case. Omitted keys stay unchanged; null removes a key.
     /// `Name` sets the display name. The user name and YRN do not change.
@@ -99,6 +99,5 @@ impl UpdateUserRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateLoginProfileRequest {
     /// At least 12 characters.
-    /// Every access key issued to the user is revoked.
     pub(crate) password: String,
 }

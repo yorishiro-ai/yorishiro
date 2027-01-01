@@ -159,19 +159,19 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/users")
         .add(
             "/",
-            aide::axum::routing::get_with(list_users, |op| super::mcp::document_tool(op.id("ListUsers"), "list_users", "List users, excluding the tenant root; pass limit and offset to page, otherwise every user is returned.")),
+            aide::axum::routing::get_with(list_users, |op| super::mcp::document_tool(op.id("ListUsers"), "list_users", "List users. The tenant root is excluded.")),
         )
         .add(
             "/",
-            aide::axum::routing::post_with(create_user, |op| super::mcp::document_tool(op.id("CreateUser"), "create_user", "Create a user with a tenant-local user name and password; the user starts with no permissions until policies or groups are attached")),
+            aide::axum::routing::post_with(create_user, |op| super::mcp::document_tool(op.id("CreateUser"), "create_user", "Create a user. It has no permissions until a policy or group is attached.")),
         )
         .add(
             "/{user_id}",
-            aide::axum::routing::get_with(get_user, |op| super::mcp::document_tool(op.id("GetUser"), "get_user", "Get a user by id, including the caller itself")),
+            aide::axum::routing::get_with(get_user, |op| super::mcp::document_tool(op.id("GetUser"), "get_user", "Get a user by id.")),
         )
         .add(
             "/{user_id}",
-            aide::axum::routing::patch_with(update_user, |op| super::mcp::document_tool(op.id("UpdateUser"), "update_user", "Update a user's password sign-in lifetime and resource tags, including its display name (Name). Omitted fields stay unchanged; a null tag value removes that tag.")),
+            aide::axum::routing::patch_with(update_user, |op| super::mcp::document_tool(op.id("UpdateUser"), "update_user", "Update a user's session lifetime and tags. The tenant root's lifetime cannot be changed.")),
         )
         .add(
             "/{user_id}",

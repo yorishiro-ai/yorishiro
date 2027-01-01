@@ -33,11 +33,13 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/caller-identity")
         .add(
             "/",
-            aide::axum::routing::get_with(get_caller_identity, |op| super::mcp::document_tool(
-                op.id("GetCallerIdentity"),
-                "get_caller_identity",
-                "Inspect the authenticated identity, tenant, and selected workspace without exposing credentials.",
-            )),
+            aide::axum::routing::get_with(get_caller_identity, |op| {
+                super::mcp::document_tool(
+                    op.id("GetCallerIdentity"),
+                    "get_caller_identity",
+                    "Get the caller's identity, tenant and selected workspace.",
+                )
+            }),
         )
 }
 

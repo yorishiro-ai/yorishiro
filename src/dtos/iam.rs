@@ -110,7 +110,7 @@ pub(crate) struct SimulatePrincipalPolicyRequest {
     /// The qualified action name, such as `iam:CreateGroup` or `entity:GetEntity`.
     pub action: String,
     /// The tenant YRN, a workspace YRN, or `*`.
-    /// Omitted or `*` means the tenant for a tenant action and every workspace for a workspace action.
+    /// Omitted or `*` means the tenant for a tenant action and every workspace for a workspace action, where statements naming a single workspace are not matched.
     pub resource: Option<String>,
 }
 

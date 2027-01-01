@@ -818,3 +818,97 @@ async fn audit_survives_disabled_logging_and_request_ids() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn changes_can_be_found_by_the_id_of_what_changed() {
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
+        let schema = crate::requests::fixtures::create_schema(
+            &request,
+            &bearer,
+            &crate::requests::fixtures::task_management(),
+        )
+        .await;
+        let mut ids = Vec::new();
+        for (entity_type, data) in [
+            ("task", json!({"title": "one"})),
+            ("project", json!({"title": "two", "status": "active"})),
+        ] {
+            let record = request
+                .post("/api/entities")
+                .add_header("Authorization", &bearer)
+                .json(&json!({"entity_type": entity_type, "data": data}))
+                .await;
+            record.assert_status(StatusCode::CREATED);
+            ids.push(
+                record.json::<Value>()["entity_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        let relation = request
+            .post("/api/relations")
+            .add_header("Authorization", &bearer)
+            .json(&json!({"source_id": ids[0], "target_id": ids[1], "relation_type": "belongs_to"}))
+            .await;
+        relation.assert_status(StatusCode::CREATED);
+        let relation_id = relation.json::<Value>()["relation_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request
+            .delete(&format!("/api/relations/{relation_id}"))
+            .add_header("Authorization", &bearer)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .patch("/api/entities")
+            .add_header("Authorization", &bearer)
+            .add_header("x-request-id", "trail-bulk")
+            .json(&json!({"entity_ids": [ids[0]], "patch": {"title": "three"}}))
+            .await
+            .assert_status_ok();
+        request
+            .delete(&format!("/api/entities/{}", ids[1]))
+            .add_header("Authorization", &bearer)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .post("/api/entities/batch-get")
+            .add_header("Authorization", &bearer)
+            .add_header("x-request-id", "trail-batch")
+            .json(&json!({"entity_ids": [ids[1]]}))
+            .await
+            .assert_status_ok();
+
+        let found = async |id: &str| {
+            request
+                .get(&format!("/api/api-events?resource={id}"))
+                .add_header("Authorization", &bearer)
+                .await
+                .json::<Vec<Value>>()
+                .iter()
+                .map(|row| row["event_name"].as_str().unwrap().to_owned())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let events = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let relation_events = found(&relation_id).await;
+        assert_eq!(relation_events.len(), 2, "{relation_events:?}");
+        assert!(relation_events.contains("POST /api/relations"));
+        assert!(found(&ids[0]).await.contains("PATCH /api/entities"));
+        assert!(found(&ids[1]).await.is_superset(&events(&[
+            "DELETE /api/entities/{entity_id}",
+            "POST /api/entities/batch-get",
+        ])));
+        let schema_id = schema["schema"]["schema_id"].as_str().unwrap();
+        assert!(found(schema_id).await.contains("POST /api/schemas"));
+    })
+    .await;
+}

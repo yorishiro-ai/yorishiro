@@ -78,7 +78,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("RecordEntityReference"),
                     "record_entity_reference",
-                    "Declare how records were used: returned, opened, extracted, compared, used, changed a decision or ignored, one scene word each, up to 100 at a time.",
+                    "Declare how records were used, in up to 100 declarations with a one-word scene each. With arrival_id, use that arrival's scene; it can be closed only once.",
                 )
             }),
         )
@@ -88,7 +88,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("ListEntityReferenceSummaries"),
                     "list_entity_reference_summaries",
-                    "Read the declared reference counts for many records: those named in comma-separated entity_ids, or, without entity_ids, a page of the workspace's records narrowed by never_referenced, last_used_before (records not used since then, including never used ones) and entity_type. Each summary has returned_count, used_count and use_rate. A record with no declaration is unrecorded, not unused.",
+                    "Read declared reference counts for the records in comma-separated entity_ids, or else a page of at most 100 records, newest first. A record with no declaration is unrecorded, not unused.",
                 )
             }),
         )
@@ -98,7 +98,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("GetEntityReferenceSummary"),
                     "get_entity_reference_summary",
-                    "Read the declared reference counts for one record, including outcomes by scene and declaring access key.",
+                    "Read the declared reference counts for one record.",
                 )
             }),
         )
@@ -108,7 +108,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("RecordSceneArrival"),
                     "record_scene_arrival",
-                    "Count that a scene was reached, before knowing its outcome, with the records at hand and their versions. Close it later through record_entity_reference with the returned arrival_id. Set shadow to try a stopped rule without counting its outcomes as use.",
+                    "Record that a scene was reached, before its outcome. Close it with record_entity_reference and the returned arrival_id. shadow keeps outcomes out of use counts.",
                 )
             }),
         )
@@ -118,7 +118,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("GetSceneArrivalSummary"),
                     "get_scene_arrival_summary",
-                    "Read the counted arrivals per scene, with and without material and shadow apart, the share left undeclared, and the run of arrivals without material. A scene that is absent is unmeasured.",
+                    "Read arrival counts per scene. A scene that is absent is unmeasured, not zero.",
                 )
             }),
         )

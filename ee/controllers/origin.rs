@@ -70,7 +70,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("PreviewSchemaMerge"),
                     "preview_schema_merge",
-                    "Preview changes and conflicts without writing a schema version. The workspace schema must originate from a template library item.",
+                    "Preview merging the origin template's changes into the active schema version. Only for schemas created from a library template.",
                 )
             }),
         )
@@ -80,7 +80,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("ApplySchemaMerge"),
                     "apply_schema_merge",
-                    "Merge changes from the originating template library item into a new schema version. Reports breaking changes and refuses conflicts. A schema that did not come from a library template cannot be merged.",
+                    "Merge the origin template's changes into a new version of the active schema. strategy=merge (default) refuses conflicts; strategy=accept_upstream discards local changes. Only for schemas created from a library template.",
                 )
             }),
         )

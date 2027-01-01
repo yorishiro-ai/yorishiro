@@ -29,7 +29,7 @@ async fn initialize_guidance_requires_a_selected_workspace_for_search() {
             .as_str()
             .expect("initialize reports its guidance");
         assert!(
-            instructions.contains("search needs one selected workspace"),
+            instructions.contains("search_entities needs one selected workspace"),
             "guidance must separate search from cross-workspace listing: {instructions}"
         );
     })

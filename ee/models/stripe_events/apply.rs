@@ -74,6 +74,14 @@ async fn subscription_change<'a>(
     }))
 }
 
+/// The webhook is anonymous, so this note is what puts the change in the tenant's audit trail.
+fn note_plan_change((tenant_id, plan): (Uuid, Plan)) {
+    crate::controllers::middleware::access_log::noted(
+        crate::models::iam::policy::Action::UpdateTenant,
+        &serde_json::json!({"tenant_id": tenant_id, "plan": plan.as_str()}),
+    );
+}
+
 /// Applies a verified Stripe event to the tenant model.
 ///
 /// The checkout session that starts a subscription carries the tenant id as `client_reference_id`.
@@ -180,13 +188,18 @@ pub(crate) async fn apply_stripe_event(
         billing.as_ref().and_then(|change| change.plan),
     )
     .await?;
-    if let Some(change) = billing {
+    let changed = if let Some(change) = billing {
         let plan = if subscription_id.is_some() {
             stripe_events::surviving_plan(&txn, change.customer_id).await?
         } else {
             change.plan.unwrap_or(Plan::Free)
         };
         tenant_billing::set_plan(&txn, change.tenant_id, plan.as_str()).await?;
-    }
-    txn.commit().await.internal()
+        Some((change.tenant_id, plan))
+    } else {
+        None
+    };
+    txn.commit().await.internal()?;
+    changed.into_iter().for_each(note_plan_change);
+    Ok(())
 }

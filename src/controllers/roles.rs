@@ -46,7 +46,7 @@ async fn list(
 async fn delete(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(role_id): Path<Uuid>,
+    Path(RoleIdPath { role_id }): Path<RoleIdPath<Uuid>>,
 ) -> Result<NoContent, ApiError> {
     Model::delete_as(&ctx.db, &actor, role_id).await?;
     Ok(NoContent)
@@ -100,7 +100,7 @@ pub(crate) fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("CreateRole"),
                     "create_role",
-                    "Create an IAM role with an OIDC trust policy and workspace-scoped permissions.",
+                    "Create an IAM role from an OIDC trust policy, an RSA public key and a permission policy. Tenant actions in the permission policy have no effect. No operation currently issues sessions for a role.",
                 )
             }),
         )

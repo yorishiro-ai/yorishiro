@@ -14,7 +14,8 @@ use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
 use uuid::Uuid;
 
-pub(crate) const SUBMIT_REVIEW_DESCRIPTION: &str = "Create or replace your review of a template.";
+pub(crate) const SUBMIT_REVIEW_DESCRIPTION: &str =
+    "Create or replace your tenant's review of a template. rating is 1 to 5.";
 
 use crate::dtos::common::TemplateIdPath;
 use crate::edition::ee::dtos::marketplace::{
@@ -154,7 +155,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("GetMarketplaceTemplate"),
                     "get_marketplace_template",
-                    "Read one listed marketplace template",
+                    "Get a community or unlisted marketplace template by ID.",
                 )
             }),
         )
@@ -184,7 +185,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("PublishMarketplaceVersion"),
                     "publish_marketplace_version",
-                    "Publish a version of your template.",
+                    "Add a version to your template. status defaults to draft; pre and stable publish it. Supply exactly one of definition (same shape as in create_schema) or source_schema_name (the name returned by get_schema, whose active version is copied).",
                 )
             }),
         )
@@ -214,7 +215,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("ForkMarketplaceTemplate"),
                     "fork_marketplace_template",
-                    "Fork a published marketplace version into your template library.",
+                    "Fork a published marketplace version into your template library. Without version, the latest stable one is used; a pre version must be named.",
                 )
             }),
         )
@@ -224,7 +225,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("UpdateMarketplaceVisibility"),
                     "update_marketplace_visibility",
-                    "Change your template's marketplace visibility.",
+                    "Change who can see your template. A community template with a published version also exposes its current library definition, including later edits, to other tenants.",
                 )
             }),
         )

@@ -166,5 +166,12 @@ pub(crate) async fn patch_each_for_actor(
         Action::UpdateEntity,
         &serde_json::json!({"updated": updated, "failed": outcomes.len() - updated}),
     );
+    // One note per record, so the trail can be searched by the record that changed.
+    for outcome in outcomes.iter().filter(|outcome| outcome.updated) {
+        crate::controllers::middleware::access_log::noted(
+            Action::UpdateEntity,
+            &serde_json::json!({"entity_id": outcome.entity_id}),
+        );
+    }
     Ok(outcomes)
 }

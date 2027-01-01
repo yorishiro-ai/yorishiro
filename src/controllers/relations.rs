@@ -94,7 +94,7 @@ pub fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::post_with(create_relation, |op| {
-                super::mcp::document_tool(op.id("CreateRelation"), "create_relation", "Create a relation between two entities. To change its properties, delete it and create a replacement. Use update_relation to retire it while preserving its history.")
+                super::mcp::document_tool(op.id("CreateRelation"), "create_relation", "Create a relation between two entities. Only one relation per type and entity pair can exist, whatever its status. To change its properties, delete it and create it again.")
             }),
         )
         .add(
@@ -106,7 +106,7 @@ pub fn routes() -> Routes {
         .add(
             "/stale",
             aide::axum::routing::get_with(list_stale_relations, |op| {
-                super::mcp::document_tool(op.id("ListStaleRelations"), "list_stale_relations", "List relations whose referenced target moved on since the snapshot: optionally for one relation type: the total, the oldest snapshot, counts per relation type and per reason, the changed targets with the fields that differ, and the relations with their snapshot and current target state. Reasons need permission to read entity versions.")
+                super::mcp::document_tool(op.id("ListStaleRelations"), "list_stale_relations", "List relations whose target changed since it was referenced.")
             }),
         )
         .add(
@@ -118,13 +118,13 @@ pub fn routes() -> Routes {
         .add(
             "/{relation_id}",
             aide::axum::routing::delete_with(delete_relation, |op| {
-                super::mcp::document_tool(op.id("DeleteRelation"), "delete_relation", "Delete a relation.")
+                super::mcp::document_tool(op.id("DeleteRelation"), "delete_relation", "Permanently delete a relation. To keep its history, set its status with update_relation instead.")
             }),
         )
         .add(
             "/{relation_id}",
             aide::axum::routing::patch_with(update_relation, |op| {
-                super::mcp::document_tool(op.id("UpdateRelation"), "update_relation", "Update a relation's status (active, deprecated, archived, or reference), verification stamp (verification_method, doubt_after), reference snapshot (refresh_reference), or demotion reason (required when status is reference). Traversal follows active relations only; demoted relations are never promoted automatically.")
+                super::mcp::document_tool(op.id("UpdateRelation"), "update_relation", "Update a relation's status, verification stamp, doubt date or reference snapshot. Send at least one. Only active relations are traversed.")
             }),
         )
 }

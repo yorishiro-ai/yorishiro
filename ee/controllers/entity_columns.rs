@@ -61,7 +61,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("ListWorkspaceEntityColumns"),
                     "list_workspace_entity_columns",
-                    "List the workspace's entity-table column preferences, shared by its users.",
+                    "List saved entity table column preferences.",
                 )
             }),
         )
@@ -71,7 +71,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("UpdateWorkspaceEntityColumns"),
                     "update_workspace_entity_columns",
-                    "Replace the visible columns for one entity type; schema definitions are unchanged.",
+                    "Replace the visible columns of one entity type with at most 12 distinct field names. The schema is unchanged.",
                 )
             }),
         )
@@ -81,7 +81,7 @@ pub fn routes() -> Routes {
                 document_tool(
                     op.id("DeleteWorkspaceEntityColumns"),
                     "delete_workspace_entity_columns",
-                    "Reset the columns for one entity type to the schema defaults; only the display preference is removed.",
+                    "Reset one entity type's table columns to the schema defaults.",
                 )
             }),
         )

@@ -103,6 +103,29 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
                 }
             }
         }
+        // A tool can only fill a path parameter that its input schema names.
+        for (path, item) in spec["paths"].as_object().unwrap() {
+            for operation in item.as_object().unwrap().values() {
+                let Some(id) = operation["operationId"].as_str() else {
+                    continue;
+                };
+                let name = tool_name_for_operation(id);
+                let Some(tool) = listed["result"]["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|tool| tool["name"] == name.as_str())
+                else {
+                    continue;
+                };
+                for parameter in path.split('{').skip(1) {
+                    let parameter = parameter.split('}').next().unwrap();
+                    if tool["inputSchema"]["properties"][parameter].is_null() {
+                        problems.push(format!("{name}: no input for {{{parameter}}} in {path}"));
+                    }
+                }
+            }
+        }
         for &(id, _) in operations.values() {
             let allowed = REST_ONLY.iter().any(|(rest_only, _)| *rest_only == id);
             if !paired.contains(id) && !allowed {

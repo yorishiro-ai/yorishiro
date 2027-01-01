@@ -7,8 +7,7 @@ use uuid::Uuid;
 pub(crate) const REPLACE_ENTITY_DATA_DESCRIPTION: &str =
     "Replace all entity fields. Omitted fields are removed.";
 pub(crate) const MERGE_ENTITY_DATA_DESCRIPTION: &str = "Apply an RFC 7396 merge patch object. Omitted fields are retained, null deletes a field, and arrays are replaced as a whole.";
-pub(crate) const ENTITY_PROVENANCE_DESCRIPTION: &str =
-    "Replace provenance when supplied with data. Omit it to retain the stored metadata.";
+pub(crate) const ENTITY_PROVENANCE_DESCRIPTION: &str = "Replaces the whole provenance when supplied with data. Omit it to keep the stored one. Repeat a stored upstream unchanged, or it is lost for good. A new upstream is refused. Raising authority or permitted_use needs a new check.";
 pub(crate) const ENTITY_PRECONDITION_DESCRIPTION: &str = "Pass the entity's updated_at from a prior read as expected_updated_at. A mismatch returns a conflict.";
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -20,7 +19,7 @@ pub struct CreateEntityRequest {
     pub entity_type: String,
     /// Entity body (JSON object) conforming to the schema's `fields` definition.
     pub data: Value,
-    /// Optional provenance metadata: origin kind, usable scope, invalidating events, and unseen scopes with reasons.
+    /// Optional provenance. An upstream can only be named at creation. `permitted_use` `apply` needs a check.
     #[serde(default)]
     pub provenance: Option<entity_entities::EntityProvenance>,
 }
@@ -85,7 +84,7 @@ pub struct ListEntitiesParams {
     /// JSON-encoded containment filter, e.g. `{"status":"active"}`.
     #[schemars(extend("x-yorishiro-json-query" = true))]
     pub filter: Option<String>,
-    /// Restricts results to entities created against this schema version.
+    /// Restricts results to entities stored at this schema version.
     #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
     #[schemars(with = "Option<i32>")]
     pub schema_version: Option<i32>,
@@ -111,7 +110,7 @@ pub struct ListEntityPageParams {
     /// JSON-encoded containment filter, e.g. `{"status":"active"}`.
     #[schemars(extend("x-yorishiro-json-query" = true))]
     pub filter: Option<String>,
-    /// Restricts results to entities created against this schema version.
+    /// Restricts results to entities stored at this schema version.
     #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
     #[schemars(with = "Option<i32>")]
     pub schema_version: Option<i32>,
@@ -218,8 +217,7 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
 #[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RetryFailedEmbeddingsRequest {
-    /// Also queue failures that retrying the same text cannot fix, such as a document longer than the model accepts.
-    /// Leave false to retry only what can succeed unchanged.
+    /// Also queue failures that retrying the same text cannot fix.
     #[serde(default)]
     pub(crate) include_permanent: bool,
 }
