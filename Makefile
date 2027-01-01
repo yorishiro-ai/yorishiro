@@ -83,17 +83,27 @@ test-postgres: $(if $(TEST_BINARY),,patch-check)
 test-sqlite: $(if $(TEST_BINARY),,patch-check)
 	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' $(TEST_RUN)
 
+# A filtered run passes with zero tests, so each filter must still name one.
+require_tests = @for filter in $(1); do \
+		$(TEST_RUN) $(TEST_SEPARATOR) --list $(2) "$$filter" | grep ': test$$' >/dev/null || { echo "ERROR: no test matches $$filter" >&2; exit 1; }; \
+	done
+
 # Verify that a signed `YORISHIRO_LICENSE_KEY` activates the enterprise edition at boot.
 test-licence: override EDITION = ee
+test-licence: LICENCE_TEST = ee::controllers::middleware::edition::a_signed_licence_key_activates_enterprise_at_boot
 test-licence: $(if $(TEST_BINARY),,patch-check)
 	@test -n "$$YORISHIRO_LICENSE_KEY" || { echo 'YORISHIRO_LICENSE_KEY is required' >&2; exit 1; }
-	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' $(TEST_RUN) $(TEST_SEPARATOR) --exact ee::controllers::middleware::edition::a_signed_licence_key_activates_enterprise_at_boot
+	$(call require_tests,$(LICENCE_TEST),--exact)
+	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' QUEUE_URL='sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc' $(TEST_RUN) $(TEST_SEPARATOR) --exact $(LICENCE_TEST)
 
 # Run queue-provider tests against Valkey with SQLite for application data.
 VALKEY_URL ?= redis://localhost:6379
+VALKEY_TESTS = workers::dispatch workers::query_embedding workers::queue::upstream_fixes tasks::inspect_queue_job \
+	$(if $(filter ce,$(EDITION)),,ee::workers::queue::configured_queue_orders_competing_jobs_by_priority)
 test-valkey: $(if $(TEST_BINARY),,patch-check)
+	$(call require_tests,$(VALKEY_TESTS))
 	@if [ "$(VALKEY_URL)" = "redis://localhost:6379" ]; then $(TEST_COMPOSE) up -d --wait redis; fi
-	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' YORISHIRO_QUEUE_KIND=Redis QUEUE_URL='$(VALKEY_URL)' $(TEST_RUN) $(TEST_SEPARATOR) workers::dispatch workers::query_embedding workers::queue::upstream_fixes tasks::inspect_queue_job ee::workers::queue::configured_queue_orders_competing_jobs_by_priority
+	DATABASE_URL='sqlite:///tmp/yorishiro.sqlite3?mode=rwc' YORISHIRO_QUEUE_KIND=Redis QUEUE_URL='$(VALKEY_URL)' $(TEST_RUN) $(TEST_SEPARATOR) $(VALKEY_TESTS)
 
 build: build-ce
 

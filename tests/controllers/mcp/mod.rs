@@ -16,7 +16,6 @@ mod schemas;
 mod search;
 mod template_library;
 mod tenants;
-#[cfg(feature = "enterprise")]
 mod workspaces;
 
 #[cfg(feature = "enterprise")]
