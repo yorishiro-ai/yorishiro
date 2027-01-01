@@ -78,9 +78,6 @@ pub fn verify_at(signing_key: &[u8], state: &str, now: i64) -> Option<VerifiedSt
     let csrf_hash = parts.next()?;
     let pkce_verifier = parts.next()?;
     let signature = parts.next()?;
-    if parts.next().is_some() {
-        return None;
-    }
 
     let payload = format!("{issued_at_str}.{csrf_hash}.{pkce_verifier}");
     if !hmac_sign::verify(signing_key, payload.as_bytes(), signature) {

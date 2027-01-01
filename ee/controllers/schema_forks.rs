@@ -46,11 +46,8 @@ async fn update(
     Json(input): Json<EditForkRequest>,
 ) -> Result<Json<model::ForkRecord>, ApiError> {
     let input = model::UpdateInput {
-        definition: Some(input.definition),
-        action: None,
-        force: false,
+        change: model::ForkChange::Edit(Box::new(input.definition)),
         expected_fork_schema_version: input.expected_fork_schema_version,
-        expected_source_schema_version: None,
     };
     Ok(Json(
         model::update_for_actor(&ctx, actor, fork_id, input).await?,
@@ -64,11 +61,11 @@ async fn follow(
     Json(input): Json<FollowForkRequest>,
 ) -> Result<Json<model::ForkRecord>, ApiError> {
     let input = model::UpdateInput {
-        definition: None,
-        action: Some("follow".into()),
-        force: input.force,
+        change: model::ForkChange::Follow {
+            force: input.force,
+            expected_source_schema_version: input.expected_source_schema_version,
+        },
         expected_fork_schema_version: input.expected_fork_schema_version,
-        expected_source_schema_version: input.expected_source_schema_version,
     };
     Ok(Json(
         model::update_for_actor(&ctx, actor, fork_id, input).await?,

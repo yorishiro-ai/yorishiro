@@ -215,17 +215,12 @@ impl BackgroundWorker<EmbeddingSyncArgs> for EmbeddingSyncWorker {
 }
 
 pub async fn enqueue_for_class(ctx: &AppContext, args: EmbeddingSyncArgs) -> loco_rs::Result<()> {
-    crate::workers::dispatch::dispatch_embedding(ctx, args)
+    use crate::workers::dispatch::{dispatch_job, embedding_spec};
+
+    dispatch_job(ctx, embedding_spec(args)?, None)
         .await
         .map(|_| ())
 }
 
 /// Routes once for the whole batch; each entity still gets its own outbox record in `txn`.
-pub(crate) async fn enqueue_many_after_write(
-    ctx: &AppContext,
-    workspace_id: Uuid,
-    entity_ids: Vec<Uuid>,
-    txn: &sea_orm::DatabaseTransaction,
-) -> Result<(), YorishiroError> {
-    super::dispatch::dispatch_embeddings(ctx, workspace_id, entity_ids, txn).await
-}
+pub(crate) use super::dispatch::dispatch_embeddings as enqueue_many_after_write;

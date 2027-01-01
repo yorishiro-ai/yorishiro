@@ -9,14 +9,7 @@ use super::reindex::{ReindexArgs, ReindexWorker};
 use super::target::WorkerTarget;
 use crate::models::queue_job_lifecycles::{Enqueue, Entity, LifecycleStatus};
 
-pub(crate) async fn dispatch_embedding(
-    ctx: &AppContext,
-    args: EmbeddingSyncArgs,
-) -> loco_rs::Result<String> {
-    dispatch_job(ctx, embedding_spec(args)?, None).await
-}
-
-fn embedding_spec(args: EmbeddingSyncArgs) -> loco_rs::Result<JobSpec> {
+pub(super) fn embedding_spec(args: EmbeddingSyncArgs) -> loco_rs::Result<JobSpec> {
     Ok(JobSpec {
         job_name: EmbeddingSyncArgs::JOB_NAME,
         workspace_id: args.workspace_id,
@@ -27,7 +20,7 @@ fn embedding_spec(args: EmbeddingSyncArgs) -> loco_rs::Result<JobSpec> {
     })
 }
 
-pub(super) async fn dispatch_embeddings(
+pub(crate) async fn dispatch_embeddings(
     ctx: &AppContext,
     workspace_id: Uuid,
     entity_ids: impl IntoIterator<Item = Uuid, IntoIter: Send>,
@@ -271,10 +264,9 @@ async fn resolve_target(
         Ok(target) => Ok(target),
         Err(error) => {
             let diagnostic = format!("worker target lookup failed: {error}");
-            if let Some(txn) = caller_txn {
-                refuse(txn, spec, lifecycle_id, None, class, 0, &diagnostic).await;
-            } else {
-                refuse(&ctx.db, spec, lifecycle_id, None, class, 0, &diagnostic).await;
+            match caller_txn {
+                Some(txn) => refuse(txn, spec, lifecycle_id, &diagnostic).await,
+                None => refuse(&ctx.db, spec, lifecycle_id, &diagnostic).await,
             }
             tracing::error!(workspace_id = %spec.workspace_id, worker_class = class, error = %diagnostic, "queue dispatch refused because the worker target is unknown");
             Err(loco_rs::Error::Message(diagnostic))
@@ -294,10 +286,9 @@ async fn dispatch_to_target(
         let policy = match super::queue::concurrency_for(ctx, spec.workspace_id, spec.class).await {
             Ok(policy) => policy,
             Err(error) => {
-                if let Some(txn) = caller_txn {
-                    refuse(txn, &spec, lifecycle_id, None, class, 0, &error).await;
-                } else {
-                    refuse(&ctx.db, &spec, lifecycle_id, None, class, 0, &error).await;
+                match caller_txn {
+                    Some(txn) => refuse(txn, &spec, lifecycle_id, &error).await,
+                    None => refuse(&ctx.db, &spec, lifecycle_id, &error).await,
                 }
                 tracing::error!(workspace_id = %spec.workspace_id, worker_class = class, error = %error, "queue policy unavailable");
                 return Err(loco_rs::Error::Message(error));
@@ -326,18 +317,15 @@ async fn dispatch_to_target(
         }
         value => value,
     };
-    let owned_txn = if caller_txn.is_none() {
-        Some(
+    let mut owned_txn = None;
+    let txn = match caller_txn {
+        Some(txn) => txn,
+        None => owned_txn.insert(
             crate::models::workspace_workspaces::begin_scope(ctx, spec.workspace_id)
                 .await
                 .map_err(loco_rs::Error::wrap)?,
-        )
-    } else {
-        None
+        ),
     };
-    let txn = caller_txn.or(owned_txn.as_ref()).ok_or_else(|| {
-        loco_rs::Error::Message("dispatch requires a recording transaction".into())
-    })?;
     let tag = super::registry::routing_tag(ctx, &spec.worker_name, target)?;
     crate::models::queue_job_dispatch_outbox::record_in_transaction(
         txn,
@@ -368,9 +356,6 @@ async fn refuse(
     db: &impl sea_orm::ConnectionTrait,
     spec: &JobSpec,
     lifecycle_id: Uuid,
-    plan: Option<&str>,
-    concurrency_key: &str,
-    concurrency_limit: i32,
     diagnostic: &str,
 ) {
     if let Err(error) = Entity::record_enqueue(
@@ -380,9 +365,9 @@ async fn refuse(
             job_name: spec.job_name,
             worker_class: spec.class,
             workspace_id: Some(spec.workspace_id),
-            plan,
-            concurrency_key: Some(concurrency_key),
-            concurrency_limit: Some(concurrency_limit),
+            plan: None,
+            concurrency_key: Some(spec.class.as_db_str()),
+            concurrency_limit: Some(0),
         },
     )
     .await
@@ -390,14 +375,6 @@ async fn refuse(
         tracing::warn!(lifecycle_id = %lifecycle_id, error = %error, "refused job could not be recorded");
         return;
     }
-    close_unavailable(db, lifecycle_id, diagnostic).await;
-}
-
-async fn close_unavailable(
-    db: &impl sea_orm::ConnectionTrait,
-    lifecycle_id: Uuid,
-    diagnostic: &str,
-) {
     if let Err(error) = Entity::finish(
         db,
         lifecycle_id,

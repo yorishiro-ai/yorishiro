@@ -149,10 +149,6 @@ impl LocalEmbeddingProvider {
 
 impl Inner {
     fn embed_blocking(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, YorishiroError> {
-        if texts.is_empty() {
-            return Ok(Vec::new());
-        }
-
         let encodings = self
             .tokenizer
             .encode_batch(texts.iter().map(String::as_str).collect::<Vec<_>>(), true)

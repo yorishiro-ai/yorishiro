@@ -68,13 +68,14 @@ pub async fn stage_reindex_at(
     now: DateTime<FixedOffset>,
 ) -> Result<bool, YorishiroError> {
     let txn = workspace_transaction(&ctx.db, actor, Action::CompleteComputeChunk).await?;
-    let Some(chunk) = mark_completed(
+    let Some(chunk) = finish_node_attempt(
         &txn,
         actor,
         session,
         submitted.chunk_id,
         submitted.attempt,
         now,
+        AttemptOutcome::Completed,
     )
     .await?
     else {
@@ -354,26 +355,6 @@ pub(super) async fn stage_vectors(
         ));
     }
     Ok(())
-}
-
-pub(super) async fn mark_completed(
-    txn: &DatabaseTransaction,
-    actor: &AuthContext,
-    session: NodeSession,
-    chunk_id: Uuid,
-    attempt: i32,
-    now: DateTime<FixedOffset>,
-) -> Result<Option<Model>, YorishiroError> {
-    finish_node_attempt(
-        txn,
-        actor,
-        session,
-        chunk_id,
-        attempt,
-        now,
-        AttemptOutcome::Completed,
-    )
-    .await
 }
 
 pub(super) enum AttemptOutcome {
