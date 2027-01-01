@@ -344,15 +344,6 @@ async fn check_password(
 
 const MIN_TENANT_PASSWORD_CHARS: usize = 12;
 
-fn validate_tenant_credentials(user_name: &str, password: &str) -> Result<(), YorishiroError> {
-    crate::models::iam::names::validate_name(
-        "user",
-        user_name,
-        crate::models::iam::names::MAX_USER_NAME_CHARS,
-    )?;
-    validate_password(password)
-}
-
 fn validate_password(password: &str) -> Result<(), YorishiroError> {
     if password.chars().count() < MIN_TENANT_PASSWORD_CHARS {
         return Err(YorishiroError::invalid_input(
@@ -383,7 +374,12 @@ pub(crate) async fn create_tenant_user(
     password: &str,
     resource_tags: serde_json::Value,
 ) -> Result<Model, YorishiroError> {
-    validate_tenant_credentials(user_name, password)?;
+    crate::models::iam::names::validate_name(
+        "user",
+        user_name,
+        crate::models::iam::names::MAX_USER_NAME_CHARS,
+    )?;
+    validate_password(password)?;
     let active = ActiveModel {
         tenant_id: ActiveValue::Set(Some(tenant_id)),
         user_name: ActiveValue::Set(Some(user_name.to_string())),

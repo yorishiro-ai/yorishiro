@@ -64,9 +64,6 @@ pub(crate) async fn workspace_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
 ) -> Result<Uuid, YorishiroError> {
-    if let Some(workspace_id) = actor.workspace_id {
-        return Ok(workspace_id);
-    }
     let entity = Entity::find_by_id(id)
         .one(conn)
         .await

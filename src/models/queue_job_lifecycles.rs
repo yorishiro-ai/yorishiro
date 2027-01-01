@@ -316,40 +316,20 @@ impl Entity {
             crate::data::time::database_instant(deadline)
         });
         let now = crate::data::time::database_instant(now);
-        let result = Self::update_many()
-            .col_expr(
-                Column::Status,
-                Expr::value(LifecycleStatus::Retrying.as_db_str()),
-            )
-            .col_expr(Column::RetryAt, Expr::value(retry_at))
-            .col_expr(Column::UpdatedAt, Expr::value(now))
-            .col_expr(Column::ProviderJobId, Expr::value(None::<String>))
-            .col_expr(
-                Column::LeaseUntil,
-                Expr::value(Option::<DateTimeWithTimeZone>::None),
-            )
-            .col_expr(Column::Error, Expr::value(Some(error.to_owned())))
-            .filter(Column::Id.eq(id))
-            .filter(attempt.map_or_else(
-                || {
-                    Column::Status.is_in([
-                        LifecycleStatus::Queued.as_db_str(),
-                        LifecycleStatus::Retrying.as_db_str(),
-                    ])
-                },
-                |attempt| {
-                    Column::Attempt
-                        .eq(attempt)
-                        .and(Column::Status.eq(LifecycleStatus::Running.as_db_str()))
-                },
-            ))
-            .exec(db)
-            .await?;
-        tracing::warn!(lifecycle_id = %id, error = error, "queue job deferred for retry");
-        if result.rows_affected == 0 {
-            return Err(DbErr::RecordNotFound("active queue lease".into()));
-        }
-        Ok(())
+        let holder = attempt.map_or_else(
+            || {
+                Column::Status.is_in([
+                    LifecycleStatus::Queued.as_db_str(),
+                    LifecycleStatus::Retrying.as_db_str(),
+                ])
+            },
+            |attempt| {
+                Column::Attempt
+                    .eq(attempt)
+                    .and(Column::Status.eq(LifecycleStatus::Running.as_db_str()))
+            },
+        );
+        Self::write_deferral(db, id, holder, error, now, retry_at).await
     }
 
     /// Defers a delivery that cannot be admitted, without spending another attempt.
@@ -365,7 +345,12 @@ impl Entity {
             Some(attempt) => {
                 let now = crate::data::time::database_instant(crate::data::time::now());
                 let retry_at = now + CAPACITY_RETRY_DELAY;
-                Self::defer_expired_at(txn, id, attempt, error, now, Some(retry_at)).await
+                let lapsed = Column::Attempt
+                    .eq(attempt)
+                    .and(Column::Status.eq(LifecycleStatus::Running.as_db_str()))
+                    .and(Column::LeaseUntil.is_not_null())
+                    .and(Column::LeaseUntil.lte(now));
+                Self::write_deferral(txn, id, lapsed, error, now, Some(retry_at)).await
             }
             None => Self::defer_for(txn, id, None, error, CAPACITY_RETRY_DELAY).await,
         }
@@ -392,10 +377,11 @@ impl Entity {
         Ok(())
     }
 
-    async fn defer_expired_at(
+    /// Moves the row `holder` still matches to retrying and drops its lease.
+    async fn write_deferral(
         db: &impl ConnectionTrait,
         id: Uuid,
-        attempt: i32,
+        holder: sea_orm::sea_query::SimpleExpr,
         error: &str,
         now: DateTimeWithTimeZone,
         retry_at: Option<DateTimeWithTimeZone>,
@@ -414,13 +400,7 @@ impl Entity {
             )
             .col_expr(Column::Error, Expr::value(Some(error.to_owned())))
             .filter(Column::Id.eq(id))
-            .filter(Column::Attempt.eq(attempt))
-            .filter(Column::Status.eq(LifecycleStatus::Running.as_db_str()))
-            .filter(
-                Column::LeaseUntil
-                    .is_not_null()
-                    .and(Column::LeaseUntil.lte(now)),
-            )
+            .filter(holder)
             .exec(db)
             .await?;
         tracing::warn!(lifecycle_id = %id, error = error, "queue job deferred for retry");

@@ -369,14 +369,7 @@ pub async fn acknowledge_dispatch(
         )
         .await?;
     }
-    record_dispatch(
-        &txn,
-        &row,
-        lifecycle.as_ref(),
-        "dispatch.publish",
-        crate::models::api_events::TrailOutcome::Success,
-    )
-    .await?;
+    record_dispatch(&txn, &row, lifecycle.as_ref()).await?;
     txn.commit().await?;
     Ok(true)
 }
@@ -385,8 +378,6 @@ async fn record_dispatch(
     db: &impl ConnectionTrait,
     row: &Model,
     job: Option<&lifecycle::Model>,
-    event: &str,
-    outcome: crate::models::api_events::TrailOutcome,
 ) -> Result<(), DbErr> {
     let (correlation_id, invoked_by) = job.map_or((None, None), |job| {
         (job.request_id.clone(), job.invoked_by.clone())
@@ -394,10 +385,10 @@ async fn record_dispatch(
     crate::models::api_events::Call::job(
         correlation_id.unwrap_or_else(|| row.id.to_string()),
         row.lifecycle_id,
-        event.to_owned(),
+        "dispatch.publish".to_owned(),
         row.workspace_id
             .or_else(|| job.and_then(|job| job.workspace_id)),
-        Some(outcome),
+        Some(crate::models::api_events::TrailOutcome::Success),
         None,
     )
     .with_invoker(invoked_by)

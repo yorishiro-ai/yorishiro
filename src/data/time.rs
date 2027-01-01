@@ -19,21 +19,13 @@ pub(crate) fn database_instant(instant: DateTime<Utc>) -> DateTime<chrono::Fixed
     instant.into()
 }
 
-pub fn parse_timezone(name: &str) -> Result<Tz, chrono_tz::ParseError> {
-    name.parse()
-}
-
 pub(super) fn deserialize_timezone<'de, D: Deserializer<'de>>(input: D) -> Result<Tz, D::Error> {
     let name = String::deserialize(input)?;
-    parse_timezone(&name).map_err(|_| {
+    name.parse().map_err(|_| {
         serde::de::Error::custom(format!(
             "settings.timezone must be a valid IANA timezone, got {name:?}"
         ))
     })
-}
-
-pub fn in_timezone<T: chrono::TimeZone>(instant: &DateTime<T>, timezone: Tz) -> DateTime<Tz> {
-    instant.with_timezone(&timezone)
 }
 
 #[must_use]
@@ -46,5 +38,5 @@ pub(crate) fn render<T: chrono::TimeZone>(
         .shared_store
         .get_ref::<Tz>()
         .map_or(chrono_tz::UTC, |zone| *zone);
-    in_timezone(instant, zone)
+    instant.with_timezone(&zone)
 }

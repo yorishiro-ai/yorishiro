@@ -182,17 +182,6 @@ impl YorishiroErrorCode {
             Self::BackendUnavailable => "A required backend component is not configured",
         }
     }
-    fn message_response(
-        self,
-        message: impl Into<String>,
-    ) -> (axum::http::StatusCode, serde_json::Value) {
-        (
-            self.http_status(),
-            serde_json::json!({
-                "error": { "code": self.as_str(), "message": message.into() }
-            }),
-        )
-    }
 }
 
 impl YorishiroError {
@@ -278,143 +267,78 @@ impl YorishiroError {
     }
 
     /// Internal errors are logged here; the caller should not log them again.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one match defines the REST and MCP error envelopes"
-    )]
     #[must_use]
     pub fn into_http_parts(self) -> (axum::http::StatusCode, serde_json::Value) {
-        match self {
-            Self::WorkspaceSelectionRequired { workspaces } => (
-                YorishiroErrorCode::WorkspaceSelectionRequired.http_status(),
-                serde_json::json!({"error": {
-                    "code": YorishiroErrorCode::WorkspaceSelectionRequired.as_str(),
-                    "message": "multiple workspaces permit this operation",
-                    "details": workspaces.iter().map(|id| serde_json::json!({
-                        "field": "workspace_id",
-                        "problem": id.to_string(),
-                        "code": ValidationErrorCode::Other,
-                    })).collect::<Vec<_>>(),
-                    "hint": "select a workspace with workspace_id or x-workspace-id; use discover_workspaces to see workspace names",
-                }}),
-            ),
-            Self::WorkspaceAccessDenied => YorishiroErrorCode::AccessDenied
-                .message_response("no workspace permits this operation"),
+        let code = self.code();
+        let mut error = match self {
+            Self::WorkspaceSelectionRequired { workspaces } => serde_json::json!({
+                "message": "multiple workspaces permit this operation",
+                "details": workspaces.iter().map(|id| serde_json::json!({
+                    "field": "workspace_id",
+                    "problem": id.to_string(),
+                    "code": ValidationErrorCode::Other,
+                })).collect::<Vec<_>>(),
+                "hint": "select a workspace with workspace_id or x-workspace-id; use discover_workspaces to see workspace names",
+            }),
+            Self::WorkspaceAccessDenied => {
+                serde_json::json!({"message": "no workspace permits this operation"})
+            }
             Self::ValidationFailed {
                 message,
                 details,
                 hint,
-            } => (
-                YorishiroErrorCode::ValidationFailed.http_status(),
-                serde_json::json!({
-                    "error": {
-                        "code": YorishiroErrorCode::ValidationFailed.as_str(),
-                        "message": message,
-                        "details": details,
-                        "hint": hint,
-                    }
-                }),
-            ),
-            Self::NotFound { message } => YorishiroErrorCode::NotFound.message_response(message),
-            Self::AccessDenied { message, hint } => (
-                YorishiroErrorCode::AccessDenied.http_status(),
-                serde_json::json!({
-                    "error": {
-                        "code": YorishiroErrorCode::AccessDenied.as_str(),
-                        "message": message,
-                        "hint": hint
-                    }
-                }),
-            ),
-            Self::Conflict { message } => YorishiroErrorCode::Conflict.message_response(message),
-            Self::RelationTypeMismatch { message } => {
-                YorishiroErrorCode::RelationTypeMismatch.message_response(message)
+            } => serde_json::json!({"message": message, "details": details, "hint": hint}),
+            Self::AccessDenied { message, hint } => {
+                serde_json::json!({"message": message, "hint": hint})
             }
-            Self::Unauthenticated => {
-                YorishiroErrorCode::Unauthenticated.message_response("authentication required")
-            }
+            Self::Unauthenticated => serde_json::json!({"message": "authentication required"}),
             Self::Maintenance {
                 message,
-                read_only,
                 retry_after,
-            } => {
-                let code = if read_only {
-                    YorishiroErrorCode::MaintenanceReadOnly
-                } else {
-                    YorishiroErrorCode::MaintenanceFullLock
-                };
-                (
-                    code.http_status(),
-                    serde_json::json!({
-                        "error": {
-                            "code": code.as_str(),
-                            "message": message,
-                            "retry_after_seconds": retry_after,
-                        }
-                    }),
-                )
+                ..
             }
-            Self::RateLimited {
+            | Self::RateLimited {
                 message,
                 retry_after,
-            } => (
-                YorishiroErrorCode::RateLimited.http_status(),
-                serde_json::json!({
-                    "error": {
-                        "code": YorishiroErrorCode::RateLimited.as_str(),
-                        "message": message,
-                        "retry_after_seconds": retry_after,
-                    }
-                }),
-            ),
+            } => serde_json::json!({"message": message, "retry_after_seconds": retry_after}),
             Self::ProviderBusy {
                 message,
                 retry_after,
-            } => (
-                YorishiroErrorCode::ProviderBusy.http_status(),
-                serde_json::json!({
-                    "error": {
-                        "code": YorishiroErrorCode::ProviderBusy.as_str(),
-                        "message": message,
-                        "retry_after_seconds": retry_after.as_secs(),
-                    }
-                }),
-            ),
-            Self::ProviderUnreachable { url, message } => (
-                YorishiroErrorCode::ProviderUnreachable.http_status(),
-                serde_json::json!({
-                    "error": {
-                        "code": YorishiroErrorCode::ProviderUnreachable.as_str(),
-                        "message": format!("provider at {url}: {message}"),
-                        "hint": "check that the provider is running and that its base URL, model and credentials are correct",
-                    }
-                }),
-            ),
-            Self::BackendUnsupported { message } => {
-                YorishiroErrorCode::BackendUnsupported.message_response(message)
-            }
-            Self::BackendUnavailable { message } => {
-                YorishiroErrorCode::BackendUnavailable.message_response(message)
-            }
-            Self::Internal(ref err) if is_sqlite_busy(err.as_ref()) => {
+            } => serde_json::json!({
+                "message": message,
+                "retry_after_seconds": retry_after.as_secs(),
+            }),
+            Self::ProviderUnreachable { url, message } => serde_json::json!({
+                "message": format!("provider at {url}: {message}"),
+                "hint": "check that the provider is running and that its base URL, model and credentials are correct",
+            }),
+            Self::NotFound { message }
+            | Self::Conflict { message }
+            | Self::RelationTypeMismatch { message }
+            | Self::BackendUnsupported { message }
+            | Self::BackendUnavailable { message } => serde_json::json!({"message": message}),
+            Self::Internal(err) if is_sqlite_busy(err.as_ref()) => {
                 tracing::warn!(error = %err, "SQLite write contention; the caller may retry");
-                YorishiroErrorCode::BackendUnavailable
-                    .message_response("the database is busy; retry the request")
+                return Self::BackendUnavailable {
+                    message: "the database is busy; retry the request".into(),
+                }
+                .into_http_parts();
             }
-            Self::Internal(ref err) => {
-                let message = report_internal(err);
-                (
-                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    serde_json::json!({
-                        "error": {
-                            "code": "internal",
-                            "message": message,
-                            "hint": "this is an unexpected error; check server logs",
-                        }
-                    }),
-                )
-            }
+            Self::Internal(err) => serde_json::json!({
+                "code": "internal",
+                "message": report_internal(&err),
+                "hint": "this is an unexpected error; check server logs",
+            }),
+        };
+        // Only `Internal` has no code of its own.
+        if let Some(code) = code {
+            error["code"] = code.as_str().into();
         }
+        let status = code.map_or(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            YorishiroErrorCode::http_status,
+        );
+        (status, serde_json::json!({ "error": error }))
     }
 }
 

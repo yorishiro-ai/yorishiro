@@ -102,7 +102,7 @@ pub(crate) async fn resolve(
     let provider = OpenAiCompatibleProvider::with_client(
         config,
         crate::edition::ee::services::outbound::tenant_client(
-            settings.http_timeouts.embedding_request(),
+            std::time::Duration::from_secs(settings.http_timeouts.embedding_request_seconds),
             &settings.provider_allowed_networks,
         ),
     );

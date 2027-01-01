@@ -13,7 +13,7 @@ use crate::models::schema_schemas::metaschema::{EntityTypeDef, embedding_fields}
 use crate::services::embedding::{EmbedKind, EmbeddingProvider};
 
 use super::persistence::{VectorWriteInput, embed_and_write};
-use crate::error::ResultExt;
+use crate::error::{OptionExt, ResultExt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EmbeddingWriteOutcome {
@@ -154,12 +154,16 @@ async fn sync_embedding(
     }
     check_stamp(&txn, workspace_id, provider).await?;
     let conn = &txn;
-    let chain =
-        super::resolution::resolve_embedding_chain(conn, workspace_id, provider.dimensions())
-            .await?;
-    super::validate_vector(&vector, chain.dimensions()?)?;
+    let chain = crate::models::workspace_workspaces::embedding_chain(conn, workspace_id)
+        .await?
+        .or_not_found(format!("workspace {workspace_id} not found"))?;
+    let dimensions = match chain.embedding_dimensions {
+        Some(dimensions) => usize::try_from(dimensions).internal()?,
+        None => provider.dimensions(),
+    };
+    super::validate_vector(&vector, dimensions)?;
 
-    if let Some(expected) = chain.workspace_model.as_ref()
+    if let Some(expected) = chain.embedding_model.as_ref()
         && expected.as_str() != provider.model_name()
     {
         return Err(YorishiroError::invalid_input(
@@ -187,7 +191,7 @@ async fn sync_embedding(
     if written {
         super::results::record_success(conn, workspace_id, Some(record.id), revision).await?;
     }
-    if chain.workspace_model.is_none() && written {
+    if chain.embedding_model.is_none() && written {
         let dimensions = i32::try_from(provider.dimensions()).map_err(|_| {
             YorishiroError::Internal(
                 format!(

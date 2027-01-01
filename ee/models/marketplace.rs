@@ -948,9 +948,7 @@ pub(crate) async fn insert_fork(
         title: sea_orm::ActiveValue::Set(source.title.clone()),
         description: sea_orm::ActiveValue::Set(source.description.clone()),
         definition: sea_orm::ActiveValue::Set(definition.clone()),
-        categories: sea_orm::ActiveValue::Set(
-            crate::models::template_templates::string_list_to_json(&source.categories),
-        ),
+        categories: sea_orm::ActiveValue::Set(serde_json::json!(source.categories)),
         author: sea_orm::ActiveValue::Set(source.author.clone()),
         locale: sea_orm::ActiveValue::Set(source.locale.clone()),
         visibility: sea_orm::ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),

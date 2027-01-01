@@ -957,14 +957,6 @@ pub(crate) async fn is_schema_pending(
     Ok(status.is_some_and(|s| s == WorkspaceStatus::SchemaPending.as_db_str()))
 }
 
-/// Marks a workspace active after its schema is created.
-pub(crate) async fn mark_active(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-) -> Result<(), YorishiroError> {
-    set_schema_status(conn, workspace_id, WorkspaceStatus::Active).await
-}
-
 pub(super) async fn set_schema_status(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,

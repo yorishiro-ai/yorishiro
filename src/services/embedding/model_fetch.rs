@@ -93,8 +93,12 @@ pub(crate) fn configured_client(
     timeouts: &crate::data::settings::HttpTimeouts,
 ) -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
-        .connect_timeout((*timeouts).model_fetch_connect())
-        .read_timeout((*timeouts).model_fetch_read())
+        .connect_timeout(std::time::Duration::from_secs(
+            timeouts.model_fetch_connect_seconds,
+        ))
+        .read_timeout(std::time::Duration::from_secs(
+            timeouts.model_fetch_read_seconds,
+        ))
         .build()
 }
 

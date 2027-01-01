@@ -406,9 +406,6 @@ impl Model {
         name: String,
         document: serde_json::Value,
     ) -> Result<Self, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         let document = iam_policy_versions::validate_document(txn, tenant_id, document).await?;
         let policy = ActiveModel {
             tenant_id: Set(tenant_id),
@@ -459,17 +456,13 @@ impl Model {
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         id: Uuid,
-    ) -> Result<bool, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
-        Ok(Entity::delete_many()
+    ) -> Result<(), YorishiroError> {
+        Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::Id.eq(id))
             .exec(txn)
             .await
-            .internal()?
-            .rows_affected
-            != 0)
+            .internal()?;
+        Ok(())
     }
 }

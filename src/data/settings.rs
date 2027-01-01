@@ -206,28 +206,6 @@ pub(crate) struct HttpTimeouts {
     pub(crate) provider_check_seconds: u64,
 }
 
-impl HttpTimeouts {
-    #[must_use]
-    pub(crate) const fn embedding_request(self) -> Duration {
-        Duration::from_secs(self.embedding_request_seconds)
-    }
-
-    #[must_use]
-    pub(crate) const fn local_embedding(self) -> Duration {
-        Duration::from_secs(self.local_embedding_seconds)
-    }
-
-    #[must_use]
-    pub(crate) const fn model_fetch_connect(self) -> Duration {
-        Duration::from_secs(self.model_fetch_connect_seconds)
-    }
-
-    #[must_use]
-    pub(crate) const fn model_fetch_read(self) -> Duration {
-        Duration::from_secs(self.model_fetch_read_seconds)
-    }
-}
-
 impl Default for HttpTimeouts {
     fn default() -> Self {
         Self {

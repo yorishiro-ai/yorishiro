@@ -110,9 +110,6 @@ impl Model {
         user_id: Uuid,
         policy_id: Uuid,
     ) -> Result<Self, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         let attached = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::UserId.eq(user_id))
@@ -130,11 +127,7 @@ impl Model {
                 message: "policies cannot be attached to the tenant root".into(),
             });
         }
-        if !crate::models::tenant_memberships::is_member(txn, tenant_id, user_id).await?
-            || crate::models::iam_policies::Model::find(txn, tenant_id, policy_id)
-                .await?
-                .is_none()
-        {
+        if !crate::models::tenant_memberships::is_member(txn, tenant_id, user_id).await? {
             return Err(YorishiroError::not_found(
                 "user or IAM policy was not found",
             ));
@@ -158,9 +151,6 @@ impl Model {
         user_id: Uuid,
         policy_id: Uuid,
     ) -> Result<bool, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         Ok(Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::UserId.eq(user_id))
