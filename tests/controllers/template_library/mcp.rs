@@ -12,7 +12,7 @@ async fn template_library_mutations_match_rest_and_remain_tenant_owned() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let tenant_admin_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let created = call_tool(&request, &session, &tenant_admin_key, "create_template_library_item", serde_json::json!({"title":format!("mcp-template-{}",Uuid::now_v7()),"definition":{"name":"note","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}}})).await;
         let created = tool_result_json(&created);
         let id = created["template_id"].as_str().unwrap();

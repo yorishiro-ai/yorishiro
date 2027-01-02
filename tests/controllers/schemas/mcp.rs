@@ -45,7 +45,7 @@ async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
             .await;
         tagged.assert_status_ok();
         assert_eq!(tagged.json::<Value>()["active_version"], 2);
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let patched = call_tool(
             &request,
             &session,
@@ -150,7 +150,7 @@ async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let definition = |name| json!({"name":name,"entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let body = crate::requests::fixtures::create_schema(&request, &auth, &definition("first")).await["schema"]["schema_id"].clone();
         let created = call_tool(&request, &session, &tenant.api_key, "create_schema",
@@ -230,7 +230,7 @@ async fn rest_and_mcp_reject_a_definition_with_a_template() {
             "definition and template_id are mutually exclusive"
         );
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let mcp = call_tool(&request, &session, &tenant.api_key, "create_schema", body).await;
         assert_eq!(mcp["result"]["isError"], true);
         assert_eq!(mcp["result"]["structuredContent"]["error"], rest_error);
@@ -247,7 +247,7 @@ async fn rest_and_mcp_reject_a_definition_with_a_template() {
 async fn create_schema_advertises_the_inline_definition_contract() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let inventory = mcp_call(
             &request,
             &session,
@@ -277,7 +277,7 @@ async fn create_schema_advertises_the_inline_definition_contract() {
 async fn schema_archive_preserves_history_and_version_sequence() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let definition = json!({"name":"archive-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let schema = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await["schema"].clone();
         let id = schema["schema_id"].as_str().unwrap();
@@ -306,7 +306,7 @@ async fn schema_archive_preserves_history_and_version_sequence() {
 async fn delete_schema_tool_enforces_scope_and_removes_an_archived_version() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let definition = json!({"name":"delete-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let v1_id = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await["schema"]["schema_id"].as_str().unwrap().to_owned();
         crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;

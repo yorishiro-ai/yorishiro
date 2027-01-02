@@ -150,7 +150,7 @@ pub fn routes() -> Routes {
         .prefix("api/schemas")
         .add(
             "/",
-            aide::axum::routing::get_with(list_schemas, |op| super::mcp::document_tool(op.id("ListSchemas"), "list_schemas", "List schema summaries, including archived versions.")),
+            aide::axum::routing::get_with(list_schemas, |op| super::mcp::document_tool(op.id("ListSchemas"), "list_schemas", "List schema summaries, including archived versions. Narrow large sets with limit.")),
         )
         .add(
             "/",
@@ -170,7 +170,7 @@ pub fn routes() -> Routes {
         )
         .add(
             "/{schema_id}/versions",
-            aide::axum::routing::get_with(list_schema_versions, |op| super::mcp::document_tool(op.id("ListSchemaVersions"), "list_schema_versions", "List versions of a schema by body UUID, including archived versions.")),
+            aide::axum::routing::get_with(list_schema_versions, |op| super::mcp::document_tool(op.id("ListSchemaVersions"), "list_schema_versions", "List versions of a schema by body UUID, including archived versions. Narrow large sets with limit.")),
         )
         .add(
             "/{schema_id}/versions/{version}",

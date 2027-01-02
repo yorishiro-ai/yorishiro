@@ -81,7 +81,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("ListRetentionCandidates"),
                     "list_retention_candidates",
-                    "List records to consider demoting or restoring. Records with no declarations are never demotion candidates. Nothing changes.",
+                    "List records to consider demoting or restoring. Records with no declarations are never demotion candidates. Nothing changes. Narrow large sets with limit. Records you decide on leave the list, so offset paging then skips some.",
                 )
             }),
         )

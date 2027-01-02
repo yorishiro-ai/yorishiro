@@ -39,26 +39,49 @@ async fn the_operator_reads_rows_no_tenant_owns() {
             .add_header("x-request-id", "owned")
             .await
             .assert_status_ok();
-        let rows = yorishiro::tasks::read_audit_events::rows(&ctx.db, "none", 200)
+        // An operator task belongs to no tenant, so it is what the "none" listing must still return.
+        let mut tasks = loco_rs::task::Tasks::default();
+        <yorishiro::App as loco_rs::app::Hooks>::register_tasks(&mut tasks);
+        tasks
+            .run(
+                &ctx,
+                "read_audit_events",
+                &Vars::from_args(vec!["tenant_id:none".into()]),
+            )
             .await
             .unwrap();
+        let rows = yorishiro::tasks::read_audit_events::rows(&ctx.db, "none", 200, None)
+            .await
+            .unwrap();
+        assert_ne!(rows.len(), 0);
         assert!(rows.iter().all(|row| row.tenant_id.is_none()));
-        assert!(
-            rows.iter()
-                .any(|row| row.request_id == "no-tenant" && row.caller.is_none())
-        );
-        let owned =
-            yorishiro::tasks::read_audit_events::rows(&ctx.db, &tenant.tenant_id.to_string(), 50)
-                .await
-                .unwrap();
+        assert!(!rows.iter().any(|row| row.request_id == "no-tenant"));
+        let owned = yorishiro::tasks::read_audit_events::rows(
+            &ctx.db,
+            &tenant.tenant_id.to_string(),
+            50,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(owned.iter().any(|row| row.request_id == "owned"));
         assert!(
             owned
                 .iter()
                 .all(|row| row.tenant_id == Some(tenant.tenant_id))
         );
+        let older = yorishiro::tasks::read_audit_events::rows(
+            &ctx.db,
+            &tenant.tenant_id.to_string(),
+            200,
+            Some(owned[0].id),
+        )
+        .await
+        .unwrap();
+        assert_eq!(older.len(), owned.len() - 1);
+        assert!(older.iter().all(|row| row.id != owned[0].id));
         assert!(
-            yorishiro::tasks::read_audit_events::rows(&ctx.db, "x", 1)
+            yorishiro::tasks::read_audit_events::rows(&ctx.db, "x", 1, None)
                 .await
                 .is_err()
         );

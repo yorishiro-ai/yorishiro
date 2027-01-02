@@ -242,16 +242,8 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
             let events = Entity::find()
                 .filter(Column::EventName.eq("GET /auth/mcp/authorize"))
                 .all(&ctx.db).await.unwrap();
-            assert!(events.iter().any(|event| event.resources.as_array().unwrap().contains(
-                &json!({"detail":{"redirect_check":"uri_mismatch"}})
-            )));
-            for event in events {
-                assert_eq!(event.request_parameters, json!({}));
-                let details = event.resources.to_string();
-                for private in [dynamic_client, challenge.as_str(), "evil", "xyz"] {
-                    assert!(!details.contains(private));
-                }
-            }
+            // No tenant can be resolved for an unregistered redirect, so it goes to the log only.
+            assert_eq!(events, Vec::new());
         }
         // A validated client and redirect receive authorization errors, with state, through the redirect.
         let unsupported = request.get(&format!(
@@ -882,7 +874,7 @@ async fn oauth_approval_session_check_avoids_basic_challenges() {
 async fn iam_browser_client_requires_the_owner_and_secret() {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, attach_managed_policy, basic_authorization, create_member,
-        issue_tenant_key, revoke_key,
+        issue_tenant_key,
     };
     use aws_lc_rs::digest::{SHA256, digest};
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -977,23 +969,26 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
                     .session_issuer_key_id.expect("every link names its issuer");
             }
             assert_eq!(refreshes[0].oauth_key_id, Some(key_id));
-            // Cleaning up an expired link in the chain does not detach what the key must still end.
-            Keys::delete_by_id(session).exec(&ctx.db).await.unwrap();
-            // Disabling the key ends what it issued at once.
+            // A disabled key renews nothing, but the session it already issued keeps working.
             request.patch(&format!("/api/access-keys/{key_id}"))
                 .add_header("Authorization", format!("Bearer {issuer}"))
                 .json(&json!({"enabled":false})).await.assert_status_ok();
-            assert_eq!(live().await.unwrap().len(), 0);
-            // Enabling the key again does not bring the connection back.
+            refresh(next.json::<Value>()["refresh_token"].as_str().unwrap()).await
+                .assert_status(StatusCode::UNAUTHORIZED);
+            assert!(Keys::find_by_id(session).one(db).await.unwrap().is_some());
             request.patch(&format!("/api/access-keys/{key_id}"))
                 .add_header("Authorization", format!("Bearer {issuer}"))
                 .json(&json!({"enabled":true})).await.assert_status_ok();
-            refresh(next.json::<Value>()["refresh_token"].as_str().unwrap()).await
-                .assert_status(StatusCode::BAD_REQUEST);
-            assert_eq!(Keys::find().filter(Column::OauthKeyId.eq(key_id)).all(db).await.unwrap().len(), 0);
-            assert!(Keys::find_by_id(session).one(&ctx.db).await.unwrap().is_none());
+            // Deleting the key removes its refresh tokens and leaves the session to expire.
+            request.delete(&format!("/api/access-keys/{key_id}"))
+                .add_header("Authorization", format!("Bearer {issuer}"))
+                .await.assert_status(StatusCode::NO_CONTENT);
+            // Deleted rather than revoked, and the session is still usable.
+            assert_eq!(Keys::find().filter(Column::Kind.eq("mcp_refresh"))
+                .filter(Column::OauthKeyId.eq(key_id)).all(db).await.unwrap().len(), 0);
+            let kept = Keys::find_by_id(session).one(db).await.unwrap().unwrap();
+            assert!(kept.revoked_at.is_none() && kept.enabled);
         }
-        revoke_key(&ctx,key_id).await;
         refresh(next.json::<Value>()["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::UNAUTHORIZED);
         page(redirect).await.assert_status(StatusCode::UNAUTHORIZED);
     }).await;

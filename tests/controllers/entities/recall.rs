@@ -16,7 +16,7 @@ where
 {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let response = call_tool(
             &request,
             &session,

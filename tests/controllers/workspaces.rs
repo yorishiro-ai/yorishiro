@@ -77,7 +77,7 @@ async fn inbox_observation_tracks_state_changes_without_resetting_the_wait() {
             .json(&json!({"data": {"category": "review", "waiting_since": waiting_since, "checked_at": "2026-01-02T00:00:00Z"}}))
             .await
             .assert_status_ok();
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &tenant.api_key).await;
         let call = super::mcp::call_tool(
             &request,
             &session,
@@ -356,7 +356,7 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let created = crate::controllers::mcp::call_tool(&request, &session, &key, "create_workspace", serde_json::json!({"name": "LocalTime", "resource_tags": {"Name": "local-time"}}))
         .await;
         let created = tool_result_json(&created);

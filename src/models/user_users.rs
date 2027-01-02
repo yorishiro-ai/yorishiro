@@ -1,9 +1,10 @@
 pub use crate::models::_entities::user_users::{ActiveModel, Entity, Model};
 use sea_orm::entity::prelude::*;
 
+use crate::error::YorishiroError;
+
 mod operations;
 
-pub use operations::DeletionOutcome;
 pub use operations::create_user;
 pub use operations::delete_by_operator;
 pub use operations::reset_root_password_by_operator;
@@ -24,6 +25,23 @@ impl Model {
     pub(crate) fn root_email(&self) -> String {
         self.email.clone().unwrap_or_default()
     }
+}
+
+pub(crate) fn normalize_email(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+pub(crate) fn validate_email(email: &str) -> Result<(), YorishiroError> {
+    let well_formed = email.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+    }) && !email.chars().any(|c| c.is_whitespace() || c.is_control());
+    if !well_formed {
+        return Err(YorishiroError::invalid_input(
+            "email is not a valid address",
+            "use an address like name@example.com",
+        ));
+    }
+    Ok(())
 }
 
 crate::models::stamped::stamped_behavior!(id, created);

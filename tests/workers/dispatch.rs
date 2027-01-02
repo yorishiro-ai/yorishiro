@@ -1079,3 +1079,43 @@ async fn assert_stopped_worker_lease_expires(
     assert_eq!(lost["attempt"], attempt);
     assert_eq!(lost["state"], "running");
 }
+
+/// The refusal is recorded although the caller's transaction, which enqueued the job, rolls back.
+#[tokio::test]
+async fn a_refusal_inside_a_callers_transaction_is_still_recorded() {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    use yorishiro::models::_entities::queue_job_lifecycles::{Column, Entity};
+    use yorishiro::workers::queue::QueuePolicy;
+
+    crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        ctx.shared_store
+            .remove::<std::sync::Arc<dyn QueuePolicy>>()
+            .expect("boot installs the edition's production policy");
+        let response = request
+            .post("/api/import-jobs")
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .text("")
+            .await;
+        assert!(
+            response.status_code().is_server_error(),
+            "{}",
+            response.text()
+        );
+        crate::requests::jobs::wait_until(
+            "the refusal is recorded",
+            Duration::from_secs(20),
+            || async {
+                Entity::find()
+                    .filter(Column::WorkspaceId.eq(tenant.workspace_id))
+                    .filter(Column::Status.eq("unavailable"))
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+                    .map(|_| ())
+            },
+        )
+        .await;
+    })
+    .await;
+}

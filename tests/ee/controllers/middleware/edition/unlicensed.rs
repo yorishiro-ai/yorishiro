@@ -349,7 +349,7 @@ async fn a_tools_cursor_outlives_the_licence() {
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         install_licence(&ctx, "pro");
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let list = async |cursor: Option<String>| {
             let params = cursor.map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));

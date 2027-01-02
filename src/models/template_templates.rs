@@ -118,7 +118,7 @@ pub fn shared_templates(ctx: &loco_rs::app::AppContext) -> Option<Condition> {
 
 /// A tenant sees its own templates, the official ones and whatever `shared` adds.
 /// The official templates are written complete, so every tenant sees them without a version.
-fn visible_to(tenant_id: Uuid, shared: Option<Condition>) -> Condition {
+pub(crate) fn visible_to(tenant_id: Uuid, shared: Option<Condition>) -> Condition {
     let visible = Condition::any()
         .add(Column::TenantId.eq(tenant_id))
         .add(Column::TenantId.eq(OFFICIAL_TENANT_ID));
@@ -423,8 +423,7 @@ pub async fn update_as(
         crate::models::iam::policy::Action::UpdateTemplateLibraryItem,
     )
     .await?;
-    let shared = shared_templates(ctx);
-    let template = update_template(&txn, actor.tenant_id, shared, template_id, input).await?;
+    let template = update_template(&txn, actor.tenant_id, template_id, input).await?;
     txn.commit().await.internal()?;
     Ok(template)
 }
@@ -474,7 +473,6 @@ pub(crate) async fn fork_as(
 pub async fn update_template(
     conn: &DatabaseTransaction,
     tenant_id: Uuid,
-    shared: Option<Condition>,
     template_id: Uuid,
     input: UpdateTemplateInput,
 ) -> Result<TemplateRecord, YorishiroError> {
@@ -486,17 +484,14 @@ pub async fn update_template(
         schema_schemas::metaschema::validate_definition(definition)?;
     }
 
-    if input.title.is_none()
+    let unchanged = input.title.is_none()
         && input.description.is_keep()
         && input.definition.is_none()
         && input.categories.is_none()
         && input.listing_description.is_keep()
         && input.listing_tags.is_none()
         && input.resource_tags.is_empty()
-        && input.locale.is_keep()
-    {
-        return get_template(conn, tenant_id, shared, template_id).await;
-    }
+        && input.locale.is_keep();
 
     let mut existing = Entity::find()
         .filter(Column::Id.eq(template_id))
@@ -507,6 +502,9 @@ pub async fn update_template(
         .ok_or_else(|| {
             YorishiroError::not_found(format!("template '{template_id}' was not found"))
         })?;
+    if unchanged {
+        return existing.try_into();
+    }
 
     let definition = input
         .definition

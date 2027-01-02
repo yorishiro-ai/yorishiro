@@ -673,7 +673,7 @@ pub(crate) async fn assert_template_shared(
         created.text()
     );
 
-    let session = initialize(request).await;
+    let session = initialize(request, api_key).await;
     let listed = call_tool(
         request,
         &session,

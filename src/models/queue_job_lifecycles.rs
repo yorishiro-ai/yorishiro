@@ -3,6 +3,7 @@
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 pub use crate::models::_entities::queue_job_lifecycles::{ActiveModel, Column, Entity, Model};
 use sea_orm::ActiveValue::Set;
+use sea_orm::Condition;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::Query;
 use sea_orm::{DatabaseTransaction, ExprTrait, PaginatorTrait, QuerySelect};
@@ -600,9 +601,9 @@ impl Entity {
         Ok(())
     }
 
-    /// Closes an in-flight delivery that failed before any attempt was admitted.
+    /// Closes an in-flight delivery that failed to be admitted, including a retry of an earlier attempt.
     ///
-    /// The filter keeps a concurrent admitted attempt intact. A failed lifecycle stays claimable, so a later provider retry can still run the job.
+    /// The status filter keeps a concurrent running attempt intact. A failed lifecycle stays claimable, so a later provider retry can still run the job.
     pub async fn fail_unadmitted(
         db: &impl ConnectionTrait,
         id: Uuid,
@@ -627,7 +628,12 @@ impl Entity {
                 LifecycleStatus::Queued.as_db_str(),
                 LifecycleStatus::Retrying.as_db_str(),
             ]))
-            .filter(Column::AdmittedAt.is_null())
+            // A retry still ahead has its own delivery, which must keep its deadline.
+            .filter(
+                Condition::any()
+                    .add(Column::RetryAt.is_null())
+                    .add(Column::RetryAt.lte(now)),
+            )
             .exec(db)
             .await?;
         if result.rows_affected == 1 {

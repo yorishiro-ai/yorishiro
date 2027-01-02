@@ -59,16 +59,20 @@ impl Entity {
                 ]
                 .iter()
                 .any(|kind| key.kind == kind.as_db_str());
-                let source = super::SessionSourceKind::of(key.session_source.as_deref())
-                    .is_some_and(|source| {
-                        matches!(
-                            source,
-                            super::SessionSourceKind::Password
-                                | super::SessionSourceKind::Browser
-                                | super::SessionSourceKind::McpOAuth
-                                | super::SessionSourceKind::RestOAuth
-                        )
-                    });
+                // A temporary key without a source is a direct sign-in too: SSO and setup issue those.
+                let source = (key.kind == super::CredentialKind::Temporary.as_db_str()
+                    && key.session_source.is_none())
+                    || super::SessionSourceKind::of(key.session_source.as_deref()).is_some_and(
+                        |source| {
+                            matches!(
+                                source,
+                                super::SessionSourceKind::Password
+                                    | super::SessionSourceKind::Browser
+                                    | super::SessionSourceKind::McpOAuth
+                                    | super::SessionSourceKind::RestOAuth
+                            )
+                        },
+                    );
                 sign_in && source
             })
             .ok_or(YorishiroError::Unauthenticated)?;
@@ -203,8 +207,8 @@ impl Entity {
             async |txn| {
                 Self::management_target(txn, actor, access_key_id).await?;
                 Self::delete_for_tenant(txn, actor.tenant_id, access_key_id).await?;
-                // Whatever the key issued ends with it, rather than at its own expiry.
-                Self::end_issued_by(txn, access_key_id).await?;
+                // Sessions already issued run to their expiry. Refresh tokens can never be used again, so they are not kept.
+                Self::delete_refresh_tokens(txn, access_key_id).await?;
                 crate::models::api_events::record(
                     actor,
                     crate::models::iam::policy::Action::DeleteAccessKey,
@@ -247,9 +251,6 @@ impl Entity {
                 }
                 if let Some(enabled) = change.enabled {
                     active.enabled = ActiveValue::Set(enabled);
-                    if !enabled {
-                        Self::end_issued_by(txn, access_key_id).await?;
-                    }
                 }
                 let updated = active.update(txn).await.map_err(|error| {
                     YorishiroError::not_found_on_missing(error, "access key was not found")
@@ -274,7 +275,7 @@ impl Entity {
         let key = Self::find_by_id(access_key_id)
             .filter(Column::TenantId.eq(actor.tenant_id))
             .filter(Column::RevokedAt.is_null())
-            // Sessions end by expiry or by ending what issued them, as in AWS.
+            // Sessions end by expiry or sign-out, as in AWS.
             .filter(Column::Kind.eq(super::CredentialKind::LongTerm.as_db_str()))
             .one(txn)
             .await

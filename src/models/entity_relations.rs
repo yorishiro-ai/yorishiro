@@ -82,6 +82,7 @@ pub struct RelationRecord {
 }
 
 /// Stored reference and verification metadata, preserved on import.
+/// Who verified a relation and when are not carried over, because a document could claim any of them.
 #[derive(Clone, Default)]
 pub(crate) struct RelationStamps {
     pub reference_version: Option<i32>,
@@ -89,9 +90,7 @@ pub(crate) struct RelationStamps {
     pub referenced_at: Option<DateTime<FixedOffset>>,
     /// Whether the exported reference was already stale when it was recorded.
     pub stale: bool,
-    pub verified_by: Option<Uuid>,
     pub verification_method: Option<String>,
-    pub verified_at: Option<DateTime<FixedOffset>>,
     pub doubt_after: Option<NaiveDate>,
     pub demotion_reason: Option<DemotionReason>,
     pub demoted_at: Option<DateTime<FixedOffset>>,
@@ -104,9 +103,7 @@ impl From<&RelationRecord> for RelationStamps {
             reference_updated_at: record.reference_updated_at,
             referenced_at: record.referenced_at,
             stale: record.stale,
-            verified_by: record.verified_by,
             verification_method: record.verification_method.clone(),
-            verified_at: record.verified_at,
             doubt_after: record.doubt_after,
             demotion_reason: record.demotion_reason,
             demoted_at: record.demoted_at,
@@ -347,6 +344,15 @@ async fn validate_relation_type(
         return Err(YorishiroError::RelationTypeMismatch { message });
     };
 
+    require_endpoint_types(relation_def, source, target, relation_type)
+}
+
+fn require_endpoint_types(
+    relation_def: &crate::models::schema_schemas::metaschema::RelationTypeDef,
+    source: &EntityRecord,
+    target: &EntityRecord,
+    relation_type: &str,
+) -> Result<(), YorishiroError> {
     if relation_def.source != source.entity_type || relation_def.target != target.entity_type {
         return Err(YorishiroError::RelationTypeMismatch {
             message: format!(
@@ -360,29 +366,57 @@ async fn validate_relation_type(
     Ok(())
 }
 
+/// Refuses a relation type that the active version dropped or redefined, even when the source entity is still on an older version.
+/// A workspace without an active schema has nothing newer to conform to.
+async fn require_in_active_schema(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    source: &EntityRecord,
+    target: &EntityRecord,
+    relation_type: &str,
+) -> Result<(), YorishiroError> {
+    // Locked, so an activation cannot drop the type between this check and the insert.
+    let active = match crate::models::schema_schemas::get_workspace_schema_locked(
+        conn,
+        workspace_id,
+    )
+    .await
+    {
+        Ok(active) => active,
+        Err(YorishiroError::NotFound { .. }) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let relation_def = active
+        .definition
+        .relation_types
+        .get(relation_type)
+        .ok_or_else(|| YorishiroError::RelationTypeMismatch {
+            message: format!(
+                "relation_type '{relation_type}' is not defined in the active schema version {}",
+                active.version
+            ),
+        })?;
+    require_endpoint_types(relation_def, source, target, relation_type)
+}
+
 /// Creates a new relation: verifies both the source and target entities exist and that `relation_type` matches the metaschema's source/target constraint, records a reference snapshot of the target, then persists it.
 pub async fn create(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     input: CreateRelationInput,
 ) -> Result<RelationRecord, YorishiroError> {
-    create_with_stamps(
-        conn,
-        workspace_id,
-        input,
-        RelationStatus::Active,
-        RelationStamps::default(),
-    )
-    .await
+    create_with_stamps(conn, workspace_id, input, RelationStatus::Active, None).await
 }
 
 /// Creates a relation while preserving exported reference/verification stamps.
+/// Without `stamps` the relation is new, so the active schema version must allow it too.
+/// An import passes them, because it restores relations made under older versions.
 pub(crate) async fn create_with_stamps(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     input: CreateRelationInput,
     status: RelationStatus,
-    stamps: RelationStamps,
+    stamps: Option<RelationStamps>,
 ) -> Result<RelationRecord, YorishiroError> {
     // Both endpoints are locked before they are read, in id order so two relations between the same pair cannot deadlock. A delete marks an endpoint under the same lock, so it cannot slip in between the existence check and the insert.
     let (first, second) = if input.source_id <= input.target_id {
@@ -397,6 +431,11 @@ pub(crate) async fn create_with_stamps(
     let source = entity_entities::get(conn, workspace_id, input.source_id).await?;
     let target = entity_entities::get(conn, workspace_id, input.target_id).await?;
     validate_relation_type(conn, workspace_id, &source, &target, &input.relation_type).await?;
+    if stamps.is_none() {
+        require_in_active_schema(conn, workspace_id, &source, &target, &input.relation_type)
+            .await?;
+    }
+    let stamps = stamps.unwrap_or_default();
 
     let properties = if Value::is_null(&input.properties) {
         json!({})
@@ -442,9 +481,7 @@ pub(crate) async fn create_with_stamps(
         reference_updated_at: ActiveValue::Set(reference_updated_at),
         reference_basis: ActiveValue::Set(reference_basis),
         referenced_at: ActiveValue::Set(referenced_at),
-        verified_by: ActiveValue::Set(stamps.verified_by),
         verification_method: ActiveValue::Set(stamps.verification_method),
-        verified_at: ActiveValue::Set(stamps.verified_at),
         doubt_after: ActiveValue::Set(stamps.doubt_after),
         demotion_reason: ActiveValue::Set(
             stamps
@@ -1233,6 +1270,7 @@ async fn neighbor_rows(
     if !sqlite {
         neighbors
             .order_by(Alias::new("relation_created_at"), Order::Desc)
+            .order_by(Alias::new("relation_id"), Order::Desc)
             .limit(limit.cast_unsigned());
         let query = Query::select()
             .column((Alias::new("n"), sea_orm::sea_query::Asterisk))
@@ -1251,6 +1289,7 @@ async fn neighbor_rows(
                 (Alias::new("n"), Alias::new("relation_created_at")),
                 Order::Desc,
             )
+            .order_by((Alias::new("n"), Alias::new("relation_id")), Order::Desc)
             .to_owned();
         return BatchNeighborRow::find_by_statement(conn.get_database_backend().build(&query))
             .all(conn)
@@ -1263,6 +1302,7 @@ async fn neighbor_rows(
             Func::cust(Alias::new("row_number")),
             WindowStatement::partition_by(Alias::new("pivot_id"))
                 .order_by(Alias::new("relation_created_at"), Order::Desc)
+                .order_by(Alias::new("relation_id"), Order::Desc)
                 .to_owned(),
             "position",
         )
@@ -1274,6 +1314,7 @@ async fn neighbor_rows(
         .and_where(Expr::col(Alias::new("position")).lte(limit))
         .order_by(Alias::new("pivot_id"), Order::Asc)
         .order_by(Alias::new("relation_created_at"), Order::Desc)
+        .order_by(Alias::new("relation_id"), Order::Desc)
         .to_owned();
     // A frontier can exceed SQLite's bind limit; SeaQuery safely renders typed UUID literals.
     BatchNeighborRow::find_by_statement(Statement::from_string(

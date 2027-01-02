@@ -384,7 +384,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
             "Resource":[format!("yrn:workspace:{}:{}", tenant, workspace)]}]});
         request.delete(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
-        let session = crate::controllers::mcp::initialize(&request).await;
+        let session = crate::controllers::mcp::initialize(&request, &iam_key).await;
         for explicit_deny in [false, true] {
             crate::requests::fixtures::replace_policy_document(&request, &format!("Bearer {iam_key}"), &policy_id, &undo_document).await;
             request.put(&attachment).add_header("Authorization", format!("Bearer {iam_key}"))

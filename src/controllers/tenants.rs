@@ -85,7 +85,7 @@ pub(crate) fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("DisableTenant"),
                     "disable_tenant",
-                    "Disable the current tenant, cancel its work and revoke all its credentials, including yours. No tool or API re-enables it. Data is kept, except workspace embedding provider keys.",
+                    "Disable the current tenant, cancel its work and revoke all its credentials, including yours. Only the tenant root can do this. No tool or API re-enables it; an operator can with the enable_tenant task. Data is kept, except workspace embedding provider keys.",
                 )
             }),
         )

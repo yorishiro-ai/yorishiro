@@ -122,7 +122,10 @@ impl WorkspaceTarget {
                     .await
                     .internal()?;
                 let among = async |action| {
-                    let permitted = read_workspaces(db, actor, action).await?;
+                    let permitted = match read_workspaces(db, actor, action).await {
+                        Err(YorishiroError::AccessDenied { .. }) => Vec::new(),
+                        permitted => permitted?,
+                    };
                     Ok::<Vec<_>, YorishiroError>(
                         workspaces
                             .iter()
@@ -315,31 +318,7 @@ pub(crate) struct IamEvaluation<'a> {
     root: bool,
     policies: Vec<crate::models::iam::policy::Policy>,
     policy_names: Vec<String>,
-    policy_ids: Vec<Uuid>,
     role: bool,
-}
-
-/// Rejects a caller that neither is the tenant root nor holds `AdministratorAccess`.
-/// Granting `AdministratorAccess` is the one grant that cannot exceed what the grantor already holds.
-pub(crate) async fn require_administrator(
-    txn: &DatabaseTransaction,
-    actor: &AuthContext,
-) -> Result<(), YorishiroError> {
-    let evaluation = IamEvaluation::load(txn, actor).await?;
-    if evaluation.holds_administrator_access() {
-        Ok(())
-    } else {
-        let principal = evaluation.principal_yrn().await;
-        tracing::warn!(
-            caller = %evaluation.current.yrn(),
-            principal = %principal,
-            "granting AdministratorAccess denied",
-        );
-        Err(YorishiroError::AccessDenied {
-            message: "granting AdministratorAccess requires holding AdministratorAccess".into(),
-            hint: "ask a tenant administrator to make this change".into(),
-        })
-    }
 }
 
 /// Evaluates a hypothetical request for `user_id`, or for the caller when it is absent, with the code real requests use.
@@ -388,12 +367,8 @@ pub(crate) async fn simulate_principal_policy(
                     "use the tenant YRN or * for tenant actions, and a workspace YRN or * for workspace actions",
                 ));
             }
-            if let Resource::Workspace { workspace_id, .. } = target
-                && crate::models::workspace_workspaces::get_workspace_tenant(&txn, workspace_id)
-                    .await?
-                    != tenant_id
-            {
-                return Err(YorishiroError::not_found("resource was not found"));
+            if let Resource::Workspace { workspace_id, .. } = target {
+                require_tenant_workspace(&txn, tenant_id, workspace_id).await?;
             }
             target
         }
@@ -453,8 +428,20 @@ impl<'a> IamEvaluation<'a> {
             }
             Ok(vec![workspace_id])
         } else {
-            self.workspace_ids(action).await
+            let workspaces = self.workspace_ids(action).await?;
+            // An empty list means "nothing to show", which only a caller allowed the action may be told.
+            if workspaces.is_empty() && !self.allows_anywhere(action) {
+                return Err(YorishiroError::AccessDenied {
+                    message: format!("no IAM policy allows {}", action.qualified()),
+                    hint: "request an applicable IAM policy grant".into(),
+                });
+            }
+            Ok(workspaces)
         }
+    }
+
+    fn allows_anywhere(&self, action: crate::models::iam::policy::Action) -> bool {
+        self.root || crate::models::iam::policy::Policy::allows_somewhere(&self.policies, action)
     }
     pub(crate) async fn workspace_ids(
         &self,
@@ -516,7 +503,6 @@ impl<'a> IamEvaluation<'a> {
                 |tenant, _| tenant == role.tenant_id,
             )?];
             let mut policy_names = vec![format!("IAM role {role_id}")];
-            let mut policy_ids = Vec::new();
             for policy in crate::models::iam_policies::Model::effective_for_role(
                 txn,
                 current.tenant_id,
@@ -526,7 +512,6 @@ impl<'a> IamEvaluation<'a> {
             {
                 policies.push(policy.parse(current.tenant_id)?);
                 policy_names.push(policy.name);
-                policy_ids.push(policy.id);
             }
             return Ok(Self {
                 txn,
@@ -534,7 +519,6 @@ impl<'a> IamEvaluation<'a> {
                 root: false,
                 policies,
                 policy_names,
-                policy_ids,
                 role: true,
             });
         }
@@ -548,11 +532,9 @@ impl<'a> IamEvaluation<'a> {
         };
         let mut policies = Vec::with_capacity(effective.len());
         let mut policy_names = Vec::with_capacity(effective.len());
-        let mut policy_ids = Vec::with_capacity(effective.len());
         for policy in effective {
             policies.push(policy.parse(current.tenant_id)?);
             policy_names.push(policy.name);
-            policy_ids.push(policy.id);
         }
         Ok(Self {
             txn,
@@ -560,17 +542,8 @@ impl<'a> IamEvaluation<'a> {
             root,
             policies,
             policy_names,
-            policy_ids,
             role: false,
         })
-    }
-
-    /// Whether the caller is the tenant root or holds the managed `AdministratorAccess`.
-    fn holds_administrator_access(&self) -> bool {
-        self.root
-            || self
-                .policy_ids
-                .contains(&crate::models::iam::builtin::administrator_access_id())
     }
 
     pub(crate) async fn require(

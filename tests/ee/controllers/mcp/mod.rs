@@ -9,11 +9,17 @@ use yorishiro::models::iam::policy::{Action, Service};
 async fn tool_names_match_the_policy_action_catalog() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let session = initialize(&request).await;
+        let tenant = crate::requests::fixtures::TestTenant::create(
+            &request,
+            &ctx,
+            crate::requests::fixtures::TenantArgs::default(),
+        )
+        .await;
+        let session = initialize(&request, &tenant.api_key).await;
         let response = mcp_call(
             &request,
             &session,
-            "",
+            &tenant.api_key,
             2,
             "tools/list",
             serde_json::json!({}),

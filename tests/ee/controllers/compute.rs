@@ -61,7 +61,7 @@ async fn prepare_workspace(
     reason = "The in-process test client is not Send"
 )]
 async fn enqueue_reindex(request: &TestServer, key: &str) -> Uuid {
-    let mcp = initialize(request).await;
+    let mcp = initialize(request, key).await;
     let job = crate::controllers::mcp::call_tool(
         request,
         &mcp,

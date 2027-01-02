@@ -2,11 +2,13 @@
 
 use futures::{StreamExt, stream};
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker};
+use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use super::embedding_sync::{EmbeddingSyncArgs, EmbeddingSyncWorker, WorkerClass};
 use super::reindex::{ReindexArgs, ReindexWorker};
 use super::target::WorkerTarget;
+use crate::controllers::middleware::access_log;
 use crate::models::queue_job_lifecycles::{Enqueue, Entity, LifecycleStatus};
 
 pub(super) fn embedding_spec(args: EmbeddingSyncArgs) -> loco_rs::Result<JobSpec> {
@@ -264,10 +266,7 @@ async fn resolve_target(
         Ok(target) => Ok(target),
         Err(error) => {
             let diagnostic = format!("worker target lookup failed: {error}");
-            match caller_txn {
-                Some(txn) => refuse(txn, spec, lifecycle_id, &diagnostic).await,
-                None => refuse(&ctx.db, spec, lifecycle_id, &diagnostic).await,
-            }
+            refuse(ctx, spec, lifecycle_id, &diagnostic, caller_txn.is_some()).await;
             tracing::error!(workspace_id = %spec.workspace_id, worker_class = class, error = %diagnostic, "queue dispatch refused because the worker target is unknown");
             Err(loco_rs::Error::Message(diagnostic))
         }
@@ -286,10 +285,7 @@ async fn dispatch_to_target(
         let policy = match super::queue::concurrency_for(ctx, spec.workspace_id, spec.class).await {
             Ok(policy) => policy,
             Err(error) => {
-                match caller_txn {
-                    Some(txn) => refuse(txn, &spec, lifecycle_id, &error).await,
-                    None => refuse(&ctx.db, &spec, lifecycle_id, &error).await,
-                }
+                refuse(ctx, &spec, lifecycle_id, &error, caller_txn.is_some()).await;
                 tracing::error!(workspace_id = %spec.workspace_id, worker_class = class, error = %error, "queue policy unavailable");
                 return Err(loco_rs::Error::Message(error));
             }
@@ -352,38 +348,55 @@ async fn dispatch_to_target(
 }
 
 /// Records a job that was refused before it reached the queue, so the refusal is visible next to the jobs that ran.
+///
+/// The record is written outside the caller's transaction, which the returned error rolls back.
+/// With `detached`, it is written in the background: on SQLite the caller's transaction holds the only write lock until it ends.
 async fn refuse(
-    db: &impl sea_orm::ConnectionTrait,
+    ctx: &AppContext,
     spec: &JobSpec,
     lifecycle_id: Uuid,
     diagnostic: &str,
+    detached: bool,
 ) {
-    if let Err(error) = Entity::record_enqueue(
-        db,
-        Enqueue {
-            id: lifecycle_id,
-            job_name: spec.job_name,
-            worker_class: spec.class,
-            workspace_id: Some(spec.workspace_id),
-            plan: None,
-            concurrency_key: Some(spec.class.as_db_str()),
-            concurrency_limit: Some(0),
-        },
-    )
-    .await
-    {
-        tracing::warn!(lifecycle_id = %lifecycle_id, error = %error, "refused job could not be recorded");
-        return;
+    let enqueue = Enqueue {
+        id: lifecycle_id,
+        job_name: spec.job_name,
+        worker_class: spec.class,
+        workspace_id: Some(spec.workspace_id),
+        plan: None,
+        concurrency_key: Some(spec.class.as_db_str()),
+        concurrency_limit: Some(0),
+    };
+    let db = ctx.db.clone();
+    let diagnostic = diagnostic.to_owned();
+    if !detached {
+        return record_refusal(db, enqueue, diagnostic).await;
     }
-    if let Err(error) = Entity::finish(
-        db,
-        lifecycle_id,
-        None,
-        LifecycleStatus::Unavailable,
-        Some(diagnostic),
-    )
-    .await
-    {
-        tracing::warn!(lifecycle_id = %lifecycle_id, error = %error, "unavailable job could not be closed");
+    // The spawned task does not inherit the request's identifiers, so they are carried over.
+    tokio::spawn(access_log::within_request(
+        access_log::current_request_id().unwrap_or_else(|| lifecycle_id.to_string()),
+        access_log::current_invoker(),
+        record_refusal(db, enqueue, diagnostic),
+    ));
+}
+
+async fn record_refusal(db: DatabaseConnection, enqueue: Enqueue<'static>, diagnostic: String) {
+    let lifecycle_id = enqueue.id;
+    // One transaction: a `queued` row with no job behind it would never be closed.
+    let written = async {
+        let txn = crate::db::begin_write(&db).await?;
+        Entity::record_enqueue(&txn, enqueue).await?;
+        Entity::finish(
+            &txn,
+            lifecycle_id,
+            None,
+            LifecycleStatus::Unavailable,
+            Some(&diagnostic),
+        )
+        .await?;
+        txn.commit().await
+    };
+    if let Err(error) = written.await {
+        tracing::warn!(lifecycle_id = %lifecycle_id, error = %error, "refused job could not be recorded");
     }
 }

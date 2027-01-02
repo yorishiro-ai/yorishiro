@@ -80,7 +80,7 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
             .add_header("Authorization", &bearer)
             .await;
         identity.assert_status_ok();
-        let mcp = initialize(&request).await;
+        let mcp = initialize(&request, &tenant.api_key).await;
         let caller = call_tool(
             &request,
             &mcp,
@@ -90,23 +90,13 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         )
         .await;
         assert_eq!(tool_result_json(&caller), identity.json::<Value>());
-        let bounded = request
+        let created = request
             .post("/api/access-keys")
             .add_header("Authorization", &bearer)
             .json(&json!({"resource_tags":{"Name":"outlives-exchange"}}))
             .await;
-        bounded.assert_status(StatusCode::CREATED);
-        // The new key cannot outlast the session that issued it.
-        let expires: chrono::DateTime<chrono::Utc> = bounded.json::<Value>()["expires_at"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert!(
-            expires
-                <= chrono::Utc::now()
-                    + chrono::Duration::seconds(i64::try_from(expires_in).unwrap() + 5)
-        );
+        created.assert_status(StatusCode::CREATED);
+        assert!(created.json::<Value>()["expires_at"].is_null());
         let denied = request
             .post("/auth/token")
             .add_header("Authorization", &bearer)
@@ -172,10 +162,6 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one key is disabled, deleted and its user removed in turn"
-)]
 async fn exchanged_tokens_follow_user_state_independently_of_the_issuing_key() {
     use crate::requests::fixtures::{
         TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
@@ -255,24 +241,20 @@ async fn exchanged_tokens_follow_user_state_independently_of_the_issuing_key() {
             .json(&json!({"enabled":false}))
             .await
             .assert_status_ok();
-        // Disabling the long-term key ends the temporary keys it issued at once, not at their own expiry.
+        // Disabling or deleting the long-term key stops new exchanges; sessions already issued run to their expiry.
         let child_identity = || {
             request
                 .get("/api/caller-identity")
                 .add_header("Authorization", &bearer)
         };
-        child_identity()
-            .await
-            .assert_status(StatusCode::UNAUTHORIZED);
+        child_identity().await.assert_status_ok();
         exchange().await.assert_status(StatusCode::UNAUTHORIZED);
         request
             .delete(&key_path)
             .add_header("Authorization", &root)
             .await
             .assert_status(StatusCode::NO_CONTENT);
-        child_identity()
-            .await
-            .assert_status(StatusCode::UNAUTHORIZED);
+        child_identity().await.assert_status_ok();
         exchange().await.assert_status(StatusCode::UNAUTHORIZED);
 
         request
@@ -314,12 +296,12 @@ async fn logout_revokes_only_the_presented_password_session_without_iam_grants()
         assert_eq!(row.session_issuer_key_id, None);
         let first = format!("Bearer {}", first["access_key"].as_str().unwrap());
         let second = format!("Bearer {}", second["access_key"].as_str().unwrap());
-        let legacy = format!("Bearer {}", issue_tenant_key(&ctx, tenant.tenant_id, member.id).await);
+        // A temporary key with no recorded source is a direct sign-in too, as SSO and setup issue.
+        let sourceless = format!("Bearer {}", issue_tenant_key(&ctx, tenant.tenant_id, member.id).await);
         let logout = |auth: &str| request.post("/auth/logout").add_header("Authorization", auth);
         let identity = |auth: &str| request.get("/api/caller-identity").add_header("Authorization", auth);
-        // A key that is not a recorded sign-in cannot sign out.
-        logout(&legacy).await.assert_status(StatusCode::UNAUTHORIZED);
-        identity(&legacy).await.assert_status_ok();
+        logout(&sourceless).await.assert_status(StatusCode::NO_CONTENT);
+        identity(&sourceless).await.assert_status(StatusCode::UNAUTHORIZED);
         identity(&first).await.assert_status_ok();
         logout(&first).await.assert_status(StatusCode::NO_CONTENT);
         identity(&first).await.assert_status(StatusCode::UNAUTHORIZED);
@@ -540,7 +522,7 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         let first_key = first["access_token"].as_str().unwrap();
         let identity = |key: &str| request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {key}"));
         assert_eq!(identity(first_key).await.json::<Value>()["user_id"], user_id);
-        let mcp = initialize(&request).await;
+        let mcp = initialize(&request, first_key).await;
         let caller = call_tool(&request, &mcp, first_key, "get_caller_identity", json!({})).await;
         assert_eq!(tool_result_json(&caller)["user_id"], user_id);
 
@@ -581,8 +563,10 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         request.post("/auth/logout").add_header("Authorization", format!("Bearer {second_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
         identity(second_key).await.assert_status(StatusCode::UNAUTHORIZED);
-        let revoked = call_tool(&request, &mcp, second_key, "get_caller_identity", json!({})).await;
-        assert_eq!(revoked["error"]["message"], "authentication failed");
+        request.post("/mcp").add_header("MCP-Session-Id", &mcp)
+            .add_header("Authorization", format!("Bearer {second_key}"))
+            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_caller_identity","arguments":{}}}))
+            .await.assert_status(StatusCode::UNAUTHORIZED);
         let pending = authorize(&second_cookie, &verifier).add_header("Sec-Fetch-Site", "same-origin").await;
         pending.assert_status_ok();
         let pending = pending.json::<Value>();
@@ -590,7 +574,7 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
             .add_header("Cookie", &second_cookie).await.assert_status(StatusCode::NO_CONTENT);
         exchange(pending["code"].as_str().unwrap(), &verifier).await.assert_status(StatusCode::UNAUTHORIZED);
 
-        // A session without a recorded source cannot sign out.
+        // A temporary session without a recorded source, as SSO and setup issue, signs out too.
         let legacy = request.post("/auth/tenant/login")
             .json(&json!({"tenant_id":tenant_id,"user_name":member["user_name"],"password":member["password"]}))
             .await.json::<Value>()["access_key"].as_str().unwrap().to_owned();
@@ -601,9 +585,9 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         row.session_source = Set(None);
         row.update(&ctx.db).await.unwrap();
         request.post("/auth/logout").add_header("Authorization", format!("Bearer {legacy}"))
-            .await.assert_status(StatusCode::UNAUTHORIZED);
+            .await.assert_status(StatusCode::NO_CONTENT);
         request.get("/api/caller-identity").add_header("Authorization", format!("Bearer {legacy}"))
-            .await.assert_status_ok();
+            .await.assert_status(StatusCode::UNAUTHORIZED);
     }).await;
 }
 

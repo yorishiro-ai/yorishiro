@@ -3,6 +3,7 @@
 #
 # The binary embeds production defaults; /etc/yorishiro/production.yaml states what differs from them.
 # Package operations preserve administrator configuration.
+# The file can hold credentials: create it as root:yorishiro with mode 0640, for example `install -m 0640 -o root -g yorishiro /dev/null /etc/yorishiro/production.yaml`.
 [Unit]
 Description=Yorishiro server
 After=network.target

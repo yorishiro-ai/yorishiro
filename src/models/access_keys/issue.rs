@@ -118,8 +118,7 @@ impl Entity {
         Ok((token, seconds))
     }
 
-    /// Issues a long-term key for an IAM user.
-    /// A delegated credential's expiry bounds the new key. A direct login session's does not.
+    /// Issues a long-term key for an IAM user. It has no expiry, whatever credential asked for it.
     pub(crate) async fn create_delegated_access_key(
         db: &DatabaseConnection,
         issuer: &AuthContext,
@@ -147,24 +146,6 @@ impl Entity {
         if Model::is_root_credential(&txn, issuer.access_key_id).await? {
             return Err(long_term_requires_iam_user());
         }
-        let issuer_key = Self::find_by_id(issuer.access_key_id)
-            .one(&txn)
-            .await
-            .internal()?
-            .ok_or(YorishiroError::Unauthenticated)?;
-        let source = super::SessionSourceKind::of(issuer_key.session_source.as_deref());
-        if source.is_some_and(super::SessionSourceKind::is_oauth) {
-            return Err(oauth_cannot_mint());
-        }
-        // Source-less temporary credentials issued before session sources also represent direct sign-in.
-        let direct_login = source == Some(super::SessionSourceKind::Password)
-            || (source.is_none() && issuer_key.kind == CredentialKind::Temporary.as_db_str());
-        // A delegated credential bounds the new key; a direct login session does not.
-        let expires_at = if direct_login {
-            None
-        } else {
-            issuer_key.expires_at
-        };
         let count = Self::find()
             .filter(Column::TenantId.eq(issuer.tenant_id))
             .filter(Column::UserId.eq(user_id))
@@ -195,7 +176,6 @@ impl Entity {
             secret_ciphertext: ActiveValue::Set(super::secret::encrypt(&plaintext)?),
             kind: ActiveValue::Set(CredentialKind::LongTerm.as_db_str().into()),
             resource_tags: ActiveValue::Set(tags),
-            expires_at: ActiveValue::Set(expires_at),
             ..Default::default()
         }
         .insert(&txn)
@@ -255,13 +235,6 @@ async fn insert_session(
         id: key.id,
         plaintext,
     })
-}
-
-fn oauth_cannot_mint() -> YorishiroError {
-    YorishiroError::AccessDenied {
-        message: "an OAuth session cannot create a long-term access key".into(),
-        hint: "sign in with a password or an existing access key to create one".into(),
-    }
 }
 
 fn long_term_requires_iam_user() -> YorishiroError {

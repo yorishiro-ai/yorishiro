@@ -845,3 +845,50 @@ async fn importing_a_blank_upstream_is_refused() {
     })
     .await;
 }
+
+/// An import may carry keys an earlier version of the schema declared, but no key that no version declares.
+#[tokio::test]
+async fn importing_accepts_only_keys_some_schema_version_declares() {
+    use serde_json::json;
+    use yorishiro::models::transfer::import::import_jsonl;
+
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let schema_id = uuid::Uuid::new_v4();
+        let now = chrono::Utc::now();
+        let schema = |version: i32, status: &str, fields: serde_json::Value| {
+            json!({"kind":"schema", "record":{
+                "schema_id":schema_id, "tenant_id":tenant.tenant_id, "workspace_id":tenant.workspace_id,
+                "name":"keys-test", "version":version,
+                "definition":{"name":"keys-test","entity_types":{"note":{"fields":fields}},"relation_types":{}},
+                "status":status, "origin_template_id":null, "origin_status":"detached",
+                "origin_snapshot":null, "origin_updated_at":null, "created_at":now
+            }})
+        };
+        let old = schema(
+            1,
+            "archived",
+            json!({"title":{"type":"string"},"old":{"type":"string"}}),
+        );
+        let new = schema(2, "active", json!({"title":{"type":"string"}}));
+        for (key, accepted) in [("old", true), ("bogus", false)] {
+            let entity = json!({"kind":"entity", "record":{
+                "entity_id":uuid::Uuid::new_v4(), "workspace_id":tenant.workspace_id,
+                "schema_id":schema_id, "schema_version":2, "entity_type":"note",
+                "data":{"title":"first", key:"value"}, "created_at":now, "updated_at":now
+            }});
+            let txn = ctx.db.begin().await.unwrap();
+            let result = import_jsonl(
+                &txn,
+                tenant.tenant_id,
+                tenant.workspace_id,
+                None,
+                format!("{old}\n{new}\n{entity}\n").as_bytes(),
+            )
+            .await;
+            // Dropping `txn` rolls the import back before the next case.
+            assert_eq!(result.is_ok(), accepted, "{key}");
+        }
+    })
+    .await;
+}

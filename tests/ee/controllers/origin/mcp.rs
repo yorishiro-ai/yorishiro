@@ -20,7 +20,7 @@ async fn mcp_origin_tools_disappear_with_rest_when_same_session_licence_state_is
             ..
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = issue_access_key(&ctx, workspace_id, owner_id).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &key).await;
 
         let licensed = mcp_call(&request, &session, &key, 2, "tools/list", json!({})).await;
         let licensed_tools = tool_inventory(&licensed);
@@ -139,7 +139,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             .await;
         assert_eq!(update.status_code(), StatusCode::OK, "{}", update.text());
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &read_key).await;
         let changes = crate::controllers::mcp::call_tool(
             &request,
             &session,
@@ -265,7 +265,7 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
                 .await
                 .assert_status_ok();
         }
-        let session = initialize(&request).await;
+        let session = initialize(&request, &schema_key).await;
         let all = crate::controllers::mcp::call_tool(
             &request,
             &session,

@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{Arc, LazyLock, Mutex, PoisonError},
     time::Duration,
 };
@@ -39,6 +39,16 @@ fn is_public(address: IpAddr) -> bool {
                 || (first == 100 && (64..128).contains(&second)))
         }
         IpAddr::V6(v6) => {
+            // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) reach the IPv4 address they embed.
+            let octets = v6.octets();
+            let embedded = |at: usize| {
+                is_public(Ipv4Addr::from(std::array::from_fn(|n| octets[at + n])).into())
+            };
+            match v6.segments() {
+                [0x64, 0xff9b, 0, 0, 0, 0, _, _] => return embedded(12),
+                [0x2002, ..] => return embedded(2),
+                _ => {}
+            }
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -98,6 +108,8 @@ pub(crate) fn tenant_client(timeout: Duration, allowed: &[IpNet]) -> reqwest::Cl
             reqwest::Client::builder()
                 .timeout(timeout)
                 .redirect(reqwest::redirect::Policy::none())
+                // A proxy from the environment would resolve the name itself and bypass the address check.
+                .no_proxy()
                 .dns_resolver(Arc::new(PublicOnly {
                     allowed: allowed.into(),
                 }))

@@ -10,7 +10,7 @@ pub type BoxResult<T> = Result<T, BoxError>;
 
 /// Every application-level error that flows to an HTTP response or tool result.
 ///
-/// Adding a variant requires two things: a variant in this enum and a matching arm in `YorishiroErrorCode::from_variant`.  A new variant without a code fails to compile.
+/// Adding a variant requires two things: a variant in this enum and a matching arm in `YorishiroError::code`. A new variant without an arm fails to compile.
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum YorishiroError {

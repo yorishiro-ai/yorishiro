@@ -81,7 +81,7 @@ impl Start {
     }
 }
 
-/// Whether a failed admission is worth retrying: the database was busy, not the request invalid.
+/// Marks the lifecycle of a delivery that could not be admitted as failed.
 async fn close_failed_delivery(
     db: &DatabaseConnection,
     id: Uuid,

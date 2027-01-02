@@ -25,7 +25,6 @@ struct Row {
     template_id: Uuid,
     template_title: String,
     changed_at: DateTime<Utc>,
-    origin_updated_at: Option<DateTime<Utc>>,
     template_definition: sea_orm::prelude::Json,
 }
 
@@ -44,6 +43,7 @@ pub(crate) async fn list_for_actor(
 ) -> Result<Vec<UpstreamChange>, YorishiroError> {
     use crate::models::_entities::{schema_schemas as schema, template_templates as template};
     use crate::models::iam::{access::read_workspaces, policy::Action};
+    use crate::models::template_templates as templates;
     use std::collections::HashMap;
     let workspaces = read_workspaces(&ctx.db, actor, Action::ListSchemaUpstreamChanges).await?;
     let rows = schema::Entity::find()
@@ -55,7 +55,6 @@ pub(crate) async fn list_for_actor(
         .column_as(template::Column::Id, "template_id")
         .column_as(template::Column::Title, "template_title")
         .column_as(template::Column::UpdatedAt, "changed_at")
-        .column(schema::Column::OriginUpdatedAt)
         .column_as(template::Column::Definition, "template_definition")
         .join(
             JoinType::InnerJoin,
@@ -66,6 +65,11 @@ pub(crate) async fn list_for_actor(
         )
         .filter(schema::Column::WorkspaceId.is_in(workspaces.iter().copied()))
         .filter(schema::Column::TenantId.eq(actor.tenant_id))
+        // A template made private again is no longer the caller's to read.
+        .filter(templates::visible_to(
+            actor.tenant_id,
+            templates::shared_templates(ctx),
+        ))
         .filter(schema::Column::Status.eq(SchemaStatus::Active.as_db_str()))
         .filter(schema::Column::OriginStatus.eq(SchemaOriginStatus::Linked.as_db_str()))
         .filter(schema::Column::OriginUpdatedAt.is_null())
@@ -113,7 +117,6 @@ pub(crate) async fn list_for_actor(
                 template_id: row.template_id,
                 template_title: row.template_title,
                 changed_at: row.changed_at,
-                pending_notification: row.origin_updated_at.is_none(),
                 summary,
                 blocked,
             })

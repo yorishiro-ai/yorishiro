@@ -11,7 +11,7 @@ async fn mcp_caller_identity_matches_rest_without_secrets() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = issue_access_key(&ctx, tenant.workspace_id, tenant.owner_id).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let rest = request
             .get("/api/caller-identity")
             .add_header("Authorization", format!("Bearer {key}"))
@@ -75,7 +75,7 @@ async fn viewer_discovery_agrees_across_login_rest_and_mcp() {
         let key = issue_access_key(&ctx, tenant.workspace_id, user.id).await;
         let discovery_key = crate::requests::fixtures::try_issue_login(
             &ctx.db, tenant.tenant_id, Some(user.id)).await.unwrap().plaintext;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let denied = call_tool(&request, &session, &discovery_key, "discover_workspaces", serde_json::json!({}))
         .await;
         assert_eq!(denied["result"]["isError"], true);

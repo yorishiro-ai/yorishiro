@@ -11,7 +11,7 @@ use yorishiro::models::iam::policy::Action;
 async fn the_prompts_are_listed_and_filled() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,
             &session,
@@ -107,7 +107,7 @@ async fn tools_list_pages_by_cursor_without_gaps() {
         #[cfg(feature = "enterprise")]
         crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let mut names = Vec::new();
         let mut cursor = None;
@@ -165,7 +165,7 @@ async fn recommended_permission_documents_are_accepted_as_policies() {
         let root =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         for (index, profile) in ["memory_operation", "template_reader"]
             .into_iter()
             .enumerate()

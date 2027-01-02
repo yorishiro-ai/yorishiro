@@ -14,7 +14,7 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
 
         let user = tool_result_json(
             &call_tool(
@@ -163,7 +163,7 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
 async fn a_member_without_policies_cannot_read_users() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let service = fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         let denied = call_tool(
             &request,

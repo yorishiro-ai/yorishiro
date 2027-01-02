@@ -110,7 +110,7 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/access-keys")
         .add(
             "/",
-            aide::axum::routing::post_with(create, |op| super::mcp::document_tool(op.id("CreateAccessKey"), "create_access_key", "Issue a long-term key for the calling IAM user. A user holds at most two, counting disabled and expired ones. The secret is returned once. The tenant root and OAuth sessions cannot issue one. A key issued from an expiring credential expires with it, except after a password sign-in.")),
+            aide::axum::routing::post_with(create, |op| super::mcp::document_tool(op.id("CreateAccessKey"), "create_access_key", "Issue a long-term key for the calling IAM user. A user holds at most two, counting disabled and expired ones. The secret is returned once. The tenant root cannot issue one. The key has no expiry.")),
         )
         .add(
             "/",
@@ -118,10 +118,10 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::patch_with(update, |op| super::mcp::document_tool(op.id("UpdateAccessKey"), "update_access_key", "Change a long-term key's tags or enabled flag. Disabling it also ends the sessions issued from it, and enabling it again does not restore them. Revoked keys cannot be changed.")),
+            aide::axum::routing::patch_with(update, |op| super::mcp::document_tool(op.id("UpdateAccessKey"), "update_access_key", "Change a long-term key's tags or enabled flag. Sessions already issued from it keep working until they expire. Revoked keys cannot be changed.")),
         )
         .add(
             "/{access_key_id}",
-            aide::axum::routing::delete_with(delete, |op| super::mcp::document_tool(op.id("DeleteAccessKey"), "delete_access_key", "Permanently delete a long-term access key. It stops authenticating and the sessions issued from it end.")),
+            aide::axum::routing::delete_with(delete, |op| super::mcp::document_tool(op.id("DeleteAccessKey"), "delete_access_key", "Permanently delete a long-term access key. It stops authenticating. Sessions already issued from it keep working until they expire.")),
         )
 }

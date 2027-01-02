@@ -14,10 +14,8 @@ use serde_json::json;
 
 use crate::controllers::ApiError;
 use crate::controllers::auth::{token_error, token_error_response};
-use crate::controllers::middleware::access_log::oauth_check;
-use crate::controllers::middleware::auth::{
-    RequestAuth, approve_caller, header_pairs, web_session_actor,
-};
+use crate::controllers::middleware::access_log::{oauth_check, rejected_credential};
+use crate::controllers::middleware::auth::{RequestAuth, approve_caller, web_session_actor};
 use crate::data::settings::{McpClientNote, McpOAuth};
 use crate::error::YorishiroError;
 use crate::models::access_keys::{Entity, OAuthAudience, PresentedCredential};
@@ -82,8 +80,7 @@ impl OAuth {
         })
     }
 
-    pub(super) fn mount(self, router: Router, transport: Router) -> Router {
-        let state = Arc::new(self);
+    pub(super) fn mount(state: Arc<Self>, router: Router) -> Router {
         let oauth = Router::new()
             .route(
                 "/.well-known/oauth-protected-resource",
@@ -103,63 +100,10 @@ impl OAuth {
             .nest("/auth/rest", grant_routes(OAuthAudience::Rest))
             .route("/auth/mcp/register", post(registration::register))
             .route("/auth/rest/register", post(registration::register));
-        let oauth = oauth.with_state(Arc::clone(&state));
-        // With OAuth on, a request that names neither a credential nor a session is challenged so a client can discover how to sign in.
-        // An expired or invalid MCP session is challenged here too: a JSON-RPC error inside a 200 would not start the client's reauthorization.
-        let app = state.ctx.clone();
-        let transport = transport.layer(axum::middleware::from_fn(
-            move |request: axum::extract::Request, next: axum::middleware::Next| {
-                let oauth = Arc::clone(&state);
-                let app = app.clone();
-                async move {
-                    let headers = request.headers();
-                    let Some(target) = oauth.target(headers,request.uri()) else { return StatusCode::BAD_REQUEST.into_response(); };
-                    let challenge = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",target.trim_end_matches("/mcp"));
-                    let token = match crate::controllers::middleware::auth::extract_credential(headers) {
-                        Some(PresentedCredential::Bearer(value)) if value.starts_with("YSIA") || value.starts_with("YSMC") => Some(value.to_owned()),
-                        _ => None,
-                    };
-                    let pairs = header_pairs(headers).unwrap_or_default();
-                    let named = headers.contains_key(header::AUTHORIZATION)
-                        || headers.contains_key("mcp-session-id");
-                    if let Some(token) = token {
-                        let Some(authenticator) = app
-                            .shared_store
-                            .get::<Arc<dyn crate::controllers::middleware::auth::Authenticator>>()
-                        else {
-                            return challenge_response(&challenge);
-                        };
-                        let outcome = authenticator
-                            .authenticate(
-                                &app,
-                                &PresentedCredential::Bearer(&token)
-                                    .for_mcp(),
-                                crate::controllers::middleware::auth::PresentedRequest::from_headers(
-                                    &pairs,
-                                ),
-                            )
-                            .await;
-                        // Only an unusable credential starts reauthorization; the tool layer reports header and internal errors.
-                        if let Ok(actor) = &outcome {
-                            match Entity::check_resource(&app.db, actor.access_key_id, Some(target)).await {
-                                Ok(()) => (),
-                                Err(YorishiroError::Unauthenticated) => return challenge_response(&challenge),
-                                Err(error) => return ApiError(error).into_response(),
-                            }
-                        } else if matches!(outcome, Err(YorishiroError::Unauthenticated)) {
-                            return challenge_response(&challenge);
-                        }
-                    } else if !named {
-                        return challenge_response(&challenge);
-                    }
-                    next.run(request).await
-                }
-            },
-        ));
-        router.nest("/mcp", transport).merge(oauth)
+        router.merge(oauth.with_state(state))
     }
 
-    fn target(&self, headers: &HeaderMap, uri: &axum::http::Uri) -> Option<&str> {
+    pub(super) fn target(&self, headers: &HeaderMap, uri: &axum::http::Uri) -> Option<&str> {
         if !self.explicit {
             return Some(&self.resources[0]);
         }
@@ -254,7 +198,7 @@ fn grant_routes(audience: OAuthAudience) -> Router<Arc<OAuth>> {
         .layer(Extension(audience))
 }
 
-fn challenge_response(challenge: &str) -> Response {
+pub(super) fn challenge_response(challenge: &str) -> Response {
     let mut response = StatusCode::UNAUTHORIZED.into_response();
     if let Ok(value) = HeaderValue::from_str(challenge) {
         response
@@ -559,7 +503,10 @@ async fn browser_client(
         .await
     {
         Ok(actor) => actor,
-        Err(error) => return Err(token_failure(&error)),
+        Err(error) => {
+            rejected_credential(&oauth.ctx.db, &credential).await;
+            return Err(token_failure(&error));
+        }
     };
     body.client_id = Some(id.to_owned());
     Ok(Some(format!("iam:{}", actor.access_key_id)))
@@ -693,7 +640,10 @@ async fn exchange_client_credentials(
         .await
     {
         Ok(caller) => caller,
-        Err(error) => return token_failure(&error),
+        Err(error) => {
+            rejected_credential(&oauth.ctx.db, &credential).await;
+            return token_failure(&error);
+        }
     };
     match Entity::exchange_long_term_key(
         &oauth.ctx.db,

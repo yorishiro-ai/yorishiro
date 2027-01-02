@@ -51,7 +51,7 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
         entity_embeddings::maintain_workspace_indexes(&ctx.db)
             .await
             .unwrap();
-        let session = initialize(&request).await;
+        let session = initialize(&request, &setup.api_key).await;
         for (phase, background) in [(0, 0.001_f32), (1, -0.001_f32)] {
             let mut vector = vec![background; 4000];
             vector[1] = 1.0;
@@ -113,7 +113,7 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
         )
         .await;
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &setup.api_key).await;
         let found = call_tool(
             &request,
             &session,
@@ -269,7 +269,7 @@ async fn batch_read_cross_search_and_embedding_health() {
         let other_ids =
             crate::requests::jobs::embedded_notes(&request, &ctx, &other, &["beta plan"]).await;
         let member = issue_access_key(&ctx, first, other.owner_id).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &setup.api_key).await;
         let call = async |key: &str, tool: &str, arguments: Value| {
             tool_result_json(&call_tool(&request, &session, key, tool, arguments).await)
         };

@@ -12,6 +12,7 @@ use axum::http::{
 use loco_rs::app::AppContext;
 
 use crate::controllers::ApiError;
+use crate::controllers::middleware::access_log;
 use crate::controllers::middleware::auth::{RequestAuth, extract_credential};
 use crate::controllers::openapi::Routes;
 use crate::data::tenant_policy;
@@ -21,7 +22,7 @@ use crate::dtos::auth::{
 };
 use crate::error::YorishiroError;
 use crate::models::access_keys::{CreatedTenantAccessKey, PresentedCredential, SessionSource};
-use crate::models::{tenancy, user_users};
+use crate::models::{api_events, tenancy, user_users};
 
 type LoginResult = (HeaderMap, Json<LoginResponse>);
 
@@ -87,6 +88,7 @@ async fn signup(
         resource_tags,
     )
     .await?;
+    access_log::attributed(Ok(Some(tenant_id)));
 
     Ok(Created(SignupResponse {
         user_id: user.id,
@@ -100,6 +102,7 @@ async fn root_login(
     State(ctx): State<AppContext>,
     Json(body): Json<RootLoginRequest>,
 ) -> Result<LoginResult, ApiError> {
+    access_log::attributed(api_events::tenant_of_email(&ctx.db, &body.email).await);
     let user = user_users::verify_login(&ctx.db, &body.email, &body.password)
         .await?
         .ok_or(YorishiroError::Unauthenticated)?;
@@ -111,6 +114,7 @@ async fn tenant_login(
     Json(body): Json<TenantLoginRequest>,
 ) -> Result<LoginResult, ApiError> {
     let tenant_id = body.tenant_id;
+    access_log::attributed(api_events::existing_tenant(&ctx.db, tenant_id).await);
     let user = user_users::verify_tenant_login(&ctx.db, tenant_id, &body.user_name, &body.password)
         .await?
         .ok_or(YorishiroError::Unauthenticated)?;

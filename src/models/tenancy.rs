@@ -192,7 +192,9 @@ pub(crate) async fn setup_first_account(
         ));
     }
     let txn = crate::db::begin_write(db).await.internal()?;
-    crate::db::lock_for_update(&txn, "setup").await.internal()?;
+    crate::db::lock_for_update(&txn, "create_tenant")
+        .await
+        .internal()?;
     if tenant_tenants::count_tenants(&txn).await? > 0 {
         return Err(YorishiroError::Conflict {
             message: "this deployment has already been set up".into(),

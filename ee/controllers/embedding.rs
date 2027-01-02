@@ -4,9 +4,11 @@
 //! A workspace with none configured keeps using the deployment default, so an existing deployment is unaffected until an operator sets one.
 
 use crate::controllers::ApiError;
+use crate::controllers::middleware::access_log::noted;
 use crate::controllers::openapi::Routes;
 use crate::edition::ee::controllers::middleware::auth::WorkspaceAuthenticated;
 use crate::error::YorishiroError;
+use crate::models::iam::policy::Action;
 use axum::Json;
 use axum::extract::State;
 use loco_rs::app::AppContext;
@@ -21,6 +23,10 @@ async fn set_embedding_key(
     Json(body): Json<SetEmbeddingKeyRequest>,
 ) -> Result<axum::response::NoContent, ApiError> {
     workspace_embedding_keys::configure(&ctx, &auth_ctx, body).await?;
+    noted(
+        Action::UpdateWorkspaceEmbeddingProvider,
+        &serde_json::json!({"workspace_id": auth_ctx.workspace_id}),
+    );
     Ok(axum::response::NoContent)
 }
 

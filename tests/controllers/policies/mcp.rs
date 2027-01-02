@@ -13,7 +13,7 @@ async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp()
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let document = fixtures::policy_document("Allow", &["iam:ListGroups"], &["*".to_owned()]);
         let created = request
             .post("/api/policies")

@@ -6,6 +6,7 @@
 mod controllers;
 mod data;
 mod db;
+mod dtos;
 #[cfg(feature = "enterprise")]
 mod ee;
 mod error;

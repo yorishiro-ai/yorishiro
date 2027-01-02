@@ -12,8 +12,6 @@ use crate::models::_entities::{
 
 const DISABLED_REASON: &str = "tenant disabled";
 
-const DELETE_GRACE_PERIOD: chrono::Duration = chrono::Duration::days(7);
-
 /// A secret-free snapshot, not approval for a later destructive operation.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct RetirementInventory {
@@ -33,7 +31,7 @@ pub struct RetirementInventory {
     pub relations: u64,
     pub schemas: u64,
     pub templates: u64,
-    /// Root accounts are always retained, including those belonging to no other tenant; users bound to this tenant are deleted with it.
+    /// The root account and the users bound to this tenant are deleted with it.
     pub identity_policy: &'static str,
 }
 
@@ -57,7 +55,7 @@ pub async fn inventory_as(
 /// Confirmation names the tenant UUID, not a workspace or a mutable display name.
 ///
 /// # Errors
-/// Rejects unauthorized credentials, mismatched confirmation and infrastructure tenants.
+/// Rejects callers other than the tenant root, mismatched confirmation and infrastructure tenants.
 /// Database failures roll back disablement, key revocation, work cancellation and audit together.
 pub async fn disable_as(
     db: &sea_orm::DatabaseConnection,
@@ -78,6 +76,13 @@ pub async fn disable_as(
         crate::models::iam::policy::Action::DisableTenant,
     )
     .await?;
+    // Disabling locks the root out too, so no one else may do it.
+    if !crate::models::access_keys::Model::is_root_credential(&txn, actor.access_key_id).await? {
+        return Err(YorishiroError::AccessDenied {
+            message: "only the tenant root can disable the tenant".into(),
+            hint: "sign in as the tenant root".into(),
+        });
+    }
     disable_in_transaction(&txn, actor.tenant_id, actor.user_id).await?;
     txn.commit().await.internal()
 }
@@ -103,6 +108,40 @@ pub async fn disable_by_operator(
         .await
         .internal()?;
     disable_in_transaction(&txn, tenant_id, None).await?;
+    txn.commit().await.internal()
+}
+
+/// Re-enables a disabled tenant and cancels a scheduled deletion, using a trusted operator identity connection.
+/// Revoked keys, cancelled jobs and removed embedding provider keys stay gone.
+///
+/// # Errors
+/// Rejects mismatched, infrastructure and missing targets and propagates database failures.
+pub async fn enable_by_operator(
+    db: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+    confirmed_tenant_id: Uuid,
+) -> Result<(), YorishiroError> {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    if tenant_id != confirmed_tenant_id || tenant_id == super::INFRASTRUCTURE_TENANT_ID {
+        return Err(YorishiroError::invalid_input(
+            "tenant enablement confirmation does not match the target",
+            "confirm the non-infrastructure tenant UUID explicitly",
+        ));
+    }
+    let txn = crate::db::begin_write(db).await.internal()?;
+    crate::db::lock_tenant_membership(&txn, tenant_id)
+        .await
+        .internal()?;
+    super::Model::find_by_id(&txn, tenant_id).await?;
+    super::ActiveModel {
+        id: Set(tenant_id),
+        disabled_at: Set(None),
+        delete_scheduled_at: Set(None),
+        ..Default::default()
+    }
+    .update(&txn)
+    .await
+    .internal()?;
     txn.commit().await.internal()
 }
 
@@ -159,7 +198,7 @@ async fn disable_in_transaction(
 }
 
 /// Irreversibly removes a disabled tenant using a trusted operator identity connection.
-/// Root user accounts and durable retirement evidence are retained; users bound to the tenant are deleted with it.
+/// The root account and the users bound to the tenant are deleted with it; durable retirement evidence is retained.
 ///
 /// # Errors
 /// Rejects unconfirmed, active or infrastructure tenants and unresolved external forks.
@@ -213,43 +252,6 @@ pub async fn delete_by_operator(
     txn.commit().await.internal()
 }
 
-pub(crate) async fn root_deleted(
-    txn: &sea_orm::DatabaseTransaction,
-    tenant_id: Uuid,
-    deleted_user_id: Uuid,
-) -> Result<crate::models::user_users::DeletionOutcome, YorishiroError> {
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-    let tenant = super::Model::find_by_id(txn, tenant_id).await?;
-    if tenant.disabled_at.is_some() {
-        delete_disabled_in(txn, tenant_id).await?;
-        return Ok(crate::models::user_users::DeletionOutcome::TenantDeleted { tenant_id });
-    }
-    let due = crate::data::time::database_instant(crate::data::time::now() + DELETE_GRACE_PERIOD);
-    super::ActiveModel {
-        id: Set(tenant_id),
-        delete_scheduled_at: Set(Some(due)),
-        ..Default::default()
-    }
-    .update(txn)
-    .await
-    .internal()?;
-    crate::models::tenant_retirement_events::ActiveModel {
-        tenant_id: Set(tenant_id),
-        actor_user_id: Set(Some(deleted_user_id)),
-        action: Set("delete_scheduled".into()),
-        ..Default::default()
-    }
-    .insert(txn)
-    .await
-    .internal()?;
-    Ok(
-        crate::models::user_users::DeletionOutcome::TenantDeletionScheduled {
-            tenant_id,
-            delete_scheduled_at: due,
-        },
-    )
-}
-
 pub async fn reap_due(
     db: &sea_orm::DatabaseConnection,
     now: chrono::DateTime<chrono::Utc>,
@@ -283,11 +285,13 @@ pub async fn reap_due(
             .await
             .internal()?;
         let outcome = async {
+            // Read again under the lock: enabling the tenant cancels a schedule this run already picked up.
             if super::Entity::find_by_id(tenant_id)
                 .one(&txn)
                 .await
                 .internal()?
-                .is_none()
+                .and_then(|tenant| tenant.delete_scheduled_at)
+                .is_none_or(|due| due.to_utc() > now)
             {
                 return Ok(false);
             }
@@ -390,6 +394,8 @@ async fn delete_disabled_in(
         .exec(txn)
         .await
         .internal()?;
+    let root = root_account(txn, tenant_id).await?;
+    // The root row references the membership row, so it comes off before the tenant cascade.
     crate::models::iam_tenant_roots::Entity::delete_by_id(tenant_id)
         .exec(txn)
         .await
@@ -398,6 +404,12 @@ async fn delete_disabled_in(
         .exec(txn)
         .await
         .internal()?;
+    if let Some(root) = root {
+        crate::models::user_users::Entity::delete_by_id(root.id)
+            .exec(txn)
+            .await
+            .internal()?;
+    }
     crate::models::tenant_retirement_events::ActiveModel {
         tenant_id: Set(tenant_id),
         actor_user_id: Set(None),
@@ -488,7 +500,27 @@ async fn cancel_work(
     Ok(())
 }
 
-/// Inventories one tenant without changing credentials, memberships, jobs or data.
+/// The tenant's root account.
+///
+/// # Errors
+/// Propagates database failures.
+pub async fn root_account(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+) -> Result<Option<crate::models::user_users::Model>, YorishiroError> {
+    let Some(root) = crate::models::iam_tenant_roots::Entity::find_by_id(tenant_id)
+        .one(conn)
+        .await
+        .internal()?
+    else {
+        return Ok(None);
+    };
+    crate::models::user_users::Entity::find_by_id(root.user_id)
+        .one(conn)
+        .await
+        .internal()
+}
+
 /// The tenant's workspace ids, and how many schema forks of those workspaces belong to other tenants.
 async fn workspace_scope(
     conn: &impl ConnectionTrait,
@@ -512,6 +544,7 @@ async fn workspace_scope(
     Ok((workspace_ids, external_workspace_forks))
 }
 
+/// Inventories one tenant without changing credentials, memberships, jobs or data.
 /// This operator entry point requires a trusted identity connection, not a tenant-scoped pool.
 ///
 /// # Errors
@@ -592,6 +625,6 @@ pub async fn inventory(
         relations,
         schemas,
         templates,
-        identity_policy: "retain_root_accounts_delete_tenant_users",
+        identity_policy: "delete_root_and_tenant_users",
     })
 }

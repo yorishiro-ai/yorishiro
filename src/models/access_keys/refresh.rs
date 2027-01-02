@@ -79,7 +79,7 @@ impl Entity {
         }
     }
 
-    /// Records the long-term key a connection was made as, so ending the key ends the credential however its issuer links are cleaned up.
+    /// Records the long-term key a connection was made as, whose expiry bounds the connection and whose deletion removes its refresh tokens.
     pub(super) async fn tie_to_key(
         txn: &sea_orm::DatabaseTransaction,
         id: Uuid,
@@ -94,14 +94,14 @@ impl Entity {
         Ok(())
     }
 
-    /// Ends everything a long-term key issued: its direct children and every credential tied to it as an OAuth connection.
-    pub(crate) async fn end_issued_by(
+    /// Deletes the refresh tokens of the OAuth connections made as a long-term key; the sessions already issued run to their expiry.
+    pub(crate) async fn delete_refresh_tokens(
         txn: &impl sea_orm::ConnectionTrait,
         key_id: Uuid,
     ) -> Result<(), YorishiroError> {
-        Self::delete_descendants(txn, key_id).await?;
         Self::delete_many()
             .filter(Column::OauthKeyId.eq(key_id))
+            .filter(Column::Kind.eq(CredentialKind::McpRefresh.as_db_str()))
             .exec(txn)
             .await
             .internal()?;

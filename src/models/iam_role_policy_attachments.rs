@@ -55,13 +55,9 @@ impl Model {
             actor,
             crate::models::iam::policy::Action::AttachRolePolicy,
             async |txn| {
-                let policy =
-                    crate::models::iam_policies::Model::find(txn, actor.tenant_id, policy_id)
-                        .await?
-                        .or_not_found("role or IAM policy was not found")?;
-                if policy.is_administrator_access() {
-                    crate::models::iam::access::require_administrator(txn, actor).await?;
-                }
+                crate::models::iam_policies::Model::find(txn, actor.tenant_id, policy_id)
+                    .await?
+                    .or_not_found("role or IAM policy was not found")?;
                 Self::add(txn, actor.tenant_id, role_id, policy_id).await?;
                 crate::models::api_events::record(
                     actor,

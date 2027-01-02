@@ -22,6 +22,7 @@ async fn list_api_events(
             request_id: input.request_id.as_deref(),
             correlation_id: input.correlation_id.as_deref(),
             resource: input.resource.as_deref(),
+            before: input.before,
         },
     )
     .await?;
@@ -51,9 +52,9 @@ pub(crate) fn routes() -> Routes {
             "/api/api-events",
             aide::axum::routing::get_with(list_api_events, |op| {
                 super::mcp::document_tool(
-                    op.id("ListApiEvents").description("List the tenant's audit trail: REST and MCP calls, background jobs and CLI tasks."),
+                    op.id("ListApiEvents").description("List the tenant's audit trail, newest first: REST and MCP calls, background jobs and CLI tasks. Narrow it with limit and the filters. For the next page, pass the last api_event_id as before; offset would repeat rows as new calls are recorded."),
                     "list_api_events",
-                    "List the tenant's audit trail: REST and MCP calls, background jobs and CLI tasks.",
+                    "List the tenant's audit trail, newest first: REST and MCP calls, background jobs and CLI tasks. Narrow it with limit and the filters. For the next page, pass the last api_event_id as before; offset would repeat rows as new calls are recorded.",
                 )
             }),
         )

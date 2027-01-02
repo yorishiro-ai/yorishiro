@@ -9,7 +9,7 @@ impl Task for ReadAuditEvents {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "read_audit_events".into(),
-            detail: "Print API trail rows as JSON lines: tenant_id:<uuid|none> [limit:<n>]; reads rows of retired tenants and rows no tenant owns".into(),
+            detail: "Print API trail rows as JSON lines: tenant_id:<uuid|none> [limit:<n>] [before:<api_event_id>]; newest first, at most 200 per run, and before continues with older rows; reads rows of retired tenants and rows no tenant owns".into(),
         }
     }
 
@@ -23,7 +23,13 @@ impl Task for ReadAuditEvents {
         if limit > max {
             return Err(Error::Message(format!("limit is at most {max}")));
         }
-        for row in rows(&ctx.db, vars.cli_arg("tenant_id")?, limit).await? {
+        let before = vars
+            .cli
+            .get("before")
+            .map(|raw| raw.parse::<Uuid>())
+            .transpose()
+            .map_err(|_| Error::Message("before is not an api_event_id".into()))?;
+        for row in rows(&ctx.db, vars.cli_arg("tenant_id")?, limit, before).await? {
             println!(
                 "{}",
                 serde_json::to_string(&crate::dtos::iam::ApiEventRecord::from(row))?
@@ -33,11 +39,12 @@ impl Task for ReadAuditEvents {
     }
 }
 
-/// The newest trail rows of one tenant, or of no tenant when `scope` is `none`.
+/// The newest trail rows of one tenant, or of no tenant when `scope` is `none`, older than `before` when given.
 pub async fn rows(
     db: &DatabaseConnection,
     scope: &str,
     limit: u64,
+    before: Option<Uuid>,
 ) -> Result<Vec<crate::models::api_events::Model>> {
     let tenant_id = if scope == "none" {
         None
@@ -48,7 +55,7 @@ pub async fn rows(
                 .map_err(|_| Error::Message("tenant_id is a UUID or none".into()))?,
         )
     };
-    crate::models::api_events::Model::list_for_operator(db, tenant_id, limit)
+    crate::models::api_events::Model::list_for_operator(db, tenant_id, limit, before)
         .await
         .map_err(Error::wrap)
 }

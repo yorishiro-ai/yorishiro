@@ -1,15 +1,15 @@
 //! The durable, append-only trail of every REST request and MCP call.
 //!
 //! A write leaves a `started` row once it has an identity, before it runs.
-//! Every call leaves a `completed` row when it ends. The rows of one call share a `request_id`.
+//! Every call leaves a `completed` row when it ends, unless it is anonymous and no tenant can be resolved for it: those go to the log only. The rows of one call share a `request_id`.
 //! A `started` row with no `completed` row marks a write that was interrupted, and whose it was.
 //! The application only appends and lists rows.
 //! They hold identifiers and outcomes only: no credentials, bodies, query values or tool arguments.
 
 pub use crate::models::_entities::api_events::{ActiveModel, Entity, Model};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, entity::prelude::*,
+    ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, DbBackend, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait, entity::prelude::*,
 };
 
 use crate::error::{ResultExt, YorishiroError};
@@ -70,6 +70,7 @@ pub(crate) struct Filter<'a> {
     pub request_id: Option<&'a str>,
     pub correlation_id: Option<&'a str>,
     pub resource: Option<&'a str>,
+    pub before: Option<Uuid>,
 }
 
 /// What a call is, known before it is authenticated.
@@ -299,17 +300,27 @@ impl JobEnd {
 
 impl Model {
     /// Lists the newest rows for an operator, including rows whose tenant no longer exists.
+    /// `before` names a row of the same tenant, and only the rows older than it are returned.
     pub async fn list_for_operator(
         db: &DatabaseConnection,
         tenant_id: Option<Uuid>,
         limit: u64,
+        before: Option<Uuid>,
     ) -> Result<Vec<Self>, DbErr> {
         use crate::models::_entities::api_events::Column;
 
         let scope =
             tenant_id.map_or_else(|| Column::TenantId.is_null(), |id| Column::TenantId.eq(id));
-        Entity::find()
-            .filter(scope)
+        let mut query = Entity::find().filter(scope.clone());
+        if let Some(before) = before {
+            let row = Entity::find_by_id(before)
+                .filter(scope)
+                .one(db)
+                .await?
+                .ok_or_else(|| DbErr::RecordNotFound("before names no trail row".into()))?;
+            query = query.filter(older_than(&row));
+        }
+        query
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)
             .limit(limit)
@@ -329,7 +340,8 @@ impl Model {
             access,
             policy::{Action, Resource},
         };
-        let txn = crate::db::begin_write(db).await.internal()?;
+        // A listing writes nothing, so it must not hold SQLite's write lock while it reads the whole trail.
+        let txn = db.begin().await.internal()?;
         access::require_iam_action(
             &txn,
             actor,
@@ -340,6 +352,15 @@ impl Model {
         )
         .await?;
         let mut query = Entity::find().filter(Column::TenantId.eq(actor.tenant_id));
+        if let Some(before) = filter.before {
+            let row = Entity::find_by_id(before)
+                .filter(Column::TenantId.eq(actor.tenant_id))
+                .one(&txn)
+                .await
+                .internal()?
+                .ok_or_else(|| YorishiroError::not_found("api event was not found"))?;
+            query = query.filter(older_than(&row));
+        }
         if let Some(request_id) = filter.request_id {
             query = query.filter(Column::RequestId.eq(request_id));
         }
@@ -371,6 +392,19 @@ impl Model {
     }
 }
 
+/// The rows that sort after `row` in a newest-first listing.
+fn older_than(row: &Model) -> Condition {
+    use crate::models::_entities::api_events::Column;
+
+    Condition::any()
+        .add(Column::CreatedAt.lt(row.created_at))
+        .add(
+            Condition::all()
+                .add(Column::CreatedAt.eq(row.created_at))
+                .add(Column::Id.lt(row.id)),
+        )
+}
+
 /// Notes an IAM or tenant change on the call that made it, so its completed row names what changed.
 pub(crate) fn record(
     actor: &AuthContext,
@@ -396,85 +430,172 @@ pub(crate) async fn purge_before(
         .rows_affected)
 }
 
-/// Records one task run as a single completed row: who ran it, what ran and how it ended.
-pub(crate) async fn record_task(
-    db: &DatabaseConnection,
-    name: &str,
+/// One task run in the trail: a writing run leaves a `started` row before it runs, and every run leaves a `completed` row.
+pub(crate) struct TaskRun {
+    request_id: String,
+    name: String,
     identity: TrailIdentity,
     read_only: bool,
-    failure: Option<&loco_rs::Error>,
-    arguments: &std::collections::BTreeMap<String, String>,
-    latency_ms: i64,
-) -> Result<(), DbErr> {
-    let workspace_id = arguments
-        .get("workspace_id")
-        .and_then(|raw| Uuid::parse_str(raw).ok());
-    // A workspace names the tenant that owns it, so an explicit tenant_id cannot override it.
-    let id = |key: &str| arguments.get(key).and_then(|raw| Uuid::parse_str(raw).ok());
-    let tenant_id = if let Some(workspace_id) = workspace_id {
-        crate::models::workspace_workspaces::Entity::find_by_id(workspace_id)
-            .one(db)
-            .await?
-            .map(|workspace| workspace.tenant_id)
-    } else if let (None, Some(user_id)) = (id("tenant_id"), id("user_id")) {
-        // The tenant root has no home tenant on its user row, so the membership names it.
-        crate::models::tenant_memberships::Entity::find()
-            .filter(crate::models::_entities::tenant_memberships::Column::UserId.eq(user_id))
-            .one(db)
-            .await?
-            .map(|membership| membership.tenant_id)
-    } else {
-        id("tenant_id")
-    };
-    // Only UUID `*_id` arguments are kept, so the trail names what the task acted on without holding content.
-    let values = arguments
-        .iter()
-        .map(|(key, value)| (key.as_str(), serde_json::Value::String(value.clone())))
-        .collect::<Vec<_>>();
-    let mut request_parameters = identifiers(values.iter().map(|(key, value)| (*key, value)));
-    // A maintenance mode is one of a few fixed words, so keeping it cannot hold content.
-    if let Some(mode) = arguments
-        .get("mode")
-        .filter(|mode| MaintenanceMode::from_db_str(mode).is_some())
-    {
-        request_parameters["mode"] = mode.as_str().into();
+    tenant_id: Option<Uuid>,
+    workspace_id: Option<Uuid>,
+    parameters: serde_json::Value,
+}
+
+impl TaskRun {
+    /// Resolves what the run acts on before it runs, since a deletion removes the rows that name the tenant.
+    pub(crate) async fn new(
+        db: &DatabaseConnection,
+        name: &str,
+        identity: TrailIdentity,
+        read_only: bool,
+        arguments: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Self, DbErr> {
+        let id = |key: &str| arguments.get(key).and_then(|raw| Uuid::parse_str(raw).ok());
+        let workspace_id = id("workspace_id");
+        // A workspace names the tenant that owns it, so an explicit tenant_id cannot override it.
+        let tenant_id = if let Some(workspace_id) = workspace_id {
+            crate::models::workspace_workspaces::Entity::find_by_id(workspace_id)
+                .one(db)
+                .await?
+                .map(|workspace| workspace.tenant_id)
+        } else if let (None, Some(user_id)) = (id("tenant_id"), id("user_id")) {
+            // The tenant root has no home tenant on its user row, so the membership names it.
+            tenant_of_user(db, user_id).await?
+        } else {
+            id("tenant_id")
+        };
+        // Only UUID `*_id` arguments are kept, so the trail names what the task acted on without holding content.
+        let values = arguments
+            .iter()
+            .map(|(key, value)| (key.as_str(), serde_json::Value::String(value.clone())))
+            .collect::<Vec<_>>();
+        let mut parameters = identifiers(values.iter().map(|(key, value)| (*key, value)));
+        // A maintenance mode is one of a few fixed words, so keeping it cannot hold content.
+        if let Some(mode) = arguments
+            .get("mode")
+            .filter(|mode| MaintenanceMode::from_db_str(mode).is_some())
+        {
+            parameters["mode"] = mode.as_str().into();
+        }
+        Ok(Self {
+            request_id: crate::db::new_id().to_string(),
+            name: name.to_owned(),
+            identity,
+            read_only,
+            tenant_id,
+            workspace_id,
+            parameters,
+        })
     }
-    let request_id = crate::db::new_id().to_string();
-    let caller = if identity == TrailIdentity::Operator {
-        format!("yrn:yorishiro:operator/{}", crate::data::env::operator())
-    } else {
-        format!("yrn:yorishiro:service/{name}")
-    };
-    let row = ActiveModel {
-        correlation_id: Set(request_id.clone()),
-        request_id: Set(request_id),
-        phase: Set(TrailPhase::Completed.as_db_str().to_owned()),
-        transport: Set(TrailTransport::Task.as_db_str().to_owned()),
-        event_name: Set(name.to_owned()),
-        read_only: Set(read_only),
-        user_agent: Set(String::new()),
-        identity_type: Set(identity.as_db_str().to_owned()),
-        caller: Set(Some(caller)),
-        resources: Set(serde_json::json!([])),
-        request_parameters: Set(request_parameters),
-        tenant_id: Set(tenant_id),
-        workspace_id: Set(workspace_id),
-        permissions: Set(serde_json::json!([])),
-        outcome: Set(Some(
-            if failure.is_none() {
-                TrailOutcome::Success
-            } else {
-                TrailOutcome::Failed
-            }
-            .as_db_str()
-            .to_owned(),
-        )),
-        // The task's own message can carry what it was given, so the trail keeps only that it failed.
-        error_code: Set(failure.map(|_| "task_failed".to_owned())),
-        latency_ms: Set(Some(latency_ms)),
-        ..Default::default()
-    };
-    row.insert(db).await.map(|_| ())
+
+    fn row(&self, phase: TrailPhase) -> ActiveModel {
+        let caller = if self.identity == TrailIdentity::Operator {
+            format!("yrn:yorishiro:operator/{}", crate::data::env::operator())
+        } else {
+            format!("yrn:yorishiro:service/{}", self.name)
+        };
+        ActiveModel {
+            correlation_id: Set(self.request_id.clone()),
+            request_id: Set(self.request_id.clone()),
+            phase: Set(phase.as_db_str().to_owned()),
+            transport: Set(TrailTransport::Task.as_db_str().to_owned()),
+            event_name: Set(self.name.clone()),
+            read_only: Set(self.read_only),
+            user_agent: Set(String::new()),
+            identity_type: Set(self.identity.as_db_str().to_owned()),
+            caller: Set(Some(caller)),
+            resources: Set(serde_json::json!([])),
+            request_parameters: Set(self.parameters.clone()),
+            tenant_id: Set(self.tenant_id),
+            workspace_id: Set(self.workspace_id),
+            permissions: Set(serde_json::json!([])),
+            ..Default::default()
+        }
+    }
+
+    /// Records that a writing run is about to start, so an interrupted run is still in the trail.
+    pub(crate) async fn started(&self, db: &DatabaseConnection) -> Result<(), DbErr> {
+        if self.read_only {
+            return Ok(());
+        }
+        self.row(TrailPhase::Started).insert(db).await.map(|_| ())
+    }
+
+    pub(crate) async fn completed(
+        &self,
+        db: &DatabaseConnection,
+        failure: Option<&loco_rs::Error>,
+        latency_ms: i64,
+    ) -> Result<(), DbErr> {
+        ActiveModel {
+            outcome: Set(Some(
+                if failure.is_none() {
+                    TrailOutcome::Success
+                } else {
+                    TrailOutcome::Failed
+                }
+                .as_db_str()
+                .to_owned(),
+            )),
+            // The task's own message can carry what it was given, so the trail keeps only that it failed.
+            error_code: Set(failure.map(|_| "task_failed".to_owned())),
+            latency_ms: Set(Some(latency_ms)),
+            ..self.row(TrailPhase::Completed)
+        }
+        .insert(db)
+        .await
+        .map(|_| ())
+    }
+}
+
+async fn tenant_of_user(db: &DatabaseConnection, user_id: Uuid) -> Result<Option<Uuid>, DbErr> {
+    Ok(crate::models::tenant_memberships::Entity::find()
+        .filter(crate::models::_entities::tenant_memberships::Column::UserId.eq(user_id))
+        .one(db)
+        .await?
+        .map(|membership| membership.tenant_id))
+}
+
+/// The tenant that issued the key with this public identifier, whether or not the key still works.
+pub(crate) async fn tenant_of_key_id(
+    db: &DatabaseConnection,
+    key_id: &str,
+) -> Result<Option<Uuid>, DbErr> {
+    Ok(crate::models::access_keys::Entity::find()
+        .filter(crate::models::_entities::access_keys::Column::KeyPrefix.eq(key_id))
+        .one(db)
+        .await?
+        .map(|key| key.tenant_id))
+}
+
+/// The tenant a root sign-in by email is aimed at.
+pub(crate) async fn tenant_of_email(
+    db: &DatabaseConnection,
+    email: &str,
+) -> Result<Option<Uuid>, DbErr> {
+    use crate::models::_entities::user_users::Column;
+    use sea_orm::sea_query::{ExprTrait, Func};
+    // The same match as the sign-in: a root account has no home tenant, and email case does not matter.
+    let user = crate::models::user_users::Entity::find()
+        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(email.trim().to_lowercase()))
+        .filter(Column::TenantId.is_null())
+        .one(db)
+        .await?;
+    match user {
+        Some(user) => tenant_of_user(db, user.id).await,
+        None => Ok(None),
+    }
+}
+
+/// `tenant_id` when such a tenant exists, so a made-up identifier names nobody's trail.
+pub(crate) async fn existing_tenant(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+) -> Result<Option<Uuid>, DbErr> {
+    Ok(crate::models::tenant_tenants::Entity::find_by_id(tenant_id)
+        .one(db)
+        .await?
+        .map(|tenant| tenant.id))
 }
 
 /// Reduces named values to what the trail may keep: UUIDs under `*_id` keys and the paging numbers.

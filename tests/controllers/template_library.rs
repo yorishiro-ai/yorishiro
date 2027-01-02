@@ -358,3 +358,39 @@ async fn the_observation_records_template_keeps_unsettled_things_visible() {
     })
     .await;
 }
+
+/// A PATCH that changes nothing must not read a template the caller does not own.
+#[tokio::test]
+async fn an_empty_update_returns_only_an_owned_template() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
+        let auth = format!("Bearer {key}");
+        let official = yorishiro::models::template_templates::seed_official_library(&ctx.db)
+            .await
+            .unwrap()[0]
+            .id;
+        request
+            .patch(&format!("/api/template-library/{official}"))
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({}))
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+
+        let created = request
+            .post("/api/template-library")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"title":"mine","definition":note_definition()}))
+            .await;
+        created.assert_status(StatusCode::CREATED);
+        let id = created.json::<serde_json::Value>()["template_id"].clone();
+        let response = request
+            .patch(&format!("/api/template-library/{}", id.as_str().unwrap()))
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({}))
+            .await;
+        response.assert_status_ok();
+        assert_eq!(response.json::<serde_json::Value>()["title"], "mine");
+    })
+    .await;
+}

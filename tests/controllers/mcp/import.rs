@@ -17,7 +17,7 @@ async fn mcp_import_rolls_back_prior_records_when_a_later_line_is_invalid() {
             api_key: schema_key,
             ..
         } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &schema_key).await;
         let schema_id = Uuid::new_v4();
         let jsonl = format!(
             "{}\nnot-json\n",

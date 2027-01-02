@@ -95,3 +95,28 @@ async fn listing_workspaces_resolves_embedding_metadata_once() {
     )
     .await;
 }
+
+/// A failed lookup must not present the deployment's model as the workspace's own.
+#[cfg(feature = "enterprise")]
+#[tokio::test]
+async fn listing_workspaces_reports_a_failed_embedding_lookup() {
+    use sea_orm::ConnectionTrait;
+
+    boot_request_with::<App, _, _>(&[], |request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
+                .await;
+        ctx.db
+            .execute_unprepared("DROP TABLE workspace_embedding_keys")
+            .await
+            .unwrap();
+        request
+            .get("/api/workspaces")
+            .add_header("Authorization", format!("Bearer {key}"))
+            .await
+            .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    })
+    .await;
+}

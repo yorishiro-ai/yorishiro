@@ -4,19 +4,21 @@ use std::collections::BTreeMap;
 
 use crate::error::OptionExt;
 use loco_rs::hash;
+use sea_orm::sea_query::{Expr, Func};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
 };
 use sea_orm::{Condition, QuerySelect};
 
-use super::{ActiveModel, Entity, Model};
+use super::{ActiveModel, Entity, Model, normalize_email, validate_email};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::tenant_memberships as memberships;
 use crate::models::_entities::user_users::Column;
 
 /// # Errors
-/// Rejects mismatched confirmation, weak passwords, non-root or passwordless accounts and missing, ambiguous or disabled tenant memberships.
-/// Password and key changes roll back together if persistence fails.
+/// Rejects mismatched confirmation, weak passwords, non-root accounts and missing, ambiguous or disabled tenant memberships.
+/// A root that signed up through SSO gets its first password here.
+/// Keys and sessions already issued to the account keep working.
 pub async fn reset_root_password_by_operator(
     db: &sea_orm::DatabaseConnection,
     user_id: uuid::Uuid,
@@ -75,9 +77,9 @@ pub async fn reset_root_password_by_operator(
         .await
         .internal()?
         .or_not_found("user not found")?;
-    if user.tenant_id.is_some() || user.password_hash.is_none() {
+    if user.tenant_id.is_some() {
         return Err(YorishiroError::Conflict {
-            message: "password recovery requires an existing password-bearing root account".into(),
+            message: "password recovery requires an existing root account".into(),
         });
     }
     let mut active: ActiveModel = user.into();
@@ -86,36 +88,19 @@ pub async fn reset_root_password_by_operator(
         .update(&txn)
         .await
         .map_err(|error| YorishiroError::not_found_on_missing(error, "user was not found"))?;
-    crate::models::access_keys::Entity::revoke_matching(
-        &txn,
-        Condition::all().add(crate::models::_entities::access_keys::Column::UserId.eq(user_id)),
-    )
-    .await?;
     txn.commit().await.internal()?;
     Ok(())
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DeletionOutcome {
-    Deleted,
-    TenantDeletionScheduled {
-        tenant_id: uuid::Uuid,
-        delete_scheduled_at: chrono::DateTime<chrono::FixedOffset>,
-    },
-    TenantDeleted {
-        tenant_id: uuid::Uuid,
-    },
 }
 
 /// Deletes an account with a trusted operator identity.
 ///
 /// # Errors
-/// Rejects a mismatched confirmation or a non-root account with a remaining membership.
+/// Rejects a mismatched confirmation, a tenant root and an account with a remaining membership.
 pub async fn delete_by_operator(
     db: &sea_orm::DatabaseConnection,
     user_id: uuid::Uuid,
     confirmed_user_id: uuid::Uuid,
-) -> Result<DeletionOutcome, YorishiroError> {
+) -> Result<(), YorishiroError> {
     if user_id != confirmed_user_id {
         return Err(YorishiroError::Conflict {
             message: "confirmed_user_id must match user_id".into(),
@@ -148,40 +133,27 @@ pub async fn delete_by_operator(
         .one(&txn)
         .await
         .internal()?;
-    let Some(membership) = membership else {
-        // Revoke before ON DELETE SET NULL can detach user attribution from authenticating keys.
-        crate::models::access_keys::Entity::revoke_matching(
-            &txn,
-            Condition::all().add(crate::models::_entities::access_keys::Column::UserId.eq(user_id)),
-        )
-        .await?;
-        Entity::delete_by_id(user_id).exec(&txn).await.internal()?;
-        txn.commit().await.internal()?;
-        return Ok(DeletionOutcome::Deleted);
-    };
-    let tenant_id = membership.tenant_id;
-    if !crate::models::iam_tenant_roots::Model::contains(&txn, tenant_id, user_id).await? {
-        return Err(YorishiroError::Conflict {
-            message: format!(
+    if let Some(membership) = membership {
+        let tenant_id = membership.tenant_id;
+        let message = if crate::models::iam_tenant_roots::Model::contains(&txn, tenant_id, user_id)
+            .await?
+        {
+            format!("the root of tenant {tenant_id} cannot be deleted; delete the tenant instead")
+        } else {
+            format!(
                 "remove the user's membership in tenant {tenant_id} before deleting the account"
-            ),
-        });
+            )
+        };
+        return Err(YorishiroError::Conflict { message });
     }
-    // The root row references the membership row, so it comes off first; the cascade then removes the membership.
-    crate::models::iam_tenant_roots::Entity::delete_by_id(tenant_id)
-        .exec(&txn)
-        .await
-        .internal()?;
-    let outcome =
-        crate::models::tenant_tenants::retirement::root_deleted(&txn, tenant_id, user_id).await?;
+    // Revoke before ON DELETE SET NULL can detach user attribution from authenticating keys.
     crate::models::access_keys::Entity::revoke_matching(
         &txn,
         Condition::all().add(crate::models::_entities::access_keys::Column::UserId.eq(user_id)),
     )
     .await?;
     Entity::delete_by_id(user_id).exec(&txn).await.internal()?;
-    txn.commit().await.internal()?;
-    Ok(outcome)
+    txn.commit().await.internal()
 }
 
 /// Applies a partial profile update to a user of `tenant_id`.
@@ -264,6 +236,8 @@ pub(crate) async fn find_in_tenant(
 /// Creates a human user account.
 /// The password is hashed with `loco_rs::hash` (Argon2id) before ever reaching the database.
 ///
+/// The email is stored trimmed and lowercased.
+///
 /// Creates the user row only; `tenancy::register_member` composes account creation and membership in a caller-owned transaction.
 pub async fn create_user(
     conn: &impl ConnectionTrait,
@@ -271,22 +245,37 @@ pub async fn create_user(
     password: &str,
     resource_tags: serde_json::Value,
 ) -> Result<Model, YorishiroError> {
+    let email = normalize_email(email);
+    validate_email(&email)?;
     validate_password(password)?;
+    let duplicate = || format!("a user with email '{email}' already exists");
+    // Rows stored before emails were lowercased are not covered by the unique index.
+    if find_by_email(&email).one(conn).await.internal()?.is_some() {
+        return Err(YorishiroError::Conflict {
+            message: duplicate(),
+        });
+    }
     let password_hash = hash_blocking(password).await?;
 
     let active = ActiveModel {
-        email: ActiveValue::Set(Some(email.to_string())),
+        email: ActiveValue::Set(Some(email.clone())),
         password_hash: ActiveValue::Set(Some(password_hash)),
         resource_tags: ActiveValue::Set(resource_tags),
         ..Default::default()
     };
 
-    active.insert(conn).await.map_err(|err| {
-        YorishiroError::conflict_on_unique(
-            err,
-            format!("a user with email '{email}' already exists"),
-        )
-    })
+    active
+        .insert(conn)
+        .await
+        .map_err(|err| YorishiroError::conflict_on_unique(err, duplicate()))
+}
+
+/// Matches a normalized email against stored ones ignoring case.
+fn find_by_email(email: &str) -> sea_orm::Select<Entity> {
+    Entity::find().filter(sea_orm::sea_query::ExprTrait::eq(
+        Func::lower(Expr::col(Column::Email)),
+        email,
+    ))
 }
 
 /// Verifies an email/password pair against the stored Argon2id hash, returning the matching root user on success.
@@ -296,8 +285,7 @@ pub(crate) async fn verify_login(
     email: &str,
     password: &str,
 ) -> Result<Option<Model>, YorishiroError> {
-    let user = Entity::find()
-        .filter(Column::Email.eq(email))
+    let user = find_by_email(&normalize_email(email))
         .filter(Column::TenantId.is_null())
         .one(conn)
         .await
@@ -396,7 +384,7 @@ pub(crate) async fn create_tenant_user(
     })
 }
 
-/// Replaces a tenant-bound user's password and revokes every key issued to them.
+/// Replaces a tenant-bound user's password; keys and sessions already issued keep working.
 ///
 /// # Errors
 /// Rejects a weak password and users that are not bound to `tenant_id`.
@@ -419,11 +407,5 @@ pub(crate) async fn reset_tenant_password(
         .update(conn)
         .await
         .map_err(|error| YorishiroError::not_found_on_missing(error, "user was not found"))?;
-    crate::models::access_keys::Entity::revoke_matching(
-        conn,
-        Condition::all()
-            .add(crate::models::_entities::access_keys::Column::TenantId.eq(tenant_id))
-            .add(crate::models::_entities::access_keys::Column::UserId.eq(user_id)),
-    )
-    .await
+    Ok(())
 }

@@ -972,7 +972,7 @@ async fn schema_fork_tools_match_rest_and_enforce_workspace_scope() {
         crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let tenant_admin_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let source = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&fixtures::task_management()).await;
         source.assert_status(StatusCode::CREATED);
         let source: Value = source.json();

@@ -100,3 +100,21 @@ async fn first_oauth_login_creates_a_tenant_root_without_a_workspace() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_row_without_an_issuer_is_adopted_only_by_the_same_email() {
+    boot_request::<App, _, _>(|_request, ctx| async move {
+        // A tenant cap of one turns "not adopted, so provision anew" into an error.
+        let sign_in =
+            |issuer, email| find_or_create(&ctx.db, issuer, "shared-subject", email, None, Some(1));
+        let old = sign_in("oidc", Some("owner@example.com"))
+            .await
+            .expect("a row as written before issuers were stored");
+        let issuer = "https://issuer.example";
+        assert!(sign_in(issuer, None).await.is_err());
+        assert!(sign_in(issuer, Some("other@example.com")).await.is_err());
+        let adopted = sign_in(issuer, Some("Owner@Example.com")).await.unwrap();
+        assert_eq!(adopted, old);
+    })
+    .await;
+}

@@ -83,6 +83,7 @@ Once the licence lapses, new work from every workspace targets shared compute, s
 | Other tenants' community templates in the template library | Hidden | Hidden | Visible |
 
 SQLite limits both builds to one tenant.
+Raising the tenant cap lets anyone sign up a new tenant, and the cap applies only when a tenant is created, so existing tenants stay usable when it is lowered or the licence lapses.
 Gated REST routes return 404 without a licence, and gated MCP tools are omitted from listings and cannot be called.
 The one exception is `DELETE /api/workspace/embedding-provider`, which an EE build serves without a licence so a stored API key can always be removed.
 

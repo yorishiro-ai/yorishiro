@@ -39,16 +39,16 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::entity_entities::Entity",
-        from = "Column::SourceId",
-        to = "super::entity_entities::Column::Id",
+        from = "(Column::WorkspaceId, Column::SourceId)",
+        to = "(super::entity_entities::Column::Id, super::entity_entities::Column::WorkspaceId, super::entity_entities::Column::Id, super::entity_entities::Column::WorkspaceId)",
         on_update = "NoAction",
         on_delete = "Cascade"
     )]
     EntityEntities2,
     #[sea_orm(
         belongs_to = "super::entity_entities::Entity",
-        from = "Column::TargetId",
-        to = "super::entity_entities::Column::Id",
+        from = "(Column::WorkspaceId, Column::TargetId)",
+        to = "(super::entity_entities::Column::Id, super::entity_entities::Column::WorkspaceId, super::entity_entities::Column::Id, super::entity_entities::Column::WorkspaceId)",
         on_update = "NoAction",
         on_delete = "Cascade"
     )]

@@ -143,9 +143,21 @@ pub(crate) async fn insert_entity(
         }
     };
     let entity_type_def = resolve_entity_type(&schema.definition, &input.entity_type)?;
-    // An exact schema version is only used to write back data a workspace already holds (an import), so its undeclared keys are not new.
-    if matches!(version, SchemaVersion::Exact(_)) {
-        validate_stored_data(entity_type_def, &input.data, &input.data)?;
+    // An exact schema version is only used to write back data a workspace already holds (an import), so keys another version of the schema declares are not new.
+    if let SchemaVersion::Exact((schema_id, _)) = version {
+        let mut known = input.data.clone();
+        // The history is read only when this version does not declare every key.
+        if let Value::Object(known) = &mut known
+            && known
+                .keys()
+                .any(|key| !entity_type_def.fields.contains_key(key))
+        {
+            let declared =
+                schema_schemas::declared_fields(conn, workspace_id, schema_id, &input.entity_type)
+                    .await?;
+            known.retain(|key, _| declared.contains(key));
+        }
+        validate_stored_data(entity_type_def, &input.data, &known)?;
     } else {
         validate_data(entity_type_def, &input.data)?;
     }

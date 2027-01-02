@@ -90,6 +90,15 @@ pub(crate) async fn update_as(
         if resource_tags.is_empty() && session_seconds.is_none() {
             return user_users::find_in_tenant(txn, actor.tenant_id, user_id).await;
         }
+        if actor.user_id != Some(user_id)
+            && crate::models::iam_tenant_roots::Model::contains(txn, actor.tenant_id, user_id)
+                .await?
+        {
+            return Err(YorishiroError::AccessDenied {
+                message: "only the tenant root can update the root user".into(),
+                hint: "sign in as the tenant root".into(),
+            });
+        }
         let user = user_users::update_user(
             txn,
             actor.tenant_id,
@@ -132,7 +141,7 @@ pub(crate) async fn delete_as(
     .await
 }
 
-/// Sets a user's password and revokes every key issued to them.
+/// Sets a user's password.
 pub(crate) async fn update_login_profile_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,

@@ -47,7 +47,7 @@ async fn root_cannot_create_access_keys_and_a_session_is_not_an_access_key() {
             .add_header("Authorization", format!("Bearer {delegated}"))
             .await
             .assert_status(StatusCode::NOT_FOUND);
-        // A session ends by expiry or by ending what issued it; even the root session is not an IAM access key.
+        // A session ends by expiry or sign-out; even the root session is not an IAM access key.
         request
             .delete(&path)
             .add_header("Authorization", format!("Bearer {root}"))
@@ -58,7 +58,7 @@ async fn root_cannot_create_access_keys_and_a_session_is_not_an_access_key() {
 }
 
 #[tokio::test]
-async fn a_second_key_inherits_the_issuer_expiry_and_the_limit_is_two() {
+async fn a_key_issued_with_a_key_has_no_expiry_and_the_limit_is_two() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let administrator =
@@ -79,10 +79,7 @@ async fn a_second_key_inherits_the_issuer_expiry_and_the_limit_is_two() {
             .json(&serde_json::json!({"resource_tags":{"Name":"inherit"}}))
             .await;
         inherited.assert_status(StatusCode::CREATED);
-        assert_eq!(
-            inherited.json::<Value>()["expires_at"],
-            issued["expires_at"]
-        );
+        assert!(inherited.json::<Value>()["expires_at"].is_null());
         request
             .post("/api/access-keys")
             .add_header("Authorization", &auth)

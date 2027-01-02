@@ -2,6 +2,8 @@
 //!
 //! URL policy, timeout, response parsing, and error redaction stay in the production client.
 
+use std::time::Duration;
+
 use jsonwebtoken::jwk::JwkSet;
 use reqwest::Client;
 use serde::Deserialize;
@@ -38,12 +40,9 @@ pub fn redirect_policy() -> reqwest::redirect::Policy {
     })
 }
 
-// The OAuth flow has no application context at this layer, so it uses the documented default deadline.
-fn http_client() -> Client {
+fn http_client(timeout: Duration) -> Client {
     Client::builder()
-        .timeout(std::time::Duration::from_secs(
-            crate::data::settings::HttpTimeouts::default().oauth_discovery_seconds,
-        ))
+        .timeout(timeout)
         .redirect(redirect_policy())
         .build()
         .expect("reqwest client configuration is static and always valid")
@@ -83,9 +82,9 @@ pub struct ReqwestOAuthHttp {
 }
 
 impl ReqwestOAuthHttp {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(timeout: Duration) -> Self {
         Self {
-            client: http_client(),
+            client: http_client(timeout),
         }
     }
 

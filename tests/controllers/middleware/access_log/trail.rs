@@ -88,7 +88,7 @@ async fn a_read_and_a_write_record_who_when_where_what_and_the_outcome() {
 }
 
 #[tokio::test]
-async fn unauthenticated_and_denied_calls_are_recorded_without_secrets() {
+async fn calls_with_no_resolvable_tenant_are_not_stored() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         request
             .get("/api/workspaces")
@@ -102,11 +102,7 @@ async fn unauthenticated_and_denied_calls_are_recorded_without_secrets() {
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
         for id in ["trail-anonymous", "trail-bad-key"] {
-            let rows = events_of(&ctx, id).await;
-            assert_eq!(rows.len(), 1, "{id}");
-            assert_eq!(rows[0].outcome.as_deref(), Some("denied"));
-            assert_eq!(rows[0].tenant_id, None);
-            assert_eq!(rows[0].caller, None);
+            assert_eq!(events_of(&ctx, id).await, Vec::new(), "{id}");
         }
         let everything =
             serde_json::to_string(&Entity::find().all(&ctx.db).await.unwrap()).unwrap();
@@ -116,11 +112,51 @@ async fn unauthenticated_and_denied_calls_are_recorded_without_secrets() {
 }
 
 #[tokio::test]
+async fn refused_keys_and_sign_ins_are_filed_under_the_tenant_they_name() {
+    boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let (key_id, _) = tenant.api_key.split_once('_').unwrap();
+        request
+            .get("/api/workspaces")
+            .add_header("Authorization", format!("Bearer {key_id}_wrong"))
+            .add_header("x-request-id", "trail-wrong-secret")
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+        request
+            .post("/auth/tenant/login")
+            .add_header("x-request-id", "trail-wrong-password")
+            .json(&json!({"tenant_id":tenant.tenant_id,"user_name":"nobody","password":"wrong-password"}))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+        request
+            .post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .add_header("Authorization", format!("Bearer {key_id}_wrong"))
+            .add_header("x-request-id", "trail-mcp-refused")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize"}))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+        for id in [
+            "trail-wrong-secret",
+            "trail-wrong-password",
+            "trail-mcp-refused",
+        ] {
+            let rows = events_of(&ctx, id).await;
+            assert_eq!(rows.len(), 1, "{id}");
+            assert_eq!(rows[0].tenant_id, Some(tenant.tenant_id), "{id}");
+            assert_eq!(rows[0].caller, None, "{id}");
+            assert_eq!(rows[0].outcome.as_deref(), Some("denied"), "{id}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = root_key(&ctx, &tenant).await;
-        let session = crate::controllers::mcp::initialize(&request).await;
+        let session = crate::controllers::mcp::initialize(&request, &tenant.api_key).await;
         let called = request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
@@ -138,7 +174,9 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
         assert!(tool[0].read_only);
         assert_eq!(tool[0].outcome.as_deref(), Some("success"));
         assert_eq!(tool[0].tenant_id, Some(tenant.tenant_id));
-        assert!(rows.iter().any(|row| row.transport == "mcp_http" && row.event_name == "POST /mcp"));
+        assert!(rows.iter().any(|row| row.transport == "mcp_http"
+            && row.event_name == "POST /mcp"
+            && row.tenant_id == Some(tenant.tenant_id)));
         let listed = request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
@@ -164,7 +202,9 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
 #[tokio::test]
 async fn mcp_prompt_discovery_records_outcomes_without_prompt_arguments() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let session = crate::controllers::mcp::initialize(&request).await;
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let key = root_key(&ctx, &tenant).await;
+        let session = crate::controllers::mcp::initialize(&request, &key).await;
         for (id, method, params, outcome) in [
             ("trail-prompts-list", "prompts/list", json!({}), "success"),
             (
@@ -185,6 +225,7 @@ async fn mcp_prompt_discovery_records_outcomes_without_prompt_arguments() {
                 .add_header("Accept", "application/json, text/event-stream")
                 .add_header("MCP-Session-Id", &session)
                 .add_header("MCP-Protocol-Version", "2025-03-26")
+                .add_header("Authorization", format!("Bearer {key}"))
                 .add_header("x-request-id", id)
                 .json(&json!({"jsonrpc":"2.0","id":2,"method":method,"params":params}))
                 .await;
@@ -200,7 +241,7 @@ async fn mcp_prompt_discovery_records_outcomes_without_prompt_arguments() {
             assert_eq!(row.phase, "completed");
             assert_eq!(row.outcome.as_deref(), Some(outcome));
             assert!(row.read_only);
-            assert!(row.tenant_id.is_none());
+            assert_eq!(row.tenant_id, Some(tenant.tenant_id));
             assert!(
                 !serde_json::to_string(&rows)
                     .unwrap()
@@ -216,8 +257,11 @@ async fn mcp_public_protocol_requests_are_audited() {
     use crate::controllers::mcp::rpc_body;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
         let initialized = request.post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
+            .add_header("Authorization", &bearer)
             .add_header("x-request-id", "audit-initialize")
             .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
                 "protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"audit-test","version":"1"}
@@ -229,12 +273,14 @@ async fn mcp_public_protocol_requests_are_audited() {
             ["prompts", "tools"], "Update the MCP audit tests when publishing a capability");
         request.post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
+            .add_header("Authorization", &bearer)
             .add_header("MCP-Session-Id", session)
             .add_header("MCP-Protocol-Version", "2025-03-26")
             .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
             .await.assert_status(StatusCode::ACCEPTED);
         let ping = request.post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
+            .add_header("Authorization", &bearer)
             .add_header("MCP-Session-Id", session)
             .add_header("MCP-Protocol-Version", "2025-03-26")
             .add_header("x-request-id", "audit-ping")
@@ -244,6 +290,7 @@ async fn mcp_public_protocol_requests_are_audited() {
 
         let discovered = request.post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
+            .add_header("Authorization", &bearer)
             .add_header("MCP-Protocol-Version", "2026-07-28")
             .add_header("Mcp-Method", "server/discover")
             .add_header("x-request-id", "audit-discover")
@@ -278,7 +325,7 @@ async fn mcp_entity_access_can_be_filtered_by_entity_id() {
             &crate::requests::fixtures::general_notes(),
         )
         .await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let created = call_tool(
             &request,
             &session,
@@ -568,7 +615,7 @@ async fn iam_writes_keep_ids_without_names_or_policy_documents() {
             .await
             .assert_status(StatusCode::CREATED);
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         tool_result_json(
             &call_tool(
                 &request,
@@ -632,7 +679,7 @@ async fn the_trail_keeps_identifiers_and_paging_but_never_content() {
             json!({"limit": 5, "offset": 5})
         );
 
-        let session = crate::controllers::mcp::initialize(&request).await;
+        let session = crate::controllers::mcp::initialize(&request, &tenant.api_key).await;
         crate::controllers::mcp::call_tool(
             &request,
             &session,
@@ -673,7 +720,7 @@ async fn a_failure_records_its_code_and_a_description_that_repeats_no_input() {
             Some("The requested resource does not exist")
         );
 
-        let session = crate::controllers::mcp::initialize(&request).await;
+        let session = crate::controllers::mcp::initialize(&request, &tenant.api_key).await;
         crate::controllers::mcp::call_tool(
             &request,
             &session,
@@ -780,8 +827,12 @@ async fn audit_survives_disabled_logging_and_request_ids() {
                 "a request id must still be assigned: {ids:?}"
             );
 
-            let session =
-                crate::controllers::mcp::initialize_with_request_id_layer(&request, false).await;
+            let session = crate::controllers::mcp::initialize_with_request_id_layer(
+                &request,
+                &tenant.api_key,
+                false,
+            )
+            .await;
             let result = crate::controllers::mcp::call_tool(
                 &request,
                 &session,

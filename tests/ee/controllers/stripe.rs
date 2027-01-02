@@ -659,9 +659,9 @@ async fn checkout_completion_links_the_stripe_customer() {
     .await;
 }
 
-/// A webhook the server refuses still leaves a row in the API trail, with no tenant to own it.
+/// A refused webhook names no tenant, so it goes to the log and not to the API trail.
 #[tokio::test]
-async fn a_refused_webhook_leaves_a_tenantless_trail_row() {
+async fn a_refused_webhook_leaves_no_trail_row() {
     boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
         crate::requests::fixtures::install_licence(&ctx, "pro");
         let body = subscription_updated_body("evt_bad", Utc::now().timestamp(), "cus_none");
@@ -672,16 +672,10 @@ async fn a_refused_webhook_leaves_a_tenantless_trail_row() {
             .bytes(body.into())
             .await;
         assert!(response.status_code().is_client_error());
-        let rows = yorishiro::tasks::read_audit_events::rows(&ctx.db, "none", 20)
+        let rows = yorishiro::tasks::read_audit_events::rows(&ctx.db, "none", 20, None)
             .await
             .unwrap();
-        let row = rows
-            .iter()
-            .find(|row| row.request_id == "stripe-bad" && row.phase == "completed")
-            .expect("the refused webhook is in the trail");
-        assert_eq!(row.event_name, "POST /api/stripe/webhook");
-        assert!(matches!(row.outcome.as_deref(), Some("denied" | "failed")));
-        assert!(row.tenant_id.is_none());
+        assert!(!rows.iter().any(|row| row.request_id == "stripe-bad"));
     })
     .await;
 }

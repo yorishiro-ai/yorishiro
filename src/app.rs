@@ -325,6 +325,10 @@ pub(crate) fn mount_router(
         (ctx.clone(), writes_on_read.clone()),
         controllers::middleware::maintenance::maintenance_guard,
     ));
+    let router = router.layer(axum::middleware::from_fn_with_state(
+        ctx.clone(),
+        controllers::middleware::signed_payload::verify_signed_payload,
+    ));
     let settings = ctx.config.settings::<crate::data::settings::Settings>()?;
     let router = if settings.http_allowed_networks.is_empty() {
         router
@@ -334,10 +338,6 @@ pub(crate) fn mount_router(
             controllers::middleware::client_network::require_allowed_network,
         ))
     };
-    let router = router.layer(axum::middleware::from_fn_with_state(
-        ctx.clone(),
-        controllers::middleware::signed_payload::verify_signed_payload,
-    ));
     let router = controllers::middleware::access_log::layer(router, ctx, writes_on_read);
     let router = router.layer(axum::middleware::from_fn_with_state(
         std::sync::Arc::<[ipnet::IpNet]>::from(settings.trusted_proxies),
@@ -360,6 +360,7 @@ pub(crate) fn register_base_tasks(tasks: &mut Tasks) {
     );
     tasks.register(Audited::operator(tasks::inspect_legacy_keys::InspectLegacyKeys).reading());
     tasks.register(Audited::operator(tasks::disable_tenant::DisableTenant));
+    tasks.register(Audited::operator(tasks::enable_tenant::EnableTenant));
     tasks.register(Audited::operator(tasks::delete_tenant::DeleteTenant));
     tasks.register(Audited::service(
         tasks::delete_due_tenants::DeleteDueTenants,
@@ -400,7 +401,7 @@ pub(crate) fn register_base_tasks(tasks: &mut Tasks) {
         tasks::recover_worker_dispatches::RecoverWorkerDispatches,
     ));
     tasks.register(Audited::service(tasks::reindex_scheduler::ReindexScheduler));
-    tasks.register(tasks::db_load_guard::DbLoadGuard);
+    tasks.register(Audited::operator(tasks::db_load_guard::DbLoadGuard).reading());
 }
 
 /// The embedding provider is deliberately not among them: it can hold a model of a gigabyte or more, and the API and MCP server, the scheduler, and every CLI command run without one.

@@ -573,25 +573,6 @@ fn raw_document(document: &str) -> Result<RawDocument, YorishiroError> {
 }
 
 impl Policy {
-    /// Whether the document allows every action on every resource, which makes it as powerful as the managed `AdministratorAccess`.
-    /// A document that does not parse grants nothing here: it is rejected where it is stored.
-    pub(crate) fn grants_everything(document: &serde_json::Value) -> bool {
-        let Ok(raw) = raw_document(&document.to_string()) else {
-            return false;
-        };
-        raw.statement.into_vec().into_iter().any(|statement| {
-            matches!(statement.effect, Effect::Allow)
-                && statement
-                    .action
-                    .is_some_and(|actions| actions.into_vec().iter().any(|action| action == "*"))
-                && statement
-                    .resource
-                    .into_vec()
-                    .iter()
-                    .any(|resource| resource == "*")
-        })
-    }
-
     /// The workspaces a document names by YRN, without validating the rest of it.
     pub(crate) fn workspace_ids(document: &str) -> Result<Vec<Uuid>, YorishiroError> {
         Ok(raw_document(document)?
@@ -756,6 +737,28 @@ impl Policy {
             return false;
         }
         Self::decide(policies, action, target).decision == Decision::Allowed
+    }
+
+    /// Whether any statement allows the workspace action on some resource, and no statement denies it on every workspace.
+    pub(crate) fn allows_somewhere(policies: &[Self], action: Action) -> bool {
+        let applies = |effect: Effect| {
+            policies.iter().flat_map(move |policy| {
+                policy
+                    .statements
+                    .iter()
+                    .filter(move |statement| {
+                        statement.effect == effect && statement.actions.contains(&action)
+                    })
+                    .map(move |statement| (policy.tenant_id, statement))
+            })
+        };
+        applies(Effect::Allow).next().is_some()
+            && !applies(Effect::Deny).any(|(tenant_id, statement)| {
+                statement
+                    .resources
+                    .iter()
+                    .any(|resource| resource.matches(Resource::AllWorkspaces { tenant_id }))
+            })
     }
 
     /// Evaluates a hypothetical request and reports which policies decided it.

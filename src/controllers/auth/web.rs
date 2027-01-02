@@ -8,13 +8,14 @@ use loco_rs::app::AppContext;
 use uuid::Uuid;
 
 use crate::controllers::ApiError;
+use crate::controllers::middleware::access_log;
 use crate::controllers::middleware::auth::{
     RequestAuth, WEB_SESSION_COOKIE, header_pairs, require_same_origin, web_session_cookie,
 };
 use crate::dtos::auth::{RootLoginRequest, WebLoginResponse, WebTenantLoginRequest};
 use crate::error::YorishiroError;
 use crate::models::access_keys::{Entity, SessionSource};
-use crate::models::user_users;
+use crate::models::{api_events, user_users};
 
 pub(super) const LOGIN_DESCRIPTION: &str =
     "Sign in over same-origin HTTPS and receive an HttpOnly session cookie.";
@@ -26,6 +27,7 @@ pub(super) async fn root_login(
     Json(body): Json<RootLoginRequest>,
 ) -> Result<LoginResult, ApiError> {
     require_same_origin(&headers)?;
+    access_log::attributed(api_events::tenant_of_email(&ctx.db, &body.email).await);
     let user = user_users::verify_login(&ctx.db, &body.email, &body.password)
         .await?
         .ok_or(YorishiroError::Unauthenticated)?;
@@ -38,6 +40,7 @@ pub(super) async fn tenant_login(
     Json(body): Json<WebTenantLoginRequest>,
 ) -> Result<LoginResult, ApiError> {
     require_same_origin(&headers)?;
+    access_log::attributed(api_events::existing_tenant(&ctx.db, body.tenant_id).await);
     let user =
         user_users::verify_tenant_login(&ctx.db, body.tenant_id, &body.user_name, &body.password)
             .await?

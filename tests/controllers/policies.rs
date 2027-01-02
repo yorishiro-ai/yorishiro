@@ -65,7 +65,7 @@ async fn named_workspace_policy_resources_bind_at_save_time() {
         request.get(&replacement_path).add_header("Authorization", &member)
             .await.assert_status(StatusCode::NOT_FOUND);
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let result = crate::controllers::mcp::call_tool(&request, &session, &key, "create_policy_version", serde_json::json!({
                 "policy_id":policy_id,
                 "document":fixtures::policy_document("Allow", &["workspace:GetWorkspace"], &[document("Research")["Statement"]["Resource"].as_str().unwrap().to_owned()]),
@@ -434,7 +434,7 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
 }
 
 #[tokio::test]
-async fn a_delegate_cannot_mint_a_policy_that_grants_everything() {
+async fn a_policy_author_may_write_a_policy_that_grants_everything() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
@@ -476,7 +476,7 @@ async fn a_delegate_cannot_mint_a_policy_that_grants_everything() {
             .assert_status(StatusCode::CREATED);
         create(&member_auth, "everything", everything.clone())
             .await
-            .assert_status(StatusCode::FORBIDDEN);
+            .assert_status(StatusCode::CREATED);
         let narrow = create(&root_auth, "narrow", allow("iam:ListGroups")).await;
         let narrow_id = narrow.json::<Value>()["policy_id"]
             .as_str()
@@ -486,9 +486,6 @@ async fn a_delegate_cannot_mint_a_policy_that_grants_everything() {
             .post(&format!("/api/policies/{narrow_id}/versions"))
             .add_header("Authorization", &member_auth)
             .json(&json!({"document": everything, "set_as_default": true}))
-            .await
-            .assert_status(StatusCode::FORBIDDEN);
-        create(&root_auth, "everything", everything)
             .await
             .assert_status(StatusCode::CREATED);
     })
@@ -522,10 +519,9 @@ async fn a_stored_policy_with_a_managed_name_is_not_managed() {
     .await;
 }
 
-/// Enabling a version that grants everything hands administrator access to every principal the policy applies to, so it follows the same rule as creating one.
+/// `iam:SetDefaultPolicyVersion` is enough to enable a version that grants everything.
 #[tokio::test]
-async fn switching_the_default_to_an_administrator_equivalent_version_requires_administrator_access()
- {
+async fn the_default_can_switch_to_an_administrator_equivalent_version() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!(
@@ -587,23 +583,15 @@ async fn switching_the_default_to_an_administrator_equivalent_version_requires_a
             fixtures::issue_tenant_key(&ctx, tenant.tenant_id, user_id).await
         );
 
-        // Switching to the broad version would make the delegate an administrator.
-        request
-            .post(&format!(
-                "/api/policies/{policy_id}/versions/{broad_id}:set-default"
-            ))
-            .add_header("Authorization", &delegate)
-            .await
-            .assert_status(StatusCode::FORBIDDEN);
-
-        // An ordinary version still switches, so the delegate keeps the permission they were given.
-        request
-            .post(&format!(
-                "/api/policies/{policy_id}/versions/{narrow_id}:set-default"
-            ))
-            .add_header("Authorization", &delegate)
-            .await
-            .assert_status_ok();
+        for version in [&broad_id, &narrow_id] {
+            request
+                .post(&format!(
+                    "/api/policies/{policy_id}/versions/{version}:set-default"
+                ))
+                .add_header("Authorization", &delegate)
+                .await
+                .assert_status_ok();
+        }
     })
     .await;
 }

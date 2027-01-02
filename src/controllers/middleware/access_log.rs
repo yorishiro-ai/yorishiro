@@ -14,7 +14,7 @@ use tracing::Instrument;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::models::access_keys::AuthContext;
+use crate::models::access_keys::{AuthContext, PresentedCredential};
 use crate::models::api_events;
 use crate::models::iam::policy::{Action, Resource};
 
@@ -66,6 +66,55 @@ pub(crate) async fn authenticated(actor: &AuthContext) -> Result<(), crate::Yori
         event.authenticated(&db, actor).await?;
     }
     Ok(())
+}
+
+/// Files a call with no authenticated caller in the trail of the tenant it was aimed at.
+pub(crate) fn attributed(tenant: Result<Option<Uuid>, sea_orm::DbErr>) {
+    match tenant {
+        Ok(Some(tenant_id)) => {
+            let _ =
+                OPERATION.try_with(|operation| operation.borrow_mut().tenant_id = Some(tenant_id));
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "the tenant of a call could not be resolved"),
+    }
+}
+
+/// Files a refused credential in the trail of the tenant that issued its key, so the tenant can see it being tried.
+pub(crate) async fn rejected_credential(
+    db: &DatabaseConnection,
+    credential: &PresentedCredential<'_>,
+) {
+    let key_id = match credential {
+        PresentedCredential::Bearer(value)
+        | PresentedCredential::WebSession(value)
+        | PresentedCredential::McpOAuth(value)
+        | PresentedCredential::RestOAuth(value) => {
+            // A `ysr_` key's public id holds an underscore itself.
+            let end = usize::from(value.starts_with("ysr_"));
+            value
+                .match_indices('_')
+                .nth(end)
+                .map(|(at, _)| &value[..at])
+        }
+        PresentedCredential::Basic(pair) => pair.split_once(':').map(|(id, _)| id),
+        PresentedCredential::SigV4(header) => header
+            .split_once("Credential=")
+            .and_then(|(_, scope)| scope.split_once('/'))
+            .map(|(id, _)| id),
+    };
+    // A tenant the handler already named wins over whatever else the request carried.
+    let attributed_already = OPERATION
+        .try_with(|operation| {
+            let operation = operation.borrow();
+            operation.caller.is_some() || operation.tenant_id.is_some()
+        })
+        .unwrap_or(true);
+    if let Some(key_id) = key_id
+        && !attributed_already
+    {
+        attributed(api_events::tenant_of_key_id(db, key_id).await);
+    }
 }
 
 pub(crate) fn current_request_id() -> Option<String> {
@@ -166,7 +215,10 @@ pub(crate) fn noted_session(key: &crate::models::access_keys::Model) {
         detail.insert("session_source".into(), source.clone().into());
     }
     let _ = OPERATION.try_with(|operation| {
-        operation.borrow_mut().issued_session = Some(serde_json::json!({"detail": detail}));
+        let mut operation = operation.borrow_mut();
+        // A sign-in or code exchange has no authenticated caller, so the issued key names the tenant.
+        operation.tenant_id = Some(key.tenant_id);
+        operation.issued_session = Some(serde_json::json!({"detail": detail}));
     });
 }
 
@@ -240,6 +292,42 @@ pub(crate) fn user_agent(headers: &axum::http::HeaderMap) -> &str {
         .unwrap_or_default()
 }
 
+fn log_completed(
+    event: &api_events::Call,
+    request_id: &str,
+    completion: &api_events::Completion,
+    code: Option<i64>,
+) {
+    let caller = completion.caller.as_ref();
+    tracing::info!(
+        transport = event.transport.as_db_str(),
+        operation = event.event_name,
+        request_id,
+        read_only = event.read_only,
+        source_ip = event.source_ip,
+        user_agent = event.user_agent,
+        caller = caller
+            .map(AuthContext::yrn)
+            .as_deref()
+            .unwrap_or("unauthenticated"),
+        tenant_id = caller
+            .map(|actor| actor.tenant_id)
+            .or(completion.tenant_id)
+            .map(tracing::field::display),
+        user_id = caller
+            .and_then(|actor| actor.user_id)
+            .map(tracing::field::display),
+        workspace = caller.and_then(AuthContext::workspace_yrn).as_deref(),
+        outcome = completion.outcome.as_db_str(),
+        code,
+        permissions = ?completion.permissions,
+        resources = ?completion.resources,
+        latency_ms = completion.latency_ms,
+        "request completed",
+    );
+}
+
+/// A call with neither a caller nor a resolvable tenant is only logged.
 /// A call that can change something is refused, before it runs for its caller, when its start cannot be recorded.
 /// A read is refused, before its data is returned, when its completion cannot be recorded.
 /// A write that already took effect keeps its response when only its completion is lost: the `started` row marks it and the error log names its request.
@@ -310,32 +398,12 @@ pub(crate) async fn track<T>(
                     tenant_id: record.tenant_id,
                     resources,
                 };
-                let caller = completion.caller.as_ref();
-                if trace {
-                    tracing::info!(
-                    transport = event.transport.as_db_str(),
-                    operation = event.event_name,
-                    request_id,
-                    read_only = event.read_only,
-                    source_ip = event.source_ip,
-                    user_agent = event.user_agent,
-                    caller = caller
-                        .map(AuthContext::yrn)
-                        .as_deref()
-                        .unwrap_or("unauthenticated"),
-                    tenant_id = caller.map(|actor| tracing::field::display(actor.tenant_id)),
-                    user_id = caller
-                        .and_then(|actor| actor.user_id)
-                        .map(tracing::field::display),
-                    workspace = caller.and_then(AuthContext::workspace_yrn).as_deref(),
-                    outcome = completion.outcome.as_db_str(),
-                    code,
-                    permissions = ?completion.permissions,
-                    latency_ms = completion.latency_ms,
-                        "request completed",
-                    );
+                // A call nobody's trail can show goes to the log only, so anonymous traffic cannot fill the database.
+                let attributed = completion.caller.is_some() || completion.tenant_id.is_some();
+                if trace || !attributed {
+                    log_completed(&event, &request_id, &completion, code);
                 }
-                if let Err(error) = event.finish(db, &completion).await {
+                if attributed && let Err(error) = event.finish(db, &completion).await {
                     tracing::error!(%error, "the completed call could not be recorded");
                     if event.read_only {
                         return unavailable();
@@ -432,10 +500,24 @@ async fn log_request(
         user_agent: &user_agent,
         parameters,
     };
+    // The request moves into the next layer, so its headers are copied to read the credential afterwards.
+    let headers = request.headers().clone();
+    let db = state.db.clone();
+    let run = async move {
+        let response = next.run(request).await;
+        if response.status().is_client_error() {
+            let credential = crate::controllers::middleware::auth::extract_credential(&headers)
+                .or_else(|| crate::controllers::middleware::auth::web_session_cookie(&headers));
+            if let Some(credential) = credential {
+                rejected_credential(&db, &credential).await;
+            }
+        }
+        response
+    };
     track(
         call,
         &state.db,
-        next.run(request),
+        run,
         |response: &Response| {
             let status = response.status();
             let outcome = if is_denial(status) {

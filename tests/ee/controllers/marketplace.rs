@@ -52,7 +52,7 @@ async fn the_marketplace_answers_501_on_sqlite() {
         assert_eq!(listing.status_code(), StatusCode::NOT_IMPLEMENTED);
         let body: serde_json::Value = listing.json();
         assert_eq!(body["error"]["code"], "backend_unsupported");
-        let session = crate::controllers::mcp::initialize(&request).await;
+        let session = crate::controllers::mcp::initialize(&request, &owner.api_key).await;
         let response = crate::controllers::mcp::call_tool(
             &request,
             &session,
@@ -90,7 +90,7 @@ async fn publish_list_fork_and_review_round_trip() {
             crate::requests::fixtures::issue_tenant_key(&ctx, owner.tenant_id, owner.owner_id)
                 .await;
 
-        let session = crate::controllers::mcp::initialize(&request).await;
+        let session = crate::controllers::mcp::initialize(&request, &owner.api_key).await;
         let draft = request
             .post("/api/marketplace/00000000-0000-0000-0000-000000000000/versions")
             .add_header("Authorization", format!("Bearer {}", owner.api_key))
@@ -748,7 +748,7 @@ async fn published_source_identity_survives_schema_deletion_and_name_reuse() {
         let replacement_id = create_source_schema(&request, &auth, &definition).await;
         assert_ne!(original_id, replacement_id);
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &key).await;
         let second = crate::controllers::mcp::call_tool(
             &request,
             &session,

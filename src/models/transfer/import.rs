@@ -1,6 +1,6 @@
 //! JSON Lines import that reads what `export` writes, re-creating schemas, entities and relations in the caller's tenant.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::BufRead;
 
 use sea_orm::ConnectionTrait;
@@ -136,15 +136,18 @@ pub(crate) async fn import_with_quota(
     let mut entity_id_map: HashMap<Uuid, Uuid> = HashMap::new();
     let mut schema_versions = HashMap::new();
 
-    for (line_no, line) in reader.lines().enumerate() {
-        let line_no = line_no + 1;
-        let line = line.internal()?;
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
+    // Blank lines are dropped as they are read, so a body of newlines does not occupy memory; numbers stay the file's.
+    let lines = reader
+        .lines()
+        .zip(1..)
+        .filter(|(line, _)| !line.as_ref().is_ok_and(|line| line.trim().is_empty()))
+        .map(|(line, line_no)| line.map(|line| (line_no, line)))
+        .collect::<Result<Vec<(usize, String)>, _>>()
+        .internal()?;
+    lock_existing_endpoints(conn, workspace_id, &lines).await?;
 
-        let record: ExportRecord = serde_json::from_str(line).map_err(|err| {
+    for &(line_no, ref line) in &lines {
+        let record: ExportRecord = serde_json::from_str(line.trim()).map_err(|err| {
             YorishiroError::invalid_input(
                 format!("line {line_no}: invalid JSONL record: {err}"),
                 "each line must be a JSON object of the form \
@@ -211,7 +214,7 @@ pub(crate) async fn import_with_quota(
                     workspace_id,
                     input,
                     relation.status,
-                    stamps,
+                    Some(stamps),
                 )
                 .await
                 .map_err(|err| annotate_line(line_no, err))?;
@@ -221,6 +224,39 @@ pub(crate) async fn import_with_quota(
     }
 
     Ok(result)
+}
+
+/// Locks the entities the file's relations point at but does not create, before any schema line takes the schema lock.
+///
+/// Every writer locks entities first and the schema second; taking them in the other order here would deadlock with one.
+/// A line that does not parse is left for the import loop to report.
+async fn lock_existing_endpoints(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    lines: &[(usize, String)],
+) -> Result<(), YorishiroError> {
+    let mut created = HashSet::new();
+    let mut ends = BTreeSet::new();
+    for (_, line) in lines {
+        match serde_json::from_str::<ExportRecord>(line.trim()) {
+            Ok(ExportRecord::Entity(entity)) => {
+                created.insert(entity.id);
+            }
+            Ok(ExportRecord::Relation(relation)) => {
+                // Only an earlier entity line is what the import loop resolves the id to.
+                ends.extend(
+                    [relation.source_id, relation.target_id]
+                        .into_iter()
+                        .filter(|id| !created.contains(id)),
+                );
+            }
+            _ => {}
+        }
+    }
+    for id in ends {
+        crate::models::entity_versions::lock_entity(conn, workspace_id, id).await?;
+    }
+    Ok(())
 }
 
 fn reject_duplicate(

@@ -142,6 +142,10 @@ async fn role_trust_policy_is_validated_without_enabling_token_exchange() {
             json!({"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":ISSUER},
                 "Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringLike":{
                 "workloads.example.org:aud":AUDIENCE,"workloads.example.org:sub":SUBJECT}}}]}),
+            // A Deny statement would be stored and never applied.
+            json!({"Version":"2012-10-17","Statement":[{"Effect":"Deny","Principal":{"Federated":ISSUER},
+                "Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{
+                "workloads.example.org:aud":AUDIENCE,"workloads.example.org:sub":SUBJECT}}}]}),
         ] {
             create(rejected).await.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         }

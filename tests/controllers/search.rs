@@ -85,7 +85,7 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
             response.assert_status_ok();
             response.json::<Value>()
         };
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &tenant.api_key).await;
         let mcp_search = async || {
             let response = super::mcp::call_tool(
                 &request,
@@ -409,7 +409,7 @@ async fn semantic_search_indexes_only_marked_nested_fields() {
                 }),
             )
             .await;
-            let session = super::mcp::initialize(&request).await;
+            let session = super::mcp::initialize(&request, &setup.api_key).await;
             let recalled = super::mcp::call_tool(
                 &request,
                 &session,
@@ -794,7 +794,7 @@ async fn search_observation_checks_the_control_inside_the_returned_scope() {
             "check_query_type_filters_and_limit"
         );
 
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &tenant.api_key).await;
         let tool = super::mcp::call_tool(
             &request,
             &session,
@@ -962,7 +962,7 @@ async fn configured_live_provider_embeds_stores_and_searches() {
         ];
         embedded_notes(&request, &ctx, &setup, &documents).await;
         #[cfg(feature = "enterprise")]
-        let session = crate::ee::controllers::mcp::initialize(&request).await;
+        let session = crate::ee::controllers::mcp::initialize(&request, &setup.api_key).await;
         for (query, expected) in [
             ("A cat sleeps on a warm sofa.", documents[0]),
             ("How do I back up and restore a PostgreSQL database?", documents[1]),
@@ -1790,7 +1790,7 @@ async fn search_results_include_entity_provenance_over_rest_and_mcp() {
         response.assert_status_ok();
         let body = response.json::<serde_json::Value>();
         assert_eq!(body["hits"][0]["entity"]["provenance"], provenance);
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &setup.api_key).await;
         let mcp = super::mcp::call_tool(
             &request,
             &session,
@@ -1846,7 +1846,7 @@ async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let workspace = tenant.workspace_id.to_string();
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &tenant.api_key).await;
         let get = async |path: &str| {
             let response = request
                 .get(path)

@@ -24,29 +24,6 @@ impl Model {
             .internal()
     }
 
-    /// Whether the group holds the managed `AdministratorAccess`.
-    pub(crate) async fn carries_administrator(
-        conn: &impl ConnectionTrait,
-        tenant_id: Uuid,
-        group_id: Uuid,
-    ) -> Result<bool, YorishiroError> {
-        let ids: Vec<Uuid> = Entity::find()
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::GroupId.eq(group_id))
-            .all(conn)
-            .await
-            .internal()?
-            .into_iter()
-            .map(|row| row.policy_id)
-            .collect();
-        Ok(
-            crate::models::iam_policies::Model::attached(conn, tenant_id, ids)
-                .await?
-                .iter()
-                .any(|policy| policy.name == crate::models::iam::builtin::ADMINISTRATOR_ACCESS),
-        )
-    }
-
     pub(crate) async fn list_as(
         db: &DatabaseConnection,
         actor: &crate::models::access_keys::AuthContext,
@@ -93,12 +70,9 @@ impl Model {
             crate::models::iam_groups::Model::find(txn, actor.tenant_id, group_id)
                 .await?
                 .or_not_found("IAM group was not found")?;
-            let policy = crate::models::iam_policies::Model::find(txn, actor.tenant_id, policy_id)
+            crate::models::iam_policies::Model::find(txn, actor.tenant_id, policy_id)
                 .await?
                 .or_not_found("IAM policy was not found")?;
-            if policy.is_administrator_access() {
-                crate::models::iam::access::require_administrator(txn, actor).await?;
-            }
             Self::add(txn, actor.tenant_id, group_id, policy_id).await?;
             crate::models::api_events::record(
                 actor,
