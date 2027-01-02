@@ -208,9 +208,6 @@ impl Entity {
         let user_id = row.user_id.ok_or(YorishiroError::Unauthenticated)?;
         let limit = Self::client_expiry(&txn, client_id, &row).await?;
         let (key_id, expires_at) = Self::successor_expiry(&row, client_id, limit);
-        if row.has_root_principal(&txn).await? {
-            return Err(YorishiroError::Unauthenticated);
-        }
         Model::current_context(
             &txn,
             &AuthContext {

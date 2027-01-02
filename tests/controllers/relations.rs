@@ -727,13 +727,17 @@ async fn stale_report_does_not_compare_an_overwritten_version() {
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
         let note = |title: &str| json!({"entity_type": "note", "data": {"title": title}});
         let source = create_note(&request, &auth, note("source")).await["entity_id"].clone();
+        // Created while suspended, so version 1 is a state a suspended write replaces.
+        set_versioning("suspended").await;
         let target = create_note(&request, &auth, note("before")).await["entity_id"].clone();
         create_relation(&request, &auth, &source, &target).await;
 
         tokio::time::sleep(Duration::from_millis(2)).await;
         // The first write replaces version 1 in place, and the second leaves it behind as history.
-        for state in ["suspended", "enabled"] {
-            set_versioning(state).await;
+        for state in [None, Some("enabled")] {
+            if let Some(state) = state {
+                set_versioning(state).await;
+            }
             request
                 .put(&format!("/api/entities/{}", target.as_str().unwrap()))
                 .add_header("Authorization", &auth)

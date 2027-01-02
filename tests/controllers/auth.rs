@@ -495,6 +495,22 @@ async fn interactive_clients_reauthenticate_in_the_browser_without_long_term_key
         let verifier = URL_SAFE_NO_PAD.encode([17; 32]);
         let different_verifier = URL_SAFE_NO_PAD.encode([31; 32]);
 
+        // The root approves its own client the same way.
+        let root_id = request.get("/api/caller-identity").add_header("Cookie", &root_cookie)
+            .add_header("Sec-Fetch-Site", "same-origin").await.json::<Value>()["user_id"].clone();
+        let root_verifier = URL_SAFE_NO_PAD.encode([53; 32]);
+        let approved = request.post("/auth/cli/approve").add_header("Cookie", &root_cookie)
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({"challenge":URL_SAFE_NO_PAD.encode(digest(&SHA256, root_verifier.as_bytes())),"user_id":root_id}))
+            .await;
+        approved.assert_status_ok();
+        let session = exchange(approved.json::<Value>()["code"].as_str().unwrap(), &root_verifier).await;
+        session.assert_status_ok();
+        let identity = request.get("/api/caller-identity")
+            .add_header("Authorization", format!("Bearer {}", session.json::<Value>()["access_token"].as_str().unwrap()))
+            .await.json::<Value>();
+        assert_eq!(identity["tenant_root"], true);
+
         let first_login = login().await;
         first_login.assert_status_ok();
         let first_cookie = cookie(first_login.headers());

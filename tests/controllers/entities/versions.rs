@@ -266,7 +266,7 @@ async fn restoring_a_delete_marker_respects_the_entity_limit() {
 }
 
 #[tokio::test]
-async fn versioning_suspends_overwrites_and_purges() {
+async fn suspension_keeps_the_versions_written_while_enabled() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
@@ -280,24 +280,73 @@ async fn versioning_suspends_overwrites_and_purges() {
             .json(&json!({"versioning": "suspended"}))
             .await
             .assert_status_ok();
-        let overwritten = request
-            .put(&format!("/api/entities/{id}"))
+        // The version written while enabled is kept; only the state written while suspended is replaced.
+        for value in ["three", "again"] {
+            let written = request
+                .put(&format!("/api/entities/{id}"))
+                .add_header("Authorization", &auth)
+                .json(&json!({"data":{"value":value}}))
+                .await;
+            written.assert_status_ok();
+            assert_eq!(written.json::<Value>()["version"], 3);
+        }
+        let history = async || {
+            let listed = request
+                .get(&versions_path)
+                .add_header("Authorization", &auth)
+                .await;
+            numbered(&listed.json::<Vec<Value>>())
+        };
+        let listed = async |query: &str| {
+            request
+                .get(&format!("/api/entities{query}"))
+                .add_header("Authorization", &auth)
+                .await
+                .json::<Vec<Value>>()
+                .iter()
+                .any(|entity| entity["entity_id"] == id.as_str())
+        };
+        let kept = [(2, "two".to_owned()), (1, "one".to_owned())];
+        assert_eq!(
+            history().await,
+            [&[(3, "again".to_owned())], &kept[..]].concat()
+        );
+
+        // A suspended delete removes what suspension wrote and leaves a marker over the kept versions.
+        request
+            .delete(&format!("/api/entities/{id}"))
             .add_header("Authorization", &auth)
-            .json(&json!({"data":{"value":"three"}}))
-            .await;
-        overwritten.assert_status_ok();
-        // Suspension overwrites the newest version in place, so the number stays the same.
-        assert_eq!(overwritten.json::<Value>()["version"], 2);
-        let during_suspension = request
-            .get(&versions_path)
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        assert_eq!(history().await, kept);
+        assert!(listed("?deleted=true").await);
+        assert!(!listed("").await);
+        let restored = request
+            .post(&format!("{versions_path}/2/restore"))
             .add_header("Authorization", &auth)
             .await;
-        let during_suspension: Vec<Value> = during_suspension.json();
-        assert_eq!(during_suspension.len(), 2);
-        assert_eq!(during_suspension[0]["version"], 2);
-        assert_eq!(during_suspension[0]["data"]["value"], "three");
-        assert_eq!(during_suspension[1]["version"], 1);
-        assert_eq!(during_suspension[1]["data"]["value"], "one");
+        restored.assert_status_ok();
+        assert_eq!(restored.json::<Value>()["version"], 4);
+        assert!(listed("").await);
+        assert!(!listed("?deleted=true").await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resumed_versioning_numbers_on_and_versions_purge_one_by_one() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::new(&request, &ctx).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let (id, versions_path) =
+            enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
+        let versioning_path = format!("/api/workspaces/{}/versioning", tenant.workspace_id);
+        request
+            .put(&versioning_path)
+            .add_header("Authorization", &auth)
+            .json(&json!({"versioning": "suspended"}))
+            .await
+            .assert_status_ok();
 
         request
             .put(&versioning_path)
@@ -344,6 +393,19 @@ async fn versioning_suspends_overwrites_and_purges() {
             .assert_status(StatusCode::NOT_FOUND);
     })
     .await;
+}
+
+/// Stored versions as `(number, value)`, in the order listed.
+fn numbered(versions: &[Value]) -> Vec<(i64, String)> {
+    versions
+        .iter()
+        .map(|version| {
+            (
+                version["version"].as_i64().unwrap(),
+                version["data"]["value"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// Concurrent writes must not pick the same version number: each state the entity passed through has to appear exactly once, and the newest version has to describe the live row.

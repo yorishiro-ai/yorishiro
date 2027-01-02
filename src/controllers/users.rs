@@ -89,8 +89,14 @@ async fn update_login_profile(
     Path(UserIdPath { user_id }): Path<UserIdPath>,
     Json(body): Json<UpdateLoginProfileRequest>,
 ) -> Result<axum::response::NoContent, ApiError> {
-    crate::models::iam::users::update_login_profile_as(&ctx.db, &actor, user_id, &body.password)
-        .await?;
+    crate::models::iam::users::update_login_profile_as(
+        &ctx.db,
+        &actor,
+        user_id,
+        &body.password,
+        body.current_password.as_deref(),
+    )
+    .await?;
     Ok(axum::response::NoContent)
 }
 
@@ -174,7 +180,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{user_id}/login-profile",
-            aide::axum::routing::put_with(update_login_profile, |op| super::mcp::document_tool(op.id("UpdateLoginProfile"), "update_login_profile", "Set the password of a user. Access keys and sessions already issued keep working; tenant root recovery is CLI-only")),
+            aide::axum::routing::put_with(update_login_profile, |op| super::mcp::document_tool(op.id("UpdateLoginProfile"), "update_login_profile", "Set the password of a user. Only the tenant root can change the root password, by also giving the current one. Access keys and sessions already issued keep working")),
         )
         .add(
             "/{user_id}/groups",

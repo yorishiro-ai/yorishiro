@@ -988,3 +988,98 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
         page(redirect).await.assert_status(StatusCode::UNAUTHORIZED);
     }).await;
 }
+
+#[tokio::test]
+async fn the_tenant_root_approves_an_oauth_client_and_refreshes_its_session() {
+    use aws_lc_rs::digest::{SHA256, digest};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use serde_json::{Value, json};
+
+    let overrides = [(
+        "settings.mcp.oauth",
+        json!({"origin":"https://yorishiro.example"}),
+    )];
+    boot_request_with::<App, _, _>(&overrides, |request, _ctx| async move {
+        let redirect = "http://127.0.0.1:8765/callback";
+        let root =
+            json!({"email":"approving-root@example.com","password":"approving-root-password"});
+        request
+            .post("/auth/signup")
+            .json(&root)
+            .await
+            .assert_status(StatusCode::CREATED);
+        let login = request
+            .post("/auth/web/root/login")
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&root)
+            .await;
+        login.assert_status_ok();
+        let cookie = login.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let registered = request
+            .post("/auth/rest/register")
+            .json(&json!({
+                "redirect_uris":[redirect], "token_endpoint_auth_method":"none"
+            }))
+            .await;
+        registered.assert_status(StatusCode::CREATED);
+        let client = registered.json::<Value>()["client_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let verifier = URL_SAFE_NO_PAD.encode([43; 32]);
+        let approved = request
+            .post("/auth/rest/approve")
+            .add_header("Cookie", cookie)
+            .add_header("Sec-Fetch-Site", "same-origin")
+            .json(&json!({
+                "client_id":client, "redirect_uri":redirect,
+                "code_challenge":URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes())),
+                "user_id":login.json::<Value>()["user_id"],
+            }))
+            .await;
+        approved.assert_status_ok();
+        let url =
+            reqwest::Url::parse(approved.json::<Value>()["redirect"].as_str().unwrap()).unwrap();
+        let code = url
+            .query_pairs()
+            .find(|(name, _)| name == "code")
+            .unwrap()
+            .1
+            .into_owned();
+        let tokens = request
+            .post("/auth/rest/token")
+            .form(&json!({
+                "grant_type":"authorization_code", "code":code, "code_verifier":verifier,
+                "redirect_uri":redirect, "client_id":client,
+            }))
+            .await;
+        tokens.assert_status_ok();
+        let refreshed = request
+            .post("/auth/rest/token")
+            .form(&json!({
+                "grant_type":"refresh_token", "client_id":client,
+                "refresh_token":tokens.json::<Value>()["refresh_token"],
+            }))
+            .await;
+        refreshed.assert_status_ok();
+        let identity = request
+            .get("/api/caller-identity")
+            .add_header(
+                "Authorization",
+                format!(
+                    "Bearer {}",
+                    refreshed.json::<Value>()["access_token"].as_str().unwrap()
+                ),
+            )
+            .await
+            .json::<Value>();
+        assert_eq!(identity["tenant_root"], true);
+    })
+    .await;
+}

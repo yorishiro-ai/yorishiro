@@ -59,7 +59,7 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
             .add_header("Authorization", &auth)
             .json(&serde_json::json!({"password":"must-not-replace-root-password"}))
             .await
-            .assert_status(StatusCode::CONFLICT);
+            .assert_status(StatusCode::FORBIDDEN);
         request
             .delete(&format!("/api/users/{}", tenant.owner_id))
             .add_header("Authorization", &auth)
@@ -422,6 +422,48 @@ async fn a_password_reset_leaves_the_users_sessions_working() {
         request
             .get("/api/caller-identity")
             .add_header("Authorization", format!("Bearer {session}"))
+            .await
+            .assert_status_ok();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_root_changes_the_root_password_and_proves_the_current_one() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let account = serde_json::json!({"email":"own-password@example.com","password":"first-root-password"});
+        let signup = request.post("/auth/signup").json(&account).await;
+        signup.assert_status(StatusCode::CREATED);
+        let signup = signup.json::<serde_json::Value>();
+        let path = format!("/api/users/{}/login-profile", signup["user_id"].as_str().unwrap());
+        let login = request.post("/auth/root/login").json(&account).await;
+        login.assert_status_ok();
+        let root = bearer(login.json::<serde_json::Value>()["access_key"].as_str().unwrap());
+        let change = |auth: &str, body: serde_json::Value| {
+            request.put(&path).add_header("Authorization", auth).json(&body)
+        };
+
+        let tenant_id: uuid::Uuid = serde_json::from_value(signup["tenant_id"].clone()).unwrap();
+        let admin = crate::requests::fixtures::create_member(&request, &ctx, tenant_id, "admin").await;
+        crate::requests::fixtures::attach_managed_policy(
+            &request, &ctx, tenant_id, admin.id, "AdministratorAccess",
+        )
+        .await;
+        let admin = bearer(&crate::requests::fixtures::issue_tenant_key(&ctx, tenant_id, admin.id).await);
+        change(&admin, serde_json::json!({"password":"second-root-password","current_password":"first-root-password"}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+
+        change(&root, serde_json::json!({"password":"second-root-password","current_password":"wrong-root-password"}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        change(&root, serde_json::json!({"password":"second-root-password","current_password":"first-root-password"}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request.post("/auth/root/login").json(&account).await.assert_status(StatusCode::UNAUTHORIZED);
+        request
+            .post("/auth/root/login")
+            .json(&serde_json::json!({"email":"own-password@example.com","password":"second-root-password"}))
             .await
             .assert_status_ok();
     })

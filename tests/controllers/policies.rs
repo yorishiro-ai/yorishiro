@@ -269,8 +269,8 @@ fn assert_managed_versions(listed: &[Value]) {
         ),
         (
             "ReadOnlyAccess",
-            "478c19b8-aecb-4c88-a745-4e5dd4004a0d",
-            "e0a0cec979206615c936ac27e4082b6b4a33efa531622116069849bda5cb08e0",
+            "eb34bdff-b444-41de-b5a9-1e2511042fbf",
+            "303fcfb6069e1dafd5ccbcf67a8dd6534addfeb118264764636f756b7f79493b",
         ),
         (
             "ViewOnlyAccess",
@@ -289,18 +289,18 @@ fn assert_managed_versions(listed: &[Value]) {
         ),
         (
             "WorkspaceAdminAccess",
-            "7a9e219e-7f27-47a7-a008-e64a687fe44a",
-            "d23eb06d02ded224fc154dc4e3c6363fedef1318932072e8ab2c7544d20499e0",
+            "4142303c-36dd-4e2e-89ab-d33f795a5a5b",
+            "dc7927628defc7ea7516a986421286d3eba4d10760b0c867375305d835d4be8e",
         ),
         (
             "WorkspaceViewerAccess",
-            "838b8d41-fb4c-4951-a616-354c8049618f",
-            "44c8d654411ab8364850071af66f496d7fef2248193981f1fa4220ce1a47882d",
+            "5c7bddc7-6e22-4bdc-94bc-3b3f41cf92ad",
+            "3e5a401d6678304cd8f98de3dd21dd1b2c6a4beb020bb5876dce3bcc1401107e",
         ),
         (
             "WorkspaceContributorAccess",
-            "97c26999-a397-43df-a538-eb4f2757cb3d",
-            "69963d4db7f3271983b65b721b9a0afdad82f6ca7bebf75d401215e2a13abab3",
+            "081ba01a-e975-4669-bb21-db1e727b7d60",
+            "7a8ed3e84108e2b2af5b016284278848d52702d2f54e41191ee2f4dfb0fc5ebe",
         ),
         (
             "TemplateAuthorAccess",

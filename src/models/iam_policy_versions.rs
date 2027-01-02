@@ -76,7 +76,7 @@ pub(crate) async fn validate_document(
     Ok(ValidatedDocument(document))
 }
 
-fn one_or_many_mut(value: &mut serde_json::Value) -> &mut [serde_json::Value] {
+pub(crate) fn one_or_many_mut(value: &mut serde_json::Value) -> &mut [serde_json::Value] {
     match value {
         serde_json::Value::Array(items) => items,
         item => std::slice::from_mut(item),

@@ -104,9 +104,6 @@ impl Entity {
             return Err(YorishiroError::Unauthenticated);
         }
         Model::current_context(&txn, actor).await?;
-        if browser.has_root_principal(&txn).await? {
-            return Err(YorishiroError::Unauthenticated);
-        }
 
         let code = store_code(&txn, &browser, "browser-code", |code| {
             code_hash(challenge, code, oauth_binding)
@@ -187,10 +184,7 @@ impl Entity {
             .ok_or(YorishiroError::Unauthenticated)?;
         let issuer = code_issuer(&txn, &pending, oauth_binding).await?;
         let user_id = pending.user_id.ok_or(YorishiroError::Unauthenticated)?;
-        if issuer.tenant_id != pending.tenant_id
-            || issuer.user_id != Some(user_id)
-            || issuer.has_root_principal(&txn).await?
-        {
+        if issuer.tenant_id != pending.tenant_id || issuer.user_id != Some(user_id) {
             return Err(YorishiroError::Unauthenticated);
         }
         Model::current_context(

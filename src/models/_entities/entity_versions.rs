@@ -20,6 +20,7 @@ pub struct Model {
     pub data: Json,
     pub created_by: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
+    pub unversioned: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

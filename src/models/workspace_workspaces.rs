@@ -534,6 +534,170 @@ pub(crate) async fn update_as(
     Ok(record)
 }
 
+/// The resource policy of each workspace of the tenant that has one.
+pub(crate) async fn resource_policies(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+) -> Result<std::collections::HashMap<Uuid, serde_json::Value>, YorishiroError> {
+    use crate::models::_entities::workspace_workspaces::Column;
+
+    Ok(Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .column(Column::ResourcePolicy)
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::ResourcePolicy.is_not_null())
+        .into_tuple::<(Uuid, serde_json::Value)>()
+        .all(conn)
+        .await
+        .internal()?
+        .into_iter()
+        .collect())
+}
+
+/// Checks the resource policy and binds its named principals to user IDs before storage.
+async fn bind_resource_policy(
+    txn: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    mut document: serde_json::Value,
+) -> Result<serde_json::Value, YorishiroError> {
+    use crate::models::_entities::user_users;
+    use crate::models::iam::{names, policy::Policy};
+    use crate::models::iam_policy_versions::one_or_many_mut;
+
+    // Rejects a document of the wrong shape, so the edits below only meet the right one.
+    Policy::workspace_ids(&document.to_string())?;
+    let not_found = || {
+        YorishiroError::invalid_input(
+            "Principal is not a user of this tenant",
+            "Name an existing user by its YRN, or use *",
+        )
+    };
+    let by_name = format!("yrn:iam:{tenant_id}:user/");
+    let by_id = names::user_id_yrn_prefix(tenant_id);
+    for statement in one_or_many_mut(&mut document["Statement"]) {
+        let Some(principals) = statement.get_mut("Principal") else {
+            continue;
+        };
+        for principal in one_or_many_mut(principals) {
+            let Some(text) = principal.as_str() else {
+                continue;
+            };
+            if let Some(name) = text.strip_prefix(&by_name) {
+                let user_id = user_users::Entity::find()
+                    .select_only()
+                    .column(user_users::Column::Id)
+                    .filter(user_users::Column::TenantId.eq(tenant_id))
+                    .filter(user_users::Column::UserNameKey.eq(names::name_key(name)))
+                    .into_tuple::<Uuid>()
+                    .one(txn)
+                    .await
+                    .internal()?
+                    .ok_or_else(not_found)?;
+                *principal = format!("{by_id}{user_id}").into();
+            } else if let Some(id) = text.strip_prefix(&by_id) {
+                let user_id = Uuid::parse_str(id).map_err(|_| not_found())?;
+                if !crate::models::tenant_memberships::is_member(txn, tenant_id, user_id).await? {
+                    return Err(not_found());
+                }
+            }
+        }
+    }
+    Policy::parse_resource(&document.to_string(), tenant_id, workspace_id, None)?;
+    Ok(document)
+}
+
+/// Opens a write transaction on a workspace of the caller's tenant and checks a resource policy action on it.
+async fn begin_resource_policy(
+    db: &DatabaseConnection,
+    actor: &crate::models::access_keys::AuthContext,
+    workspace_id: Uuid,
+    action: crate::models::iam::policy::Action,
+) -> Result<(sea_orm::DatabaseTransaction, Model), YorishiroError> {
+    let txn = crate::db::begin_write(db).await.internal()?;
+    let workspace = get_workspace_in_tenant(&txn, actor.tenant_id, workspace_id).await?;
+    crate::models::iam::access::require_iam_action(
+        &txn,
+        actor,
+        action,
+        crate::models::iam::policy::Resource::Workspace {
+            tenant_id: actor.tenant_id,
+            workspace_id,
+        },
+    )
+    .await?;
+    Ok((txn, workspace))
+}
+
+/// Replaces or removes the stored resource policy, records the change and commits.
+async fn save_resource_policy(
+    txn: sea_orm::DatabaseTransaction,
+    actor: &crate::models::access_keys::AuthContext,
+    workspace_id: Uuid,
+    action: crate::models::iam::policy::Action,
+    document: Option<serde_json::Value>,
+) -> Result<(), YorishiroError> {
+    use sea_orm::ActiveValue::{Set, Unchanged};
+
+    ActiveModel {
+        id: Unchanged(workspace_id),
+        resource_policy: Set(document),
+        ..Default::default()
+    }
+    .update(&txn)
+    .await
+    .internal()?;
+    crate::models::api_events::record(
+        actor,
+        action,
+        &serde_json::json!({"target": crate::models::iam::policy::Resource::Workspace {
+            tenant_id: actor.tenant_id,
+            workspace_id,
+        }.yrn()}),
+    )?;
+    txn.commit().await.internal()
+}
+
+pub(crate) async fn resource_policy_for_actor(
+    db: &DatabaseConnection,
+    actor: &crate::models::access_keys::AuthContext,
+    workspace_id: Uuid,
+) -> Result<serde_json::Value, YorishiroError> {
+    let action = crate::models::iam::policy::Action::GetWorkspacePolicy;
+    let (txn, workspace) = begin_resource_policy(db, actor, workspace_id, action).await?;
+    txn.commit().await.internal()?;
+    workspace
+        .resource_policy
+        .or_not_found("workspace has no resource policy")
+}
+
+pub(crate) async fn put_resource_policy_as(
+    db: &DatabaseConnection,
+    actor: &crate::models::access_keys::AuthContext,
+    workspace_id: Uuid,
+    document: serde_json::Value,
+) -> Result<serde_json::Value, YorishiroError> {
+    let action = crate::models::iam::policy::Action::PutWorkspacePolicy;
+    let (txn, _) = begin_resource_policy(db, actor, workspace_id, action).await?;
+    let document = bind_resource_policy(&txn, actor.tenant_id, workspace_id, document).await?;
+    save_resource_policy(txn, actor, workspace_id, action, Some(document.clone())).await?;
+    Ok(document)
+}
+
+pub(crate) async fn delete_resource_policy_as(
+    db: &DatabaseConnection,
+    actor: &crate::models::access_keys::AuthContext,
+    workspace_id: Uuid,
+) -> Result<(), YorishiroError> {
+    let action = crate::models::iam::policy::Action::DeleteWorkspacePolicy;
+    let (txn, workspace) = begin_resource_policy(db, actor, workspace_id, action).await?;
+    if workspace.resource_policy.is_none() {
+        return Ok(());
+    }
+    save_resource_policy(txn, actor, workspace_id, action, None).await
+}
+
 /// Reads the workspace's versioning state.
 pub(crate) async fn versioning(
     conn: &impl ConnectionTrait,

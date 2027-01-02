@@ -84,3 +84,19 @@ pub(crate) struct PutWorkspaceVersioningRequest {
     /// Once enabled, the workspace cannot return to `disabled`.
     pub(crate) versioning: crate::models::workspace_workspaces::WorkspaceVersioning,
 }
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PutWorkspacePolicyRequest {
+    /// An IAM policy document whose statements also name a `Principal`: `*` for every authenticated principal of the tenant, or a user YRN `yrn:iam:<tenant-id>:user/<name>`.
+    /// `Resource` is `*` or this workspace's YRN.
+    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
+    pub(crate) document: serde_json::Value,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct WorkspacePolicyRecord {
+    pub(crate) workspace_id: Uuid,
+    /// The stored document, in which named users are bound as `yrn:iam:<tenant-id>:user-id/<user-id>`.
+    pub(crate) document: serde_json::Value,
+}

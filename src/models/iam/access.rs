@@ -1,6 +1,8 @@
 //! Cross-table authorization decisions shared by every transport.
 //! Credential verification and table mutations remain in their owning models.
 
+use std::collections::HashMap;
+
 use crate::dtos::iam::SimulatePrincipalPolicyResponse;
 use crate::error::OptionExt;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -315,6 +317,8 @@ pub(crate) struct IamEvaluation<'a> {
     policies: Vec<crate::models::iam::policy::Policy>,
     policy_names: Vec<String>,
     role: bool,
+    /// The stored resource policy of each workspace of the tenant that has one.
+    resource_policies: HashMap<Uuid, serde_json::Value>,
 }
 
 /// Evaluates a hypothetical request for `user_id`, or for the caller when it is absent, with the code real requests use.
@@ -378,8 +382,26 @@ pub(crate) async fn simulate_principal_policy(
     }
     let effective =
         crate::models::iam_policies::Model::effective_for_user(&txn, tenant_id, user_id).await?;
-    let (policies, names) = parse_named(effective, tenant_id)?;
-    let evaluation = Policy::simulate(&policies, tenant_id, action, target);
+    let (policies, mut names) = parse_named(effective, tenant_id)?;
+    let resource = match target {
+        Resource::Workspace { workspace_id, .. } => {
+            crate::models::workspace_workspaces::resource_policies(&txn, tenant_id)
+                .await?
+                .get(&workspace_id)
+                .map(|document| {
+                    Policy::parse_resource(
+                        &document.to_string(),
+                        tenant_id,
+                        workspace_id,
+                        Some(user_id),
+                    )
+                })
+                .transpose()?
+        }
+        _ => None,
+    };
+    names.push(RESOURCE_POLICY_NAME.to_owned());
+    let evaluation = Policy::simulate_with(&policies, resource.as_ref(), tenant_id, action, target);
     txn.commit().await.internal()?;
     Ok(SimulatePrincipalPolicyResponse {
         decision: evaluation.decision,
@@ -390,6 +412,9 @@ pub(crate) async fn simulate_principal_policy(
             .collect(),
     })
 }
+
+/// How a decision names the target workspace's resource policy.
+const RESOURCE_POLICY_NAME: &str = "workspace resource policy";
 
 /// Parses the effective policies, keeping each name at the same position as its document.
 fn parse_named(
@@ -522,6 +547,11 @@ impl<'a> IamEvaluation<'a> {
                 policies,
                 policy_names,
                 role: true,
+                resource_policies: crate::models::workspace_workspaces::resource_policies(
+                    txn,
+                    actor.tenant_id,
+                )
+                .await?,
             });
         }
         let user_id = current.user_id.ok_or(YorishiroError::Unauthenticated)?;
@@ -533,6 +563,12 @@ impl<'a> IamEvaluation<'a> {
                 .await?
         };
         let (policies, policy_names) = parse_named(effective, current.tenant_id)?;
+        // The root is allowed everything, whatever a resource policy says.
+        let resource_policies = if root {
+            HashMap::new()
+        } else {
+            crate::models::workspace_workspaces::resource_policies(txn, current.tenant_id).await?
+        };
         Ok(Self {
             txn,
             current,
@@ -540,6 +576,7 @@ impl<'a> IamEvaluation<'a> {
             policies,
             policy_names,
             role: false,
+            resource_policies,
         })
     }
 
@@ -632,7 +669,14 @@ impl<'a> IamEvaluation<'a> {
         if self.root {
             return Ok(());
         }
-        let evaluation = Policy::simulate(&self.policies, self.current.tenant_id, action, target);
+        let resource = self.resource_policy(target)?;
+        let evaluation = Policy::simulate_with(
+            &self.policies,
+            resource.as_ref(),
+            self.current.tenant_id,
+            action,
+            target,
+        );
         let (message, hint) = match evaluation.decision {
             Decision::Allowed => return Ok(()),
             Decision::ImplicitDeny => (
@@ -647,7 +691,11 @@ impl<'a> IamEvaluation<'a> {
                 let policies = evaluation
                     .matched
                     .iter()
-                    .map(|&index| self.policy_names[index].as_str())
+                    .map(|&index| {
+                        self.policy_names
+                            .get(index)
+                            .map_or(RESOURCE_POLICY_NAME, String::as_str)
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 (
@@ -664,6 +712,29 @@ impl<'a> IamEvaluation<'a> {
             message,
             hint: hint.into(),
         })
+    }
+
+    /// The target workspace's resource policy, as it applies to the caller.
+    fn resource_policy(
+        &self,
+        target: crate::models::iam::policy::Resource,
+    ) -> Result<Option<crate::models::iam::policy::Policy>, YorishiroError> {
+        use crate::models::iam::policy::{Policy, Resource};
+        let Resource::Workspace { workspace_id, .. } = target else {
+            return Ok(None);
+        };
+        let Some(document) = self.resource_policies.get(&workspace_id) else {
+            return Ok(None);
+        };
+        // A role session is not the user, so only `*` names it.
+        let user_id = self.current.user_id.filter(|_| !self.role);
+        Policy::parse_resource(
+            &document.to_string(),
+            self.current.tenant_id,
+            workspace_id,
+            user_id,
+        )
+        .map(Some)
     }
 
     /// The YRN of the user behind the credential, or of the access key when it has none.
