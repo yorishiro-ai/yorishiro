@@ -77,12 +77,14 @@ pub(crate) fn parse_filter_param(
     let Some(raw) = raw.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    serde_json::from_str(&raw).map_err(|err| {
-        YorishiroError::invalid_input(
-            "filter is not valid JSON",
-            format!("filter must be a JSON object, e.g. {{\"status\":\"active\"}}: {err}"),
-        )
-    })
+    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw)
+        .map(|filter| Some(filter.into()))
+        .map_err(|err| {
+            YorishiroError::invalid_input(
+                "filter is not a JSON object",
+                format!("filter must be a JSON object, e.g. {{\"status\":\"active\"}}: {err}"),
+            )
+        })
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]

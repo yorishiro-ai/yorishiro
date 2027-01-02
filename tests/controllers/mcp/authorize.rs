@@ -13,21 +13,18 @@ async fn mcp_authentication_database_failure_is_redacted() {
     }
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let session = initialize(&request).await;
         // Direct write (c): fault injection breaking the authentication lookup in this isolated test database.
         crate::requests::fixtures::rename_table(&ctx.db, "access_keys", "private_auth_diagnostic")
             .await;
-        let response = call_tool(
-            &request,
-            &session,
-            "not-a-real-key",
-            "list_entities",
-            serde_json::json!({}),
-        )
-        .await;
-        assert_eq!(response["error"]["message"], "internal server error");
-        assert!(!response.to_string().contains("access_keys"));
-        assert!(!response.to_string().contains("private_auth_diagnostic"));
+        let response = request
+            .post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .add_header("Authorization", "Bearer not-a-real-key")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize"}))
+            .await;
+        response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!response.text().contains("access_keys"));
+        assert!(!response.text().contains("private_auth_diagnostic"));
     })
     .await;
 }
@@ -58,7 +55,7 @@ async fn workspace_reads_record_access_key_usage_once_per_minute() {
             ctx.db.query_one_raw(sea_orm::Statement::from_string(ctx.db.get_database_backend(), "SELECT COUNT(*) AS total FROM usage_updates"))
                 .await.unwrap().unwrap().try_get::<i64>("", "total").unwrap()
         };
-        let session = initialize(&request).await;
+        let session = initialize(&request, &key.plaintext).await;
         request.get("/api/schemas/active").add_header("Authorization", format!("Bearer {}", key.plaintext)).await.assert_status_ok();
         assert_eq!(count().await, 1);
         let read = call_tool(&request, &session, &key.plaintext, "get_active_schema", json!({})).await;
@@ -76,7 +73,7 @@ async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
         let administrator_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let before = call_tool(
             &request,
             &session,
@@ -110,18 +107,14 @@ async fn expired_keys_are_rejected_over_rest_and_an_existing_mcp_session() {
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
-        let after = call_tool(
-            &request,
-            &session,
-            &tenant.api_key,
-            "get_caller_identity",
-            serde_json::json!({}),
-        )
-        .await;
-        assert!(
-            after["error"].is_object() || after["result"]["isError"] == true,
-            "{after}"
-        );
+        request
+            .post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .add_header("MCP-Session-Id", &session)
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_caller_identity","arguments":{}}}))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
         loco_rs::boot::run_task::<App>(
             &ctx,
             Some(&"purge_expired_sessions".to_owned()),

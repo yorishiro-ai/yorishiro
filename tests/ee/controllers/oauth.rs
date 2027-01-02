@@ -151,10 +151,10 @@ async fn read_only_maintenance_refuses_the_callback_before_it_writes() {
             .all(&ctx.db)
             .await
             .unwrap();
-        assert_ne!(trail, Vec::new(), "the refused callback is recorded");
-        assert!(
-            trail.iter().all(|row| !row.read_only),
-            "the audit trail records the callback as a write: {trail:?}"
+        assert_eq!(
+            trail,
+            Vec::new(),
+            "an anonymous call with no tenant goes to the log only"
         );
     })
     .await;
@@ -172,6 +172,67 @@ async fn authorize_fails_loudly_against_an_unreachable_issuer() {
             "an unreachable issuer must fail loudly, never redirect: {:?}",
             response.text()
         );
+    })
+    .await;
+}
+
+/// The success redirect carries the access key, so no cache may keep it.
+#[tokio::test]
+async fn a_successful_callback_is_not_cached() {
+    // The server signs `state` with a key derived from the client secret, not with the secret itself.
+    let signing_key = yorishiro::edition::ee::data::hmac_sign::sign(
+        b"client-secret",
+        b"yorishiro oauth state signing key v1",
+    );
+    let login =
+        yorishiro::edition::ee::controllers::oauth::state_token::issue(signing_key.as_bytes());
+    let provider = crate::ee::services::oauth::identity_provider(&login.state, None).await;
+    let overrides = [
+        (ISSUER_PATH, provider.url.clone().into()),
+        (CLIENT_ID_PATH, "client-id".into()),
+        (CLIENT_SECRET_PATH, "client-secret".into()),
+    ];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let response = request
+            .get(&format!(
+                "/auth/oauth/callback?code=abc&state={}",
+                login.state
+            ))
+            .add_header(
+                header::COOKIE,
+                format!("ysr_oauth_csrf={}", login.csrf_cookie_value),
+            )
+            .await;
+
+        assert_eq!(
+            response.status_code(),
+            StatusCode::FOUND,
+            "response: {:?}",
+            response.text()
+        );
+        assert_eq!(response.header(header::CACHE_CONTROL), "no-store");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_configured_discovery_timeout_applies() {
+    let provider = crate::http_stub::HttpStub::stalled().await;
+    let overrides = [
+        (ISSUER_PATH, provider.url.clone().into()),
+        (CLIENT_ID_PATH, CLIENT_ID.into()),
+        (CLIENT_SECRET_PATH, CLIENT_SECRET.into()),
+        ("settings.http_timeouts.oauth_discovery_seconds", 1.into()),
+    ];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            request.get("/auth/oauth/authorize").await
+        })
+        .await
+        .expect("the configured timeout is used")
+        .assert_status_internal_server_error();
     })
     .await;
 }

@@ -188,7 +188,7 @@ async fn entity_column_tools_match_rest_and_enforce_write_scope() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let saved = crate::controllers::mcp::call_tool(&request, &session, &tenant.api_key, "update_workspace_entity_columns", serde_json::json!({"entity_type":"note","columns":["title","body"]})).await;
         assert_eq!(tool_result_json(&saved), json!({"workspace_id":tenant.workspace_id,"entity_type":"note","columns":["title","body"]}));
         let listed = crate::controllers::mcp::call_tool(&request, &session, &tenant.api_key, "list_workspace_entity_columns", serde_json::json!({})).await;

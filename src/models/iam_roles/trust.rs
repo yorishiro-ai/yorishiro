@@ -28,7 +28,7 @@ struct Statement {
     #[serde(rename = "Sid", default)]
     _sid: Option<String>,
     #[serde(rename = "Effect")]
-    _effect: Effect,
+    effect: Effect,
     #[serde(rename = "Principal")]
     principal: Principal,
     #[serde(rename = "Action")]
@@ -83,6 +83,9 @@ impl TrustPolicy {
             return Err(invalid("assume_role_policy needs at least one statement"));
         }
         for statement in self.statements.iter() {
+            if statement.effect == Effect::Deny {
+                return Err(invalid("only Effect Allow is supported"));
+            }
             if !statement
                 .action
                 .iter()

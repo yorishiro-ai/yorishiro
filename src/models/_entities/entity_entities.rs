@@ -6,11 +6,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "entity_entities")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "uq_entity_entities_workspace_id_id"
+    )]
     pub id: Uuid,
     #[sea_orm(column_type = "Text")]
     #[serde(skip_serializing)]
     pub embedding_sync_token: String,
+    #[sea_orm(unique_key = "uq_entity_entities_workspace_id_id")]
     pub workspace_id: Uuid,
     pub schema_version: i32,
     #[sea_orm(column_type = "Text")]

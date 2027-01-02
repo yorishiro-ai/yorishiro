@@ -16,7 +16,7 @@ async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp(
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
         let auth = format!("Bearer {key}");
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         for (kind, endpoint, id, yrn) in [
             (
                 "tenant",
@@ -118,7 +118,7 @@ async fn workspace_deletion_reports_fork_references_without_exposing_destination
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let tenant_admin_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let definition = json!({"name":"workspace-fork", "entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let txn = ctx.db.begin().await.unwrap();
         let destination = tenancy::create_workspace(&txn, tenant.tenant_id,
@@ -155,7 +155,7 @@ async fn workspace_deletion_reports_fork_references_without_exposing_destination
 async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         for header in ["x-tenant-id", "x-workspace-id"] {
             let invalid = HeaderValue::from_bytes(b"\xff").unwrap();
             let rest = request.get("/api/caller-identity")
@@ -233,7 +233,7 @@ async fn mcp_workspace_discovery_respects_credential_tenant_and_a_member_without
         let tenant_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let response = call_tool(
             &request,
             &session,

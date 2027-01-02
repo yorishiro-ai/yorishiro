@@ -97,11 +97,6 @@ pub fn managed_policy_id(name: &str) -> Option<Uuid> {
         .map(|(_, id, _)| *id)
 }
 
-/// The id of the managed `AdministratorAccess`.
-pub(crate) const fn administrator_access_id() -> Uuid {
-    MANAGED_POLICY_IDS[0].1
-}
-
 pub(crate) fn managed_policy_name(id: Uuid) -> Option<&'static str> {
     managed_policy_version(id).map(|(name, _)| name)
 }

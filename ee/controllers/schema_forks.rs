@@ -4,7 +4,9 @@ use crate::controllers::ApiError;
 use crate::controllers::Created;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::mcp::document_tool;
+use crate::controllers::middleware::access_log::noted;
 use crate::controllers::openapi::Routes;
+use crate::models::iam::policy::Action;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
@@ -36,7 +38,12 @@ async fn create(
     AuthContext(actor): AuthContext,
     Json(input): Json<model::CreateInput>,
 ) -> Result<Created<model::ForkRecord>, ApiError> {
-    Ok(Created(model::create_for_actor(&ctx, actor, input).await?))
+    let fork = model::create_for_actor(&ctx, actor, input).await?;
+    noted(
+        Action::CreateSchemaFork,
+        &serde_json::json!({"fork_id": fork.id, "schema_id": fork.fork_schema_id}),
+    );
+    Ok(Created(fork))
 }
 
 async fn update(

@@ -116,7 +116,7 @@ async fn deletion_audit_failure_preserves_disabled_tenant_and_allows_retry() {
 
 #[cfg(feature = "enterprise")]
 #[tokio::test]
-async fn irreversible_cleanup_requires_disablement_and_preserves_root_identities() {
+async fn irreversible_cleanup_requires_disablement_and_removes_the_root() {
     if !crate::require_postgres_backend() {
         return;
     }
@@ -160,7 +160,7 @@ async fn irreversible_cleanup_requires_disablement_and_preserves_root_identities
                 .one(&ctx.db)
                 .await
                 .unwrap()
-                .is_some()
+                .is_none()
         );
         assert!(
             tenant_memberships::Entity::find()
@@ -201,7 +201,7 @@ async fn irreversible_cleanup_requires_disablement_and_preserves_root_identities
 
 #[cfg(feature = "enterprise")]
 #[tokio::test]
-async fn tenant_deletion_retains_root_accounts_and_deletes_tenant_users() {
+async fn tenant_deletion_deletes_its_root_and_tenant_users() {
     if !crate::require_postgres_backend() {
         return;
     }
@@ -272,7 +272,7 @@ async fn tenant_deletion_retains_root_accounts_and_deletes_tenant_users() {
                 .one(&ctx.db)
                 .await
                 .unwrap()
-                .is_some()
+                .is_none()
         );
         assert!(
             user_users::Entity::find_by_id(guest.id)

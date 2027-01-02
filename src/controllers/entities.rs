@@ -412,7 +412,7 @@ pub fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(list_entities, |op| {
-                super::mcp::document_tool(op.id("ListEntities"), "list_entities", "List entities. For a total count or cursor paging use list_entity_page.")
+                super::mcp::document_tool(op.id("ListEntities"), "list_entities", "List entities. For a total count or cursor paging use list_entity_page. Narrow large sets with limit.")
             }),
         )
         .add(
@@ -580,7 +580,7 @@ pub fn embedding_failure_routes() -> Routes {
         .add(
             "/api/entities/embedding-failures",
             aide::axum::routing::get_with(list_failed_embeddings, |op| {
-                super::mcp::document_tool(op.id("ListFailedEmbeddings"), "list_failed_embeddings", "List entities missing from semantic search because their embedding failed.")
+                super::mcp::document_tool(op.id("ListFailedEmbeddings"), "list_failed_embeddings", "List entities missing from semantic search because their embedding failed. Narrow large sets with limit. Retried entities leave the list, so offset paging then skips some.")
             }),
         )
         .add(

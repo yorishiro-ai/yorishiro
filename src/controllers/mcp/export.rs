@@ -14,7 +14,7 @@ use crate::models::transfer::export;
 #[tool_router(vis = "pub(crate)", router = tool_router_export)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Export the workspace's schemas, entities and relations as JSON Lines. Entity version history is not included. Fails above 10,000 records or 8 MiB."
+        description = "Export the workspace's schemas, entities and relations as JSON Lines. Entity version history is not included. Fails above 10,000 records or 8 MiB. Authorization is per job: a Deny on individual entities or schemas does not apply."
     )]
     pub(crate) async fn export_workspace(
         &self,

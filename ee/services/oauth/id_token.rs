@@ -50,6 +50,8 @@ pub(super) fn verify(
     let mut validation = Validation::new(Algorithm::RS256);
     validation.set_issuer(&[issuer_url]);
     validation.set_audience(&[client_id]);
+    // `iss` and `aud` are checked only when present unless they are required.
+    validation.set_required_spec_claims(&["exp", "iss", "aud"]);
 
     let data = decode::<IdTokenClaims>(id_token, &decoding_key, &validation).map_err(|err| {
         tracing::warn!(error = %err, "OAuth ID token failed verification");

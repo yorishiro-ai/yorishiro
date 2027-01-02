@@ -3,6 +3,7 @@
 pub(crate) mod delete_due_tenants;
 pub mod delete_tenant;
 pub mod disable_tenant;
+pub(crate) mod enable_tenant;
 pub(crate) mod inspect_legacy_keys;
 pub(crate) mod inspect_queue_job;
 pub mod inspect_tenant_retirement;
@@ -102,21 +103,29 @@ impl<T: loco_rs::task::Task> loco_rs::task::Task for Audited<T> {
         } else {
             None
         };
+        let run = crate::models::api_events::TaskRun::new(
+            &ctx.db,
+            &self.task.task().name,
+            self.identity,
+            self.read_only,
+            &vars.cli,
+        )
+        .await
+        .map_err(loco_rs::Error::wrap)?;
+        // A run that changes something is refused when its start cannot be recorded, as a request is.
+        run.started(&ctx.db).await.map_err(loco_rs::Error::wrap)?;
         let started = std::time::Instant::now();
         let result = self.task.run(ctx, vars).await;
         if let Some(txn) = lock {
             txn.commit().await.map_err(loco_rs::Error::wrap)?;
         }
-        let recorded = crate::models::api_events::record_task(
-            &ctx.db,
-            &self.task.task().name,
-            self.identity,
-            self.read_only,
-            result.as_ref().err(),
-            &vars.cli,
-            i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
-        )
-        .await;
+        let recorded = run
+            .completed(
+                &ctx.db,
+                result.as_ref().err(),
+                i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
+            )
+            .await;
         // The task's own error is returned first, so a lost record would otherwise go unreported.
         if let Err(error) = &recorded {
             tracing::error!(%error, "the task run could not be recorded");

@@ -44,9 +44,8 @@ async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
         let member = fixtures::create_member(&request, &ctx, tenant.tenant_id, "no-grants").await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, member.id).await;
         for path in ["/api/schemas", "/api/entities", "/api/relations"] {
-            let response = request.get(path).add_header("Authorization", format!("Bearer {key}")).await;
-            response.assert_status_ok();
-            assert_eq!(response.json::<serde_json::Value>(), serde_json::json!([]));
+            request.get(path).add_header("Authorization", format!("Bearer {key}")).await
+                .assert_status(StatusCode::FORBIDDEN);
         }
         request.get("/api/search?query_text=private")
             .add_header("Authorization", format!("Bearer {key}")).await
@@ -249,7 +248,7 @@ async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
             .json(&crate::requests::fixtures::general_notes())
             .await
             .assert_status(StatusCode::CREATED);
-        let session = crate::controllers::mcp::initialize(&request).await;
+        let session = crate::controllers::mcp::initialize(&request, &tenant.api_key).await;
         let result = crate::controllers::mcp::call_tool(
             &request,
             &session,
@@ -536,115 +535,81 @@ async fn simulation_reports_decisions_and_matching_policies_like_real_requests()
     .await;
 }
 
+/// `iam:*` amounts to administrator access: its holder may hand out `AdministratorAccess`, also to themselves.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the same delegate and target exercise direct grants, group grants and group membership"
-)]
-async fn only_administrators_can_grant_administrator_access() {
+async fn iam_permissions_allow_granting_administrator_access() {
     use crate::requests::fixtures;
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
         let tenant =
             fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
-        let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
-        let root_auth = format!("Bearer {root}");
+        let root = format!("Bearer {}", tenant.api_key);
         let administrator_policy =
             yorishiro::models::iam::builtin::managed_policy_id("AdministratorAccess").unwrap();
-        let mut users = Vec::new();
-        for name in ["delegate", "target", "other"] {
-            let created = request
-                .post("/api/users")
-                .add_header("Authorization", &root_auth)
-                .json(&serde_json::json!({"user_name":name,"password":"tenant-user-password"}))
-                .await;
-            created.assert_status(StatusCode::CREATED);
-            users.push(
-                created.json::<serde_json::Value>()["user_id"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            );
-        }
+        let member = fixtures::create_member(&request, &ctx, tenant.tenant_id, "delegate").await;
         let iam_policy = fixtures::create_policy(
             &request,
-            &root_auth,
+            &root,
             "iam-manager",
             &fixtures::policy_document("Allow", &["iam:*"], &["*".to_owned()]),
         )
         .await;
         request
-            .put(&format!("/api/users/{}/policies/{iam_policy}", users[0]))
-            .add_header("Authorization", &root_auth)
+            .put(&format!("/api/users/{}/policies/{iam_policy}", member.id))
+            .add_header("Authorization", &root)
             .await
             .assert_status(StatusCode::NO_CONTENT);
-        let delegate_key =
-            fixtures::issue_tenant_key(&ctx, tenant.tenant_id, users[0].parse().unwrap()).await;
-        let delegate = format!("Bearer {delegate_key}");
-
-        let group = request
-            .post("/api/groups")
-            .add_header("Authorization", &delegate)
-            .json(&serde_json::json!({"name":"admins"}))
-            .await;
-        group.assert_status(StatusCode::CREATED);
-        let group_id = group.json::<serde_json::Value>()["group_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        request
-            .put(&format!("/api/groups/{group_id}/members/{}", users[1]))
-            .add_header("Authorization", &delegate)
-            .await
-            .assert_status(StatusCode::NO_CONTENT);
-        request
-            .delete(&format!("/api/groups/{group_id}/members/{}", users[1]))
-            .add_header("Authorization", &delegate)
-            .await
-            .assert_status(StatusCode::NO_CONTENT);
-
-        let grant_to_user = format!("/api/users/{}/policies/{administrator_policy}", users[1]);
-        let grant_to_group = format!("/api/groups/{group_id}/policies/{administrator_policy}");
-        for path in [&grant_to_user, &grant_to_group] {
-            let denied = request
-                .put(path)
-                .add_header("Authorization", &delegate)
-                .await;
-            denied.assert_status(StatusCode::FORBIDDEN);
-        }
-        request
-            .put(&grant_to_group)
-            .add_header("Authorization", &root_auth)
-            .await
-            .assert_status(StatusCode::NO_CONTENT);
-        request
-            .put(&format!("/api/groups/{group_id}/members/{}", users[1]))
-            .add_header("Authorization", &delegate)
-            .await
-            .assert_status(StatusCode::FORBIDDEN);
-        request
-            .put(&format!("/api/groups/{group_id}/members/{}", users[1]))
-            .add_header("Authorization", &root_auth)
-            .await
-            .assert_status(StatusCode::NO_CONTENT);
-
-        let member_key =
-            fixtures::issue_tenant_key(&ctx, tenant.tenant_id, users[1].parse().unwrap()).await;
+        let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, member.id).await;
         request
             .put(&format!(
                 "/api/users/{}/policies/{administrator_policy}",
-                users[2]
+                member.id
             ))
-            .add_header("Authorization", format!("Bearer {member_key}"))
+            .add_header("Authorization", format!("Bearer {key}"))
             .await
             .assert_status(StatusCode::NO_CONTENT);
-        request
-            .delete(&format!(
-                "/api/users/{}/policies/{administrator_policy}",
-                users[2]
-            ))
-            .add_header("Authorization", &delegate)
-            .await
-            .assert_status(StatusCode::NO_CONTENT);
+    })
+    .await;
+}
+
+/// A workspace the tenant does not have answers like any other missing resource, and a permitted caller with nothing to list gets an empty list.
+#[tokio::test]
+async fn simulation_hides_unknown_workspaces_and_permitted_lists_stay_empty() {
+    use crate::requests::fixtures;
+    boot_request_with::<App, _, _>(&[], |request, ctx| async move {
+        let tenant =
+            fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
+        let root = format!("Bearer {}", tenant.api_key);
+        let missing = format!(
+            "yrn:workspace:{}:{}",
+            tenant.tenant_id,
+            uuid::Uuid::new_v4()
+        );
+        let response = request
+            .post("/api/simulate-principal-policy")
+            .add_header("Authorization", &root)
+            .json(&serde_json::json!({"action":"workspace:GetWorkspace","resource":missing}))
+            .await;
+        response.assert_status(StatusCode::NOT_FOUND);
+        assert!(response.text().contains("resource was not found"));
+
+        // Two workspaces, so none is selected.
+        fixtures::rest_create_workspace(&request, &tenant.api_key).await;
+        let member = fixtures::create_member(&request, &ctx, tenant.tenant_id, "reader").await;
+        fixtures::attach_managed_policy(
+            &request,
+            &ctx,
+            tenant.tenant_id,
+            member.id,
+            "ReadOnlyAccess",
+        )
+        .await;
+        let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, member.id).await;
+        let listed = request
+            .get("/api/entities")
+            .add_header("Authorization", format!("Bearer {key}"))
+            .await;
+        listed.assert_status_ok();
+        assert_eq!(listed.json::<serde_json::Value>(), serde_json::json!([]));
     })
     .await;
 }

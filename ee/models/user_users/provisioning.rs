@@ -8,7 +8,9 @@ use crate::models::{tenancy, tenant_tenants};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
-use super::{CreateOauthUserError, create_oauth_user, find_by_oauth_identity};
+use super::{
+    CreateOauthUserError, adopt_identity_without_issuer, create_oauth_user, find_by_oauth_identity,
+};
 
 /// Finds the user for `(provider, subject_id)` or creates a new tenant with that user as its root.
 ///
@@ -48,6 +50,9 @@ async fn provision(
     if let Some(existing) = find_by_oauth_identity(conn, provider, subject_id).await? {
         return Ok(existing.id);
     }
+    if let Some(user_id) = adopt_identity_without_issuer(conn, provider, subject_id).await? {
+        return Ok(user_id);
+    }
 
     let email = email.ok_or_else(|| {
         YorishiroError::invalid_input(
@@ -56,6 +61,9 @@ async fn provision(
                claim",
         )
     })?;
+
+    let email = &crate::models::user_users::normalize_email(email);
+    crate::models::user_users::validate_email(email)?;
 
     let user = match create_oauth_user(conn, email, display_name, provider, subject_id).await {
         Ok(user) => user,

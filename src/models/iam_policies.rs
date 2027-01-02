@@ -256,10 +256,6 @@ impl Model {
                     message: "this policy name is reserved for a managed policy".into(),
                 });
             }
-            // The guard on attaching `AdministratorAccess` is by name, so a policy that grants the same power must not be minted by someone who lacks it.
-            if Policy::grants_everything(&document) {
-                crate::models::iam::access::require_administrator(txn, actor).await?;
-            }
             let policy = Self::create(txn, actor.tenant_id, name, document).await?;
             crate::models::api_events::record(
                 actor,
@@ -314,11 +310,6 @@ impl Model {
                 .internal()?,
         );
         Ok(rows)
-    }
-
-    /// Whether the policy is the managed `AdministratorAccess`.
-    pub(crate) fn is_administrator_access(&self) -> bool {
-        self.id == crate::models::iam::builtin::administrator_access_id()
     }
 
     /// Every policy that applies to a user, from direct attachments and from group memberships, with the document that decides requests.

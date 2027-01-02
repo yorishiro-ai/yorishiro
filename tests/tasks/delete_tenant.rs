@@ -52,7 +52,8 @@ async fn assert_retired(ctx: &loco_rs::app::AppContext, target: &TestTenant) {
             .one(&ctx.db)
             .await
             .unwrap()
-            .is_some()
+            .is_none(),
+        "the root account goes with the tenant"
     );
     let events = tenant_retirement_events::Entity::find()
         .filter(Column::TenantId.eq(target.tenant_id))
@@ -129,7 +130,7 @@ async fn delete_task_requires_confirmation_and_disablement_and_supports_retry() 
 }
 
 #[tokio::test]
-async fn sqlite_retirement_retains_quota_until_deletion_and_preserves_identities() {
+async fn sqlite_retirement_retains_quota_until_deletion() {
     if !crate::require_sqlite_backend() {
         return;
     }

@@ -35,7 +35,9 @@ impl TenantLimit {
             Self::SingleTenant => {
                 "this backend has no database-enforced tenant isolation; use PostgreSQL for more than one tenant"
             }
-            _ => "raise YORISHIRO_MAX_TENANTS or delete an existing tenant",
+            _ => {
+                "delete an existing tenant, or raise YORISHIRO_MAX_TENANTS on a build with an active licence"
+            }
         };
         YorishiroError::Conflict {
             message: format!(
@@ -52,13 +54,17 @@ pub(crate) trait TenantPolicy: Send + Sync {
     fn cap(&self) -> Option<i32>;
 }
 
-/// The installed [`TenantPolicy`]'s cap.
+/// The installed [`TenantPolicy`]'s cap, narrowed by what the database backend can isolate.
 pub(crate) fn cap(ctx: &AppContext) -> Result<Option<i32>, YorishiroError> {
     let policy = ctx
         .shared_store
         .get::<Arc<dyn TenantPolicy>>()
         .or_internal("tenant cap policy missing")?;
-    Ok(policy.cap())
+    Ok(
+        TenantLimit::resolve(ctx.db.get_database_backend(), policy.cap())
+            .maximum()
+            .map(|max| i32::try_from(max).unwrap_or(i32::MAX)),
+    )
 }
 
 /// The cap of a deployment without an edition tenant policy: one tenant.

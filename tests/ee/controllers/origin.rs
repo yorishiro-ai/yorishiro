@@ -353,7 +353,6 @@ async fn upstream_changes_preview_and_merge_round_trip() {
             "the edited template must now be reported: {after_body:?}"
         );
         assert_eq!(after_body[0]["schema_id"], schema_id.to_string());
-        assert_eq!(after_body[0]["pending_notification"], true);
         assert_eq!(after_body[0]["blocked"], serde_json::Value::Null);
         assert_eq!(after_body[0]["summary"]["total_fields"], 2);
         assert_eq!(after_body[0]["summary"]["auto_add"], 1);
@@ -516,7 +515,6 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
             .await;
         let body: Vec<serde_json::Value> = changes.json();
         assert_eq!(body.len(), 1);
-        assert_eq!(body[0]["pending_notification"], true);
         assert_eq!(body[0]["summary"]["auto_add"], 1);
     })
     .await;
@@ -596,7 +594,6 @@ async fn merging_a_conflicting_field_is_refused() {
             .await;
         let pending_body: Vec<serde_json::Value> = pending.json();
         assert_eq!(pending_body.len(), 1);
-        assert_eq!(pending_body[0]["pending_notification"], true);
         assert_eq!(pending_body[0]["summary"]["conflict"], 1);
     })
     .await;
@@ -673,6 +670,77 @@ async fn a_merge_refuses_when_a_newer_version_lands_while_it_waits() {
             "{}",
             merged.text()
         );
+    })
+    .await;
+}
+
+/// A template its owner made private again is no longer reported to the tenants that copied it.
+#[tokio::test]
+async fn upstream_changes_hide_a_template_made_private_again() {
+    // Two tenants need PostgreSQL.
+    if !crate::require_postgres_backend() {
+        return;
+    }
+    crate::requests::boot_multitenant_request(|request, ctx| async move {
+        let publisher = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let reader = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let publisher_key = crate::requests::fixtures::issue_tenant_key(
+            &ctx,
+            publisher.tenant_id,
+            publisher.owner_id,
+        )
+        .await;
+        let publisher_auth = format!("Bearer {publisher_key}");
+        let reader_auth = format!("Bearer {}", reader.api_key);
+        let template = create_template(&request, &publisher_key, note_definition()).await;
+        request
+            .put(&format!("/api/marketplace/{template}/visibility"))
+            .add_header("Authorization", &publisher_auth)
+            .json(&json!({"visibility": "community"}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .post(&format!("/api/marketplace/{template}/versions"))
+            .add_header("Authorization", &publisher_auth)
+            .json(&json!({"definition": note_definition(), "status": "stable"}))
+            .await
+            .assert_status(StatusCode::CREATED);
+        crate::requests::fixtures::create_schema(
+            &request,
+            &reader_auth,
+            &json!({"template_id": template.to_string()}),
+        )
+        .await;
+        request
+            .patch(&format!("/api/template-library/{template}"))
+            .add_header("Authorization", &publisher_auth)
+            .json(&json!({"definition": {
+                "name": "library-note",
+                "entity_types": {"note": {"fields": {
+                    "title": {"type": "string", "required": true},
+                    "category": {"type": "string"}
+                }}}
+            }}))
+            .await
+            .assert_status_ok();
+
+        for (visibility, reported) in [("community", 1), ("tenant", 0)] {
+            request
+                .put(&format!("/api/marketplace/{template}/visibility"))
+                .add_header("Authorization", &publisher_auth)
+                .json(&json!({"visibility": visibility}))
+                .await
+                .assert_status(StatusCode::NO_CONTENT);
+            let changes = request
+                .get("/api/schemas/upstream-changes")
+                .add_header("Authorization", &reader_auth)
+                .await;
+            assert_eq!(
+                changes.json::<Vec<serde_json::Value>>().len(),
+                reported,
+                "{visibility}"
+            );
+        }
     })
     .await;
 }

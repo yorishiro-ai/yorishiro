@@ -254,10 +254,11 @@ fn percent_decode(value: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16)
+            && let Some(byte) = bytes
+                .get(index + 1..index + 3)
+                .and_then(|digits| hex::decode(digits).ok())
         {
-            decoded.push(byte);
+            decoded.extend(byte);
             index += 3;
         } else {
             decoded.push(bytes[index]);

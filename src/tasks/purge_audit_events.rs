@@ -8,7 +8,7 @@ impl Task for PurgeAuditEvents {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "purge_audit_events".into(),
-            detail: "Delete API trail rows older than the configured retention".into(),
+            detail: "Delete API trail rows older than the configured retention, and import bodies abandoned for more than 7 days".into(),
         }
     }
 

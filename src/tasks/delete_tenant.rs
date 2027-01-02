@@ -6,7 +6,7 @@ impl Task for DeleteTenant {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "delete_tenant".to_string(),
-            detail: "Irreversibly delete a disabled tenant, retaining root accounts and retirement evidence: tenant_id:<uuid> confirmed_tenant_id:<same-uuid>".to_string(),
+            detail: "Irreversibly delete a disabled tenant, with its users, retaining retirement evidence: tenant_id:<uuid> confirmed_tenant_id:<same-uuid>".to_string(),
         }
     }
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
@@ -22,7 +22,7 @@ impl Task for DeleteTenant {
             serde_json::json!({
                 "tenant_id": tenant_id,
                 "status": "deleted",
-                "identity_policy": "retain_root_accounts_delete_tenant_users",
+                "identity_policy": "delete_root_and_tenant_users",
             })
         );
         Ok(())

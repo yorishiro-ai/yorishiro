@@ -69,7 +69,7 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
         #[cfg(feature = "enterprise")]
         crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,
             &session,
@@ -148,7 +148,7 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
 async fn a_null_page_argument_is_absent_for_bridged_tools() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let listed = call_tool(
             &request,
             &session,
@@ -168,7 +168,7 @@ async fn a_null_page_argument_is_absent_for_bridged_tools() {
 async fn disable_tenant_over_mcp_reports_an_empty_result() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let result = call_tool(
             &request,
             &session,
@@ -187,7 +187,7 @@ async fn an_object_result_is_structured_content_and_a_list_stays_text() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let key = issue_access_key(&ctx, tenant.workspace_id, tenant.owner_id).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let identity = call_tool(&request, &session, &key, "get_caller_identity", json!({})).await;
         assert_eq!(
             identity["result"]["structuredContent"]["tenant_id"],
@@ -213,7 +213,7 @@ async fn an_accept_encoding_header_does_not_break_the_bridge() {
     )];
     crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let response = request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")

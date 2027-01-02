@@ -266,7 +266,7 @@ impl Entity {
     }
 }
 
-/// Hanging a connection off its long-term key, not the sign-in, lets the key end it and a sign-out leave it.
+/// Hanging a connection off its long-term key, not the sign-in, lets a sign-out leave it.
 fn session_source(issuer: Uuid, oauth_binding: Option<(&str, OAuthAudience)>) -> SessionSource {
     oauth_binding.map_or(SessionSource::Browser(issuer), |(binding, audience)| {
         audience

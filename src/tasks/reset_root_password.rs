@@ -8,7 +8,7 @@ impl Task for ResetRootPassword {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "reset_root_password".to_string(),
-            detail: "Reset an existing root password and revoke all attributed keys: user_id:<uuid> confirmed_user_id:<same-uuid>; read the new password from piped stdin only".to_string(),
+            detail: "Set the password of a tenant root: user_id:<uuid> confirmed_user_id:<same-uuid>; read the new password from piped stdin only".to_string(),
         }
     }
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
@@ -65,7 +65,7 @@ impl Task for ResetRootPassword {
             &password,
         )
         .await?;
-        println!("root password reset; all attributed access keys revoked");
+        println!("root password reset");
         Ok(())
     }
 }

@@ -164,8 +164,14 @@ where
         .settings::<crate::data::settings::Settings>()
         .expect("invalid MCP configuration");
     let oauth = settings.mcp.oauth.map(|settings| {
-        oauth::OAuth::new(ctx.clone(), &settings).expect("invalid MCP OAuth configuration")
+        Arc::new(
+            oauth::OAuth::new(ctx.clone(), &settings).expect("invalid MCP OAuth configuration"),
+        )
     });
+    let gate = axum::middleware::from_fn_with_state(
+        (ctx.clone(), oauth.clone()),
+        authorize::require_credential,
+    );
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = seconds(settings.mcp.session_idle_seconds);
     let mcp_service = StreamableHttpService::new(
@@ -174,11 +180,11 @@ where
         transport_config,
     );
 
-    let transport = Router::new().fallback_service(mcp_service);
-    let mut mounted = match oauth {
-        Some(oauth) => oauth.mount(Router::new(), transport),
-        None => Router::new().nest("/mcp", transport),
-    };
+    let transport = Router::new().fallback_service(mcp_service).layer(gate);
+    let mut mounted = Router::new().nest("/mcp", transport);
+    if let Some(oauth) = oauth {
+        mounted = oauth::OAuth::mount(oauth, mounted);
+    }
     if let Some(secure_headers) = secure_headers {
         mounted = mounted.layer(secure_headers);
     }

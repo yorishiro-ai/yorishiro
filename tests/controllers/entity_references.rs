@@ -384,3 +384,22 @@ async fn scene_arrivals_give_declared_outcomes_a_denominator() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_inventory_without_a_limit_returns_more_than_one_declaration_batch() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        fixtures::create_schema(&request, &auth, &json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
+        for index in 0..101 {
+            fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":index.to_string()}})).await;
+        }
+        let response = request
+            .get("/api/entity-references")
+            .add_header("Authorization", &auth)
+            .await;
+        response.assert_status_ok();
+        assert_eq!(response.json::<Vec<Value>>().len(), 101);
+    })
+    .await;
+}

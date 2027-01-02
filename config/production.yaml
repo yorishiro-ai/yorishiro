@@ -170,6 +170,12 @@ workers:
   mode: BackgroundQueue
 
 settings:
+  # Rarely changed settings, shown with their defaults:
+  #   http_timeouts: {embedding_request_seconds: 30, local_embedding_seconds: 30, model_fetch_connect_seconds: 30, model_fetch_read_seconds: 60, oauth_discovery_seconds: 10, provider_check_seconds: 10}
+  #   dispatch: {publish_concurrency: 4, poll_interval_ms: 500, claim_lease_seconds: 30, enqueue_timeout_ms: 5000, orphaned_grace_seconds: 300, orphaned_batch: 50}
+  #   limits: {maintenance_retry_after_seconds: 300}
+  #   db_load_guard: {sustain_seconds: 30, poll_seconds: 5}
+  #   embedding: {query_timeout_ms: 15000, local_max_sequence_length: 512}
   docs_enabled: <%= get_env(name="YORISHIRO_DOCS_ENABLED", default="false") %>
   http_allowed_networks: <%= get_env(name="YORISHIRO_HTTP_ALLOWED_NETWORKS", default="[]") %>
   # The proxies whose forwarding header is believed; required when YORISHIRO_CLIENT_IP_SOURCE is not ConnectInfo, for example [10.0.0.11/32].

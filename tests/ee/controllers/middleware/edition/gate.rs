@@ -73,11 +73,13 @@ async fn gated_routes_are_served_with_a_licence() {
 async fn missing_licence_state_closes_the_gate_again() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let session = mcp::initialize(&request).await;
+        let args = crate::requests::fixtures::TenantArgs::default();
+        let tenant = crate::requests::fixtures::TestTenant::create(&request, &ctx, args).await;
+        let session = mcp::initialize(&request, &tenant.api_key).await;
         let listed = mcp::mcp_call(
             &request,
             &session,
-            "",
+            &tenant.api_key,
             1,
             "tools/list",
             serde_json::json!({}),
@@ -141,7 +143,7 @@ async fn missing_licence_state_closes_the_gate_again() {
         let listed = mcp::mcp_call(
             &request,
             &session,
-            "",
+            &tenant.api_key,
             2,
             "tools/list",
             serde_json::json!({}),
@@ -155,8 +157,14 @@ async fn missing_licence_state_closes_the_gate_again() {
                     .iter()
                     .any(|tool| tool["name"] == *name)
             );
-            let rejected =
-                mcp::call_tool(&request, &session, "", name, serde_json::json!({})).await;
+            let rejected = mcp::call_tool(
+                &request,
+                &session,
+                &tenant.api_key,
+                name,
+                serde_json::json!({}),
+            )
+            .await;
             assert!(
                 rejected.get("error").is_some(),
                 "hidden tool must not dispatch: {name}"

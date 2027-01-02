@@ -136,7 +136,7 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/groups")
         .add(
             "/",
-            aide::axum::routing::get_with(list_groups, |op| super::mcp::document_tool(op.id("ListGroups"), "list_groups", "List groups.")),
+            aide::axum::routing::get_with(list_groups, |op| super::mcp::document_tool(op.id("ListGroups"), "list_groups", "List groups. Narrow large sets with limit.")),
         )
         .add(
             "/",
@@ -156,7 +156,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{group_id}/members/{user_id}",
-            aide::axum::routing::put_with(add_user_to_group, |op| super::mcp::document_tool(op.id("AddUserToGroup"), "add_user_to_group", "Add a user to a group; joining a group that carries AdministratorAccess requires holding it or being the tenant root")),
+            aide::axum::routing::put_with(add_user_to_group, |op| super::mcp::document_tool(op.id("AddUserToGroup"), "add_user_to_group", "Add a user to a group")),
         )
         .add(
             "/{group_id}/members/{user_id}",
@@ -178,7 +178,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{group_id}/policies/{policy_id}",
-            aide::axum::routing::put_with(attach_group_policy, |op| super::mcp::document_tool(op.id("AttachGroupPolicy"), "attach_group_policy", "Attach a policy to a group; attaching AdministratorAccess requires holding it or being the tenant root")),
+            aide::axum::routing::put_with(attach_group_policy, |op| super::mcp::document_tool(op.id("AttachGroupPolicy"), "attach_group_policy", "Attach a policy to a group")),
         )
         .add(
             "/{group_id}/policies/{policy_id}",

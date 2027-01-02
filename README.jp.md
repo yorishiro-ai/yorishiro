@@ -32,6 +32,16 @@ Docker を使わない場合は、[パッケージをインストール](https:/
 
 [インストール](https://yorishiro-ai.github.io/wiki/ja/installation/) · [設定](https://yorishiro-ai.github.io/wiki/ja/configuration/) · [埋め込み](https://yorishiro-ai.github.io/wiki/ja/configuration/embedding/) · [ワーカーとキュー](https://yorishiro-ai.github.io/wiki/ja/configuration/workers-and-queues/) · [MCP ツール](https://yorishiro-ai.github.io/wiki/ja/reference/mcp-tools/)
 
+## 証跡ログ
+
+REST と MCP の呼び出し、バックグラウンドジョブ、CLI タスクは `api_events` に記録されます。
+認証された呼び出し元がなく、テナントも特定できない呼び出しは、サーバーのログにだけ出力されます。
+テナントは `GET /api/api-events` か MCP の `list_api_events` ツールで自分の証跡を読みます。
+運用者は `yorishiro task read_audit_events tenant_id:<uuid|none> [limit:<n>] [before:<api_event_id>]` で、削除済みテナントの行も含めて読めます。
+行は `settings.limits.audit_retention_days`（既定 365、1 以上）の間保持され、その後 `purge_audit_events` が削除します。
+アプリケーションは追記と期限切れの削除しか行いませんが、改ざんは防げません。アプリケーションの移行ロールとデータベース管理者は行を変更できます。
+それに耐える証拠が必要な場合は、行を外部へ転送してください。
+
 ## このリポジトリで作業するエージェントへ
 
 このリポジトリで作業する AI エージェントは、まず [AGENTS.md](AGENTS.md)（英語）を読んでください。

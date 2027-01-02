@@ -2,7 +2,7 @@
 
 use crate::error::OptionExt;
 use sea_orm::entity::prelude::*;
-use sea_orm::{ExprTrait, QuerySelect};
+use sea_orm::{ExprTrait, QueryOrder, QuerySelect};
 use serde::Serialize;
 
 use crate::error::{ResultExt, YorishiroError};
@@ -417,6 +417,8 @@ pub(crate) async fn list_for_actor(
             crate::models::_entities::workspace_workspaces::Column::TenantId.eq(actor.tenant_id),
         )
         .find_also_related(bodies::Entity)
+        .order_by_asc(crate::models::_entities::workspace_workspaces::Column::CreatedAt)
+        .order_by_asc(crate::models::_entities::workspace_workspaces::Column::Id)
         .all(&txn)
         .await
         .internal()?;
@@ -837,30 +839,26 @@ impl WorkspaceRecord {
     pub(crate) async fn present_many(
         records: Vec<Self>,
         ctx: &loco_rs::app::AppContext,
-    ) -> Vec<Self> {
+    ) -> Result<Vec<Self>, YorishiroError> {
         let records: Vec<Self> = records
             .into_iter()
             .map(|record| record.with_rendered_time(ctx))
             .collect();
-        let Ok(settings) = crate::data::settings::configured(ctx) else {
-            return records;
-        };
+        let settings = crate::data::settings::configured(ctx).internal()?;
         let missing: Vec<Uuid> = records
             .iter()
             .filter(|record| record.embedding_model.is_none())
             .map(|record| record.id)
             .collect();
         if missing.is_empty() {
-            return records;
+            return Ok(records);
         }
         let overrides =
             crate::models::workspace_embedding_keys::configured_metadata_many(ctx, &missing)
-                .await
-                .unwrap_or_default();
-        let deployment = crate::services::embedding::deployment_embedding_metadata(&settings)
-            .ok()
-            .flatten();
-        records
+                .await?;
+        let deployment =
+            crate::services::embedding::deployment_embedding_metadata(&settings).internal()?;
+        Ok(records
             .into_iter()
             .map(|record| {
                 if record.embedding_model.is_some() {
@@ -869,7 +867,7 @@ impl WorkspaceRecord {
                 let metadata = overrides.get(&record.id).or(deployment.as_ref());
                 record.with_metadata(metadata)
             })
-            .collect()
+            .collect())
     }
 
     fn with_rendered_time(mut self, ctx: &loco_rs::app::AppContext) -> Self {

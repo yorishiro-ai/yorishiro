@@ -157,6 +157,14 @@ impl Entity {
         .await
     }
 
+    /// Whether a signed request names an active key, checked before its body is read.
+    pub(crate) async fn signing_key_exists(
+        app: &loco_rs::app::AppContext,
+        authorization: &super::sigv4::Authorization<'_>,
+    ) -> Result<(), YorishiroError> {
+        Self::signed_key(app, authorization).await.map(drop)
+    }
+
     /// The key a signed request names, read through the backend's own path.
     async fn signed_key(
         app: &loco_rs::app::AppContext,

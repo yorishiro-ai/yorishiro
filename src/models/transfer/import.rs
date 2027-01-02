@@ -211,7 +211,7 @@ pub(crate) async fn import_with_quota(
                     workspace_id,
                     input,
                     relation.status,
-                    stamps,
+                    Some(stamps),
                 )
                 .await
                 .map_err(|err| annotate_line(line_no, err))?;

@@ -24,7 +24,7 @@ pub(crate) struct ImportJsonlArgs {
 #[tool_router(vis = "pub(crate)", router = tool_router_import)]
 impl YorishiroMcpServer {
     #[tool(
-        description = "Import a JSON Lines document in the export format, all or nothing. Records get new IDs, so importing twice duplicates them, and an imported active schema replaces the active one. Poll get_import_job. If the document is too large for a tool call, send it as raw JSONL to POST /api/import-jobs."
+        description = "Import a JSON Lines document in the export format, all or nothing. Records get new IDs, so importing twice duplicates them, and an imported active schema replaces the active one. Poll get_import_job. If the document is too large for a tool call, send it as raw JSONL to POST /api/import-jobs. Authorization is per job: a Deny on individual entities or schemas does not apply."
     )]
     pub async fn create_import_job(
         &self,

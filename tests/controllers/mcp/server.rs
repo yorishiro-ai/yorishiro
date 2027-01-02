@@ -8,10 +8,23 @@ use yorishiro::App;
 async fn initialize_guidance_requires_a_selected_workspace_for_search() {
     use crate::requests::boot_request;
 
-    boot_request::<App, _, _>(|request, _ctx| async move {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = crate::requests::fixtures::TestTenant::create(
+            &request,
+            &ctx,
+            crate::requests::fixtures::TenantArgs::default(),
+        )
+        .await;
+        request
+            .post("/mcp")
+            .add_header("Accept", "application/json, text/event-stream")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize"}))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
         let response = request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
             .json(&json!({
                 "jsonrpc": "2.0",
                 "id": 1,

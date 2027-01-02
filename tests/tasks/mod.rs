@@ -3,6 +3,7 @@ mod cutover_entities;
 pub(crate) mod delete_tenant;
 mod delete_user;
 pub(crate) mod disable_tenant;
+mod enable_tenant;
 mod inspect_legacy_keys;
 pub(crate) mod inspect_queue_job;
 pub(crate) mod inspect_tenant_retirement;
@@ -50,7 +51,7 @@ async fn a_workspace_task_row_names_its_workspace_and_tenant() {
             .all(&ctx.db)
             .await
             .unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 4, "a writing run is recorded before and after");
         for row in rows {
             assert_eq!(row.tenant_id, Some(tenant.tenant_id));
             assert_eq!(row.workspace_id, Some(tenant.workspace_id));
@@ -78,7 +79,20 @@ async fn a_registered_task_run_leaves_one_row_in_the_trail() {
             .all(&ctx.db)
             .await
             .unwrap();
-        let find = |name: &str| rows.iter().find(|row| row.event_name == name).unwrap();
+        let find = |name: &str| {
+            rows.iter()
+                .find(|row| row.event_name == name && row.phase == "completed")
+                .unwrap()
+        };
+        assert!(
+            rows.iter()
+                .any(|row| row.event_name == "purge_audit_events" && row.phase == "started")
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.event_name == "read_audit_events" && row.phase == "started")
+        );
         let purge = find("purge_audit_events");
         assert_eq!(purge.identity_type, "service");
         assert_eq!(

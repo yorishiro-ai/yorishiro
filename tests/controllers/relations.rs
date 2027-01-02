@@ -135,7 +135,7 @@ async fn relation_reference_snapshot_detects_target_changes_and_refreshes() {
             report["items"][0]["referenced_at"]
         );
 
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &tenant.api_key).await;
         let mcp_stale = super::mcp::call_tool(
             &request,
             &session,
@@ -295,7 +295,7 @@ async fn relation_verification_stamp_demotion_requires_reason_and_does_not_promo
         assert_eq!(refreshed["demotion_reason"], "source_changed");
         assert_eq!(refreshed["stale"], false);
 
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &tenant.api_key).await;
         let mcp_updated = super::mcp::call_tool(
             &request,
             &session,
@@ -354,7 +354,7 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
         )
         .await;
         assert_eq!(source["provenance"], provenance);
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &tenant.api_key).await;
         let created_target = super::mcp::call_tool(
             &request,
             &session,
@@ -523,12 +523,10 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
             imported_relation["verification_method"],
             verified["verification_method"]
         );
-        assert_eq!(imported_relation["verified_by"], verified["verified_by"]);
+        // Who verified and when cannot be carried by a document, which could claim anyone.
+        assert!(imported_relation["verified_by"].is_null());
+        assert!(imported_relation["verified_at"].is_null());
         assert_eq!(imported_relation["doubt_after"], verified["doubt_after"]);
-        assert_eq!(
-            parse_timestamp(&imported_relation["verified_at"]),
-            parse_timestamp(&verified["verified_at"])
-        );
         assert!(imported_relation["referenced_at"].is_string());
         let imported_stale = imported_relations
             .iter()
@@ -739,7 +737,7 @@ async fn stale_report_explains_what_changed_in_each_target() {
             );
         }
 
-        let session = super::mcp::initialize(&request).await;
+        let session = super::mcp::initialize(&request, &tenant.api_key).await;
         let mcp = super::mcp::call_tool(
             &request,
             &session,
@@ -943,4 +941,40 @@ async fn assert_type_filter(request: &loco_rs::TestServer, auth: &str) {
         assert_eq!(filtered["items"].as_array().map(Vec::len), Some(total));
         assert_eq!(filtered["changes"] == json!([]), total == 0);
     }
+}
+
+#[tokio::test]
+async fn a_relation_type_dropped_by_the_active_version_is_refused_for_older_entities() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let auth = format!("Bearer {}", tenant.api_key);
+        let mut schema = fixtures::general_notes();
+        fixtures::create_schema(&request, &auth, &schema).await;
+        let note = |title: &str| json!({"entity_type": "note", "data": {"title": title}});
+        let source = create_note(&request, &auth, note("source")).await;
+        let target = create_note(&request, &auth, note("target")).await;
+        schema["relation_types"] = json!({});
+        fixtures::create_schema(&request, &auth, &schema).await;
+
+        let response = request
+            .post("/api/relations")
+            .add_header("Authorization", &auth)
+            .json(&json!({
+                "source_id": source["entity_id"],
+                "target_id": target["entity_id"],
+                "relation_type": "references"
+            }))
+            .await;
+        assert!(
+            response.text().contains("active schema version 2"),
+            "{}",
+            response.text()
+        );
+        let listed = request
+            .get("/api/relations")
+            .add_header("Authorization", &auth)
+            .await;
+        assert_eq!(listed.json::<Vec<Value>>(), Vec::<Value>::new());
+    })
+    .await;
 }

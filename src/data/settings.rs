@@ -157,7 +157,8 @@ pub(crate) struct Limits {
     /// `Retry-After` advertised while maintenance is on, when the caller does not name one.
     pub(crate) maintenance_retry_after_seconds: u32,
     /// How long the API trail keeps a row before the scheduler deletes it.
-    pub(crate) audit_retention_days: u32,
+    /// Zero is rejected, as it would delete the whole trail.
+    pub(crate) audit_retention_days: std::num::NonZeroU32,
     /// How long a finished queue job keeps its record before the scheduler deletes it.
     pub(crate) queue_retention_days: u32,
 }
@@ -166,7 +167,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             maintenance_retry_after_seconds: 300,
-            audit_retention_days: 365,
+            audit_retention_days: std::num::NonZeroU32::MIN.saturating_add(364),
             queue_retention_days: 30,
         }
     }
@@ -175,7 +176,9 @@ impl Default for Limits {
 impl Limits {
     pub(crate) fn audit_cutoff(self) -> loco_rs::Result<chrono::DateTime<chrono::FixedOffset>> {
         crate::data::time::now()
-            .checked_sub_days(chrono::Days::new(u64::from(self.audit_retention_days)))
+            .checked_sub_days(chrono::Days::new(u64::from(
+                self.audit_retention_days.get(),
+            )))
             .map(crate::data::time::database_instant)
             .ok_or_else(|| {
                 loco_rs::Error::Message(

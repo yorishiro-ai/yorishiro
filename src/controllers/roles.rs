@@ -107,7 +107,7 @@ pub(crate) fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(list, |op| {
-                super::mcp::document_tool(op.id("ListRoles"), "list_roles", "List IAM roles.")
+                super::mcp::document_tool(op.id("ListRoles"), "list_roles", "List IAM roles. Narrow large sets with limit.")
             }),
         )
         .add(
@@ -136,7 +136,7 @@ pub(crate) fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("AttachRolePolicy"),
                     "attach_role_policy",
-                    "Attach a policy to an IAM role; attaching AdministratorAccess requires holding it or being the tenant root.",
+                    "Attach a policy to an IAM role.",
                 )
             }),
         )

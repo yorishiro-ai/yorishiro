@@ -88,7 +88,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("ListEntityReferenceSummaries"),
                     "list_entity_reference_summaries",
-                    "Read declared reference counts for the records in comma-separated entity_ids, or else a page of at most 100 records, newest first. A record with no declaration is unrecorded, not unused.",
+                    "Read declared reference counts for the records in comma-separated entity_ids, or else the workspace's records, newest first. Narrow large sets with limit. A record with no declaration is unrecorded, not unused.",
                 )
             }),
         )

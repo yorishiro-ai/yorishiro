@@ -230,6 +230,20 @@ async fn closing_a_failed_delivery_leaves_an_admitted_attempt_running() {
             .unwrap();
         assert_eq!(row.status, LifecycleStatus::Running.as_db_str());
         assert_eq!(row.attempt, 1);
+
+        // A redelivery of a retrying job that fails to be admitted must not stay retrying.
+        Entity::finish(&db, admitted, Some(1), LifecycleStatus::Retrying, None)
+            .await
+            .unwrap();
+        Entity::fail_unadmitted(&db, admitted, "redelivery failed", Vec::new())
+            .await
+            .unwrap();
+        let row = Entity::find_by_id(admitted)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.status, LifecycleStatus::Failed.as_db_str());
     })
     .await;
 }

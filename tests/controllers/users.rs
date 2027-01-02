@@ -262,7 +262,8 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
             .get("/api/users")
             .add_header("Authorization", &bearer(&old_key))
             .await
-            .assert_status(StatusCode::UNAUTHORIZED);
+            // A password change keeps issued sessions; this one has no grant to list users.
+            .assert_status(StatusCode::FORBIDDEN);
         login(serde_json::json!({"user_name":"alice.smith","password":password}))
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
@@ -369,6 +370,65 @@ async fn deleting_a_user_removes_iam_associations_and_revokes_keys() {
             group.json::<serde_json::Value>()["members"],
             serde_json::json!([])
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_root_may_disable_the_tenant_or_update_the_root_user() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let administrator =
+            crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
+                .await;
+        let key =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator)
+                .await;
+        let auth = format!("Bearer {key}");
+        request
+            .post("/api/tenants/current/disable")
+            .add_header("Authorization", &auth)
+            .json(&serde_json::json!({"confirmed_tenant_id":tenant.tenant_id}))
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        let root_path = format!("/api/users/{}", tenant.owner_id);
+        let change = serde_json::json!({"resource_tags":{"Name":"renamed"}});
+        request
+            .patch(&root_path)
+            .add_header("Authorization", &auth)
+            .json(&change)
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        request
+            .patch(&root_path)
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .json(&change)
+            .await
+            .assert_status_ok();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_password_reset_leaves_the_users_sessions_working() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let member =
+            crate::requests::fixtures::create_member(&request, &ctx, tenant.tenant_id, "reset")
+                .await;
+        let session =
+            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, member.id).await;
+        request
+            .put(&format!("/api/users/{}/login-profile", member.id))
+            .add_header("Authorization", format!("Bearer {}", tenant.api_key))
+            .json(&serde_json::json!({"password":"a-brand-new-password"}))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        request
+            .get("/api/caller-identity")
+            .add_header("Authorization", format!("Bearer {session}"))
+            .await
+            .assert_status_ok();
     })
     .await;
 }

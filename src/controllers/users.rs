@@ -159,7 +159,7 @@ pub(crate) fn routes() -> Routes {
         .prefix("api/users")
         .add(
             "/",
-            aide::axum::routing::get_with(list_users, |op| super::mcp::document_tool(op.id("ListUsers"), "list_users", "List users. The tenant root is excluded.")),
+            aide::axum::routing::get_with(list_users, |op| super::mcp::document_tool(op.id("ListUsers"), "list_users", "List users. The tenant root is excluded. Narrow large sets with limit.")),
         )
         .add(
             "/",
@@ -179,7 +179,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{user_id}/login-profile",
-            aide::axum::routing::put_with(update_login_profile, |op| super::mcp::document_tool(op.id("UpdateLoginProfile"), "update_login_profile", "Set the password of a user and revoke every access key issued to the user; tenant root recovery is CLI-only")),
+            aide::axum::routing::put_with(update_login_profile, |op| super::mcp::document_tool(op.id("UpdateLoginProfile"), "update_login_profile", "Set the password of a user. Access keys and sessions already issued keep working; tenant root recovery is CLI-only")),
         )
         .add(
             "/{user_id}/groups",
@@ -197,7 +197,7 @@ pub(crate) fn routes() -> Routes {
         )
         .add(
             "/{user_id}/policies/{policy_id}",
-            aide::axum::routing::put_with(attach_user_policy, |op| super::mcp::document_tool(op.id("AttachUserPolicy"), "attach_user_policy", "Attach a policy to a user; attaching AdministratorAccess requires holding it or being the tenant root")),
+            aide::axum::routing::put_with(attach_user_policy, |op| super::mcp::document_tool(op.id("AttachUserPolicy"), "attach_user_policy", "Attach a policy to a user")),
         )
         .add(
             "/{user_id}/policies/{policy_id}",

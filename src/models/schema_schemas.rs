@@ -349,7 +349,6 @@ pub async fn get_workspace_schema_locked(
     get_workspace_schema(conn, workspace_id).await
 }
 
-/// Counts a workspace's active schemas, which is one per name.
 /// Counts every schema version a workspace holds, archived ones included.
 pub(crate) async fn count_all(
     conn: &impl ConnectionTrait,
@@ -419,6 +418,31 @@ pub(crate) async fn get_exact_version(
         .try_into()
 }
 
+/// Every field that any version of the schema body declares for `entity_type`.
+pub(crate) async fn declared_fields(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    schema_body_id: Uuid,
+    entity_type: &str,
+) -> Result<std::collections::HashSet<String>, YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+
+    let mut fields = std::collections::HashSet::new();
+    for row in Entity::find()
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::SchemaBodyId.eq(schema_body_id))
+        .all(conn)
+        .await
+        .internal()?
+    {
+        let record = SchemaRecord::try_from(row)?;
+        if let Some(definition) = record.definition.entity_types.get(entity_type) {
+            fields.extend(definition.fields.keys().cloned());
+        }
+    }
+    Ok(fields)
+}
+
 /// A schema in a listing.
 /// A lightweight summary that omits the `definition` body.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -431,16 +455,21 @@ pub(crate) struct SchemaSummary {
     pub created_at: DateTime<Utc>,
 }
 
-impl From<Model> for SchemaSummary {
-    fn from(model: Model) -> Self {
-        Self {
+impl TryFrom<Model> for SchemaSummary {
+    type Error = YorishiroError;
+
+    fn try_from(model: Model) -> Result<Self, Self::Error> {
+        let status = SchemaStatus::from_db_str(&model.status).ok_or_else(|| {
+            YorishiroError::Internal(format!("unknown schema status: {}", model.status).into())
+        })?;
+        Ok(Self {
             schema_id: model.schema_body_id,
             workspace_id: model.workspace_id,
             name: model.name,
             version: model.version,
-            status: SchemaStatus::from_db_str(&model.status).unwrap_or(SchemaStatus::Archived),
+            status,
             created_at: model.created_at.into(),
-        }
+        })
     }
 }
 
@@ -466,7 +495,7 @@ pub(crate) async fn list_for_actor(
         .await
         .internal()?;
     txn.commit().await.internal()?;
-    Ok(rows.into_iter().map(SchemaSummary::from).collect())
+    rows.into_iter().map(SchemaSummary::try_from).collect()
 }
 
 /// Marks every schema that follows `template_id` as having a pending upstream notification.
@@ -1076,7 +1105,7 @@ pub(crate) async fn list_versions_for_actor(
                 .all(session.txn())
                 .await
                 .internal()?;
-            Ok(rows.into_iter().map(SchemaSummary::from).collect())
+            rows.into_iter().map(SchemaSummary::try_from).collect()
         },
     )
     .await

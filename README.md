@@ -36,6 +36,16 @@ For installation without Docker, see [packages](https://yorishiro-ai.github.io/w
 
 [Installation](https://yorishiro-ai.github.io/wiki/installation/) · [Configuration](https://yorishiro-ai.github.io/wiki/configuration/) · [Embeddings](https://yorishiro-ai.github.io/wiki/configuration/embedding/) · [Workers and queues](https://yorishiro-ai.github.io/wiki/configuration/workers-and-queues/) · [MCP tools](https://yorishiro-ai.github.io/wiki/reference/mcp-tools/)
 
+## Audit trail
+
+REST and MCP calls, background jobs and CLI tasks are recorded in `api_events`.
+A call with no authenticated caller and no resolvable tenant goes to the server log only.
+A tenant reads its own trail with `GET /api/api-events` or the `list_api_events` MCP tool.
+An operator reads any trail, including rows of retired tenants, with `yorishiro task read_audit_events tenant_id:<uuid|none> [limit:<n>] [before:<api_event_id>]`.
+Rows are kept for `settings.limits.audit_retention_days` (default 365, at least 1), after which `purge_audit_events` deletes them.
+The application only appends and purges rows, but the trail is not tamper-proof: the application's migration role and a database administrator can change it.
+Ship the rows elsewhere if you need evidence that survives them.
+
 ## Agent instructions
 
 AI agents working on this repository should read [AGENTS.md](AGENTS.md) first.

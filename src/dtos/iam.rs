@@ -22,6 +22,8 @@ pub(crate) struct ListApiEvents {
     pub correlation_id: Option<String>,
     /// Only the events whose resources mention this identifier, such as a policy or access key ID.
     pub resource: Option<String>,
+    /// Only the events older than this one. Pass the last `api_event_id` of a page to get the next.
+    pub before: Option<Uuid>,
 }
 
 #[derive(Serialize, JsonSchema)]

@@ -6,7 +6,9 @@ use chrono::{DateTime, FixedOffset};
 use loco_rs::app::AppContext;
 use uuid::Uuid;
 
+use crate::controllers::middleware::access_log::noted;
 use crate::controllers::{ApiError, extractors::AuthContext as Authenticated, openapi::Routes};
+use crate::models::iam::policy::Action;
 
 use super::super::dtos::compute::{
     ChunkInput, ChunkPath, ChunkWork, FailChunk, NodeAvailability, NodePath, NodeState,
@@ -26,6 +28,10 @@ async fn register(
 ) -> Result<Json<NodeState>, ApiError> {
     let node =
         compute_nodes::register_at(&ctx.db, &actor, &body.model, body.capacity, now()).await?;
+    noted(
+        Action::RegisterComputeNode,
+        &serde_json::json!({"node_id": node.id}),
+    );
     Ok(Json(node.into()))
 }
 
@@ -198,7 +204,10 @@ pub fn routes() -> Routes {
         )
         .add(
             "/chunks/{chunk_id}/claim",
-            post_with(claim, |op| op.id("ClaimReindexChunk")),
+            post_with(claim, |op| {
+                op.id("ClaimReindexChunk")
+                    .description("Claim a reindex chunk. Authorization is per job: a Deny on individual entities or schemas does not apply.")
+            }),
         )
         .add(
             "/chunks/fail",

@@ -108,6 +108,11 @@ note "a packaged SQLite start succeeds (default database)"
 docker exec "$APP" "${install_package[@]}" >/dev/null || {
   echo "installing the package failed" >&2; exit 1
 }
+if [ "$package_name" = yorishiro-ee ]; then
+  docker exec "$APP" test -f /etc/yorishiro/LICENSE.enterprise \
+    && ok "the enterprise licence is installed" \
+    || bad "/etc/yorishiro/LICENSE.enterprise is missing"
+fi
 
 # Packaging assertions: the worker unit serves the shared target, and no wrapper is installed.
 execstart=$(docker exec "$APP" bash -c '

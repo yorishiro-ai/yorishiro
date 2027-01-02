@@ -187,3 +187,27 @@ async fn setup_bootstraps_once_and_refuses_a_second_call() {
     })
     .await;
 }
+
+/// SQLite holds one tenant whatever the licence allows, so an unlimited cap does not disable the wizard there.
+#[cfg(feature = "enterprise")]
+#[tokio::test]
+async fn setup_works_on_sqlite_with_an_unlimited_cap() {
+    if !crate::require_sqlite_backend() {
+        return;
+    }
+    let overrides = [crate::requests::max_tenants(0)];
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+        crate::requests::require_licence(&ctx);
+        let status = request.get("/setup/status").await;
+        assert_eq!(status.json::<serde_json::Value>()["setup_required"], true);
+        request
+            .post("/setup")
+            .json(&serde_json::json!({
+                "email": "owner@example.com",
+                "password": "hunter2-hunter2",
+            }))
+            .await
+            .assert_status(StatusCode::CREATED);
+    })
+    .await;
+}

@@ -13,7 +13,7 @@ use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
 async fn update_entity_advertises_replacement_and_patch_entity_merge_patch() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,
             &session,
@@ -91,7 +91,7 @@ async fn merge_patch_shares_validation_and_concurrency_across_rest_and_mcp() {
         assert_eq!(patched["data"], json!({"title":"original","details":{"keep":"a"},"tags":["z"]}));
         assert_eq!(patched["provenance"], initial["provenance"]);
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let stale = call_tool(&request, &session, &tenant.api_key, "patch_entity",
             json!({"entity_id":id,"title":"stale","expected_updated_at": initial["updated_at"]})).await;
         assert_eq!(stale["result"]["structuredContent"]["error"]["code"], "conflict", "{stale}");
@@ -122,7 +122,7 @@ async fn update_entity_rejects_fields_not_declared_in_entity_data() {
                 "items":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"}}}}
             }}}})).await;
         let id = crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{}})).await["entity_id"].clone();
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         for data in [
             json!({"bogus_field": true}),
             json!({"details":{"bogus_field":true}}),
@@ -153,7 +153,7 @@ async fn update_entity_rejects_fields_not_declared_in_entity_data() {
 async fn update_entity_rejects_misspelled_conflict_guard() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let response = call_tool(
             &request,
             &session,
@@ -193,7 +193,7 @@ async fn patch_entity_fills_fields_a_newer_schema_version_added() {
             json!({"type": "string", "required": true});
         crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let patch = async |arguments: Value| {
             call_tool(
                 &request,
@@ -267,7 +267,7 @@ async fn migration_previews_and_fills_required_array_item_fields() {
             json!({"type":"integer", "required":true, "default":1});
         crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let preview = call_tool(
             &request,
             &session,
@@ -384,7 +384,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
         .await
         .expect("create v2 schema");
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &read_key).await;
         let tools = mcp_call(&request, &session, &read_key, 2, "tools/list", json!({})).await;
         assert!(
             tools["result"]["tools"]
@@ -611,7 +611,7 @@ async fn entity_version_tools_list_and_restore_history() {
             .await
             .assert_status_ok();
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let state = call_tool(
             &request,
             &session,

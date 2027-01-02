@@ -100,13 +100,13 @@ pub fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(list_relations, |op| {
-                super::mcp::document_tool(op.id("ListRelations"), "list_relations", "List relations.")
+                super::mcp::document_tool(op.id("ListRelations"), "list_relations", "List relations. Narrow large sets with limit.")
             }),
         )
         .add(
             "/stale",
             aide::axum::routing::get_with(list_stale_relations, |op| {
-                super::mcp::document_tool(op.id("ListStaleRelations"), "list_stale_relations", "List relations whose target changed since it was referenced.")
+                super::mcp::document_tool(op.id("ListStaleRelations"), "list_stale_relations", "List relations whose target changed since it was referenced. Narrow large sets with limit.")
             }),
         )
         .add(

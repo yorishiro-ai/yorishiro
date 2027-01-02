@@ -26,8 +26,8 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         let user_id = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant_id).await;
 
         let db = ctx.shared_store.get::<DbHandle>().unwrap();
-        let identity = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.identity.clone());
-        let tenant_key = crate::requests::fixtures::try_issue_login(&identity, tenant_id, Some(user_id))
+        let identity_db = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.identity.clone());
+        let tenant_key = crate::requests::fixtures::try_issue_login(&identity_db, tenant_id, Some(user_id))
             .await
             .expect("issuing a tenant-scoped key");
 
@@ -95,7 +95,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         let persisted = yorishiro::models::access_keys::Entity::find_by_id(replacement_id)
-            .one(&identity)
+            .one(&identity_db)
             .await
             .unwrap()
             .unwrap();
@@ -142,7 +142,11 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
         assert_ne!(identity["tenant_name"].as_str().unwrap(), "");
         assert!(!response.text().contains(secret));
         assert!(!response.text().contains("key_hash"));
-        let session = mcp::initialize(&request).await;
+        // The first login key was revoked above, and `/mcp` opens no session without a usable one.
+        let session_key = crate::requests::fixtures::try_issue_login(&identity_db, tenant_id, Some(user_id))
+            .await
+            .expect("issuing a session key");
+        let session = mcp::initialize(&request, &session_key.plaintext).await;
         for (id, with_header) in [(2u64, true), (3, false)] {
             let mut call = request
                 .post("/mcp")
@@ -222,7 +226,7 @@ async fn tenant_key_rechecks_iam_policy_after_detachment() {
         let attachment = format!("/api/users/{}/policies/{policy_id}", member.id);
         request.put(&attachment).add_header("Authorization", format!("Bearer {root_key}"))
             .await.assert_status(StatusCode::NO_CONTENT);
-        let session = mcp::initialize(&request).await;
+        let session = mcp::initialize(&request, &root_key).await;
         for (id, allowed) in [(2, true), (3, false), (4, true)] {
             if id == 3 {
                 request.delete(&attachment).add_header("Authorization", format!("Bearer {root_key}"))

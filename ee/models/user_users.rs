@@ -34,6 +34,24 @@ pub(crate) async fn find_by_oauth_identity(
     Ok(user.map(|u| OAuthUser { id: u.id }))
 }
 
+/// Rows written before the issuer was stored carry `oidc`; the first sign-in through the configured issuer takes them over.
+pub(crate) async fn adopt_identity_without_issuer(
+    conn: &impl ConnectionTrait,
+    issuer: &str,
+    subject_id: &str,
+) -> Result<Option<Uuid>, YorishiroError> {
+    let Some(user) = find_by_oauth_identity(conn, "oidc", subject_id).await? else {
+        return Ok(None);
+    };
+    let mut active = user_users::ActiveModel {
+        id: ActiveValue::Unchanged(user.id),
+        ..Default::default()
+    };
+    active.oauth_provider = ActiveValue::Set(Some(issuer.to_string()));
+    active.update(conn).await.internal()?;
+    Ok(Some(user.id))
+}
+
 pub(crate) enum CreateOauthUserError {
     /// Some unique constraint on `user_users` rejected the insert.
     /// This can only be the `email` constraint: a different account already holds the email.

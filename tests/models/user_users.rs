@@ -7,7 +7,7 @@ use yorishiro::models::{access_keys, tenant_memberships, user_users};
 const NEW_PASSWORD: &str = "new-root-password-123";
 
 #[tokio::test]
-async fn root_reset_revokes_attributed_keys_and_fences_verified_old_password() {
+async fn root_reset_keeps_issued_keys_and_fences_verified_old_password() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
         let before = user_users::Entity::find_by_id(tenant.owner_id)
@@ -70,7 +70,7 @@ async fn root_reset_revokes_attributed_keys_and_fences_verified_old_password() {
                     .unwrap()
                     .unwrap()
                     .revoked_at
-                    .is_some()
+                    .is_none()
             );
         }
         assert!(
@@ -154,23 +154,73 @@ async fn postgres_root_reset_fences_login_waiting_with_verified_old_password() {
 }
 
 #[tokio::test]
-async fn root_reset_rolls_back_password_when_key_revocation_fails() {
-    if !crate::require_sqlite_backend() {
-        return;
-    }
+async fn root_reset_gives_a_passwordless_root_its_first_password() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
     boot_request::<App, _, _>(|request, ctx| async move {
-        use sea_orm::ConnectionTrait;
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let before = user_users::Entity::find_by_id(tenant.owner_id).one(&ctx.db).await.unwrap().unwrap();
-        let key = crate::requests::fixtures::create_key(
-            &ctx.db, tenant.workspace_id, Some(tenant.owner_id),
-        ).await.unwrap();
-        // Direct write (c): deterministic fault injection failing key revocation.
-        ctx.db.execute_unprepared(
-            "CREATE TRIGGER fail_reset_revocation BEFORE UPDATE OF revoked_at ON access_keys BEGIN SELECT RAISE(ABORT, 'injected revocation failure'); END",
-        ).await.unwrap();
-        assert!(user_users::reset_root_password_by_operator(&ctx.db, tenant.owner_id, tenant.owner_id, NEW_PASSWORD).await.is_err());
-        assert_eq!(user_users::Entity::find_by_id(tenant.owner_id).one(&ctx.db).await.unwrap().unwrap().password_hash, before.password_hash);
-        assert!(access_keys::Entity::find_by_id(key.id).one(&ctx.db).await.unwrap().unwrap().revoked_at.is_none());
-    }).await;
+        // Direct write (c): an SSO root has no password, and no community operation creates one.
+        user_users::ActiveModel {
+            id: Set(tenant.owner_id),
+            password_hash: Set(None),
+            oauth_provider: Set(Some("google".into())),
+            oauth_subject_id: Set(Some("sso-root".into())),
+            ..Default::default()
+        }
+        .update(&ctx.db)
+        .await
+        .unwrap();
+        user_users::reset_root_password_by_operator(
+            &ctx.db,
+            tenant.owner_id,
+            tenant.owner_id,
+            NEW_PASSWORD,
+        )
+        .await
+        .unwrap();
+        let after = user_users::Entity::find_by_id(tenant.owner_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        request
+            .post("/auth/root/login")
+            .json(&serde_json::json!({"email":after.email,"password":NEW_PASSWORD}))
+            .await
+            .assert_status_ok();
+    })
+    .await;
+}
+
+/// Emails are stored and looked up trimmed and lowercased.
+#[tokio::test]
+async fn emails_are_normalized_and_malformed_ones_are_refused() {
+    boot_request::<App, _, _>(|request, ctx| async move {
+        let create = |email: &'static str| {
+            user_users::create_user(&ctx.db, email, "hunter2-hunter2", serde_json::json!({}))
+        };
+        for email in [
+            "",
+            "   ",
+            "name",
+            "@example.com",
+            "name@",
+            "a b@example.com",
+            "a@b@c",
+        ] {
+            assert!(create(email).await.is_err(), "{email:?}");
+        }
+        let user = create("  Mixed.Case@Example.COM ").await.unwrap();
+        assert_eq!(user.email.as_deref(), Some("mixed.case@example.com"));
+        assert!(create("MIXED.CASE@example.com").await.is_err());
+        // Refused for the missing membership, not for the spelling.
+        request
+            .post("/auth/root/login")
+            .json(
+                &serde_json::json!({"email":"Mixed.Case@example.com","password":"hunter2-hunter2"}),
+            )
+            .await
+            .assert_status(axum::http::StatusCode::FORBIDDEN);
+    })
+    .await;
 }

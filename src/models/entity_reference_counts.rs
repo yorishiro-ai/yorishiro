@@ -71,6 +71,8 @@ pub struct OutcomeCount {
 /// The most declarations one call may carry.
 pub const MAX_REFERENCES: usize = 100;
 
+const BIND_CHUNK: usize = 10_000;
+
 /// Records a batch of declarations, counting them per record, scene, outcome and actor.
 ///
 /// The actor is the access key that declared them, so two agents in one workspace stay apart.
@@ -280,7 +282,7 @@ pub struct InventoryQuery {
     pub page: crate::models::pagination::ListParams,
 }
 
-/// The live records an inventory selects, newest first, at most [`MAX_REFERENCES`].
+/// The live records an inventory selects, newest first: all of them without a limit.
 async fn inventory_ids(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
@@ -319,16 +321,12 @@ async fn inventory_ids(
             .to_owned();
         select = select.filter(Expr::exists(used_since).not());
     }
-    let limit = std::cmp::min(
-        query.page.limit(),
-        u64::try_from(MAX_REFERENCES).unwrap_or(u64::MAX),
-    );
     select
         .order_by_desc(Column::CreatedAt)
         .order_by_desc(Column::Id)
         .select_only()
         .column(Column::Id)
-        .limit(limit)
+        .limit(query.page.limit())
         .offset(query.page.offset())
         .into_tuple::<Uuid>()
         .all(conn)
@@ -403,14 +401,20 @@ async fn summarize(
 ) -> Result<Vec<ReferenceSummary>, YorishiroError> {
     use crate::models::_entities::entity_reference_counts::Column;
 
-    let rows = Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::EntityId.is_in(entity_ids.iter().copied()))
-        .order_by_asc(Column::EntityId)
-        .order_by_asc(Column::Outcome)
-        .all(conn)
-        .await
-        .internal()?;
+    let mut rows = Vec::new();
+    // An inventory can name more records than one statement can bind.
+    for chunk in entity_ids.chunks(BIND_CHUNK) {
+        rows.extend(
+            Entity::find()
+                .filter(Column::WorkspaceId.eq(workspace_id))
+                .filter(Column::EntityId.is_in(chunk.iter().copied()))
+                .order_by_asc(Column::EntityId)
+                .order_by_asc(Column::Outcome)
+                .all(conn)
+                .await
+                .internal()?,
+        );
+    }
 
     let mut by_entity: BTreeMap<Uuid, ReferenceBreakdown> = BTreeMap::new();
     for row in rows {

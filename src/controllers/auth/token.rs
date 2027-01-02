@@ -52,10 +52,15 @@ async fn exchange_token(
         return Err((StatusCode::BAD_REQUEST, "invalid_scope"));
     }
     let credential = super::token_credential(headers, form.client_id, form.client_secret)?;
-    let caller = RequestAuth::new(ctx)
-        .authenticate(&credential, &[])
-        .await
-        .map_err(|error| token_error(&error))?;
+    let caller = match RequestAuth::new(ctx).authenticate(&credential, &[]).await {
+        Ok(caller) => caller,
+        Err(error) => {
+            // A form-field credential is not in the headers the audit layer reads.
+            crate::controllers::middleware::access_log::rejected_credential(&ctx.db, &credential)
+                .await;
+            return Err(token_error(&error));
+        }
+    };
     let (key, expires_in) =
         Entity::exchange_long_term_key(&ctx.db, &caller, form.duration_seconds, None)
             .await

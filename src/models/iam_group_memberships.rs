@@ -96,15 +96,6 @@ impl Model {
             if !crate::models::tenant_memberships::is_member(txn, actor.tenant_id, user_id).await? {
                 return Err(YorishiroError::not_found("user was not found"));
             }
-            if crate::models::iam_group_policy_attachments::Model::carries_administrator(
-                txn,
-                actor.tenant_id,
-                group_id,
-            )
-            .await?
-            {
-                crate::models::iam::access::require_administrator(txn, actor).await?;
-            }
             Self::add(txn, actor.tenant_id, group_id, user_id).await?;
             crate::models::api_events::record(
                 actor,

@@ -8,6 +8,7 @@ use crate::controllers::ApiError;
 use crate::controllers::Created;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::mcp::document_tool;
+use crate::controllers::middleware::access_log::noted;
 use crate::controllers::openapi::Routes;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -27,6 +28,7 @@ use crate::edition::ee::models::marketplace::{
     self as marketplace_models, MarketplaceListing, PublishVersionRequest, SubmitReviewRequest,
     TemplateReviewRecord, TemplateVersionRecord, TemplateVersionStatus,
 };
+use crate::models::iam::policy::Action;
 use crate::models::template_templates::TemplateVisibility;
 
 /// `GET /api/marketplace`: community-visible templates from every tenant, ordered by title then id.
@@ -87,6 +89,10 @@ async fn publish_version(
         status: TemplateVersionStatus::parse_publish(&body.status)?,
     };
     let record = marketplace::publish_version(&ctx, &actor, template_id, request).await?;
+    noted(
+        Action::PublishMarketplaceVersion,
+        &serde_json::json!({"template_id": record.template_id, "version": record.version}),
+    );
     Ok(Created(record))
 }
 
@@ -107,6 +113,10 @@ async fn submit_review(
     Json(body): Json<SubmitReviewRequest>,
 ) -> Result<Json<TemplateReviewRecord>, ApiError> {
     let record = marketplace::submit_review(&ctx, &actor, template_id, body).await?;
+    noted(
+        Action::CreateMarketplaceReview,
+        &serde_json::json!({"template_id": record.template_id, "review_id": record.id}),
+    );
     Ok(Json(record))
 }
 
@@ -117,6 +127,10 @@ async fn fork_template(
     Query(params): Query<ForkParams>,
 ) -> Result<Created<ForkResponse>, ApiError> {
     let forked = marketplace::fork_template(&ctx, &actor, template_id, params.version).await?;
+    noted(
+        Action::ForkMarketplaceTemplate,
+        &serde_json::json!({"source_template_id": template_id, "template_id": forked}),
+    );
     Ok(Created(ForkResponse {
         template_id: forked,
     }))

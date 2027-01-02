@@ -12,7 +12,7 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
         #[cfg(feature = "enterprise")]
         crate::requests::require_licence(&ctx);
         let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,
             &session,

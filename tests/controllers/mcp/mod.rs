@@ -30,8 +30,8 @@ pub(crate) fn rpc_body(text: &str) -> Value {
     clippy::future_not_send,
     reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
 )]
-pub(crate) async fn initialize(request: &TestServer) -> String {
-    initialize_with_request_id_layer(request, true).await
+pub(crate) async fn initialize(request: &TestServer, key: &str) -> String {
+    initialize_with_request_id_layer(request, key, true).await
 }
 
 #[expect(
@@ -39,7 +39,7 @@ pub(crate) async fn initialize(request: &TestServer) -> String {
     reason = "test harness supports thread-local HTTP futures"
 )]
 pub(crate) async fn initialize_with_bearer(request: &TestServer, bearer: &str) -> String {
-    initialize_session(request, Some(bearer), None).await
+    initialize_session(request, bearer, None).await
 }
 
 #[expect(
@@ -48,9 +48,10 @@ pub(crate) async fn initialize_with_bearer(request: &TestServer, bearer: &str) -
 )]
 pub(crate) async fn initialize_with_request_id_layer(
     request: &TestServer,
+    key: &str,
     enabled: bool,
 ) -> String {
-    initialize_session(request, None, Some(enabled)).await
+    initialize_session(request, key, Some(enabled)).await
 }
 
 #[expect(
@@ -59,17 +60,14 @@ pub(crate) async fn initialize_with_request_id_layer(
 )]
 async fn initialize_session(
     request: &TestServer,
-    bearer: Option<&str>,
+    bearer: &str,
     request_id_layer: Option<bool>,
 ) -> String {
     let post = || {
-        let post = request
+        request
             .post("/mcp")
-            .add_header("Accept", "application/json, text/event-stream");
-        match bearer {
-            Some(bearer) => post.add_header("Authorization", format!("Bearer {bearer}")),
-            None => post,
-        }
+            .add_header("Accept", "application/json, text/event-stream")
+            .add_header("Authorization", format!("Bearer {bearer}"))
     };
     let initialize = post();
     let initialize = if request_id_layer.is_some() {

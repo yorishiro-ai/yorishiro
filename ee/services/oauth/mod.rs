@@ -5,6 +5,8 @@
 pub mod discovery;
 mod id_token;
 
+use std::time::Duration;
+
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 
@@ -23,8 +25,9 @@ pub struct AuthorizeRedirect {
 /// `openid email profile` is a fixed scope request, not configurable: `email` is the one claim `users::find_or_create` requires.
 pub async fn build_authorize_redirect(
     config: &OAuthConfig,
+    timeout: Duration,
 ) -> Result<AuthorizeRedirect, YorishiroError> {
-    let http = discovery::ReqwestOAuthHttp::new();
+    let http = discovery::ReqwestOAuthHttp::new(timeout);
     let discovery = http.fetch_discovery_document(&config.issuer_url).await?;
     let issued = state_token::issue(&config.state_signing_key);
 
@@ -63,6 +66,7 @@ pub async fn handle_callback(
     code: &str,
     state: &str,
     csrf_cookie_value: Option<&str>,
+    timeout: Duration,
 ) -> Result<CallbackIdentity, YorishiroError> {
     let verified = state_token::verify(&config.state_signing_key, state).ok_or_else(|| {
         tracing::warn!("OAuth callback rejected: invalid or expired state parameter");
@@ -80,7 +84,7 @@ pub async fn handle_callback(
     }
     let pkce_verifier = verified.pkce_verifier;
 
-    let http = discovery::ReqwestOAuthHttp::new();
+    let http = discovery::ReqwestOAuthHttp::new(timeout);
     let discovery = http.fetch_discovery_document(&config.issuer_url).await?;
 
     let tokens = http

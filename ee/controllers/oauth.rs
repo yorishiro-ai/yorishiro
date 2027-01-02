@@ -10,9 +10,12 @@
 
 pub mod state_token;
 
+use std::time::Duration;
+
 use crate::YorishiroError;
 use crate::controllers::ApiError;
 use crate::controllers::openapi::Routes;
+use crate::error::ResultExt;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -59,6 +62,14 @@ fn csrf_clear_cookie() -> String {
     oauth_cookie(CSRF_COOKIE_NAME, "", 0, false)
 }
 
+/// The deadline of one call to the identity provider.
+fn provider_timeout(ctx: &AppContext) -> Result<Duration, YorishiroError> {
+    let settings = crate::data::settings::configured(ctx).internal()?;
+    Ok(Duration::from_secs(
+        settings.http_timeouts.oauth_discovery_seconds,
+    ))
+}
+
 /// `GET /auth/oauth/status`: lets a client decide whether to show the "Sign in with SSO" button, without hardcoding a build-time assumption about whether OAuth is configured.
 /// Unlike the other two routes, this one never answers `404` (it reports `enabled: false` when unconfigured, and only the partial-configuration `500` above departs from `200`), since a client that could not tell "not configured" apart from "not present" would have no way to decide whether to show the button at all.
 async fn status(State(ctx): State<AppContext>) -> Result<Json<OAuthStatus>, ApiError> {
@@ -72,7 +83,7 @@ async fn status(State(ctx): State<AppContext>) -> Result<Json<OAuthStatus>, ApiE
 async fn authorize(State(ctx): State<AppContext>) -> Result<Response, ApiError> {
     let config = OAuthConfig::from_config(&ctx.config)?.ok_or_else(not_found)?;
 
-    let redirect = oauth::build_authorize_redirect(&config)
+    let redirect = oauth::build_authorize_redirect(&config, provider_timeout(&ctx)?)
         .await
         .inspect_err(|err| tracing::error!(error = %err, "failed to build OAuth authorize URL"))?;
 
@@ -107,15 +118,20 @@ async fn callback(
         return Ok(login_redirect(LOGIN_FAILED, clear_cookie));
     };
 
-    let identity =
-        oauth::handle_callback(&config, &code, &request_state, csrf_cookie_value.as_deref())
-            .await?;
+    let identity = oauth::handle_callback(
+        &config,
+        &code,
+        &request_state,
+        csrf_cookie_value.as_deref(),
+        provider_timeout(&ctx)?,
+    )
+    .await?;
 
     let max_tenants = crate::data::tenant_policy::cap(&ctx)?;
 
     let user_id = crate::edition::ee::models::user_users::find_or_create(
         &ctx.db,
-        "oidc",
+        &config.issuer_url,
         &identity.subject_id,
         identity.email.as_deref(),
         identity.display_name.as_deref(),
@@ -136,6 +152,8 @@ fn login_redirect(location: &str, clear_cookie: String) -> Response {
         AppendHeaders([
             (header::LOCATION, location.to_string()),
             (header::SET_COOKIE, clear_cookie),
+            // The success location carries the access key.
+            (header::CACHE_CONTROL, "no-store".to_string()),
         ]),
     )
         .into_response()

@@ -494,6 +494,13 @@ fn sql_queue_connections_and_logging_are_independent_of_the_database() {
 }
 
 #[test]
+fn audit_retention_of_zero_days_is_rejected() {
+    let mut config = crate::sqlite_fixture_config("sqlite::memory:");
+    config.settings.as_mut().unwrap()["limits"] = serde_json::json!({"audit_retention_days": 0});
+    assert!(yorishiro::data::config::validate(&config).is_err());
+}
+
+#[test]
 fn audit_retention_out_of_range_names_the_setting() {
     let mut config = crate::sqlite_fixture_config("sqlite::memory:");
     config.settings.as_mut().unwrap()["limits"] =

@@ -63,7 +63,7 @@ pub(crate) fn routes() -> Routes {
                 document_tool(
                     op.id("ListSchemaTrials"),
                     "list_schema_trials",
-                    "List schema trials.",
+                    "List schema trials. Narrow large sets with limit.",
                 )
             }),
         )

@@ -16,6 +16,7 @@ contents:
   - src: ./.github/packaging/yorishiro-scheduler.service
     dst: /lib/systemd/system/yorishiro-scheduler.service
   # The binary embeds defaults; this file is reference material only.
+  # An administrator's production.yaml can hold credentials, so it belongs to root:yorishiro with mode 0640.
   - src: ./config/production.yaml
     dst: /etc/yorishiro/production.yaml.example
     file_info:

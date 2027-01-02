@@ -54,12 +54,29 @@ pub(crate) async fn get_by_stripe_customer(
 }
 
 /// Records the Stripe customer id created for a tenant at checkout.
+///
 /// Upserts, because a resubscribe reaches checkout with an existing row.
+/// A tenant on a paid plan keeps its customer, so a checkout naming another tenant's id cannot take over its billing.
 pub async fn link_stripe_customer(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
     stripe_customer_id: &str,
 ) -> Result<(), YorishiroError> {
+    let paid_elsewhere = get_billing(conn, tenant_id).await?.is_some_and(|billing| {
+        billing
+            .stripe_customer_id
+            .is_some_and(|linked| linked != stripe_customer_id)
+            && billing
+                .plan
+                .is_some_and(|plan| plan != crate::edition::ee::data::plan::Plan::Free.as_str())
+    });
+    if paid_elsewhere {
+        tracing::warn!(
+            %tenant_id,
+            "ignoring a Stripe customer that differs from the one paying for this tenant's plan"
+        );
+        return Ok(());
+    }
     let active = ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
         stripe_customer_id: ActiveValue::Set(Some(stripe_customer_id.to_string())),

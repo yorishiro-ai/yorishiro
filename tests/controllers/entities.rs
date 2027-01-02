@@ -77,7 +77,7 @@ async fn lists_due_entities_without_data_over_rest_and_mcp() {
         assert_eq!(page[0]["entity_id"], earlier.json::<Value>()["entity_id"]);
         assert!(page[0].get("data").is_none());
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &tenant.api_key).await;
         let result = call_tool(
             &request,
             &session,
@@ -394,7 +394,7 @@ async fn rest_and_mcp_list_entities_apply_json_filter_before_pagination() {
             .await;
         }
 
-        let session = initialize(&request).await;
+        let session = initialize(&request, &setup.api_key).await;
         let matching = json!({"scores":[{"score":1.0},{"score":2},{"score":2}],
             "groups":[{"labels":["a"]}]});
         for (filter, offset, expected) in [

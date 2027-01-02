@@ -66,11 +66,18 @@ async fn a_failed_task_logs_that_its_record_was_lost() {
                 .finish(),
         );
         let error = tasks
-            .run(&ctx, "maintenance", &maintenance("bogus"))
+            .run(
+                &ctx,
+                "read_audit_events",
+                &Vars::from_args(vec!["tenant_id:bogus".into()]),
+            )
             .await
             .unwrap_err();
         drop(guard);
-        assert!(format!("{error:?}").contains("bogus"), "{error:?}");
+        assert!(
+            format!("{error:?}").contains("tenant_id is a UUID or none"),
+            "{error:?}"
+        );
         let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         assert!(log.contains("the task run could not be recorded"), "{log}");
     })
