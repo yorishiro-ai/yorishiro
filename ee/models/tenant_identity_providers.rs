@@ -25,6 +25,14 @@ pub(crate) async fn configure(
         async |txn| {
             // The issuer is compared with the provider's own `iss`, which has no trailing slash added.
             let issuer_url = validate_url(ctx, "issuer_url", &request.issuer_url)?.to_owned();
+            if !reqwest::Url::parse(&issuer_url)
+                .is_ok_and(|url| crate::edition::ee::services::oauth::discovery::is_https_or_loopback(&url))
+            {
+                return Err(YorishiroError::invalid_input(
+                    "issuer_url must use https://",
+                    "http:// is accepted only for a loopback host",
+                ));
+            }
             if request.client_id.is_empty()
                 || request.client_secret.is_empty()
                 || request.username_claim.is_empty()

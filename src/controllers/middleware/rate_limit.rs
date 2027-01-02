@@ -143,7 +143,12 @@ pub async fn enforce(
     req: Request,
     next: Next,
 ) -> Response {
-    if !limiter.guarded_paths.contains(&req.uri().path()) {
+    let path = req.uri().path();
+    if !limiter
+        .guarded_paths
+        .iter()
+        .any(|route| crate::controllers::middleware::access_log::route_matches(route, path))
+    {
         return next.run(req).await;
     }
 

@@ -22,7 +22,7 @@ fn is_loopback_host(host: &str) -> bool {
 }
 
 /// `true` for a URL this crate is willing to send an OIDC discovery/JWKS/token request to: `https://`, or plain `http://` if the host is loopback (see `is_loopback_host`).
-fn is_https_or_loopback(url: &reqwest::Url) -> bool {
+pub(crate) fn is_https_or_loopback(url: &reqwest::Url) -> bool {
     url.scheme() == "https" || url.host_str().is_some_and(is_loopback_host)
 }
 

@@ -14,14 +14,14 @@ use crate::controllers::mcp::document_tool;
 use crate::controllers::openapi::Routes;
 use crate::error::ResultExt;
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use loco_rs::app::AppContext;
 use uuid::Uuid;
 
 use crate::edition::ee::dtos::oauth::{
-    AuthorizeParams, CallbackParams, IdentityProvider, SetIdentityProviderRequest,
+    AuthorizeParams, CallbackParams, CallbackPath, IdentityProvider, SetIdentityProviderRequest,
 };
 use crate::edition::ee::models::tenant_identity_providers;
 use crate::edition::ee::services::oauth::{self, OAuthConfig, discovery::ReqwestOAuthHttp};
@@ -92,7 +92,11 @@ async fn tenant_config(
         client_secret: crate::edition::ee::models::workspace_embedding_keys::open_api_key(
             provider.client_secret,
         )?,
-        redirect_uri: crate::edition::ee::data::oauth::redirect_uri(&ctx.config)?,
+        // One redirect URI per tenant, so a provider cannot have another tenant's authorization code delivered to it.
+        redirect_uri: format!(
+            "{}/{tenant_id}",
+            crate::edition::ee::data::oauth::redirect_uri(&ctx.config)?.trim_end_matches('/')
+        ),
         state_signing_key,
         username_claim: provider.username_claim,
     })
@@ -126,10 +130,11 @@ async fn authorize(
         .into_response())
 }
 
-/// `GET /auth/oauth/callback`: the identity provider's redirect target.
+/// `GET /auth/oauth/callback/{tenant_id}`: the redirect target of that tenant's identity provider.
 /// Verifies the identity and issues an access key to the tenant's IAM user it names, returned in a URL fragment to keep it out of access logs and `Referer` headers.
 async fn callback(
     State(ctx): State<AppContext>,
+    Path(CallbackPath { tenant_id }): Path<CallbackPath>,
     headers: HeaderMap,
     Query(params): Query<CallbackParams>,
 ) -> Result<Response, ApiError> {
@@ -147,7 +152,11 @@ async fn callback(
 
     let signing_key = signing_key(&ctx)?;
     let verified = oauth::verify_state(&signing_key, &request_state, csrf_cookie_value.as_deref())?;
-    let tenant_id = verified.tenant_id;
+    // A response for another tenant's flow is dropped before its code is sent anywhere (OAuth mix-up).
+    if verified.tenant_id != tenant_id {
+        tracing::warn!("OAuth callback rejected: the state belongs to another tenant");
+        return Err(YorishiroError::Unauthenticated.into());
+    }
     crate::controllers::middleware::access_log::attributed(Ok(Some(tenant_id)));
     let config = tenant_config(&ctx, tenant_id, signing_key).await?;
 
@@ -233,7 +242,7 @@ pub fn routes() -> Routes {
         )
         // The identity provider redirects the browser with `GET`, so the callback cannot be a `POST`, yet it issues a login key.
         .add_write_on_read(
-            "/callback",
+            "/callback/{tenant_id}",
             aide::axum::routing::get_with(callback, |op| {
                 op.id("HandleOAuthCallback")
                     .response_with::<302, (), _>(|op| {

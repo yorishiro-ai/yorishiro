@@ -61,6 +61,19 @@ async fn create_user(request: &loco_rs::TestServer, key: &str, name: &str) -> Uu
 )]
 /// Follows `authorize` to the callback as the same browser.
 async fn sign_in(request: &loco_rs::TestServer, tenant_id: Uuid) -> (StatusCode, HeaderMap) {
+    sign_in_through(request, tenant_id, tenant_id).await
+}
+
+/// [`sign_in`], with the response delivered to `callback_tenant`'s redirect URI.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures"
+)]
+async fn sign_in_through(
+    request: &loco_rs::TestServer,
+    tenant_id: Uuid,
+    callback_tenant: Uuid,
+) -> (StatusCode, HeaderMap) {
     let authorize = request
         .get(&format!("/auth/oauth/authorize?tenant_id={tenant_id}"))
         .await;
@@ -76,7 +89,9 @@ async fn sign_in(request: &loco_rs::TestServer, tenant_id: Uuid) -> (StatusCode,
     let cookie = authorize.header(header::SET_COOKIE);
     let cookie = cookie.to_str().unwrap().split(';').next().unwrap();
     let callback = request
-        .get(&format!("/auth/oauth/callback?code=abc&state={state}"))
+        .get(&format!(
+            "/auth/oauth/callback/{callback_tenant}?code=abc&state={state}"
+        ))
         .add_header(header::COOKIE, cookie.to_owned())
         .await;
     (callback.status_code(), callback.headers().clone())
@@ -209,6 +224,15 @@ async fn a_sign_in_reaches_only_the_tenant_it_started_with() {
         configure(&request, &other.api_key, &issuer, "email").await;
         let (status, _) = sign_in(&request, other.tenant_id).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+        // A response delivered to another tenant's redirect URI is refused, even for a user the provider names.
+        configure(&request, &with_user.api_key, &issuer, "email").await;
+        let (status, _) = sign_in_through(&request, with_user.tenant_id, other.tenant_id).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        request
+            .delete(PATH)
+            .add_header("Authorization", bearer(&with_user.api_key))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
         request
             .get(PATH)
             .add_header("Authorization", bearer(&with_user.api_key))
@@ -270,20 +294,22 @@ async fn managing_the_provider_needs_the_iam_actions() {
 }
 
 #[tokio::test]
-async fn an_issuer_on_a_private_network_is_refused() {
+async fn an_issuer_on_a_private_network_or_over_plain_http_is_refused() {
     boot_request_with::<App, _, _>(&[roomy_rate_limit()], |request, ctx| async move {
         crate::requests::require_licence(&ctx);
         let tenant = TestTenant::new(&request, &ctx).await;
-        request
-            .put(PATH)
-            .add_header("Authorization", bearer(&tenant.api_key))
-            .json(&json!({
-                "issuer_url": "https://10.0.0.1",
-                "client_id": "client-id",
-                "client_secret": "client-secret",
-            }))
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        for issuer_url in ["https://10.0.0.1", "http://idp.example"] {
+            request
+                .put(PATH)
+                .add_header("Authorization", bearer(&tenant.api_key))
+                .json(&json!({
+                    "issuer_url": issuer_url,
+                    "client_id": "client-id",
+                    "client_secret": "client-secret",
+                }))
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
     })
     .await;
 }
@@ -336,7 +362,7 @@ async fn read_only_maintenance_refuses_the_callback_before_it_writes() {
         .expect("maintenance state is writable in the test database");
 
         let callback = request
-            .get("/auth/oauth/callback?code=abc&state=xyz")
+            .get("/auth/oauth/callback/00000000-0000-0000-0000-000000000000?code=abc&state=xyz")
             .add_header("x-request-id", "refused-callback")
             .await;
 
@@ -394,7 +420,9 @@ async fn a_callback_without_an_authorization_redirects_to_the_login_failure() {
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
         crate::requests::require_licence(&ctx);
         for query in ["error=access_denied", "code=abc", "state=xyz"] {
-            let response = request.get(&format!("/auth/oauth/callback?{query}")).await;
+            let response = request
+                .get(&format!("/auth/oauth/callback/{}?{query}", Uuid::nil()))
+                .await;
             response.assert_status(StatusCode::FOUND);
             assert_eq!(
                 response.header(header::LOCATION),
@@ -420,7 +448,7 @@ async fn callback_rejects_a_state_with_a_bad_signature() {
         crate::requests::require_licence(&ctx);
         request
             .get(&format!(
-                "/auth/oauth/callback?code=abc&state=1234567890.{}.deadbeef.verifier.notasignature",
+                "/auth/oauth/callback/00000000-0000-0000-0000-000000000000?code=abc&state=1234567890.{}.deadbeef.verifier.notasignature",
                 Uuid::nil()
             ))
             .await
@@ -434,7 +462,10 @@ async fn callback_rejects_a_state_with_a_bad_signature() {
 async fn oauth_entry_points_are_rate_limited() {
     crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        for path in ["/auth/oauth/authorize", "/auth/oauth/callback"] {
+        for path in [
+            "/auth/oauth/authorize",
+            "/auth/oauth/callback/00000000-0000-0000-0000-000000000000",
+        ] {
             let mut last_status = 0;
             for _ in 0..15 {
                 last_status = request.get(path).await.status_code().as_u16();

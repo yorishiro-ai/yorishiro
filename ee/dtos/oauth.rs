@@ -33,6 +33,12 @@ pub(crate) struct AuthorizeParams {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct CallbackPath {
+    /// The tenant whose provider was given this redirect URI.
+    pub(crate) tenant_id: Uuid,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct CallbackParams {
     pub(crate) code: Option<String>,
     pub(crate) state: Option<String>,
