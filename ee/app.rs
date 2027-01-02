@@ -111,6 +111,7 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
         controllers::entity_columns::routes(),
         controllers::marketplace::routes(),
         controllers::oauth::routes(),
+        controllers::oauth::identity_provider_routes(),
         controllers::origin::routes(),
         controllers::schema_forks::routes(),
         controllers::stripe::routes(),

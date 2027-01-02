@@ -1,18 +1,29 @@
 //! OAuth2/OIDC login primitives.
 //!
-//! Configuration lives in `data::oauth`; browser state lives beside `controllers::oauth`; user provisioning lives in `models::user_users`.
+//! Each tenant's provider lives in `models::tenant_identity_providers`; browser state lives beside `controllers::oauth`.
 
 pub mod discovery;
 mod id_token;
 
-use std::time::Duration;
-
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
+use uuid::Uuid;
 
 use crate::YorishiroError;
 use crate::edition::ee::controllers::oauth::state_token;
-use crate::edition::ee::data::oauth::OAuthConfig;
+
+/// One tenant's identity provider, with what this deployment adds to talk to it.
+pub struct OAuthConfig {
+    pub issuer_url: String,
+    pub client_id: String,
+    pub client_secret: String,
+    /// Where the provider redirects back to after the user authenticates.
+    pub redirect_uri: String,
+    /// HMAC key used to sign the `state` parameter that round-trips through the provider.
+    pub state_signing_key: Vec<u8>,
+    /// The ID token claim whose value is the IAM user name.
+    pub username_claim: String,
+}
 
 /// Everything `GET /auth/oauth/authorize` needs to build its redirect and set the CSRF cookie that binds the flow to this browser (see `state_token` module docs).
 pub struct AuthorizeRedirect {
@@ -22,14 +33,14 @@ pub struct AuthorizeRedirect {
 
 /// Builds the provider's authorize URL (the OAuth 2.0 authorize endpoint) with a freshly issued, signed `state` (see `state_token`) and PKCE challenge (RFC 7636) attached.
 ///
-/// `openid email profile` is a fixed scope request, not configurable: `email` is the one claim `users::find_or_create` requires.
+/// `openid email profile` is a fixed scope request, not configurable.
 pub async fn build_authorize_redirect(
     config: &OAuthConfig,
-    timeout: Duration,
+    tenant_id: Uuid,
+    http: &discovery::ReqwestOAuthHttp,
 ) -> Result<AuthorizeRedirect, YorishiroError> {
-    let http = discovery::ReqwestOAuthHttp::new(timeout);
     let discovery = http.fetch_discovery_document(&config.issuer_url).await?;
-    let issued = state_token::issue(&config.state_signing_key);
+    let issued = state_token::issue(&config.state_signing_key, tenant_id);
 
     let url = url_with_query(
         &discovery.authorization_endpoint,
@@ -51,24 +62,15 @@ pub async fn build_authorize_redirect(
     })
 }
 
-/// The verified result of a callback: the identity provider's subject id/email/display name, ready to be handed to `users::find_or_create`.
-pub struct CallbackIdentity {
-    pub subject_id: String,
-    pub email: Option<String>,
-    pub display_name: Option<String>,
-}
-
-/// Handles `GET /auth/oauth/callback`'s core logic: verifies `state` and the CSRF cookie it is bound to (see `state_token` module docs), exchanges `code` for tokens, and verifies the returned ID token.
+/// Verifies `state` and the CSRF cookie it is bound to (see `state_token` module docs), before any of its content is trusted.
 ///
-/// `csrf_cookie_value` is `None` when the browser presented no CSRF cookie at all: treated the same as a mismatched cookie, both rejected before `state` is trusted.
-pub async fn handle_callback(
-    config: &OAuthConfig,
-    code: &str,
+/// `csrf_cookie_value` is `None` when the browser presented no CSRF cookie at all: treated the same as a mismatched cookie.
+pub fn verify_state(
+    signing_key: &[u8],
     state: &str,
     csrf_cookie_value: Option<&str>,
-    timeout: Duration,
-) -> Result<CallbackIdentity, YorishiroError> {
-    let verified = state_token::verify(&config.state_signing_key, state).ok_or_else(|| {
+) -> Result<state_token::VerifiedState, YorishiroError> {
+    let verified = state_token::verify(signing_key, state).ok_or_else(|| {
         tracing::warn!("OAuth callback rejected: invalid or expired state parameter");
         YorishiroError::Unauthenticated
     })?;
@@ -82,9 +84,18 @@ pub async fn handle_callback(
         );
         return Err(YorishiroError::Unauthenticated);
     }
-    let pkce_verifier = verified.pkce_verifier;
+    Ok(verified)
+}
 
-    let http = discovery::ReqwestOAuthHttp::new(timeout);
+/// Exchanges `code` for tokens, verifies the returned ID token and returns the user name its configured claim carries.
+///
+/// An `email` claim names nobody unless the provider says it is verified.
+pub async fn handle_callback(
+    config: &OAuthConfig,
+    code: &str,
+    pkce_verifier: &str,
+    http: &discovery::ReqwestOAuthHttp,
+) -> Result<String, YorishiroError> {
     let discovery = http.fetch_discovery_document(&config.issuer_url).await?;
 
     let tokens = http
@@ -94,7 +105,7 @@ pub async fn handle_callback(
             &config.client_secret,
             code,
             &config.redirect_uri,
-            &pkce_verifier,
+            pkce_verifier,
         )
         .await?;
 
@@ -111,11 +122,18 @@ pub async fn handle_callback(
         return Err(YorishiroError::Unauthenticated);
     }
 
-    Ok(CallbackIdentity {
-        subject_id: claims.sub,
-        email: claims.email.filter(|_| claims.email_verified),
-        display_name: claims.name,
-    })
+    let verified = config.username_claim != "email"
+        || claims.other.get("email_verified") == Some(&serde_json::Value::Bool(true));
+    claims
+        .other
+        .get(&config.username_claim)
+        .and_then(serde_json::Value::as_str)
+        .filter(|_| verified)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            tracing::warn!("OAuth ID token carries no usable user name claim");
+            YorishiroError::Unauthenticated
+        })
 }
 
 /// Builds `base` (the provider's `authorization_endpoint`) with `params` appended as a query string.

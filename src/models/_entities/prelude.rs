@@ -41,6 +41,7 @@ pub use super::template_reviews::Entity as TemplateReviews;
 pub use super::template_templates::Entity as TemplateTemplates;
 pub use super::template_versions::Entity as TemplateVersions;
 pub use super::tenant_billing::Entity as TenantBilling;
+pub use super::tenant_identity_providers::Entity as TenantIdentityProviders;
 pub use super::tenant_memberships::Entity as TenantMemberships;
 pub use super::tenant_retirement_events::Entity as TenantRetirementEvents;
 pub use super::tenant_tenants::Entity as TenantTenants;

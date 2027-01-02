@@ -9,7 +9,7 @@ use yorishiro::edition::ee::controllers::middleware::edition::LicenceState;
 /// One representative gated route, with a method that reaches the layer: 404 rather than 401 pins the gate's ordering (see `ee::controllers::middleware::edition::licence_gate` for why that ordering matters).
 const GATED: &[&str] = &[
     "/api/marketplace",
-    "/auth/oauth/status",
+    "/api/tenants/current/identity-provider",
     "/api/schemas/upstream-changes",
 ];
 
@@ -70,6 +70,10 @@ async fn gated_routes_are_served_with_a_licence() {
 
 /// Missing process state closes the gate without a restart.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one state change is observed over HTTP and MCP"
+)]
 async fn missing_licence_state_closes_the_gate_again() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
@@ -113,6 +117,9 @@ async fn missing_licence_state_closes_the_gate_again() {
             "update_workspace_embedding_provider",
             "update_workspace_entity_columns",
             "update_workspace_worker_class",
+            "delete_identity_provider",
+            "get_identity_provider",
+            "update_identity_provider",
         ];
         for name in licensed_tools {
             assert!(

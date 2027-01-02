@@ -9,6 +9,7 @@
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use uuid::Uuid;
 
 use crate::edition::ee::data::hmac_sign;
 
@@ -29,18 +30,20 @@ pub struct IssuedState {
 
 /// The verified result of a `state`: the PKCE verifier it carries, and the CSRF hash it expects the callback's cookie to match.
 pub struct VerifiedState {
+    /// The tenant whose identity provider the flow was started with.
+    pub tenant_id: Uuid,
     pub(crate) pkce_verifier: String,
     pub csrf_hash: String,
 }
 
-/// Generates a fresh CSRF cookie value and PKCE verifier, and packs the PKCE verifier plus the CSRF value's hash into a signed `state` value.
+/// Generates a fresh CSRF cookie value and PKCE verifier, and packs the tenant, the PKCE verifier and the CSRF value's hash into a signed `state` value.
 #[must_use]
-pub fn issue(signing_key: &[u8]) -> IssuedState {
-    issue_at(signing_key, crate::data::time::now().timestamp())
+pub fn issue(signing_key: &[u8], tenant_id: Uuid) -> IssuedState {
+    issue_at(signing_key, tenant_id, crate::data::time::now().timestamp())
 }
 
 #[must_use]
-pub fn issue_at(signing_key: &[u8], issued_at: i64) -> IssuedState {
+pub fn issue_at(signing_key: &[u8], tenant_id: Uuid, issued_at: i64) -> IssuedState {
     let csrf_cookie_value = loco_rs::hash::random_string(22);
     let csrf_hash = hash_csrf_cookie(&csrf_cookie_value);
 
@@ -48,7 +51,7 @@ pub fn issue_at(signing_key: &[u8], issued_at: i64) -> IssuedState {
     let pkce_verifier = loco_rs::hash::random_string(43);
     let pkce_challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, pkce_verifier.as_bytes()).as_ref());
 
-    let payload = format!("{issued_at}.{csrf_hash}.{pkce_verifier}");
+    let payload = format!("{issued_at}.{tenant_id}.{csrf_hash}.{pkce_verifier}");
     let signature = hmac_sign::sign(signing_key, payload.as_bytes());
     let state = format!("{payload}.{signature}");
 
@@ -73,13 +76,14 @@ pub fn verify(signing_key: &[u8], state: &str) -> Option<VerifiedState> {
 
 #[must_use]
 pub fn verify_at(signing_key: &[u8], state: &str, now: i64) -> Option<VerifiedState> {
-    let mut parts = state.splitn(4, '.');
+    let mut parts = state.splitn(5, '.');
     let issued_at_str = parts.next()?;
+    let tenant_id_str = parts.next()?;
     let csrf_hash = parts.next()?;
     let pkce_verifier = parts.next()?;
     let signature = parts.next()?;
 
-    let payload = format!("{issued_at_str}.{csrf_hash}.{pkce_verifier}");
+    let payload = format!("{issued_at_str}.{tenant_id_str}.{csrf_hash}.{pkce_verifier}");
     if !hmac_sign::verify(signing_key, payload.as_bytes(), signature) {
         return None;
     }
@@ -93,6 +97,7 @@ pub fn verify_at(signing_key: &[u8], state: &str, now: i64) -> Option<VerifiedSt
     }
 
     Some(VerifiedState {
+        tenant_id: tenant_id_str.parse().ok()?,
         pkce_verifier: pkce_verifier.to_string(),
         csrf_hash: csrf_hash.to_string(),
     })

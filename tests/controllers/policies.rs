@@ -269,8 +269,8 @@ fn assert_managed_versions(listed: &[Value]) {
         ),
         (
             "ReadOnlyAccess",
-            "eb34bdff-b444-41de-b5a9-1e2511042fbf",
-            "303fcfb6069e1dafd5ccbcf67a8dd6534addfeb118264764636f756b7f79493b",
+            "325a59ac-beec-4954-8e23-12d62a8c7cf2",
+            "6931298bed7b79e6a3d02831939cf2a2705bf980b8a867262aa7bcd8304bce58",
         ),
         (
             "ViewOnlyAccess",

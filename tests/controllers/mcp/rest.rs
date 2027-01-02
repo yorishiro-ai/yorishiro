@@ -38,7 +38,6 @@ const REST_ONLY: &[(&str, &str)] = &[
     ),
     ("AuthorizeOAuth", "browser redirect"),
     ("HandleOAuthCallback", "browser redirect"),
-    ("GetOAuthStatus", "browser sign-in"),
     ("RegisterComputeNode", "compute node protocol"),
     ("RenewComputeNode", "compute node protocol"),
     ("RejoinComputeNode", "compute node protocol"),

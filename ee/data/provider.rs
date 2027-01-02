@@ -33,9 +33,17 @@ pub(crate) fn validate_credentials<'a>(
             "remove the configuration instead of storing an empty key",
         ));
     }
-    let base_url = base_url.trim().trim_end_matches('/');
-    if !(base_url.starts_with("http://") || base_url.starts_with("https://"))
-        || !reqwest::Url::parse(base_url).is_ok_and(|url| {
+    validate_url(ctx, "base_url", base_url.trim().trim_end_matches('/'))
+}
+
+/// A URL a tenant may point the server at: HTTP or HTTPS, naming no private address.
+pub(crate) fn validate_url<'a>(
+    ctx: &AppContext,
+    field: &str,
+    url: &'a str,
+) -> Result<&'a str, YorishiroError> {
+    if !(url.starts_with("http://") || url.starts_with("https://"))
+        || !reqwest::Url::parse(url).is_ok_and(|url| {
             url.host().is_some()
                 && url.username().is_empty()
                 && url.password().is_none()
@@ -44,14 +52,16 @@ pub(crate) fn validate_credentials<'a>(
         })
     {
         return Err(YorishiroError::invalid_input(
-            "base_url must be an HTTP or HTTPS URL with a host and no credentials, query, or fragment",
+            format!(
+                "{field} must be an HTTP or HTTPS URL with a host and no credentials, query, or fragment"
+            ),
             "for example https://api.openai.com/v1",
         ));
     }
     let settings = crate::data::settings::configured(ctx).internal()?;
     crate::edition::ee::services::outbound::require_public_host(
-        base_url,
+        url,
         &settings.provider_allowed_networks,
     )?;
-    Ok(base_url)
+    Ok(url)
 }

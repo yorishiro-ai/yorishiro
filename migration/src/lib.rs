@@ -43,6 +43,7 @@ mod m20261227_000039_embedding_vector_source;
 mod m20261228_000040_version_list_and_scene_arrivals;
 mod m20270102_000041_identity_constraints;
 mod m20270102_000042_resource_policy_and_unversioned;
+mod m20270102_000043_tenant_identity_providers;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -139,6 +140,7 @@ impl MigratorTrait for Migrations {
             Box::new(m20261228_000040_version_list_and_scene_arrivals::Migration),
             Box::new(m20270102_000041_identity_constraints::Migration),
             Box::new(m20270102_000042_resource_policy_and_unversioned::Migration),
+            Box::new(m20270102_000043_tenant_identity_providers::Migration),
             // inject-above (do not remove this comment)
         ]
     }

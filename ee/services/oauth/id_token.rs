@@ -7,15 +7,13 @@ use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
 
-/// The claims this integration needs; unknown fields from the provider are ignored.
+/// The claims this integration needs.
 #[derive(Deserialize)]
 pub(super) struct IdTokenClaims {
-    pub sub: String,
     pub nonce: Option<String>,
-    pub email: Option<String>,
-    #[serde(default)]
-    pub email_verified: bool,
-    pub name: Option<String>,
+    /// Every other claim, among them the one the tenant chose to name the user by.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Verifies an ID token's signature against the provider's JWKS and validates its standard claims (`iss` must equal `issuer_url`, `aud` must contain `client_id`, `exp` must be in the future).

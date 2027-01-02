@@ -66,7 +66,7 @@ pub(crate) fn require_public_host(url: &str, allowed: &[IpNet]) -> Result<(), Yo
     });
     if literal.is_some_and(|address| !is_permitted(address, allowed)) {
         return Err(YorishiroError::invalid_input(
-            "base_url must name a public address",
+            "the URL must name a public address",
             "a private, loopback or link-local address is not reachable; ask an administrator to allow its network",
         ));
     }

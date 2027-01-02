@@ -9,6 +9,7 @@ pub mod compute_nodes;
 pub(crate) mod stamped;
 pub mod stripe_events;
 pub mod tenant_billing;
+pub(crate) mod tenant_identity_providers;
 
 pub mod marketplace;
 pub mod schema_schemas;
@@ -21,4 +22,3 @@ pub mod workspace_embedding_keys;
 pub mod workspace_worker_classes;
 
 pub(crate) mod iam;
-pub mod user_users;

@@ -48,6 +48,8 @@ pub enum Relation {
     TemplateTemplates,
     #[sea_orm(has_one = "super::tenant_billing::Entity")]
     TenantBilling,
+    #[sea_orm(has_one = "super::tenant_identity_providers::Entity")]
+    TenantIdentityProviders,
     #[sea_orm(has_many = "super::tenant_memberships::Entity")]
     TenantMemberships,
     #[sea_orm(has_many = "super::user_users::Entity")]
@@ -145,6 +147,12 @@ impl Related<super::template_templates::Entity> for Entity {
 impl Related<super::tenant_billing::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::TenantBilling.def()
+    }
+}
+
+impl Related<super::tenant_identity_providers::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::TenantIdentityProviders.def()
     }
 }
 
