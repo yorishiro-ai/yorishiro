@@ -30,7 +30,6 @@ pub(super) async fn embed_and_write(
     conn: &impl ConnectionTrait,
     input: VectorWriteInput,
 ) -> Result<bool, YorishiroError> {
-    super::validate_vector(&input.vector, input.vector.len())?;
     let backend = conn.get_database_backend();
     let table = super::TABLE;
 

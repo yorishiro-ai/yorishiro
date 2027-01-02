@@ -1,8 +1,8 @@
 //! SQLite candidate retrieval: exact sqlite-vec cosine distance over the workspace's embeddings.
 
-use super::{ANN_CANDIDATE_LIMIT, Excluded, SearchQuery, SearchRow, join_embedding, scoped_search};
+use super::{ANN_CANDIDATE_LIMIT, Excluded, SearchQuery, SearchRow, entity_scope, join_embedding};
 use crate::error::{ResultExt, YorishiroError};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Order, SelectStatement};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, SelectStatement};
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use uuid::Uuid;
 
@@ -40,12 +40,8 @@ pub(super) fn vector_candidates(
             embedding.clone(),
         ])
         .into();
-    let mut knn = scoped_search(workspace_id, query);
-    join_embedding(
-        &mut knn,
-        crate::models::entity_embeddings::TABLE,
-        JoinType::InnerJoin,
-    );
+    let mut knn = entity_scope(workspace_id, query);
+    join_embedding(&mut knn);
     knn.and_where(Expr::col((Alias::new("ee"), Alias::new("workspace_id"))).eq(workspace_id));
     knn.expr_as(distance.clone(), "distance")
         .expr_as(Expr::val(true), "matches_filter")

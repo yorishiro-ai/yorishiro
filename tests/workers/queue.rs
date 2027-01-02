@@ -50,12 +50,7 @@ async fn configured_queue_orders_competing_jobs_by_priority() {
     crate::requests::boot_request_with::<App, _, _>(
         &[("queue.num_workers", 1.into())],
         |request, ctx| async move {
-            let tenant = crate::requests::fixtures::TestTenant::create(
-                &request,
-                &ctx,
-                crate::requests::fixtures::TenantArgs::default(),
-            )
-            .await;
+            let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
             let provider = Arc::new(OpenAiCompatibleProvider::new(OpenAiCompatibleConfig {
                 api_key: "priority-test".into(),
                 ..crate::http_stub::openai_config(&server.url, "priority-test", 768)
@@ -141,12 +136,7 @@ async fn configured_queue_orders_competing_jobs_by_priority() {
 #[tokio::test]
 async fn the_installed_policy_decides_and_a_missing_one_refuses() {
     crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
-        let fixture = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let fixture = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let mut expected = Vec::new();
         for class in [
             WorkerClass::TenantPrivate,

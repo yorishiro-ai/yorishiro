@@ -1,6 +1,6 @@
 //! OIDC discovery, authorization-code exchange, and JWKS retrieval.
 //!
-//! URL policy, timeout, response parsing, and error redaction stay in the production client.
+//! URL policy, timeout and response parsing stay in the production client.
 
 use std::time::Duration;
 
@@ -104,8 +104,8 @@ impl ReqwestOAuthHttp {
             .get(url)
             .send()
             .await
-            .map_err(|err| request_error(err, None))?;
-        response_body(response, url, None).await
+            .map_err(internal_reqwest)?;
+        response_body(response, url).await
     }
 }
 
@@ -149,7 +149,7 @@ impl ReqwestOAuthHttp {
             .form(&params)
             .send()
             .await
-            .map_err(|err| request_error(err, Some(client_secret)))?;
+            .map_err(internal_reqwest)?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -157,7 +157,7 @@ impl ReqwestOAuthHttp {
             return Err(YorishiroError::Unauthenticated);
         }
 
-        response_body(response, token_endpoint, Some(client_secret)).await
+        response_body(response, token_endpoint).await
     }
 
     pub async fn fetch_jwks(&self, jwks_uri: &str) -> Result<JwkSet, YorishiroError> {
@@ -168,7 +168,6 @@ impl ReqwestOAuthHttp {
 async fn response_body<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
     request_url: &str,
-    secret: Option<&str>,
 ) -> Result<T, YorishiroError> {
     if !response.status().is_success() {
         return Err(YorishiroError::Internal(
@@ -180,21 +179,7 @@ async fn response_body<T: serde::de::DeserializeOwned>(
             .into(),
         ));
     }
-    response
-        .json::<T>()
-        .await
-        .map_err(|err| request_error(err, secret))
-}
-
-fn request_error(error: reqwest::Error, secret: Option<&str>) -> YorishiroError {
-    let Some(secret) = secret.filter(|secret| !secret.is_empty()) else {
-        return internal_reqwest(error);
-    };
-    let message = error.to_string();
-    if !message.contains(secret) {
-        return internal_reqwest(error);
-    }
-    YorishiroError::Internal((message.replace(secret, "[redacted]")).into())
+    response.json::<T>().await.map_err(internal_reqwest)
 }
 
 fn internal_reqwest(error: reqwest::Error) -> YorishiroError {

@@ -54,6 +54,7 @@ async fn delete_embedding_key(
 
 pub fn routes() -> Routes {
     Routes::new()
+        .gated()
         .tag("enterprise")
         .prefix("api/workspace")
         .add(
@@ -72,7 +73,9 @@ pub fn routes() -> Routes {
 
 /// Removal stays available when the licence lapses, so a tenant can always take its stored API key back.
 pub fn removal_routes() -> Routes {
+    // REST serves the removal without a licence, but `gated` withholds its MCP tool with the rest.
     Routes::new()
+        .gated()
         .tag("enterprise")
         .prefix("api/workspace")
         .add(

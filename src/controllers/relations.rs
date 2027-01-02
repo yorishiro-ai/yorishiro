@@ -4,15 +4,12 @@ use crate::controllers::Created;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::common::RelationIdPath;
-use crate::dtos::relations::{
-    CreateRelationRequest, ListRelationsParams, StaleRelationsParams, UpdateRelationRequest,
-};
+use crate::dtos::relations::{CreateRelationRequest, ListRelationsParams, StaleRelationsParams};
 use crate::models::entity_relations::{self, RelationRecord};
 
 pub(crate) async fn create_relation(
@@ -28,7 +25,7 @@ pub(crate) async fn create_relation(
 pub(crate) async fn get_relation(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(RelationIdPath { relation_id }): Path<RelationIdPath<Uuid>>,
+    Path(RelationIdPath { relation_id }): Path<RelationIdPath>,
 ) -> Result<Json<RelationRecord>, ApiError> {
     Ok(Json(
         entity_relations::get_for_actor(&ctx, actor, relation_id).await?,
@@ -38,7 +35,7 @@ pub(crate) async fn get_relation(
 pub(crate) async fn delete_relation(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(RelationIdPath { relation_id }): Path<RelationIdPath<Uuid>>,
+    Path(RelationIdPath { relation_id }): Path<RelationIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     entity_relations::delete_for_actor(&ctx, actor, relation_id).await?;
     Ok(axum::response::NoContent)
@@ -67,23 +64,12 @@ pub(crate) async fn list_stale_relations(
 pub(crate) async fn update_relation(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(RelationIdPath { relation_id }): Path<RelationIdPath<Uuid>>,
-    Json(body): Json<UpdateRelationRequest>,
+    Path(RelationIdPath { relation_id }): Path<RelationIdPath>,
+    Json(mut body): Json<entity_relations::UpdateRelationInput>,
 ) -> Result<Json<RelationRecord>, ApiError> {
+    body.id = relation_id;
     Ok(Json(
-        entity_relations::set_status_for_actor(
-            &ctx,
-            actor,
-            entity_relations::UpdateRelationInput {
-                id: relation_id,
-                status: body.status,
-                verification_method: body.verification_method,
-                doubt_after: body.doubt_after,
-                demotion_reason: body.demotion_reason,
-                refresh_reference: body.refresh_reference,
-            },
-        )
-        .await?,
+        entity_relations::set_status_for_actor(&ctx, actor, body).await?,
     ))
 }
 

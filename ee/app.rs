@@ -30,12 +30,7 @@ impl crate::data::quotas::QuotaPolicy for PlanQuotas {
         if PlanPolicy::current(ctx)? == PlanPolicy::Disabled {
             return Ok(crate::data::quotas::Quotas::default());
         }
-        let plan = Plan::for_tenant(ctx, tenant_id).await?;
-        let caps = plan.caps();
-        Ok(crate::data::quotas::Quotas {
-            workspaces: caps.max_workspaces,
-            entities: caps.default_max_entities,
-        })
+        Ok(Plan::for_tenant(ctx, tenant_id).await?.caps())
     }
 }
 

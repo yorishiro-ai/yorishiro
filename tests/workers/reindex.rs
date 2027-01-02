@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 #[cfg(feature = "enterprise")]
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -60,7 +60,7 @@ async fn disabled_provider_is_a_terminal_worker_error() {
             workspace_id,
             api_key,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let lifecycle_id = record_delivery(&ctx, workspace_id).await;
         crate::requests::jobs::finish_job(&ctx, lifecycle_id, "failed", None).await;
         let lifecycle = yorishiro::models::queue_job_lifecycles::Entity::find_by_id(lifecycle_id)
@@ -100,11 +100,7 @@ async fn a_failed_reindex_names_every_entity_it_could_not_prepare_in_the_trail()
 
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(
-            &request,
-            &ctx,
-            TenantArgs::default(),
-        ).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"failing","entity_types":{"note":{"fields":{
                 "title":{"type":"string","x-embed":true}
@@ -146,7 +142,7 @@ async fn a_failed_reindex_names_every_entity_it_could_not_prepare_in_the_trail()
 #[tokio::test]
 async fn reindex_queues_one_job_for_the_workspace() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let workspace = tenant.workspace_id;
         let key =
             crate::requests::fixtures::issue_access_key(&ctx, workspace, tenant.owner_id).await;

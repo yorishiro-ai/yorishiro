@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use yorishiro::App;
 
@@ -8,7 +8,7 @@ use yorishiro::App;
 async fn set_get_and_reset_round_trip_in_display_order() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         let before = request
             .get("/api/workspace/entity-columns")
@@ -105,7 +105,7 @@ async fn set_get_and_reset_round_trip_in_display_order() {
 async fn a_duplicate_or_over_limit_selection_is_refused_and_leaves_no_row() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         let duplicate = request
             .put("/api/workspace/entity-columns/task")
@@ -152,7 +152,7 @@ async fn a_duplicate_or_over_limit_selection_is_refused_and_leaves_no_row() {
 async fn an_empty_selection_is_stored_as_a_choice() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         let put = request
             .put("/api/workspace/entity-columns/task")
@@ -187,7 +187,7 @@ async fn entity_column_tools_match_rest_and_enforce_write_scope() {
     use serde_json::{Value, json};
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let saved = crate::controllers::mcp::call_tool(&request, &session, &tenant.api_key, "update_workspace_entity_columns", serde_json::json!({"entity_type":"note","columns":["title","body"]})).await;
         assert_eq!(tool_result_json(&saved), json!({"workspace_id":tenant.workspace_id,"entity_type":"note","columns":["title","body"]}));

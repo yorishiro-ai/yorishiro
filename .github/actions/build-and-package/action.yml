@@ -76,7 +76,7 @@ runs:
           -e CARGO_HOME=/usr/local/cargo -e BUILD_SHA -e EDITION \
           yorishiro-package-builder bash -euc '
             if [ "$EDITION" = ce ]; then
-              cargo build --locked --no-default-features --features community --release --bin yorishiro
+              cargo build --locked --no-default-features --release --bin yorishiro
             else
               cargo build --locked --features enterprise --release --bin yorishiro
             fi

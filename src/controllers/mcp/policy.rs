@@ -1,6 +1,9 @@
 //! Which tools an MCP server exposes and which of them a request may see or call.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use rmcp::model::ToolAnnotations;
 
@@ -11,13 +14,17 @@ use super::{
 };
 
 pub trait McpToolPolicy: Send + Sync {
-    fn allows(&self, ctx: &AppContext, name: &str) -> bool;
-    fn accepts_workspace_selection(&self, name: &str) -> bool {
-        workspace_selection_tool(name)
+    /// Whether the tools bridged from gated REST routes are listed and callable now.
+    fn serves_gated(&self, _ctx: &AppContext) -> bool {
+        true
     }
-    /// Whether `allows` can withhold the tool, which every tool bridged from a gated REST route needs.
-    fn gates(&self, _name: &str) -> bool {
-        false
+    /// Whether the tool takes the `workspace_id` selector when its schema does not already declare one.
+    fn accepts_workspace_selection(&self, name: &str) -> bool {
+        // The caller identity has no action and reports the selected workspace.
+        name == "get_caller_identity"
+            || self
+                .action_for_tool(name)
+                .is_some_and(|action| !action.is_tenant_scoped())
     }
     /// The action the tool performs, which classifies it as read-only, additive or destructive.
     fn action_for_tool(&self, name: &str) -> Option<Action> {
@@ -30,94 +37,9 @@ pub trait McpToolPolicy: Send + Sync {
     }
 }
 
-/// Tools that take the workspace selector when their schema does not already declare one.
-const WORKSPACE_SELECTION_TOOLS: &[&str] = &[
-    "archive_schema",
-    "bulk_patch_entities",
-    "patch_each_entity",
-    "create_access_key",
-    "create_entity",
-    "create_import_job",
-    "create_relation",
-    "create_schema",
-    "delete_entity",
-    "delete_entity_version",
-    "delete_relation",
-    "delete_schema",
-    "export_workspace",
-    "fill_entity_defaults",
-    "get_active_schema",
-    "get_caller_identity",
-    "get_entity",
-    "get_entities",
-    "get_embedding_health",
-    "search_entities_across",
-    "get_entity_drift",
-    "get_entity_type_json_schema",
-    "get_entity_reference_summary",
-    "get_entity_version",
-    "get_group",
-    "get_import_job",
-    "get_migration_job",
-    "get_policy",
-    "get_policy_version",
-    "get_relation",
-    "get_schema",
-    "get_schema_version",
-    "list_api_events",
-    "list_attached_group_policies",
-    "list_attached_user_policies",
-    "list_entities",
-    "list_entity_page",
-    "observe_workspace_inbox",
-    "list_failed_embeddings",
-    "list_entity_reference_summaries",
-    "list_entity_versions",
-    "list_groups",
-    "list_groups_for_user",
-    "list_policies",
-    "list_policy_versions",
-    "list_relations",
-    "list_stale_relations",
-    "list_schema_versions",
-    "list_schema_trials",
-    "decide_schema_trial",
-    "list_schemas",
-    "patch_entity",
-    "preview_delete_entity",
-    "preview_entity_thinning",
-    "preview_delete_entity_version",
-    "preview_undo_migration_job",
-    "preview_migration",
-    "recall_entity_context",
-    "record_entity_reference",
-    "record_scene_arrival",
-    "get_scene_arrival_summary",
-    "record_entity_retention",
-    "get_entity_retention",
-    "list_retention_candidates",
-    "record_schema_trial",
-    "reindex_workspace",
-    "restore_entity_version",
-    "retry_failed_embeddings",
-    "search_entities",
-    "undo_migration_job",
-    "update_entity",
-    "update_relation",
-    "update_schema",
-];
-
-pub(crate) fn workspace_selection_tool(name: &str) -> bool {
-    WORKSPACE_SELECTION_TOOLS.contains(&name)
-}
-
 pub(crate) struct AllowAllTools;
 
-impl McpToolPolicy for AllowAllTools {
-    fn allows(&self, _ctx: &AppContext, _name: &str) -> bool {
-        true
-    }
-}
+impl McpToolPolicy for AllowAllTools {}
 
 /// Starts as the community tool set under `AllowAllTools`.
 ///
@@ -125,6 +47,8 @@ impl McpToolPolicy for AllowAllTools {
 #[derive(Clone)]
 pub struct McpToolSet {
     router: ToolRouter<YorishiroMcpServer>,
+    /// Names of the tools bridged from gated REST routes.
+    gated: Arc<HashSet<String>>,
     policy: Arc<dyn McpToolPolicy>,
 }
 
@@ -134,7 +58,8 @@ impl McpToolSet {
         api: &aide::openapi::OpenApi,
         router: &axum::Router,
     ) -> loco_rs::Result<Self> {
-        let bridged = super::rest::tools(api, router, self.policy.as_ref())?;
+        let (bridged, gated) = super::rest::tools(api, router)?;
+        self.gated = Arc::new(gated);
         self.router = compose_tool_routers([self.router, bridged]);
         Ok(self)
     }
@@ -142,6 +67,7 @@ impl McpToolSet {
     pub(crate) fn community() -> Self {
         Self {
             router: community_tool_router(),
+            gated: Arc::default(),
             policy: Arc::new(AllowAllTools),
         }
     }
@@ -153,7 +79,12 @@ impl McpToolSet {
     }
 
     pub(crate) fn server(&self, ctx: AppContext) -> YorishiroMcpServer {
-        YorishiroMcpServer::new(ctx, self.router.clone(), self.policy.clone())
+        YorishiroMcpServer::new(
+            ctx,
+            self.router.clone(),
+            self.gated.clone(),
+            self.policy.clone(),
+        )
     }
 }
 

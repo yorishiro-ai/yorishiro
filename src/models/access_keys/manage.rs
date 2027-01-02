@@ -5,7 +5,7 @@ use crate::models::_entities::access_keys::Column;
 use super::{
     AccessKeyChange, ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait,
     ConnectionTrait, DatabaseConnection, Entity, EntityTrait, Expr, KeyGrant, Model, QueryFilter,
-    QueryOrder, ResultExt, Uuid, YorishiroError, generate_key, hash_key,
+    QueryOrder, ResultExt, Uuid, YorishiroError, hash_key,
 };
 
 /// A `ysr_` key as an operator sees it: no secret, and when it was last used.
@@ -51,17 +51,9 @@ impl Entity {
             .await
             .internal()?
             .filter(|key| {
-                let sign_in = [
-                    super::CredentialKind::Temporary,
-                    super::CredentialKind::WebSession,
-                    super::CredentialKind::McpOAuth,
-                    super::CredentialKind::RestOAuth,
-                ]
-                .iter()
-                .any(|kind| key.kind == kind.as_db_str());
+                let temporary = key.kind == super::CredentialKind::Temporary.as_db_str();
                 // A temporary key without a source is a direct sign-in too: SSO and setup issue those.
-                let source = (key.kind == super::CredentialKind::Temporary.as_db_str()
-                    && key.session_source.is_none())
+                let source = key.session_source.is_none()
                     || super::SessionSourceKind::of(key.session_source.as_deref()).is_some_and(
                         |source| {
                             matches!(
@@ -73,7 +65,7 @@ impl Entity {
                             )
                         },
                     );
-                sign_in && source
+                temporary && source
             })
             .ok_or(YorishiroError::Unauthenticated)?;
         Self::delete_for_tenant(&txn, current.tenant_id, session.id).await?;
@@ -275,7 +267,7 @@ impl Entity {
         let key = Self::find_by_id(access_key_id)
             .filter(Column::TenantId.eq(actor.tenant_id))
             .filter(Column::RevokedAt.is_null())
-            // Sessions end by expiry or sign-out, as in AWS.
+            // Sessions end by expiry or sign-out.
             .filter(Column::Kind.eq(super::CredentialKind::LongTerm.as_db_str()))
             .one(txn)
             .await
@@ -317,7 +309,10 @@ impl Entity {
     ) -> Result<(), YorishiroError> {
         let result = Self::update_many()
             .col_expr(Column::RevokedAt, Expr::val(crate::data::time::now()))
-            .col_expr(Column::KeyHash, Expr::val(hash_key(&generate_key().1)))
+            .col_expr(
+                Column::KeyHash,
+                Expr::val(hash_key(&loco_rs::hash::random_string(48))),
+            )
             // A revoked key never signs again, so nothing may keep what would let it.
             .col_expr(Column::SecretCiphertext, Expr::val(None::<Vec<u8>>))
             .filter(Column::Id.eq(access_key_id))

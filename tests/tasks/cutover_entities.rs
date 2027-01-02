@@ -8,12 +8,12 @@ use yorishiro::models::_entities::entity_entities::{Column, Entity};
 use yorishiro::models::system_maintenance::{self, MaintenanceMode};
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant, note_schema};
+use crate::requests::fixtures::{TestTenant, note_schema};
 
 #[tokio::test]
 async fn cutover_verification_requires_maintenance_and_rejects_changed_entities() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &note_schema("cutover", false))
             .await;

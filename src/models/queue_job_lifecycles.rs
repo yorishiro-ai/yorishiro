@@ -3,7 +3,6 @@
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 pub use crate::models::_entities::queue_job_lifecycles::{ActiveModel, Column, Entity, Model};
 use sea_orm::ActiveValue::Set;
-use sea_orm::Condition;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::Query;
 use sea_orm::{DatabaseTransaction, ExprTrait, PaginatorTrait, QuerySelect};
@@ -601,56 +600,7 @@ impl Entity {
         Ok(())
     }
 
-    /// Closes an in-flight delivery that failed to be admitted, including a retry of an earlier attempt.
-    ///
-    /// The status filter keeps a concurrent running attempt intact. A failed lifecycle stays claimable, so a later provider retry can still run the job.
-    pub async fn fail_unadmitted(
-        db: &impl ConnectionTrait,
-        id: Uuid,
-        error: &str,
-        resources: Vec<serde_json::Value>,
-    ) -> Result<(), DbErr> {
-        let now = crate::data::time::now();
-        let result = Self::update_many()
-            .col_expr(
-                Column::Status,
-                Expr::value(LifecycleStatus::Failed.as_db_str()),
-            )
-            .col_expr(Column::FailedAt, Expr::value(now))
-            .col_expr(Column::UpdatedAt, Expr::value(now))
-            .col_expr(
-                Column::LeaseUntil,
-                Expr::value(Option::<DateTimeWithTimeZone>::None),
-            )
-            .col_expr(Column::Error, Expr::value(Some(error.to_owned())))
-            .filter(Column::Id.eq(id))
-            .filter(Column::Status.is_in([
-                LifecycleStatus::Queued.as_db_str(),
-                LifecycleStatus::Retrying.as_db_str(),
-            ]))
-            // A retry still ahead has its own delivery, which must keep its deadline.
-            .filter(
-                Condition::any()
-                    .add(Column::RetryAt.is_null())
-                    .add(Column::RetryAt.lte(now)),
-            )
-            .exec(db)
-            .await?;
-        if result.rows_affected == 1 {
-            // The lifecycle row keeps the backend's error; the trail names the failure class without repeating backend text.
-            let note = TrailNote {
-                resources,
-                error: Some((
-                    "internal".to_owned(),
-                    "the queue delivery failed before admission".to_owned(),
-                )),
-            };
-            Self::record_outcome(db, id, LifecycleStatus::Failed, note).await;
-        }
-        Ok(())
-    }
-
-    /// Published deliveries that have waited without admission long enough to check their provider job.
+    /// Published deliveries that have waited to be admitted long enough to check their provider job, including retries of admitted jobs.
     ///
     /// The outbox republishes only unpublished or lease-expired work, so a delivery its provider marked failed while the lifecycle was still queued would otherwise stay in flight forever.
     /// `UpdatedAt` doubles as the check cooldown: [`Self::mark_delivery_checked`] ages it after a check.
@@ -676,7 +626,6 @@ impl Entity {
                 LifecycleStatus::Queued.as_db_str(),
                 LifecycleStatus::Retrying.as_db_str(),
             ]))
-            .filter(Column::AdmittedAt.is_null())
             .filter(Column::ProviderJobId.is_not_null())
             .filter(Column::UpdatedAt.lte(older_than))
             .order_by_asc(Column::EnqueueAt)

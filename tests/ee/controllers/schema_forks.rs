@@ -48,7 +48,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             workspace_id: source_workspace_id,
             owner_id,
             api_key: source_key,
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let schema_response = request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {source_key}"))
@@ -72,10 +72,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .post("/api/schema-forks")
             .add_header("Authorization", format!("Bearer {read_key}"))
             .add_header("x-workspace-id", target.id.to_string())
-            .json(&serde_json::json!({
-                "source_workspace_id": source_workspace_id,
-                "source_schema_id": source_schema_id, "source_schema_version": 1
-            }))
+            .json(&fork_request(source_workspace_id, source_schema_id))
             .await;
         assert_eq!(denied.status_code(), StatusCode::FORBIDDEN);
 
@@ -83,10 +80,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .post("/api/schema-forks")
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
-            .json(&serde_json::json!({
-                "source_workspace_id": source_workspace_id,
-                "source_schema_id": source_schema_id, "source_schema_version": 1
-            }))
+            .json(&fork_request(source_workspace_id, source_schema_id))
             .await;
         assert_eq!(
             created.status_code(),
@@ -205,10 +199,7 @@ async fn schema_fork_crud_copy_follow_and_history_guards() {
             .post("/api/schema-forks")
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
-            .json(&serde_json::json!({
-                "source_workspace_id": source_workspace_id,
-                "source_schema_id": source_schema_id, "source_schema_version": 1
-            }))
+            .json(&fork_request(source_workspace_id, source_schema_id))
             .await;
         assert_eq!(duplicate.status_code(), StatusCode::CONFLICT);
 
@@ -515,10 +506,7 @@ async fn schema_fork_http_routes_use_rls_for_cross_tenant_isolation() {
             .post("/api/schema-forks")
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
-            .json(&serde_json::json!({
-                "source_workspace_id": source_workspace,
-                "source_schema_id": source_schema_id, "source_schema_version": 1
-            }))
+            .json(&fork_request(source_workspace, source_schema_id))
             .await;
         assert_eq!(
             created.status_code(),
@@ -607,7 +595,7 @@ async fn schema_forks_reject_transitive_workspace_cycles() {
             workspace_id: workspace_a,
             owner_id,
             api_key: key_a,
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let workspace_b = fixtures::create_workspace(&ctx, tenant_id, "workspace-b").await;
         let workspace_c = fixtures::create_workspace(&ctx, tenant_id, "workspace-c").await;
         let key_b = fixtures::issue_access_key(&ctx, workspace_b.id, owner_id).await;
@@ -725,10 +713,7 @@ async fn schema_fork_rls_and_integrity_reject_cross_tenant_rows() {
             .post("/api/schema-forks")
             .add_header("Authorization", format!("Bearer {target_key}"))
             .add_header("x-workspace-id", target.id.to_string())
-            .json(&serde_json::json!({
-                "source_workspace_id": source_workspace,
-                "source_schema_id": source_schema_id, "source_schema_version": 1
-            }))
+            .json(&fork_request(source_workspace, source_schema_id))
             .await;
         assert_eq!(
             created.status_code(),
@@ -827,7 +812,7 @@ async fn a_fork_needs_permission_to_read_the_source_schema() {
             workspace_id: source_workspace_id,
             owner_id,
             api_key: source_key,
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let schema: serde_json::Value = request
             .post("/api/schemas")
             .add_header("Authorization", format!("Bearer {source_key}"))
@@ -896,7 +881,7 @@ async fn a_fork_follows_a_source_whose_schema_was_renamed() {
             workspace_id: source_workspace_id,
             owner_id,
             api_key: source_key,
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let source_auth = format!("Bearer {source_key}");
         let first = request
             .post("/api/schemas")
@@ -970,7 +955,7 @@ async fn schema_fork_tools_match_rest_and_enforce_workspace_scope() {
     use serde_json::{Value, json};
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_admin_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let session = initialize(&request, &tenant.api_key).await;
         let source = request.post("/api/schemas").add_header("Authorization", format!("Bearer {}", tenant.api_key)).json(&fixtures::task_management()).await;
@@ -1021,7 +1006,7 @@ async fn a_write_revoked_mid_request_is_refused_not_hidden() {
         use yorishiro::models::_entities::iam_user_policy_attachments as attachments;
 
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let root = format!("Bearer {root}");
         let owner = format!("Bearer {}", tenant.api_key);
@@ -1121,4 +1106,15 @@ async fn a_write_revoked_mid_request_is_refused_not_hidden() {
         response.assert_status(StatusCode::FORBIDDEN);
     })
     .await;
+}
+
+/// The request body that forks version 1 of `source_schema_id`.
+fn fork_request(
+    source_workspace_id: Uuid,
+    source_schema_id: impl serde::Serialize,
+) -> serde_json::Value {
+    serde_json::json!({
+        "source_workspace_id": source_workspace_id,
+        "source_schema_id": source_schema_id, "source_schema_version": 1
+    })
 }

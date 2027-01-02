@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use super::oauth::{OAuth, challenge_response};
 use crate::controllers::ApiError;
 use crate::controllers::middleware::access_log;
-use crate::models::access_keys::{Entity, PresentedCredential, WORKSPACE_HEADER};
+use crate::models::access_keys::{Entity, WORKSPACE_HEADER};
 
 use super::{
     AppContext, AuthContext, CallToolResult, ErrorData, Parts, YorishiroError, auth,
@@ -57,8 +57,7 @@ pub(super) async fn require_credential(
             )
         },
     );
-    let Some(credential) = auth::extract_credential(headers).map(PresentedCredential::for_mcp)
-    else {
+    let Some(credential) = auth::extract_credential(headers) else {
         return challenge_response(&challenge);
     };
     // The tool layer reports a bad workspace or tenant selection, so only the credential is checked here.
@@ -99,19 +98,15 @@ pub(super) async fn attribute_public_request(ctx: &AppContext, parts: &Parts) {
     };
     if let Ok(headers) = auth::header_pairs(&parts.headers) {
         // The method row names the caller when the credential resolves; the transport already refused an unusable one.
-        let _ = auth::RequestAuth::new(ctx)
-            .resolve(&key.for_mcp(), &headers)
-            .await;
+        let _ = auth::RequestAuth::new(ctx).resolve(&key, &headers).await;
     }
 }
 
 pub(crate) async fn verify(ctx: &AppContext, parts: &Parts) -> Result<VerifyOutcome, ErrorData> {
-    let presented_key = auth::extract_credential(&parts.headers)
-        .map(PresentedCredential::for_mcp)
-        .ok_or_else(|| {
-            access_log::denied();
-            ErrorData::invalid_request("missing or malformed Authorization header", None)
-        })?;
+    let presented_key = auth::extract_credential(&parts.headers).ok_or_else(|| {
+        access_log::denied();
+        ErrorData::invalid_request("missing or malformed Authorization header", None)
+    })?;
     let headers = auth::header_pairs(&parts.headers).map_err(header_error)?;
 
     match auth::RequestAuth::new(ctx)

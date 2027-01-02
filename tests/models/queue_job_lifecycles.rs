@@ -203,47 +203,60 @@ async fn every_started_attempt_leaves_a_row_in_the_trail() {
     .await;
 }
 
+/// A retry whose delivery fails admission has only the relay to move it, although the job was admitted before.
 #[tokio::test]
-async fn closing_a_failed_delivery_leaves_an_admitted_attempt_running() {
+async fn an_admitted_job_waiting_to_retry_is_checked_for_a_failed_delivery() {
+    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+
     crate::requests::boot_request::<yorishiro::App, _, _>(|_request, ctx| async move {
         let db = ctx.db.clone();
-        let queued = uuid::Uuid::now_v7();
-        enqueue(&db, queued, None, &uuid::Uuid::now_v7().to_string()).await;
-        Entity::fail_unadmitted(&db, queued, "delivery failed", Vec::new())
+        let id = uuid::Uuid::now_v7();
+        yorishiro::models::queue_job_dispatch_outbox::record_in_transaction(
+            &db,
+            Enqueue {
+                id,
+                job_name: "test",
+                worker_class: yorishiro::workers::embedding_sync::WorkerClass::Shared,
+                workspace_id: None,
+                plan: None,
+                concurrency_key: None,
+                concurrency_limit: None,
+            },
+            serde_json::json!({}),
+            "test".into(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let now = Utc::now().fixed_offset();
+        Entity::start_at(&db, id, now).await.unwrap();
+        Entity::finish(&db, id, Some(1), LifecycleStatus::Retrying, None)
             .await
             .unwrap();
-        let row = Entity::find_by_id(queued).one(&db).await.unwrap().unwrap();
-        assert_eq!(row.status, LifecycleStatus::Failed.as_db_str());
-        assert_eq!(row.error.as_deref(), Some("delivery failed"));
-
-        let admitted = uuid::Uuid::now_v7();
-        enqueue(&db, admitted, None, &uuid::Uuid::now_v7().to_string()).await;
-        let now = Utc.timestamp_opt(9_000, 0).single().unwrap().fixed_offset();
-        Entity::start_at(&db, admitted, now).await.unwrap();
-        Entity::fail_unadmitted(&db, admitted, "late delivery error", Vec::new())
-            .await
-            .unwrap();
-        let row = Entity::find_by_id(admitted)
+        let mut job = Entity::find_by_id(id)
             .one(&db)
             .await
             .unwrap()
-            .unwrap();
-        assert_eq!(row.status, LifecycleStatus::Running.as_db_str());
-        assert_eq!(row.attempt, 1);
-
-        // A redelivery of a retrying job that fails to be admitted must not stay retrying.
-        Entity::finish(&db, admitted, Some(1), LifecycleStatus::Retrying, None)
-            .await
-            .unwrap();
-        Entity::fail_unadmitted(&db, admitted, "redelivery failed", Vec::new())
-            .await
-            .unwrap();
-        let row = Entity::find_by_id(admitted)
+            .unwrap()
+            .into_active_model();
+        job.provider_job_id = Set(Some("provider".into()));
+        job.update(&db).await.unwrap();
+        let mut delivery = outbox::Entity::find_by_id(id)
             .one(&db)
             .await
             .unwrap()
-            .unwrap();
-        assert_eq!(row.status, LifecycleStatus::Failed.as_db_str());
+            .unwrap()
+            .into_active_model();
+        delivery.published_at = Set(Some(now));
+        delivery.update(&db).await.unwrap();
+
+        let later = now + chrono::Duration::minutes(1);
+        assert_eq!(
+            Entity::orphaned_deliveries(&db, later, 10).await.unwrap(),
+            [(id, "provider".to_owned())]
+        );
     })
     .await;
 }

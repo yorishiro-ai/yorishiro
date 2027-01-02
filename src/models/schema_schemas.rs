@@ -59,9 +59,21 @@ pub(crate) async fn archive(
     workspace_id: Uuid,
     schema_id: Uuid,
 ) -> Result<SchemaRecord, YorishiroError> {
-    use crate::models::_entities::schema_schemas::Column;
-
     lock_version(conn, workspace_id).await?;
+    archive_active(conn, workspace_id, Some(schema_id)).await?;
+    get_by_id(conn, workspace_id, schema_id).await
+}
+
+/// Archives the workspace's active versions, or only `schema_id` among them.
+async fn archive_active(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    schema_id: Option<Uuid>,
+) -> Result<(), YorishiroError> {
+    use crate::models::_entities::schema_schemas::Column;
+    use sea_orm::QueryTrait;
+
+    // `update_many` skips `before_save`, so `updated_at` is set explicitly.
     Entity::update_many()
         .col_expr(
             Column::Status,
@@ -69,12 +81,12 @@ pub(crate) async fn archive(
         )
         .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
         .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Id.eq(schema_id))
         .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
+        .apply_if(schema_id, |query, id| query.filter(Column::Id.eq(id)))
         .exec(conn)
         .await
         .internal()?;
-    get_by_id(conn, workspace_id, schema_id).await
+    Ok(())
 }
 
 /// Deletes one archived schema version that nothing references.
@@ -285,6 +297,11 @@ pub struct SchemaRecord {
     pub created_at: DateTime<Utc>,
 }
 
+fn stored_status(value: &str) -> Result<SchemaStatus, YorishiroError> {
+    SchemaStatus::from_db_str(value)
+        .ok_or_else(|| YorishiroError::Internal(format!("unknown schema status: {value}").into()))
+}
+
 impl TryFrom<Model> for SchemaRecord {
     type Error = YorishiroError;
 
@@ -297,9 +314,7 @@ impl TryFrom<Model> for SchemaRecord {
             name: row.name,
             version: row.version,
             definition: serde_json::from_value(row.definition).internal()?,
-            status: SchemaStatus::from_db_str(&row.status).ok_or_else(|| {
-                YorishiroError::Internal(format!("unknown schema status: {}", row.status).into())
-            })?,
+            status: stored_status(&row.status)?,
             origin_template_id: row.origin_template_id,
             origin_status: SchemaOriginStatus::from_db_str(&row.origin_status).ok_or_else(
                 || {
@@ -325,18 +340,26 @@ pub async fn get_workspace_schema(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
 ) -> Result<SchemaRecord, YorishiroError> {
+    find_active(conn, workspace_id)
+        .await?
+        .or_not_found("the workspace has no active schema")
+}
+
+async fn find_active(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+) -> Result<Option<SchemaRecord>, YorishiroError> {
     use crate::models::_entities::schema_schemas::Column;
 
-    let row = Entity::find()
+    Entity::find()
         .filter(Column::WorkspaceId.eq(workspace_id))
         .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
         .order_by_desc(Column::Version)
         .one(conn)
         .await
-        .internal()?;
-
-    row.or_not_found("the workspace has no active schema")?
-        .try_into()
+        .internal()?
+        .map(SchemaRecord::try_from)
+        .transpose()
 }
 
 /// Locks the workspace's schema against concurrent versions and returns its active version.
@@ -459,9 +482,7 @@ impl TryFrom<Model> for SchemaSummary {
     type Error = YorishiroError;
 
     fn try_from(model: Model) -> Result<Self, Self::Error> {
-        let status = SchemaStatus::from_db_str(&model.status).ok_or_else(|| {
-            YorishiroError::Internal(format!("unknown schema status: {}", model.status).into())
-        })?;
+        let status = stored_status(&model.status)?;
         Ok(Self {
             schema_id: model.schema_body_id,
             workspace_id: model.workspace_id,
@@ -655,21 +676,11 @@ pub(crate) async fn create_schema_with_status(
     status: SchemaStatus,
     schema_name: Option<&str>,
 ) -> Result<(SchemaRecord, VersioningDiff), YorishiroError> {
-    use crate::models::_entities::schema_schemas::Column;
-
     validate_definition(&definition)?;
 
     lock_version(conn, workspace_id).await?;
 
-    let previous = Entity::find()
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
-        .order_by_desc(Column::Version)
-        .one(conn)
-        .await
-        .internal()?
-        .map(SchemaRecord::try_from)
-        .transpose()?;
+    let previous = find_active(conn, workspace_id).await?;
 
     // A later version without an explicit origin inherits its predecessor's origin state, including a pending notification.
     // Creating a local version must not acknowledge an upstream update.
@@ -697,18 +708,7 @@ pub(crate) async fn create_schema_with_status(
     );
 
     if status == SchemaStatus::Active && previous.is_some() {
-        // `update_many` skips `before_save`, so `updated_at` is set explicitly.
-        Entity::update_many()
-            .col_expr(
-                Column::Status,
-                Expr::value(SchemaStatus::Archived.as_db_str()),
-            )
-            .col_expr(Column::UpdatedAt, Expr::value(crate::data::time::now()))
-            .filter(Column::WorkspaceId.eq(workspace_id))
-            .filter(Column::Status.eq(SchemaStatus::Active.as_db_str()))
-            .exec(conn)
-            .await
-            .internal()?;
+        archive_active(conn, workspace_id, None).await?;
     }
 
     let origin_snapshot_json = origin_snapshot

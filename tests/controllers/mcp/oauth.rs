@@ -64,7 +64,7 @@ async fn mcp_dynamic_registration_registers_public_clients() {
 #[tokio::test]
 async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
     use crate::controllers::mcp::{call_tool, initialize_with_bearer, tool_result_json};
-    use crate::requests::fixtures::{TenantArgs, TestTenant, create_member};
+    use crate::requests::fixtures::{TestTenant, create_member};
     use aws_lc_rs::digest::{SHA256, digest};
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
@@ -80,7 +80,7 @@ async fn rest_oauth_connects_and_renews_without_a_long_term_key() {
         ),
     ];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user = create_member(&request, &ctx, tenant.tenant_id, "rest-oauth").await;
         let registered = request.post("/auth/rest/register").json(&json!({
             "redirect_uris":[redirect], "token_endpoint_auth_method":"none"
@@ -415,7 +415,7 @@ async fn mcp_clients_authorize_with_oauth_pkce_and_hold_mcp_only_sessions() {
 async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
     use crate::controllers::mcp::{call_tool, initialize_with_bearer, tool_result_json};
     use crate::requests::fixtures::{
-        TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
+        TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
     };
     use serde_json::{Value, json};
 
@@ -424,7 +424,7 @@ async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
         json!({"origin": "https://yorishiro.example"}),
     )];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
         let key = request
@@ -558,7 +558,7 @@ async fn mcp_token_exchanges_an_iam_key_for_a_temporary_session() {
 #[tokio::test]
 async fn mcp_resource_metadata_and_bearers_follow_the_configured_authority() {
     use crate::requests::fixtures::{
-        TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
+        TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
     };
     use serde_json::{Value, json};
     let local = "http://localhost:5150/mcp";
@@ -576,7 +576,7 @@ async fn mcp_resource_metadata_and_bearers_follow_the_configured_authority() {
         assert_eq!(doc["authorization_servers"],json!(["https://auth.example.com"]));
         assert_eq!(metadata("api.example.com").await.json::<Value>()["resource"],remote);
         metadata("other.example.com").await.assert_status(StatusCode::BAD_REQUEST);
-        let tenant = TestTenant::create(&request,&ctx,TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user = create_iam_administrator(&request,&ctx,tenant.tenant_id).await;
         let issuer = issue_tenant_key(&ctx,tenant.tenant_id,user).await;
         let key = request.post("/api/access-keys").add_header("Authorization",format!("Bearer {issuer}"))
@@ -598,9 +598,7 @@ async fn mcp_resource_metadata_and_bearers_follow_the_configured_authority() {
 
 #[tokio::test]
 async fn an_exclusive_list_drops_the_built_in_iam_callbacks() {
-    use crate::requests::fixtures::{
-        TenantArgs, TestTenant, create_iam_administrator, issue_tenant_key,
-    };
+    use crate::requests::fixtures::{TestTenant, create_iam_administrator, issue_tenant_key};
     use serde_json::{Value, json};
 
     let callback = "https://connector.example/callback";
@@ -613,7 +611,7 @@ async fn an_exclusive_list_drops_the_built_in_iam_callbacks() {
         }),
     )];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
         let key = request.post("/api/access-keys")
@@ -635,9 +633,7 @@ async fn an_exclusive_list_drops_the_built_in_iam_callbacks() {
     reason = "the request harness is awaited on the test's own thread"
 )]
 async fn assert_callbacks(exclusive: bool, clients: &[&str], expected: &[(&str, bool)]) {
-    use crate::requests::fixtures::{
-        TenantArgs, TestTenant, create_iam_administrator, issue_tenant_key,
-    };
+    use crate::requests::fixtures::{TestTenant, create_iam_administrator, issue_tenant_key};
     use serde_json::{Value, json};
 
     let clients: Vec<_> = clients
@@ -656,7 +652,7 @@ async fn assert_callbacks(exclusive: bool, clients: &[&str], expected: &[(&str, 
         .map(|(uri, allowed)| ((*uri).to_owned(), *allowed))
         .collect();
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
         let key = request.post("/api/access-keys")
@@ -873,8 +869,7 @@ async fn oauth_approval_session_check_avoids_basic_challenges() {
 )]
 async fn iam_browser_client_requires_the_owner_and_secret() {
     use crate::requests::fixtures::{
-        TenantArgs, TestTenant, attach_managed_policy, basic_authorization, create_member,
-        issue_tenant_key,
+        TestTenant, attach_managed_policy, basic_authorization, create_member, issue_tenant_key,
     };
     use aws_lc_rs::digest::{SHA256, digest};
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -888,7 +883,7 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
         ),
     ];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user = create_member(&request, &ctx, tenant.tenant_id, "owner").await;
         attach_managed_policy(&request,&ctx,tenant.tenant_id,user.id,"AdministratorAccess").await;
         let reader = create_member(&request, &ctx, tenant.tenant_id, "reader").await;

@@ -61,10 +61,10 @@ async fn nothing_outlives_its_entity_or_job() {
     use yorishiro::models::_entities::{entity_snapshots, queue_job_dispatch_outbox};
     use yorishiro::models::entity_entities;
 
-    use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+    use crate::requests::fixtures::{self, TestTenant};
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
         let created = fixtures::create_entity(

@@ -43,30 +43,20 @@ fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     })
 }
 
-/// Builds a `Set-Cookie` header value for the CSRF cookie: `HttpOnly`, `SameSite=Lax`, scoped to the callback path only, `Secure` when the configured redirect URI is itself `https://` (see `OAuthConfig::cookies_require_secure`), and expiring with the `state` it is bound to.
-fn csrf_set_cookie(value: &str, secure: bool) -> String {
-    oauth_cookie(CSRF_COOKIE_NAME, value, state_token::STATE_TTL_SECS, secure)
-}
-
-/// One `Set-Cookie` value for every OAuth cookie: `HttpOnly`, `SameSite=Lax`, scoped to the callback path, `Secure` when asked.
+/// The `Set-Cookie` value of the CSRF cookie: `HttpOnly`, `SameSite=Lax`, scoped to the callback path only, and `Secure` when asked.
 /// An empty value with `max_age` 0 clears the cookie on the same path it was set with.
-fn oauth_cookie(name: &str, value: &str, max_age: i64, secure: bool) -> String {
+fn csrf_cookie(value: &str, max_age: i64, secure: bool) -> String {
     let secure_attr = if secure { "; Secure" } else { "" };
     format!(
-        "{name}={value}; HttpOnly; SameSite=Lax; Path=/auth/oauth/callback; Max-Age={max_age}{secure_attr}"
+        "{CSRF_COOKIE_NAME}={value}; HttpOnly; SameSite=Lax; Path=/auth/oauth/callback; Max-Age={max_age}{secure_attr}"
     )
-}
-
-/// Clears the CSRF cookie: `Max-Age=0` on the same path it was set with, so the browser drops it immediately rather than leaving it to expire naturally.
-fn csrf_clear_cookie() -> String {
-    oauth_cookie(CSRF_COOKIE_NAME, "", 0, false)
 }
 
 /// The deadline of one call to the identity provider.
 fn provider_timeout(ctx: &AppContext) -> Result<Duration, YorishiroError> {
     let settings = crate::data::settings::configured(ctx).internal()?;
     Ok(Duration::from_secs(
-        settings.http_timeouts.oauth_discovery_seconds,
+        settings.http_timeouts.oauth_discovery_seconds.get(),
     ))
 }
 
@@ -87,7 +77,11 @@ async fn authorize(State(ctx): State<AppContext>) -> Result<Response, ApiError> 
         .await
         .inspect_err(|err| tracing::error!(error = %err, "failed to build OAuth authorize URL"))?;
 
-    let set_cookie = csrf_set_cookie(&redirect.csrf_cookie_value, config.cookies_require_secure());
+    let set_cookie = csrf_cookie(
+        &redirect.csrf_cookie_value,
+        state_token::STATE_TTL_SECS,
+        config.cookies_require_secure(),
+    );
 
     Ok((
         AppendHeaders([(header::SET_COOKIE, set_cookie)]),
@@ -107,7 +101,7 @@ async fn callback(
     let config = OAuthConfig::from_config(&ctx.config)?.ok_or_else(not_found)?;
 
     let csrf_cookie_value = read_cookie(&headers, CSRF_COOKIE_NAME);
-    let clear_cookie = csrf_clear_cookie();
+    let clear_cookie = csrf_cookie("", 0, false);
 
     if params.error.is_some() {
         tracing::warn!("identity provider returned an error on the OAuth callback");

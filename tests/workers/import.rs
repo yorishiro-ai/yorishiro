@@ -23,12 +23,7 @@ async fn queued_import_rechecks_inactive_credentials(expired: bool) {
     use yorishiro::models::{access_keys, schema_schemas};
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let key = crate::requests::fixtures::create_key(
             &ctx.db,
             tenant.workspace_id,
@@ -96,11 +91,7 @@ async fn queued_import_rechecks_iam_policies_before_writing() {
     use yorishiro::models::schema_schemas;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx)
         .await;
         let member = crate::requests::fixtures::create_member(&request, &ctx, tenant.tenant_id, "queued-workspace").await;
         let key = crate::requests::fixtures::create_key(
@@ -166,12 +157,7 @@ async fn failed_import_reports_the_line_but_not_the_rejected_value() {
     use axum::http::StatusCode;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let key = crate::requests::fixtures::create_key(
             &ctx.db,
             tenant.workspace_id,

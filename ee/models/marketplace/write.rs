@@ -115,8 +115,7 @@ pub(crate) async fn fork_template(
         ));
     };
 
-    let id = marketplace::insert_fork(&txn, tenant_id, &source, &definition, template_id, user_id)
-        .await?;
+    let id = marketplace::insert_fork(&txn, tenant_id, source, definition, user_id).await?;
     txn.commit().await.internal()?;
     Ok(id)
 }

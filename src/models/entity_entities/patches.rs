@@ -10,9 +10,13 @@ use super::operations::{MAX_BULK_PATCH, write_update};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 
-/// One record and the merge patch to apply to its data.
+/// One record and the merge patch for its own data.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "EntityPatchItem")]
 pub(crate) struct EntityPatch {
     pub entity_id: Uuid,
+    /// JSON Merge Patch applied to this record's data.
     pub patch: Map<String, Value>,
 }
 

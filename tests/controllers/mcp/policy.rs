@@ -1,6 +1,6 @@
 use crate::controllers::mcp::{documented_operations, initialize, mcp_call, tool_inventory};
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use serde_json::{Value, json};
 use yorishiro::App;
 use yorishiro::controllers::mcp::tool_name_for_operation;
@@ -11,7 +11,7 @@ async fn advertised_tool_annotations_agree_with_rest_actions() {
     boot_request::<App, _, _>(|request, ctx| async move {
         #[cfg(feature = "enterprise")]
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,

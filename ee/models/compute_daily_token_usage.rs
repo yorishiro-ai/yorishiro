@@ -14,7 +14,6 @@ use crate::models::compute_daily_token_usage::{ActiveModel, Column, Entity, Mode
 pub enum Reservation {
     Admitted,
     Exhausted,
-    Settled,
 }
 
 /// Reserves the server-calculated cost once per logical chunk.
@@ -38,9 +37,6 @@ pub async fn reserve(
     let day = now.with_timezone(&Utc).date_naive();
     let existing = find(txn, tenant_id, chunk_id).await?;
     if let Some(row) = &existing {
-        if row.actual_tokens.is_some() {
-            return Ok(Reservation::Settled);
-        }
         if row.reserved_tokens != tokens {
             return Err(YorishiroError::conflict(
                 "chunk already reserves a different token count",
@@ -56,11 +52,7 @@ pub async fn reserve(
     let used = Entity::find()
         .select_only()
         .column_as(
-            Expr::expr(Func::sum(Func::coalesce([
-                Expr::col(Column::ActualTokens),
-                Expr::col(Column::ReservedTokens),
-            ])))
-            .cast_as("bigint"),
+            Expr::expr(Func::sum(Expr::col(Column::ReservedTokens))).cast_as("bigint"),
             "used",
         )
         .filter(Column::TenantId.eq(tenant_id))
@@ -91,27 +83,6 @@ pub async fn reserve(
         .internal()?;
     }
     Ok(Reservation::Admitted)
-}
-
-/// Records the server count captured at admission, in the transaction that completes the chunk.
-pub async fn settle(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    chunk_id: Uuid,
-) -> Result<(), YorishiroError> {
-    lock_tenant(txn, tenant_id).await?;
-    // An ungoverned chunk has no reservation to settle.
-    let Some(row) = find(txn, tenant_id, chunk_id).await? else {
-        return Ok(());
-    };
-    if row.actual_tokens.is_some() {
-        return Ok(());
-    }
-    let tokens = row.reserved_tokens;
-    let mut active = ActiveModel::from(row);
-    active.actual_tokens = Set(Some(tokens));
-    active.update(txn).await.internal()?;
-    Ok(())
 }
 
 async fn find(

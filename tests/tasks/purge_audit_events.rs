@@ -59,12 +59,7 @@ async fn the_task_removes_import_bodies_whose_job_never_completed() {
     use sea_orm::{ColumnTrait, QueryFilter};
     use yorishiro::models::{_entities::import_staging::Column, import_staging};
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let accepted = request
             .post("/api/import-jobs")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))

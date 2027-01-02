@@ -5,7 +5,7 @@ use yorishiro::models::_entities::tenant_retirement_events::Column;
 use yorishiro::models::{tenant_retirement_events, tenant_tenants, user_users};
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 async fn run(ctx: &loco_rs::app::AppContext, args: Vec<(String, String)>) -> loco_rs::Result<()> {
     loco_rs::boot::run_task::<App>(
@@ -77,8 +77,8 @@ async fn delete_task_requires_confirmation_and_disablement_and_supports_retry() 
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
+        let other = TestTenant::new(&request, &ctx).await;
         assert!(run(&ctx, vec![]).await.is_err());
         assert!(
             run(&ctx, vec![("tenant_id".into(), "invalid".into())])
@@ -135,7 +135,7 @@ async fn sqlite_retirement_retains_quota_until_deletion() {
         return;
     }
     boot_request::<App, _, _>(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
         let args = vec![
             ("tenant_id".into(), target.tenant_id.to_string()),
             ("confirmed_tenant_id".into(), target.tenant_id.to_string()),

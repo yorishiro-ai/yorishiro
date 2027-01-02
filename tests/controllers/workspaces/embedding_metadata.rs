@@ -11,7 +11,7 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry;
 
 use crate::requests::boot_request_with;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use yorishiro::App;
 
 /// Counts `SQLx` statement events whose SQL reads `workspace_embedding_keys`.
@@ -59,7 +59,7 @@ async fn listing_workspaces_resolves_embedding_metadata_once() {
         &[("database.enable_logging", true.into())],
         |request, ctx| async move {
             crate::requests::require_licence(&ctx);
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let key = crate::requests::fixtures::issue_tenant_key(
                 &ctx,
                 tenant.tenant_id,
@@ -104,7 +104,7 @@ async fn listing_workspaces_reports_a_failed_embedding_lookup() {
 
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;

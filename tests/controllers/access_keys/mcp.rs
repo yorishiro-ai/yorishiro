@@ -2,7 +2,7 @@ use crate::controllers::mcp::{
     call_tool, initialize, mcp_call_with_authorization, tool_result_json,
 };
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -11,7 +11,7 @@ use yorishiro::App;
 #[tokio::test]
 async fn access_key_tool_issues_tenant_scoped_keys_with_the_same_ceilings() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let administrator = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await.unwrap();

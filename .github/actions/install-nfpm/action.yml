@@ -1,18 +1,13 @@
 name: Install nfpm
 description: Installs a checksum-verified nfpm for the runner architecture
 
-inputs:
-  version:
-    description: nfpm version without the v prefix
-    required: false
-    default: '2.49.2'
 runs:
   using: composite
   steps:
     - name: Install nfpm
       shell: bash
       env:
-        NFPM_VERSION: ${{ inputs.version }}
+        NFPM_VERSION: 2.49.2
       run: |
         case "$RUNNER_ARCH" in
           X64) asset_arch=x86_64 ;;

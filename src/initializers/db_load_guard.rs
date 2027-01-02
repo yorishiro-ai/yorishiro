@@ -70,8 +70,8 @@ impl LoadGuardConfig {
 
         Some(Self {
             threshold: settings.threshold,
-            sustain: Duration::from_secs(settings.sustain_seconds),
-            poll: Duration::from_secs(settings.poll_seconds),
+            sustain: Duration::from_secs(settings.sustain_seconds.get()),
+            poll: Duration::from_secs(settings.poll_seconds.get()),
         })
     }
 }

@@ -14,7 +14,7 @@ use crate::controllers::middleware::auth::{
 };
 use crate::dtos::auth::{RootLoginRequest, WebLoginResponse, WebTenantLoginRequest};
 use crate::error::YorishiroError;
-use crate::models::access_keys::{Entity, SessionSource};
+use crate::models::access_keys::Entity;
 use crate::models::{api_events, user_users};
 
 pub(super) const LOGIN_DESCRIPTION: &str =
@@ -54,8 +54,7 @@ async fn login(
     expected_tenant: Option<Uuid>,
 ) -> Result<LoginResult, ApiError> {
     let (session, tenant_id, expires_in) =
-        super::issue_password_session(ctx, user, expected_tenant, None, SessionSource::WebPassword)
-            .await?;
+        super::issue_password_session(ctx, user, expected_tenant, None).await?;
     Ok((
         cookie_response(&session.plaintext, expires_in)?,
         Json(WebLoginResponse {

@@ -69,7 +69,6 @@ description = "An MCP-native, multi-tenant knowledge store with user-defined sch
 edition = "2024"
 rust-version.workspace = true
 publish = false
-default-run = "yorishiro"
 # Build one integration test binary from `tests/mod.rs` rather than autodiscovering its modules as separate targets.
 autotests = false
 
@@ -82,11 +81,9 @@ path = "tests/mod.rs"
 
 [features]
 default = ["enterprise"]
-# The community edition: build it with `--no-default-features --features community`.
-community = []
+# The community edition: build it with `--no-default-features`.
 # The enterprise edition is the community edition plus the `ee/` overlay.
 enterprise = [
-  "community",
   "dep:async-stripe-webhook",
   "dep:serde_yaml",
 ]
@@ -100,15 +97,6 @@ sea-orm-migration = { version = "2.0.4", features = [
 
 # Compile every supported queue backend so operators can select SQLite, PostgreSQL, or Redis at runtime.
 loco-rs = { version = "=1.4.0", default-features = false, features = ["cli", "with-db", "auth", "db-sqlite", "db-postgres", "worker_redis", "compression"] }
-axum = { version = "0.8.9" }
-chrono = { version = "0.4.46", features = ["serde"] }
-chrono-tz = "0.10.4"
-reqwest = { version = "0.13.6", features = ["json", "rustls", "form"] }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.158" }
-serial_test = { version = "4.0.1" }
-tracing = { version = "0.1.45" }
-tracing-subscriber = { version = "0.3.24", features = ["json"] }
 sea-orm = { version = "2.0.4", features = [
   "sqlx-sqlite",
   "sqlx-postgres",
@@ -117,25 +105,24 @@ sea-orm = { version = "2.0.4", features = [
   "postgres-vector",
   "with-bigdecimal",
 ] }
-uuid = { version = "1.30.1", features = ["v4", "v7", "serde"] }
-redis = { version = "1.8.6", features = ["aio", "tokio-comp"] }
+tracing = { version = "0.1.45" }
 
 [dependencies]
 loco-rs = { workspace = true }
 migration = { path = "migration" }
-serde.workspace = true
-serde_json.workspace = true
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
 thiserror = "2"
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 tokio = { version = "1.55.1", features = ["rt", "rt-multi-thread", "time", "macros", "sync", "fs", "io-util"] }
 futures = "0.3.34"
 hex = "0.4.3"
-axum.workspace = true
+axum = "0.8.9"
 tracing.workspace = true
 sea-orm.workspace = true
-chrono.workspace = true
-chrono-tz.workspace = true
-uuid.workspace = true
+chrono = { version = "0.4.46", features = ["serde"] }
+chrono-tz = "0.10.4"
+uuid = { version = "1.30.1", features = ["v4", "v7", "serde"] }
 aws-lc-rs = "1.20.0"
 ipnet = { version = "2.12.3", features = ["serde"] }
 # The application builds schemas locally and does not resolve external references.
@@ -143,7 +130,7 @@ jsonschema = { version = "0.68.0", default-features = false, features = ["idna"]
 rmcp = { version = "3.17.1", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3", features = ["uuid1", "chrono04"] }
 # OpenAI-compatible embedding clients use HTTP.
-reqwest.workspace = true
+reqwest = { version = "0.13.6", features = ["json", "rustls", "form"] }
 # The local embedding provider runs multilingual-e5-base in process.
 candle-core = { version = "0.11.1" }
 candle-nn = { version = "0.11.1" }
@@ -171,15 +158,14 @@ ignored = ["async-stripe-webhook"]
 [[bin]]
 name = "yorishiro"
 path = "src/bin/main.rs"
-required-features = []
 
 [dev-dependencies]
 sqlx-migrate = { package = "sqlx", version = "0.9", default-features = false, features = ["migrate", "postgres"] }
-tracing-subscriber.workspace = true
+tracing-subscriber = { version = "0.3.24", features = ["json"] }
 serde_yaml = { package = "serde_yaml_ng", version = "0.10.0" }
 loco-rs = { workspace = true, features = ["testing-core"] }
-serial_test.workspace = true
-redis.workspace = true
+serial_test = "4.0.1"
+redis = { version = "1.8.6", features = ["aio", "tokio-comp"] }
 # Property-based testing (issue #358).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 

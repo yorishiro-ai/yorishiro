@@ -27,12 +27,7 @@ async fn the_operator_reads_rows_no_tenant_owns() {
             .add_header("x-request-id", "no-tenant")
             .await
             .assert_status(axum::http::StatusCode::UNAUTHORIZED);
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         request
             .get("/api/workspaces")
             .add_header("authorization", format!("Bearer {}", tenant.api_key))

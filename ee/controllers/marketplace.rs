@@ -13,7 +13,6 @@ use crate::controllers::openapi::Routes;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 pub(crate) const SUBMIT_REVIEW_DESCRIPTION: &str =
     "Create or replace your tenant's review of a template. rating is 1 to 5.";
@@ -44,7 +43,7 @@ async fn list_marketplace(
 async fn get_marketplace_template(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
 ) -> Result<Json<MarketplaceListing>, ApiError> {
     Ok(Json(
         marketplace::get_template_as(&ctx.db, &actor, template_id).await?,
@@ -68,7 +67,7 @@ async fn get_marketplace_version(
 async fn list_versions(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<TemplateVersionRecord>>, ApiError> {
     let versions =
@@ -79,7 +78,7 @@ async fn list_versions(
 async fn publish_version(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
     Json(body): Json<PublishVersionInput>,
 ) -> Result<Created<TemplateVersionRecord>, ApiError> {
     let request = PublishVersionRequest {
@@ -99,7 +98,7 @@ async fn publish_version(
 async fn list_reviews(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<TemplateReviewRecord>>, ApiError> {
     let reviews = marketplace_models::reviews_as(&ctx.db, &actor, template_id, page.into()).await?;
@@ -109,7 +108,7 @@ async fn list_reviews(
 async fn submit_review(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
     Json(body): Json<SubmitReviewRequest>,
 ) -> Result<Json<TemplateReviewRecord>, ApiError> {
     let record = marketplace::submit_review(&ctx, &actor, template_id, body).await?;
@@ -123,7 +122,7 @@ async fn submit_review(
 async fn fork_template(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
     Query(params): Query<ForkParams>,
 ) -> Result<Created<ForkResponse>, ApiError> {
     let forked = marketplace::fork_template(&ctx, &actor, template_id, params.version).await?;
@@ -140,7 +139,7 @@ async fn fork_template(
 async fn set_visibility(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
     Json(body): Json<SetVisibilityRequest>,
 ) -> Result<axum::response::NoContent, ApiError> {
     let visibility = TemplateVisibility::parse_input(&body.visibility)?;

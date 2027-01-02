@@ -14,21 +14,6 @@ pub(crate) struct SetupRequest {
     /// Tags for the owner account; `Name` is its display name.
     #[serde(default)]
     pub(crate) resource_tags: std::collections::BTreeMap<String, String>,
-    /// Legacy display name; sent as the `Name` tag instead.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub(crate) display_name: Option<String>,
-}
-
-impl SetupRequest {
-    pub(crate) fn take_resource_tags(&mut self) -> std::collections::BTreeMap<String, String> {
-        crate::dtos::legacy::name_into_tags(
-            &mut self.resource_tags,
-            "display_name",
-            self.display_name.take(),
-        );
-        std::mem::take(&mut self.resource_tags)
-    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -36,7 +21,8 @@ pub(crate) struct SetupResponse {
     pub(crate) user_id: Uuid,
     pub(crate) email: String,
     pub(crate) tenant_id: Uuid,
-    /// A freshly issued access key for the new admin account.
-    /// Shown only here, so the setup screen can sign straight in.
+    #[schemars(
+        description = "A temporary root key for initial setup only, not for routine use. Create an IAM user, then sign in as that user and issue a long-term key to work with."
+    )]
     pub(crate) access_key: String,
 }

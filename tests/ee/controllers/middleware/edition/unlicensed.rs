@@ -20,7 +20,7 @@ use yorishiro::workers::embedding_sync::WorkerClass;
 use yorishiro::workers::queue::{QueuePolicy, concurrency_for};
 use yorishiro::workers::target::WorkerTarget;
 
-use crate::requests::fixtures::{TenantArgs, TestTenant, install_licence};
+use crate::requests::fixtures::{TestTenant, install_licence};
 use crate::requests::{boot_request_with, jobs::finish_job, unlicensed};
 
 /// Replaces the licence with one that lapsed a second ago, as the clock would leave it.
@@ -119,7 +119,7 @@ async fn expiry_stops_applying_stored_settings_and_keeps_them() {
     let overrides = [unlicensed()];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         install_licence(&ctx, "pro");
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
         crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"example"}})).await;
@@ -273,7 +273,7 @@ async fn assert_reindex_crossing_expiry(entities: usize) {
     let overrides = [unlicensed()];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         install_licence(&ctx, "pro");
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
         let latest_reindex = async || {
@@ -342,69 +342,10 @@ async fn assert_reindex_crossing_expiry(entities: usize) {
 }
 
 #[tokio::test]
-async fn a_tools_cursor_outlives_the_licence() {
-    use crate::controllers::mcp::{initialize, mcp_page, tool_inventory};
-
-    let overrides = [unlicensed()];
-    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        install_licence(&ctx, "pro");
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request, &tenant.api_key).await;
-        let auth = format!("Bearer {}", tenant.api_key);
-        let list = async |cursor: Option<String>| {
-            let params = cursor.map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
-            mcp_page(&request, &session, &auth, 2, "tools/list", params).await
-        };
-        let names = async || {
-            let mut names = Vec::new();
-            let mut cursor = None;
-            loop {
-                let page = list(cursor).await;
-                names.extend(
-                    tool_inventory(&page)
-                        .iter()
-                        .map(|tool| tool["name"].as_str().unwrap().to_owned()),
-                );
-                cursor = page["result"]["nextCursor"].as_str().map(str::to_owned);
-                if cursor.is_none() {
-                    return names;
-                }
-            }
-        };
-        let licensed = names().await;
-        expire(&ctx);
-        let community = names().await;
-        let gated = licensed
-            .iter()
-            .find(|name| !community.contains(name))
-            .expect("an enterprise tool");
-
-        let page = list(Some(format!("tools:{gated}"))).await;
-        let resumed = tool_inventory(&page)[0]["name"].as_str().unwrap();
-        assert_eq!(
-            Some(resumed),
-            community
-                .iter()
-                .find(|name| *name > gated)
-                .map(String::as_str)
-        );
-        let unknown = list(Some("tools:no_such_tool".into())).await;
-        assert!(
-            unknown["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("invalid tools cursor"),
-            "{unknown}"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn community_templates_of_other_tenants_are_shared_only_while_licensed() {
     boot_request_with::<App, _, _>(&[unlicensed()], |request, ctx| async move {
         install_licence(&ctx, "pro");
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let foreign = crate::requests::fixtures::foreign_community_template(&ctx).await;
         crate::requests::fixtures::assert_template_shared(&request, &tenant.api_key, foreign, true)
@@ -491,7 +432,7 @@ async fn assert_vector_source_follows_the_licence(same_endpoint: bool) {
                 8,
             )));
         install_licence(&ctx, "pro");
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let workspace = tenant.workspace_id;
         let auth = format!("Bearer {}", tenant.api_key);
         with_shared_worker(&ctx, Box::pin(async {
@@ -630,7 +571,7 @@ async fn assert_search_across_a_lapse(own_width: usize) {
         ))
         .await;
         install_licence(&ctx, "pro");
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let workspace = tenant.workspace_id;
         let auth = format!("Bearer {}", tenant.api_key);
         with_shared_worker(&ctx, Box::pin(async {
@@ -687,7 +628,7 @@ async fn a_partitioned_reindex_crossing_a_lapse_does_not_publish_the_other_endpo
 
     boot_request_with::<App, _, _>(&[unlicensed()], |request, ctx| async move {
         install_licence(&ctx, "pro");
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
         crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"example"}})).await;

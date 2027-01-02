@@ -291,7 +291,7 @@ pub async fn build_embedding_provider(
         ResolvedProvider::Local(def) => {
             local::build_local_provider(
                 def,
-                config.local_max_sequence_length,
+                config.local_max_sequence_length.get(),
                 &settings.http_timeouts,
             )
             .await

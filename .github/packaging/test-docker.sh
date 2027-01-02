@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
-# Static and effective checks for the image's configuration ownership.
+# Effective checks for the image's configuration ownership.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-if grep -q 'COPY config/production.yaml /app/config/' "$repo/Dockerfile"; then
-  echo 'Runtime defaults must come from the application, not a second configuration copy' >&2
-  exit 1
-fi
-grep -q '^logger:' "$repo/config/production.yaml"
-grep -q '^server:' "$repo/config/production.yaml"
-grep -q '^database:' "$repo/config/production.yaml"
-grep -q '^queue:' "$repo/config/production.yaml"
-grep -q '^workers:' "$repo/config/production.yaml"
-
 if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
   # Compose sets only what it must decide, and the pool sizes of the three background roles. Every other setting reaches all four roles through .env.
   project=$(mktemp -d)

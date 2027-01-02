@@ -34,15 +34,14 @@ async fn list_users(
 async fn create_user(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Json(mut body): Json<CreateUserRequest>,
+    Json(body): Json<CreateUserRequest>,
 ) -> Result<Created<UserRecord>, ApiError> {
-    let resource_tags = body.take_resource_tags();
     let user = crate::models::iam::users::create_as(
         &ctx.db,
         &actor,
         &body.user_name,
         &body.password,
-        resource_tags,
+        body.resource_tags,
         body.session_seconds,
     )
     .await?;
@@ -52,7 +51,7 @@ async fn create_user(
 async fn get_user(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
+    Path(UserIdPath { user_id }): Path<UserIdPath>,
 ) -> Result<Json<UserRecord>, ApiError> {
     let user = crate::models::iam::users::get_as(&ctx.db, &actor, user_id).await?;
     Ok(Json(UserRecord::render(&ctx, actor.tenant_id, user)))
@@ -61,14 +60,14 @@ async fn get_user(
 async fn update_user(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
-    Json(mut body): Json<UpdateUserRequest>,
+    Path(UserIdPath { user_id }): Path<UserIdPath>,
+    Json(body): Json<UpdateUserRequest>,
 ) -> Result<Json<UserRecord>, ApiError> {
     let user = crate::models::iam::users::update_as(
         &ctx.db,
         &actor,
         user_id,
-        body.take_resource_tags(),
+        body.resource_tags,
         body.session_seconds,
     )
     .await?;
@@ -78,7 +77,7 @@ async fn update_user(
 async fn delete_user(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
+    Path(UserIdPath { user_id }): Path<UserIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam::users::delete_as(&ctx.db, &actor, user_id).await?;
     Ok(axum::response::NoContent)
@@ -87,7 +86,7 @@ async fn delete_user(
 async fn update_login_profile(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
+    Path(UserIdPath { user_id }): Path<UserIdPath>,
     Json(body): Json<UpdateLoginProfileRequest>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam::users::update_login_profile_as(&ctx.db, &actor, user_id, &body.password)
@@ -98,7 +97,7 @@ async fn update_login_profile(
 async fn list_groups_for_user(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
+    Path(UserIdPath { user_id }): Path<UserIdPath>,
     Query(input): Query<ListIam>,
 ) -> Result<Json<Vec<GroupRecord>>, ApiError> {
     let groups = crate::models::iam_group_memberships::Model::groups_for_user_as(
@@ -114,7 +113,7 @@ async fn list_groups_for_user(
 async fn list_attached_user_policies(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(UserIdPath { user_id }): Path<UserIdPath<uuid::Uuid>>,
+    Path(UserIdPath { user_id }): Path<UserIdPath>,
     Query(input): Query<ListIam>,
 ) -> Result<Json<Vec<AttachedPolicyRecord>>, ApiError> {
     let policies = crate::models::iam_user_policy_attachments::Model::list_as(
@@ -130,9 +129,7 @@ async fn list_attached_user_policies(
 async fn attach_user_policy(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(UserIdPolicyIdPath { user_id, policy_id }): Path<
-        UserIdPolicyIdPath<uuid::Uuid, uuid::Uuid>,
-    >,
+    Path(UserIdPolicyIdPath { user_id, policy_id }): Path<UserIdPolicyIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam_user_policy_attachments::Model::add_as(&ctx.db, &actor, user_id, policy_id)
         .await?;
@@ -142,9 +139,7 @@ async fn attach_user_policy(
 async fn detach_user_policy(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(UserIdPolicyIdPath { user_id, policy_id }): Path<
-        UserIdPolicyIdPath<uuid::Uuid, uuid::Uuid>,
-    >,
+    Path(UserIdPolicyIdPath { user_id, policy_id }): Path<UserIdPolicyIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam_user_policy_attachments::Model::remove_as(
         &ctx.db, &actor, user_id, policy_id,

@@ -4,10 +4,12 @@ use super::{
     Action, AuthContext, ChunkStatus, Column, ColumnTrait, DatabaseConnection, DatabaseTransaction,
     DateTime, Entity, EntityTrait, FixedOffset, Model, NodeSession, OptionExt, PaginatorTrait,
     QueryFilter, QueryTrait, ResultExt, Uuid, YorishiroError, admit, chunk_entity_ids_in,
-    compute_nodes, has_capacity, is_reindex, jobs, lock_parent, open_parent_ids, parent_is_open,
+    compute_nodes, has_capacity, jobs, lock_parent, open_parent_ids, parent_is_open,
     permits_node_attempt, reindex_metadata, workspace_transaction,
 };
 
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[schemars(rename = "ChunkInput")]
 pub struct ReindexInput {
     pub entity_id: Uuid,
     pub sync_token: String,
@@ -15,6 +17,8 @@ pub struct ReindexInput {
     pub text: String,
 }
 
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[schemars(rename = "ChunkWork")]
 pub(crate) struct ReindexClaim {
     pub chunk_id: Uuid,
     pub attempt: i32,
@@ -97,8 +101,7 @@ pub(crate) async fn next_reindex_at(
         .paginate(&txn, 32);
     while let Some(batch) = candidates.fetch_and_next().await.internal()? {
         for chunk in batch {
-            if is_reindex(&chunk)
-                && permits_node_attempt(&chunk, node.id)
+            if permits_node_attempt(&chunk, node.id)
                 && claim_is_available(&txn, &chunk, now).await?
             {
                 return Ok(Some(chunk.id));
@@ -129,7 +132,6 @@ pub(crate) async fn claim_reindex_at(
         .one(&txn)
         .await
         .internal()?
-        .filter(is_reindex)
         .or_not_found("reindex chunk was not found")?;
     let parent = lock_parent(&txn, workspace, chunk.parent_job_id).await?;
     if parent.job_name != ReindexArgs::JOB_NAME

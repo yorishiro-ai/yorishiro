@@ -35,7 +35,7 @@ async fn create_group(
 async fn get_group(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(GroupIdPath { group_id }): Path<GroupIdPath<uuid::Uuid>>,
+    Path(GroupIdPath { group_id }): Path<GroupIdPath>,
 ) -> Result<Json<GroupDetail>, ApiError> {
     Ok(Json(
         crate::models::iam_groups::Model::get_as(&ctx.db, &actor, group_id)
@@ -47,7 +47,7 @@ async fn get_group(
 async fn update_group(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(GroupIdPath { group_id }): Path<GroupIdPath<uuid::Uuid>>,
+    Path(GroupIdPath { group_id }): Path<GroupIdPath>,
     Json(body): Json<UpdateGroupRequest>,
 ) -> Result<Json<GroupRecord>, ApiError> {
     let group =
@@ -59,7 +59,7 @@ async fn update_group(
 async fn delete_group(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(GroupIdPath { group_id }): Path<GroupIdPath<uuid::Uuid>>,
+    Path(GroupIdPath { group_id }): Path<GroupIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam_groups::Model::delete_as(&ctx.db, &actor, group_id).await?;
     Ok(axum::response::NoContent)
@@ -68,7 +68,7 @@ async fn delete_group(
 async fn add_user_to_group(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(GroupIdUserIdPath { group_id, user_id }): Path<GroupIdUserIdPath<uuid::Uuid, uuid::Uuid>>,
+    Path(GroupIdUserIdPath { group_id, user_id }): Path<GroupIdUserIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam_group_memberships::Model::add_as(&ctx.db, &actor, group_id, user_id).await?;
     Ok(axum::response::NoContent)
@@ -77,7 +77,7 @@ async fn add_user_to_group(
 async fn remove_user_from_group(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(GroupIdUserIdPath { group_id, user_id }): Path<GroupIdUserIdPath<uuid::Uuid, uuid::Uuid>>,
+    Path(GroupIdUserIdPath { group_id, user_id }): Path<GroupIdUserIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam_group_memberships::Model::remove_as(&ctx.db, &actor, group_id, user_id)
         .await?;
@@ -87,7 +87,7 @@ async fn remove_user_from_group(
 async fn list_attached_group_policies(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(GroupIdPath { group_id }): Path<GroupIdPath<uuid::Uuid>>,
+    Path(GroupIdPath { group_id }): Path<GroupIdPath>,
     Query(input): Query<ListIam>,
 ) -> Result<Json<Vec<AttachedPolicyRecord>>, ApiError> {
     let rows = crate::models::iam_group_policy_attachments::Model::list_as(
@@ -106,7 +106,7 @@ async fn attach_group_policy(
     Path(GroupIdPolicyIdPath {
         group_id,
         policy_id,
-    }): Path<GroupIdPolicyIdPath<uuid::Uuid, uuid::Uuid>>,
+    }): Path<GroupIdPolicyIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam_group_policy_attachments::Model::add_as(
         &ctx.db, &actor, group_id, policy_id,
@@ -121,7 +121,7 @@ async fn detach_group_policy(
     Path(GroupIdPolicyIdPath {
         group_id,
         policy_id,
-    }): Path<GroupIdPolicyIdPath<uuid::Uuid, uuid::Uuid>>,
+    }): Path<GroupIdPolicyIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam_group_policy_attachments::Model::remove_as(
         &ctx.db, &actor, group_id, policy_id,

@@ -9,7 +9,10 @@ fn each_role_takes_its_own_workers_and_pool() {
         "jobs": {"num_workers": 3},
     });
     let workers = |config: &loco_rs::config::Config| {
-        yorishiro::data::config::queue_workers(config.queue.as_ref().unwrap()).unwrap()
+        let Some(loco_rs::config::QueueConfig::Sqlite(queue)) = config.queue.as_ref() else {
+            panic!("SQLite fixture must configure a SQLite queue");
+        };
+        queue.num_workers
     };
     let start = |mode| {
         let mut config = shared.clone();

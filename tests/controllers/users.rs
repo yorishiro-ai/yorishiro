@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use yorishiro::App;
 mod mcp;
@@ -11,7 +11,7 @@ async fn root_removal_conflicts_and_preserves_the_root() {
     use yorishiro::models::tenant_memberships;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -49,7 +49,7 @@ fn bearer(key: &str) -> String {
 )]
 async fn users_are_created_read_updated_and_deleted_by_id() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -116,16 +116,11 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
         }))
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
-        // A legacy display name is folded into the `Name` tag.
-        let alias = create(serde_json::json!({
+        create(serde_json::json!({
             "user_name":"display-alias","password":password,"display_name":"Alias",
         }))
-        .await;
-        alias.assert_status(StatusCode::CREATED);
-        assert_eq!(
-            alias.json::<serde_json::Value>()["resource_tags"]["Name"],
-            "Alias"
-        );
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 
         let listed = request
             .get("/api/users")
@@ -291,7 +286,7 @@ async fn users_are_created_read_updated_and_deleted_by_id() {
 #[tokio::test]
 async fn deleting_a_user_removes_iam_associations_and_revokes_keys() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -377,7 +372,7 @@ async fn deleting_a_user_removes_iam_associations_and_revokes_keys() {
 #[tokio::test]
 async fn only_the_root_may_disable_the_tenant_or_update_the_root_user() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
                 .await;
@@ -412,7 +407,7 @@ async fn only_the_root_may_disable_the_tenant_or_update_the_root_user() {
 #[tokio::test]
 async fn a_password_reset_leaves_the_users_sessions_working() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let member =
             crate::requests::fixtures::create_member(&request, &ctx, tenant.tenant_id, "reset")
                 .await;

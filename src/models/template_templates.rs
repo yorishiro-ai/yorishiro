@@ -157,17 +157,23 @@ pub async fn get_template(
     shared: Option<Condition>,
     template_id: Uuid,
 ) -> Result<TemplateRecord, YorishiroError> {
-    let row = Entity::find()
+    let row = visible_row(conn, tenant_id, shared, template_id).await?;
+    visible_record(row, tenant_id)
+}
+
+async fn visible_row(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    shared: Option<Condition>,
+    template_id: Uuid,
+) -> Result<Model, YorishiroError> {
+    Entity::find()
         .filter(Column::Id.eq(template_id))
         .filter(visible_to(tenant_id, shared))
         .one(conn)
         .await
-        .internal()?;
-
-    visible_record(
-        row.or_not_found(format!("template '{template_id}' was not found"))?,
-        tenant_id,
-    )
+        .internal()?
+        .or_not_found(format!("template '{template_id}' was not found"))
 }
 
 fn visible_record(mut row: Model, tenant_id: Uuid) -> Result<TemplateRecord, YorishiroError> {
@@ -316,17 +322,23 @@ async fn upsert_official(
 
 /// Input for updating an existing template.
 /// Omitted fields leave the existing value unchanged.
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "UpdateTemplateRequest")]
 pub struct UpdateTemplateInput {
     pub title: Option<String>,
+    /// Null clears the description; omission preserves it.
     #[serde(default)]
     pub description: crate::dtos::common::NullableUpdate<String>,
+    #[schemars(with = "Option<serde_json::Value>")]
     pub definition: Option<MetaSchemaDefinition>,
     pub categories: Option<Vec<String>>,
+    /// Null clears the listing description; omission preserves it.
     #[serde(default)]
     pub listing_description: crate::dtos::common::NullableUpdate<String>,
     pub listing_tags: Option<Vec<String>>,
+    #[serde(default)]
     pub resource_tags: BTreeMap<String, Option<String>>,
+    /// Null clears the locale; omission preserves it.
     #[serde(default)]
     pub locale: crate::dtos::common::NullableUpdate<String>,
 }
@@ -619,15 +631,34 @@ pub(crate) async fn fork_template(
     source_template_id: Uuid,
     new_title: String,
 ) -> Result<TemplateRecord, YorishiroError> {
-    let source = get_template(conn, tenant_id, shared, source_template_id).await?;
-    let definition = serde_json::to_value(&source.definition).internal()?;
+    let source = visible_row(conn, tenant_id, shared, source_template_id).await?;
+    // Parsing refuses a source row that does not hold a valid record.
+    let definition = TemplateRecord::try_from(source.clone())?.definition;
+    let source = Model {
+        title: new_title,
+        definition: serde_json::to_value(&definition).internal()?,
+        ..source
+    };
 
+    insert_private_copy(conn, tenant_id, source, created_by)
+        .await?
+        .try_into()
+}
+
+/// Inserts a copy of `source` owned by `tenant_id`, with `fork_of` naming the source.
+/// The copy starts tenant-private, whatever the source's visibility, and takes neither its listing fields nor its resource tags.
+pub(crate) async fn insert_private_copy(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    source: Model,
+    created_by: Option<Uuid>,
+) -> Result<Model, YorishiroError> {
     let active = ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
-        title: ActiveValue::Set(new_title),
+        title: ActiveValue::Set(source.title),
         description: ActiveValue::Set(source.description),
-        definition: ActiveValue::Set(definition),
-        categories: ActiveValue::Set(serde_json::json!(source.categories)),
+        definition: ActiveValue::Set(source.definition),
+        categories: ActiveValue::Set(source.categories),
         resource_tags: ActiveValue::Set(serde_json::json!({})),
         locale: ActiveValue::Set(source.locale),
         author: ActiveValue::Set(source.author),
@@ -637,7 +668,5 @@ pub(crate) async fn fork_template(
         ..Default::default()
     };
 
-    let row = active.insert(conn).await.internal()?;
-
-    row.try_into()
+    active.insert(conn).await.internal()
 }

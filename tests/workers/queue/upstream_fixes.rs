@@ -95,12 +95,7 @@ async fn redis_claim_refreshes_age_and_fences_reaped_completion_and_failure() {
             if !crate::requests::uses_redis_queue(&ctx) {
                 return;
             }
-            let fixture = crate::requests::fixtures::TestTenant::create(
-                &request,
-                &ctx,
-                crate::requests::fixtures::TenantArgs::default(),
-            )
-            .await;
+            let fixture = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
             let attempt = Arc::new(AtomicUsize::new(0));
             let release = [
                 Arc::new(tokio::sync::Semaphore::new(0)),
@@ -292,12 +287,7 @@ async fn an_idle_redis_worker_starts_an_enqueued_job_without_waiting_for_the_pol
         if !crate::requests::uses_redis_queue(&ctx) {
             return;
         }
-        let fixture = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let fixture = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let started = std::time::Instant::now();
         // Each search enqueues while the workers are idle, so polling alone would cost about half a second each.
         for _ in 0..10 {

@@ -18,7 +18,7 @@ async fn inbox_observation_tracks_state_changes_without_resetting_the_wait() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(
             &request,
@@ -134,7 +134,7 @@ async fn plan_workspace_quota_expires_without_erasing_manual_caps() {
     use yorishiro::edition::ee::controllers::middleware::edition::{LicenceClaims, LicenceState};
     let overrides = [("initializers.plan_policy_enabled", "true".into())];
     crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -176,7 +176,7 @@ async fn plan_workspace_quota_expires_without_erasing_manual_caps() {
 async fn disabled_plan_policy_ignores_free_quota_but_keeps_manual_cap() {
     let overrides = [("initializers.plan_policy_enabled", "false".into())];
     crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -203,7 +203,7 @@ async fn workspace_fixed_names_ignore_case_and_survive_display_tag_changes() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -226,16 +226,13 @@ async fn workspace_fixed_names_ignore_case_and_survive_display_tag_changes() {
             .assert_status(StatusCode::CONFLICT);
 
         let path = format!("/api/workspaces/{id}");
-        // A legacy `name` on update is a display name, so it never renames the workspace.
-        let legacy = request
+        // The fixed name is not an update field.
+        request
             .patch(&path)
             .add_header("Authorization", &auth)
-            .json(&json!({"name":"Legacy","replace_max_entities":true}))
-            .await;
-        legacy.assert_status_ok();
-        let legacy: Value = legacy.json();
-        assert_eq!(legacy["name"], "TeamNotes");
-        assert_eq!(legacy["resource_tags"]["Name"], "Legacy");
+            .json(&json!({"name":"Renamed"}))
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         let updated = request
             .patch(&path)
             .add_header("Authorization", &auth)
@@ -352,7 +349,7 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
     use crate::controllers::mcp::{initialize, tool_result_json};
 
     boot_request_with_timezone::<App, _, _>("Asia/Tokyo", |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -372,40 +369,14 @@ async fn mcp_workspace_mutations_use_the_configured_timezone() {
     .await;
 }
 
+/// An `AuthContext` resolved before a demotion or revocation carries no permissions of its own.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one paused authentication covers demotion and key revocation in sequence"
-)]
 async fn workspace_mutations_recheck_stale_administrator_contexts() {
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
-    use std::sync::Arc;
-    use yorishiro::controllers::middleware::auth::Authenticator;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
     use yorishiro::models::{access_keys, iam_user_policy_attachments, tenancy};
 
-    struct PausedAuthentication {
-        inner: Arc<dyn Authenticator>,
-        resolved: Arc<tokio::sync::Notify>,
-        resume: Arc<tokio::sync::Notify>,
-    }
-
-    #[loco_rs::prelude::async_trait]
-    impl Authenticator for PausedAuthentication {
-        async fn authenticate(
-            &self,
-            app: &loco_rs::app::AppContext,
-            key: &access_keys::PresentedCredential<'_>,
-            request: yorishiro::controllers::middleware::auth::PresentedRequest<'_>,
-        ) -> Result<access_keys::AuthContext, yorishiro::YorishiroError> {
-            let actor = self.inner.authenticate(app, key, request).await?;
-            self.resolved.notify_one();
-            self.resume.notified().await;
-            Ok(actor)
-        }
-    }
-
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let admin = crate::requests::fixtures::create_member(
             &request,
             &ctx,
@@ -431,60 +402,43 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
             tenant_id: tenant.tenant_id,
             user_id: Some(admin.id),
         };
-        let resolved = Arc::new(tokio::sync::Notify::new());
-        let resume = Arc::new(tokio::sync::Notify::new());
-        ctx.shared_store.insert(Arc::new(PausedAuthentication {
-            inner: ctx.shared_store.get::<Arc<dyn Authenticator>>().unwrap(),
-            resolved: resolved.clone(),
-            resume: resume.clone(),
-        }) as Arc<dyn Authenticator>);
-        let create = request
-            .post("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {}", key.plaintext))
-            .json(&serde_json::json!({"resource_tags":{"Name":"must-not-create"}}));
-        let demote_after_authentication = async {
-            tokio::time::timeout(std::time::Duration::from_secs(10), resolved.notified())
-                .await
-                .expect("request must authenticate before demotion");
-            // Direct write (c): the demotion lands while the request is paused after authentication, which a handler cannot be paused on.
-            iam_user_policy_attachments::Entity::delete_many()
-                .filter(iam_user_policy_attachments::Column::UserId.eq(admin.id))
-                .exec(&ctx.db)
-                .await
-                .unwrap();
-            resume.notify_one();
+        let create = || {
+            tenancy::create_workspace_in_context(
+                &ctx,
+                &actor,
+                serde_json::from_value(
+                    serde_json::json!({"resource_tags":{"Name":"must-not-create"}}),
+                )
+                .unwrap(),
+            )
         };
-        let (response, ()) = tokio::join!(async { create.await }, demote_after_authentication);
-        response.assert_status(StatusCode::FORBIDDEN);
+        // Direct write (c): the demotion lands after the context was resolved.
+        iam_user_policy_attachments::Entity::delete_many()
+            .filter(iam_user_policy_attachments::Column::UserId.eq(admin.id))
+            .exec(&ctx.db)
+            .await
+            .unwrap();
+        assert!(matches!(
+            create().await,
+            Err(yorishiro::YorishiroError::AccessDenied { .. })
+        ));
         assert!(matches!(
             tenancy::delete_workspace_as(&ctx.db, &actor, tenant.workspace_id).await,
             Err(yorishiro::YorishiroError::AccessDenied { .. })
         ));
-        // Direct write (c): restores the administrator grant that the injected demotion removed.
-        iam_user_policy_attachments::ActiveModel {
-            tenant_id: sea_orm::ActiveValue::Set(tenant.tenant_id),
-            user_id: sea_orm::ActiveValue::Set(admin.id),
-            policy_id: sea_orm::ActiveValue::Set(
-                yorishiro::models::iam::builtin::managed_policy_id("AdministratorAccess").unwrap(),
-            ),
-            ..Default::default()
-        }
-        .insert(&ctx.db)
-        .await
-        .unwrap();
-        let create = request
-            .post("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {}", key.plaintext))
-            .json(&serde_json::json!({"resource_tags":{"Name":"must-not-create"}}));
-        let revoke_after_authentication = async {
-            tokio::time::timeout(std::time::Duration::from_secs(10), resolved.notified())
-                .await
-                .expect("request must authenticate before revocation");
-            crate::requests::fixtures::revoke_key(&ctx, key.id).await;
-            resume.notify_one();
-        };
-        let (response, ()) = tokio::join!(async { create.await }, revoke_after_authentication);
-        response.assert_status(StatusCode::UNAUTHORIZED);
+        crate::requests::fixtures::attach_managed_policy(
+            &request,
+            &ctx,
+            tenant.tenant_id,
+            admin.id,
+            "AdministratorAccess",
+        )
+        .await;
+        crate::requests::fixtures::revoke_key(&ctx, key.id).await;
+        assert!(matches!(
+            create().await,
+            Err(yorishiro::YorishiroError::Unauthenticated)
+        ));
         assert!(matches!(
             tenancy::delete_workspace_as(&ctx.db, &actor, tenant.workspace_id).await,
             Err(yorishiro::YorishiroError::Unauthenticated)
@@ -496,7 +450,7 @@ async fn workspace_mutations_recheck_stale_administrator_contexts() {
 #[tokio::test]
 async fn cannot_delete_a_tenants_only_workspace() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let main_id = tenant.workspace_id;
         let owner_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
@@ -518,7 +472,7 @@ async fn member_role_cannot_create_or_delete_workspaces() {
             tenant_id,
             workspace_id: main_id,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let member_key =
             crate::requests::fixtures::issue_member_key(&request, &ctx, tenant_id).await;
 
@@ -554,11 +508,11 @@ async fn workspace_endpoints_enforce_tenant_isolation() {
         let TestTenant {
             api_key: owner_a_key,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let TestTenant {
             workspace_id: workspace_b,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
 
         // Tenant A's key must not reach tenant B's workspace by guessing its id: workspace_workspaces has no RLS, so each route has to check the tenant itself.
         let path = format!("/api/workspaces/{workspace_b}");
@@ -591,24 +545,13 @@ async fn workspace_endpoints_enforce_tenant_isolation() {
 /// A new workspace waits for its first schema, and the first schema creation activates it and records the version.
 #[tokio::test]
 async fn a_new_workspace_becomes_active_on_first_schema() {
-    use serde_json::Value;
-
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
 
-        let listed = request
-            .get("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .await;
-        listed.assert_status(StatusCode::OK);
-        let row = listed
-            .json::<Vec<Value>>()
-            .into_iter()
-            .find(|workspace| workspace["workspace_id"] == serde_json::json!(tenant.workspace_id))
-            .expect("the new workspace is listed");
+        let row = listed_workspace(&request, &tenant_key, tenant.workspace_id).await;
         assert_eq!(row["status"], "schema_pending", "row: {row:?}");
         assert!(row["schema_id"].is_null(), "row: {row:?}");
 
@@ -635,16 +578,7 @@ async fn a_new_workspace_becomes_active_on_first_schema() {
             .await
             .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 
-        let listed = request
-            .get("/api/workspaces")
-            .add_header("Authorization", format!("Bearer {tenant_key}"))
-            .await;
-        listed.assert_status(StatusCode::OK);
-        let row = listed
-            .json::<Vec<Value>>()
-            .into_iter()
-            .find(|workspace| workspace["workspace_id"] == serde_json::json!(tenant.workspace_id))
-            .expect("the new workspace is listed");
+        let row = listed_workspace(&request, &tenant_key, tenant.workspace_id).await;
         assert_eq!(row["status"], "active", "row: {row:?}");
         assert_eq!(row["schema_id"], schema_id, "row: {row:?}");
     })
@@ -655,7 +589,7 @@ async fn a_new_workspace_becomes_active_on_first_schema() {
 #[tokio::test]
 async fn workspaces_may_share_a_display_name() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -683,7 +617,7 @@ async fn workspaces_may_share_a_display_name() {
 #[tokio::test]
 async fn a_negative_entity_limit_is_rejected_when_creating_a_workspace() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -700,7 +634,7 @@ async fn a_negative_entity_limit_is_rejected_when_creating_a_workspace() {
 #[tokio::test]
 async fn a_missing_workspace_is_not_found_for_selection_and_for_delete() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -737,7 +671,7 @@ async fn a_workspace_without_vectors_reports_the_deployment_embedding() {
         ("settings.embedding.dimensions", 768.into()),
     ];
     crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let listed = request
             .get("/api/workspaces")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
@@ -759,30 +693,23 @@ async fn a_workspace_without_vectors_reports_the_deployment_embedding() {
 }
 
 #[tokio::test]
-async fn a_legacy_display_name_creates_a_generated_fixed_name() {
-    use serde_json::{Value, json};
+async fn invalid_fixed_names_are_rejected() {
+    use serde_json::json;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
         let auth = format!("Bearer {key}");
-        let created = request
-            .post("/api/workspaces")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"営業 チーム"}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let created: Value = created.json();
-        assert!(created["name"].as_str().unwrap().starts_with("workspace-"));
-        assert_eq!(created["resource_tags"]["Name"], "営業 チーム");
-        request
-            .post("/api/workspaces")
-            .add_header("Authorization", &auth)
-            .json(&json!({"name":"   "}))
-            .await
-            .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        for name in ["営業 チーム", "   "] {
+            request
+                .post("/api/workspaces")
+                .add_header("Authorization", &auth)
+                .json(&json!({"name":name}))
+                .await
+                .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+        }
     })
     .await;
 }
@@ -790,7 +717,7 @@ async fn a_legacy_display_name_creates_a_generated_fixed_name() {
 #[tokio::test]
 async fn deletion_preview_reports_counts_and_changes_nothing() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -860,7 +787,7 @@ async fn deletion_preview_reports_counts_and_changes_nothing() {
 )]
 async fn deletion_preview_counts_retained_data_and_reports_permission_refusals() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -987,7 +914,7 @@ async fn inbox_observation_counts_independent_upstreams() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
         for upstream in [
@@ -1099,7 +1026,7 @@ async fn inbox_observation_names_what_needs_a_look() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let fields: serde_json::Map<String, Value> = [
             "status",
@@ -1255,4 +1182,25 @@ async fn inbox_observation_names_what_needs_a_look() {
         assert_eq!(recall["relations"][0]["neighbor"]["lapsed_quotes"], json!([]), "{recall}");
     })
     .await;
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn listed_workspace(
+    request: &loco_rs::TestServer,
+    tenant_key: &str,
+    workspace_id: Uuid,
+) -> serde_json::Value {
+    let listed = request
+        .get("/api/workspaces")
+        .add_header("Authorization", format!("Bearer {tenant_key}"))
+        .await;
+    listed.assert_status(StatusCode::OK);
+    listed
+        .json::<Vec<serde_json::Value>>()
+        .into_iter()
+        .find(|workspace| workspace["workspace_id"] == serde_json::json!(workspace_id))
+        .expect("the new workspace is listed")
 }

@@ -274,6 +274,10 @@ pub(crate) async fn delete_version(
         .await
         .internal()?;
     if remaining == 0 && entity.deleted_at.is_some() {
+        // Before the entity row, the order embedding publication takes the two in.
+        crate::models::entity_entities::touch_content_revision(conn, workspace_id)
+            .await
+            .internal()?;
         entities::Entity::delete_many()
             .filter(entities::Column::WorkspaceId.eq(workspace_id))
             .filter(entities::Column::Id.eq(entity_id))
@@ -281,9 +285,6 @@ pub(crate) async fn delete_version(
             .await
             .internal()?;
         crate::models::entity_entities::forget_entity(conn, workspace_id, entity_id).await?;
-        crate::models::entity_entities::touch_content_revision(conn, workspace_id)
-            .await
-            .internal()?;
     }
     Ok(())
 }

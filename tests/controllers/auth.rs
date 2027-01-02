@@ -11,14 +11,14 @@ use yorishiro::App;
 async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
     use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
     use crate::requests::fixtures::{
-        TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
+        TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
     };
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
     use serde_json::{Value, json};
     use yorishiro::models::_entities::access_keys;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
         let result = request
@@ -44,7 +44,7 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
         assert_eq!(token["token_type"], "Bearer");
         let access_token = token["access_token"].as_str().unwrap();
         assert!(access_token.starts_with("YSIA"));
-        // The parts are the same session, split the way an AWS SDK takes credentials.
+        // The parts are the same session, split the way a Signature Version 4 client takes credentials.
         let parts = [
             token["access_key_id"].as_str().unwrap(),
             token["secret_access_key"].as_str().unwrap(),
@@ -164,14 +164,14 @@ async fn long_term_credentials_exchange_for_temporary_bearer_tokens() {
 #[tokio::test]
 async fn exchanged_tokens_follow_user_state_independently_of_the_issuing_key() {
     use crate::requests::fixtures::{
-        TenantArgs, TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
+        TestTenant, basic_authorization, create_iam_administrator, issue_tenant_key,
     };
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
     use serde_json::{Value, json};
     use yorishiro::models::_entities::access_keys::{Column, Entity};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user = create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = issue_tenant_key(&ctx, tenant.tenant_id, user).await;
         let key = request
@@ -271,13 +271,13 @@ async fn exchanged_tokens_follow_user_state_independently_of_the_issuing_key() {
 
 #[tokio::test]
 async fn logout_revokes_only_the_presented_password_session_without_iam_grants() {
-    use crate::requests::fixtures::{TenantArgs, TestTenant, create_member, issue_tenant_key};
+    use crate::requests::fixtures::{TestTenant, create_member, issue_tenant_key};
     use sea_orm::EntityTrait;
     use serde_json::{Value, json};
     use yorishiro::models::access_keys::Entity;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let member = create_member(&request, &ctx, tenant.tenant_id, "member").await;
         let login = || {
             request.post("/auth/tenant/login").json(&json!({
@@ -311,11 +311,11 @@ async fn logout_revokes_only_the_presented_password_session_without_iam_grants()
 }
 #[tokio::test]
 async fn a_password_session_uses_the_configured_lifetime_and_can_be_shortened() {
-    use crate::requests::fixtures::{TenantArgs, TestTenant, issue_tenant_key};
+    use crate::requests::fixtures::{TestTenant, issue_tenant_key};
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root = format!(
             "Bearer {}",
             issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await

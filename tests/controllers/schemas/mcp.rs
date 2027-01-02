@@ -1,6 +1,6 @@
 use crate::controllers::mcp::{call_tool, initialize, mcp_call, tool_inventory, tool_result_json};
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
+use crate::requests::fixtures::{TestTenant, issue_access_key};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,7 +13,7 @@ use yorishiro::App;
 )]
 async fn schema_body_tags_and_deletion_use_the_same_rules_in_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let definition = json!({
             "name": "notes",
@@ -148,7 +148,7 @@ async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
     use yorishiro::models::_entities::schema_schemas::{Column, Entity};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let session = initialize(&request, &tenant.api_key).await;
         let definition = |name| json!({"name":name,"entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
@@ -209,7 +209,7 @@ async fn schema_body_and_exact_versions_are_available_over_rest_and_mcp() {
 #[tokio::test]
 async fn rest_and_mcp_reject_a_definition_with_a_template() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let definition = json!({
             "name": "ambiguous",
@@ -246,7 +246,7 @@ async fn rest_and_mcp_reject_a_definition_with_a_template() {
 #[tokio::test]
 async fn create_schema_advertises_the_inline_definition_contract() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let inventory = mcp_call(
             &request,
@@ -276,7 +276,7 @@ async fn create_schema_advertises_the_inline_definition_contract() {
 #[tokio::test]
 async fn schema_archive_preserves_history_and_version_sequence() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let definition = json!({"name":"archive-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let schema = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await["schema"].clone();
@@ -305,7 +305,7 @@ async fn schema_archive_preserves_history_and_version_sequence() {
 #[tokio::test]
 async fn delete_schema_tool_enforces_scope_and_removes_an_archived_version() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let definition = json!({"name":"delete-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let v1_id = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await["schema"]["schema_id"].as_str().unwrap().to_owned();

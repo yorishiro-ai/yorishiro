@@ -3,7 +3,6 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
@@ -16,7 +15,7 @@ use crate::models::entity_retention_events::{self, Retention, RetentionCandidate
 async fn record_entity_retention(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(EntityIdPath { entity_id }): Path<EntityIdPath<Uuid>>,
+    Path(EntityIdPath { entity_id }): Path<EntityIdPath>,
     Json(body): Json<RecordRetentionRequest>,
 ) -> Result<Json<Retention>, ApiError> {
     Ok(Json(
@@ -35,7 +34,7 @@ async fn record_entity_retention(
 async fn get_entity_retention(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(EntityIdPath { entity_id }): Path<EntityIdPath<Uuid>>,
+    Path(EntityIdPath { entity_id }): Path<EntityIdPath>,
 ) -> Result<Json<Retention>, ApiError> {
     Ok(Json(
         entity_retention_events::get_for_actor(&ctx, &actor, entity_id).await?,

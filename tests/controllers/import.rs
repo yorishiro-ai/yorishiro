@@ -3,7 +3,7 @@ use axum::http::StatusCode;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, TransactionTrait};
 use yorishiro::App;
 
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 
 #[tokio::test]
 async fn duplicate_source_ids_fail_the_import_without_persisting_records() {
@@ -12,7 +12,7 @@ async fn duplicate_source_ids_fail_the_import_without_persisting_records() {
     use yorishiro::models::{queue_job_lifecycles, schema_schemas};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema_id = Uuid::new_v4();
         let now = chrono::Utc::now();
@@ -66,7 +66,7 @@ async fn importing_an_export_preserves_relation_status_and_remaps_endpoints() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let source = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", source.api_key);
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
 
@@ -111,30 +111,12 @@ async fn importing_an_export_preserves_relation_status_and_remaps_endpoints() {
             .await;
         export.assert_status_ok();
 
-        let destination = fixtures::create_workspace(&ctx, source.tenant_id, "restored").await;
-        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
-        let auth = format!("Bearer {key}");
-        let accepted = request
-            .post("/api/import-jobs")
-            .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
-            .text(export.text())
-            .await;
-        accepted.assert_status(StatusCode::ACCEPTED);
-        let id = fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
-        crate::requests::jobs::finish_via_api(
-            &request,
-            &ctx,
-            id,
-            &key,
-            &format!("/api/import-jobs/{id}"),
-        )
-        .await;
+        let (workspace, auth) = import_into_restored(&request, &ctx, &source, export.text()).await;
 
         let entities = request
             .get("/api/entities?entity_type=note")
             .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
+            .add_header("x-workspace-id", &workspace)
             .await;
         entities.assert_status_ok();
         let entities = entities.json::<Vec<Value>>();
@@ -151,7 +133,7 @@ async fn importing_an_export_preserves_relation_status_and_remaps_endpoints() {
         let relations = request
             .get("/api/relations")
             .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
+            .add_header("x-workspace-id", &workspace)
             .await;
         relations.assert_status_ok();
         let relations = relations.json::<Vec<Value>>();
@@ -188,7 +170,7 @@ async fn assert_import_preserves_schema_versions(required: bool, archive_head: b
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(move |request, ctx| async move {
-        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let source = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", source.api_key);
         let mut fields = json!({"title": {"type": "string"}});
         for (version, data) in [
@@ -224,23 +206,11 @@ async fn assert_import_preserves_schema_versions(required: bool, archive_head: b
             .add_header("Authorization", auth)
             .await;
         export.assert_status_ok();
-        let destination = fixtures::create_workspace(&ctx, source.tenant_id, "restored").await;
-        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
-        let auth = format!("Bearer {key}");
-        let accepted = request
-            .post("/api/import-jobs")
-            .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
-            .text(export.text())
-            .await;
-        accepted.assert_status(StatusCode::ACCEPTED);
-        let id = fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
-        let path = format!("/api/import-jobs/{id}");
-        crate::requests::jobs::finish_via_api(&request, &ctx, id, &key, &path).await;
+        let (workspace, auth) = import_into_restored(&request, &ctx, &source, export.text()).await;
         let response = request
             .get("/api/entities?entity_type=note")
             .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
+            .add_header("x-workspace-id", &workspace)
             .await;
         response.assert_status_ok();
         let mut rows = response.json::<Vec<Value>>();
@@ -256,7 +226,7 @@ async fn assert_import_preserves_schema_versions(required: bool, archive_head: b
         let restored = request
             .get("/api/export")
             .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
+            .add_header("x-workspace-id", &workspace)
             .await;
         restored.assert_status_ok();
         let schemas: Vec<Value> = restored
@@ -284,7 +254,7 @@ async fn rest_import_accepts_a_large_workspace_export() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let source = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", source.api_key);
         fixtures::create_schema(
             &request,
@@ -307,36 +277,18 @@ async fn rest_import_accepts_a_large_workspace_export() {
         export.assert_status_ok();
         let export = export.text();
         assert!((2_000_001..=8 * 1024 * 1024).contains(&export.len()));
-        let destination = fixtures::create_workspace(&ctx, source.tenant_id, "restored").await;
-        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
-        let auth = format!("Bearer {key}");
-        let accepted = request
-            .post("/api/import-jobs")
-            .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
-            .text(export)
-            .await;
-        accepted.assert_status(StatusCode::ACCEPTED);
-        let id = fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
-        crate::requests::jobs::finish_via_api(
-            &request,
-            &ctx,
-            id,
-            &key,
-            &format!("/api/import-jobs/{id}"),
-        )
-        .await;
+        let (workspace, auth) = import_into_restored(&request, &ctx, &source, export).await;
         let restored = request
             .get("/api/entities?entity_type=note")
             .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
+            .add_header("x-workspace-id", &workspace)
             .await;
         restored.assert_status_ok();
         assert_eq!(restored.json::<Vec<Value>>().len(), 3);
         request
             .post("/api/import-jobs")
             .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", destination.id.to_string())
+            .add_header("x-workspace-id", &workspace)
             .text(" ".repeat(8 * 1024 * 1024 + 1))
             .await
             .assert_status(StatusCode::PAYLOAD_TOO_LARGE);
@@ -352,7 +304,7 @@ async fn import_status_is_scoped_to_workspace_permission_and_job_type() {
             workspace_id,
             owner_id: user_id,
             api_key: key,
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let administrator = fixtures::create_iam_reader(&request, &ctx, tenant_id).await;
         let read_key = fixtures::create_key(&ctx.db, workspace_id, Some(administrator))
             .await
@@ -432,8 +384,7 @@ async fn import_status_is_scoped_to_workspace_permission_and_job_type() {
 )]
 async fn import_resolves_a_pre_existing_schema_for_every_entity_line() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let TestTenant { api_key: key, .. } =
-            TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let TestTenant { api_key: key, .. } = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {key}");
 
         let schema_response = request
@@ -573,7 +524,7 @@ async fn embedding_jobs_of_an_import_keep_the_request_that_started_it() {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
     use yorishiro::models::queue_job_lifecycles as lifecycles;
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema = request
             .post("/api/schemas")
@@ -634,7 +585,7 @@ async fn embedding_jobs_of_an_import_keep_the_request_that_started_it() {
 async fn the_queue_payload_names_the_import_body_and_never_carries_it() {
     use sea_orm::EntityTrait;
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let body = "{\"kind\":\"relation\",\"record\":{\"marker\":\"payload-secret-text\"}}\n";
         let accepted = request
             .post("/api/import-jobs")
@@ -674,7 +625,7 @@ async fn importing_an_export_reuses_the_source_schema_name_when_it_is_free() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let source = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", source.api_key);
         let body_id = fixtures::create_schema(
             &request,
@@ -705,20 +656,7 @@ async fn importing_an_export_reuses_the_source_schema_name_when_it_is_free() {
             .await
             .assert_status(StatusCode::NO_CONTENT);
 
-        let destination = fixtures::create_workspace(&ctx, source.tenant_id, "restored").await;
-        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
-        let auth = format!("Bearer {key}");
-        let workspace = destination.id.to_string();
-        let accepted = request
-            .post("/api/import-jobs")
-            .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", &workspace)
-            .text(export.text())
-            .await;
-        accepted.assert_status(StatusCode::ACCEPTED);
-        let id = fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
-        let path = format!("/api/import-jobs/{id}");
-        crate::requests::jobs::finish_via_api(&request, &ctx, id, &key, &path).await;
+        let (workspace, auth) = import_into_restored(&request, &ctx, &source, export.text()).await;
 
         let schemas = request
             .get("/api/schemas")
@@ -744,7 +682,7 @@ async fn importing_an_export_keeps_a_generated_name_when_the_source_name_is_take
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let source = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let source = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", source.api_key);
         fixtures::create_schema(
             &request,
@@ -762,20 +700,7 @@ async fn importing_an_export_keeps_a_generated_name_when_the_source_name_is_take
             .await;
         export.assert_status_ok();
 
-        let destination = fixtures::create_workspace(&ctx, source.tenant_id, "restored").await;
-        let key = fixtures::issue_access_key(&ctx, destination.id, source.owner_id).await;
-        let auth = format!("Bearer {key}");
-        let workspace = destination.id.to_string();
-        let accepted = request
-            .post("/api/import-jobs")
-            .add_header("Authorization", &auth)
-            .add_header("x-workspace-id", &workspace)
-            .text(export.text())
-            .await;
-        accepted.assert_status(StatusCode::ACCEPTED);
-        let id = fixtures::uuid(&accepted.json::<Value>()["import_job_id"]);
-        let path = format!("/api/import-jobs/{id}");
-        crate::requests::jobs::finish_via_api(&request, &ctx, id, &key, &path).await;
+        let (workspace, auth) = import_into_restored(&request, &ctx, &source, export.text()).await;
 
         let schemas = request
             .get("/api/schemas")
@@ -808,7 +733,7 @@ async fn importing_a_blank_upstream_is_refused() {
     use yorishiro::models::transfer::import::import_jsonl;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let schema_id = uuid::Uuid::new_v4();
         let now = chrono::Utc::now();
         let schema = json!({"kind":"schema", "record":{
@@ -853,7 +778,7 @@ async fn importing_accepts_only_keys_some_schema_version_declares() {
     use yorishiro::models::transfer::import::import_jsonl;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let schema_id = uuid::Uuid::new_v4();
         let now = chrono::Utc::now();
         let schema = |version: i32, status: &str, fields: serde_json::Value| {
@@ -891,4 +816,32 @@ async fn importing_accepts_only_keys_some_schema_version_declares() {
         }
     })
     .await;
+}
+
+/// Imports `export` into a new workspace of `source` and waits for the job, returning the workspace ID and a key's authorization for it.
+#[expect(
+    clippy::future_not_send,
+    reason = "the REST test client is thread-local"
+)]
+async fn import_into_restored(
+    request: &loco_rs::TestServer,
+    ctx: &loco_rs::app::AppContext,
+    source: &TestTenant,
+    export: String,
+) -> (String, String) {
+    let destination = fixtures::create_workspace(ctx, source.tenant_id, "restored").await;
+    let key = fixtures::issue_access_key(ctx, destination.id, source.owner_id).await;
+    let auth = format!("Bearer {key}");
+    let workspace = destination.id.to_string();
+    let accepted = request
+        .post("/api/import-jobs")
+        .add_header("Authorization", &auth)
+        .add_header("x-workspace-id", &workspace)
+        .text(export)
+        .await;
+    accepted.assert_status(StatusCode::ACCEPTED);
+    let id = fixtures::uuid(&accepted.json::<serde_json::Value>()["import_job_id"]);
+    let path = format!("/api/import-jobs/{id}");
+    crate::requests::jobs::finish_via_api(request, ctx, id, &key, &path).await;
+    (workspace, auth)
 }

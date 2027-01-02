@@ -62,15 +62,15 @@ impl RateLimiter {
 
     pub(crate) fn auth(config: &crate::data::settings::Settings) -> Self {
         Self::new(
-            config.rate_limit.auth_max_requests,
-            Duration::from_secs(config.rate_limit.auth_window_seconds),
+            config.rate_limit.auth_max_requests.get(),
+            Duration::from_secs(config.rate_limit.auth_window_seconds.get()),
         )
     }
 
     /// Keyed by workspace rather than by IP: a search is authenticated, so the workspace is known and is the thing whose consumption matters.
     /// The default is high enough that ordinary use never reaches it: it is there to bound a runaway agent, not to ration.
     pub(crate) fn search(config: &crate::data::settings::Settings) -> Self {
-        Self::new(config.rate_limit.search_tokens_per_minute, ONE_MINUTE)
+        Self::new(config.rate_limit.search_tokens_per_minute.get(), ONE_MINUTE)
     }
 
     /// Charges `cost` to `key`, or charges nothing and returns the seconds until it has room again.
@@ -125,7 +125,7 @@ pub fn charge_search_tokens(
     workspace_id: uuid::Uuid,
     query_text: &str,
 ) -> Result<(), crate::error::YorishiroError> {
-    let tokens = u32::try_from(query_text.len().div_ceil(4)).unwrap_or(u32::MAX);
+    let tokens = crate::services::embedding::estimate_tokens(query_text);
     limiter
         .admit(&workspace_id.to_string(), tokens)
         .map_err(|retry_after| {

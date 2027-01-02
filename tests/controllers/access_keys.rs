@@ -1,4 +1,4 @@
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 use crate::requests::{boot_request, boot_request_with_timezone};
 use axum::http::StatusCode;
 use chrono::{Offset, TimeZone};
@@ -13,7 +13,7 @@ mod mcp;
 #[tokio::test]
 async fn root_cannot_create_access_keys_and_a_session_is_not_an_access_key() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let delegated = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
@@ -60,7 +60,7 @@ async fn root_cannot_create_access_keys_and_a_session_is_not_an_access_key() {
 #[tokio::test]
 async fn a_key_issued_with_a_key_has_no_expiry_and_the_limit_is_two() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let tenant_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
@@ -108,7 +108,7 @@ async fn access_key_lifecycle_is_admin_only_and_secret_is_one_time() {
             chrono_tz::UTC,
             "test must boot with a non-default zone"
         );
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let owner_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
@@ -324,7 +324,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
     use yorishiro::models::tenancy;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
 
         let administrator = fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let issuer = fixtures::try_issue_login(
@@ -454,7 +454,7 @@ async fn tenant_scoped_issuance_keeps_binding_and_admin_ceiling() {
 #[tokio::test]
 async fn update_changes_name_and_enabled_flag() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let tenant_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
@@ -554,7 +554,7 @@ async fn update_changes_name_and_enabled_flag() {
 #[tokio::test]
 async fn update_rejects_invalid_key_metadata() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let auth = format!(
@@ -611,7 +611,7 @@ fn empty_payload_hash() -> String {
     sha256_hex(b"")
 }
 
-/// Signs a GET with `AWS4-HMAC-SHA256` the way an AWS SDK does.
+/// Signs a GET with `AWS4-HMAC-SHA256` the way a Signature Version 4 client does.
 ///
 /// Returns the Authorization header and the `x-amz-date` to send.
 fn sign(
@@ -657,7 +657,7 @@ fn sign(
 #[tokio::test]
 async fn a_sigv4_signed_request_authenticates_with_the_issued_secret() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let owner_key = fixtures::issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await;
@@ -719,7 +719,7 @@ async fn a_sigv4_signed_request_authenticates_with_the_issued_secret() {
 #[tokio::test]
 async fn a_signed_session_request_requires_its_token() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let session = fixtures::issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await;

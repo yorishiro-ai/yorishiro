@@ -5,7 +5,6 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
@@ -21,9 +20,7 @@ pub(crate) const CREATE_SCHEMA_DESCRIPTION: &str = "Create the workspace's schem
 pub(crate) async fn delete_schema(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
-        crate::dtos::common::SchemaIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<crate::dtos::common::SchemaIdPath>,
     Query(params): Query<DeleteSchemaParams>,
 ) -> Result<axum::response::NoContent, ApiError> {
     schema_schemas::delete_for_actor(
@@ -87,9 +84,7 @@ async fn get_active_schema(
 async fn get_schema_body(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
-        crate::dtos::common::SchemaIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<crate::dtos::common::SchemaIdPath>,
 ) -> Result<Json<SchemaBodyRecord>, ApiError> {
     Ok(Json(
         schema_schemas::get_body_for_actor(&ctx, actor, schema_id).await?,
@@ -99,9 +94,7 @@ async fn get_schema_body(
 async fn update_schema(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
-        crate::dtos::common::SchemaIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<crate::dtos::common::SchemaIdPath>,
     Json(body): Json<UpdateSchemaRequest>,
 ) -> Result<Json<SchemaBodyRecord>, ApiError> {
     Ok(Json(
@@ -122,9 +115,7 @@ async fn get_schema_version(
 async fn list_schema_versions(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<
-        crate::dtos::common::SchemaIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::SchemaIdPath { schema_id }): Path<crate::dtos::common::SchemaIdPath>,
     Query(page): Query<crate::dtos::common::PageParams>,
 ) -> Result<Json<Vec<SchemaSummary>>, ApiError> {
     Ok(Json(
@@ -136,7 +127,7 @@ pub(crate) async fn get_entity_type_json_schema(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
     Path(crate::dtos::common::EntityTypePath { entity_type }): Path<
-        crate::dtos::common::EntityTypePath<String>,
+        crate::dtos::common::EntityTypePath,
     >,
 ) -> Result<Json<Value>, ApiError> {
     Ok(Json(

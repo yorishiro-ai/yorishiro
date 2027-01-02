@@ -7,8 +7,7 @@ use yorishiro::models::entity_entities;
 
 use crate::requests::boot_request;
 use crate::requests::fixtures::{
-    TenantArgs, TestTenant, create_iam_reader, issue_member_key, issue_tenant_key,
-    rest_create_workspace,
+    TestTenant, create_iam_reader, issue_member_key, issue_tenant_key, rest_create_workspace,
 };
 
 #[tokio::test]
@@ -18,7 +17,7 @@ use crate::requests::fixtures::{
 )]
 async fn delete_previews_report_the_effect_and_change_nothing() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -150,7 +149,7 @@ async fn delete_previews_report_the_effect_and_change_nothing() {
 #[tokio::test]
 async fn an_undo_preview_names_what_would_be_restored_and_restores_nothing() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,

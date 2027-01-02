@@ -55,7 +55,7 @@ async fn postgres_genuine_recall(dimensions: usize, metadata: &str, bytes: &[u8]
     assert!(corpus.iter().flatten().all(|value| value.is_finite()));
     boot_request::<App, _, _>(|request, ctx| async move {
         let fixture =
-            crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
+            crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         schema_schemas::create_schema(
             &ctx.db,
             fixture.tenant_id,

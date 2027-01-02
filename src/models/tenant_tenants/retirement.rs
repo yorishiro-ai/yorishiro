@@ -270,12 +270,6 @@ pub async fn reap_due(
         .internal()?;
     let mut deleted = 0u64;
     for candidate in scheduled {
-        if candidate
-            .delete_scheduled_at
-            .is_none_or(|due| due.to_utc() > now)
-        {
-            continue;
-        }
         let tenant_id = candidate.id;
         let txn = crate::db::begin_write(db).await.internal()?;
         crate::db::lock_for_update(&txn, "create_tenant")

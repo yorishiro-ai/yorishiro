@@ -40,37 +40,17 @@ async fn fill_does_not_overwrite_an_edit_after_reading_the_entity() {
     clippy::future_not_send,
     reason = "the request harness runs on the current thread"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one setup covers both the concurrent edit and the edit made after migration"
-)]
 async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
     use axum::http::StatusCode;
     use serde_json::{Value, json};
-    use yorishiro::models::schema_schemas;
 
-    use crate::requests::fixtures::{TenantArgs, TestTenant};
+    use crate::requests::fixtures::TestTenant;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        let schema = |fields| {
-            serde_json::from_value(json!({
-                "name": "note",
-                "entity_types": {"note": {"fields": fields}}
-            }))
-            .unwrap()
-        };
         let fields = json!({"title": {"type": "string", "required": true}});
-        schema_schemas::create_schema(
-            &ctx.db,
-            tenant.tenant_id,
-            tenant.workspace_id,
-            schema(fields.clone()),
-            schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .unwrap();
+        create_note_version(&ctx, &tenant, fields.clone()).await;
         let entity = crate::requests::fixtures::insert_entity(
             &ctx.db,
             tenant.workspace_id,
@@ -85,15 +65,7 @@ async fn fill_does_not_snapshot_unmodified_entities(edit_during_fill: bool) {
         } else {
             json!({"type": "integer"})
         };
-        schema_schemas::create_schema(
-            &ctx.db,
-            tenant.tenant_id,
-            tenant.workspace_id,
-            schema(fields),
-            schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .unwrap();
+        create_note_version(&ctx, &tenant, fields).await;
 
         if edit_during_fill {
             install_edit_before_snapshot(&ctx.db).await;
@@ -190,8 +162,7 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
     use yorishiro::models::{entity_entities, schema_schemas};
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let crate::requests::fixtures::TestTenant { tenant_id: tenant, workspace_id: workspace, api_key: key, owner_id,  } = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default(),
-        ).await;
+        let crate::requests::fixtures::TestTenant { tenant_id: tenant, workspace_id: workspace, api_key: key, owner_id,  } = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let iam_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant, owner_id).await;
         request.put(&format!("/api/workspaces/{workspace}/versioning"))
             .add_header("Authorization", format!("Bearer {key}"))
@@ -465,34 +436,17 @@ async fn rest_fill_defaults_waits_for_a_loco_worker() {
 /// Left on the old version, the field the fill added is one that version does not declare, and the next update rejects the data it is already holding.
 #[tokio::test]
 async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updatable() {
-    use axum::http::StatusCode;
     use serde_json::json;
-    use yorishiro::models::{entity_entities, schema_schemas};
+    use yorishiro::models::entity_entities;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
+        create_note_version(
             &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
+            &tenant,
+            json!({"title": {"type": "string", "required": true}}),
         )
         .await;
-        let key = format!("Bearer {}", tenant.api_key);
-        let schema = |fields| {
-            serde_json::from_value(json!({
-                "name": "note",
-                "entity_types": {"note": {"fields": fields}}
-            }))
-            .unwrap()
-        };
-        schema_schemas::create_schema(
-            &ctx.db,
-            tenant.tenant_id,
-            tenant.workspace_id,
-            schema(json!({"title": {"type": "string", "required": true}})),
-            schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .unwrap();
         let entity = crate::requests::fixtures::insert_entity(
             &ctx.db,
             tenant.workspace_id,
@@ -501,35 +455,17 @@ async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updata
         )
         .await
         .unwrap();
-        schema_schemas::create_schema(
-            &ctx.db,
-            tenant.tenant_id,
-            tenant.workspace_id,
-            schema(json!({
+        create_note_version(
+            &ctx,
+            &tenant,
+            json!({
                 "title": {"type": "string", "required": true},
                 "priority": {"type": "integer", "required": true, "default": 7}
-            })),
-            schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .unwrap();
-
-        let response = request
-            .post("/api/migration-jobs/fill-defaults")
-            .add_header("Authorization", &key)
-            .await;
-        response.assert_status(StatusCode::ACCEPTED);
-        let job_id = crate::requests::fixtures::uuid(
-            &response.json::<serde_json::Value>()["migration_job_id"],
-        );
-        finish_via_api(
-            &request,
-            &ctx,
-            job_id,
-            &tenant.api_key,
-            &format!("/api/migration-jobs/{job_id}"),
+            }),
         )
         .await;
+
+        fill_and_finish(&request, &ctx, &tenant.api_key).await;
 
         let filled = entity_entities::get(&ctx.db, tenant.workspace_id, entity.id)
             .await
@@ -559,34 +495,18 @@ async fn a_filled_entity_moves_to_the_version_it_was_filled_for_and_stays_updata
 /// That entity keeps its data and its version: moving it would leave a row no later write could save.
 #[tokio::test]
 async fn an_entity_the_active_version_rejects_is_left_as_it_is() {
-    use axum::http::StatusCode;
     use serde_json::json;
-    use yorishiro::models::{entity_entities, schema_schemas};
+    use yorishiro::models::entity_entities;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
+        let api_key = tenant.api_key.clone();
+        create_note_version(
             &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
+            &tenant,
+            json!({"title": {"type": "string", "required": true}}),
         )
         .await;
-        let api_key = tenant.api_key.clone();
-        let schema = |fields| {
-            serde_json::from_value(json!({
-                "name": "note",
-                "entity_types": {"note": {"fields": fields}}
-            }))
-            .unwrap()
-        };
-        schema_schemas::create_schema(
-            &ctx.db,
-            tenant.tenant_id,
-            tenant.workspace_id,
-            schema(json!({"title": {"type": "string", "required": true}})),
-            schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .unwrap();
         let entity = crate::requests::fixtures::insert_entity(
             &ctx.db,
             tenant.workspace_id,
@@ -596,29 +516,17 @@ async fn an_entity_the_active_version_rejects_is_left_as_it_is() {
         .await
         .unwrap();
         // The title type changes, so no default can make this entity valid for the new version.
-        schema_schemas::create_schema(
-            &ctx.db,
-            tenant.tenant_id,
-            tenant.workspace_id,
-            schema(json!({
+        create_note_version(
+            &ctx,
+            &tenant,
+            json!({
                 "title": {"type": "integer", "required": true},
                 "priority": {"type": "integer", "required": true, "default": 7}
-            })),
-            schema_schemas::SchemaOrigin::Inherit,
+            }),
         )
-        .await
-        .unwrap();
+        .await;
 
-        let response = request
-            .post("/api/migration-jobs/fill-defaults")
-            .add_header("Authorization", format!("Bearer {api_key}"))
-            .await;
-        response.assert_status(StatusCode::ACCEPTED);
-        let job_id = crate::requests::fixtures::uuid(
-            &response.json::<serde_json::Value>()["migration_job_id"],
-        );
-        let path = format!("/api/migration-jobs/{job_id}");
-        finish_via_api(&request, &ctx, job_id, &api_key, &path).await;
+        let path = fill_and_finish(&request, &ctx, &api_key).await;
 
         let unchanged = entity_entities::get(&ctx.db, tenant.workspace_id, entity.id)
             .await
@@ -641,23 +549,12 @@ async fn an_entity_the_active_version_rejects_is_left_as_it_is() {
 /// A schema change that only adds a relation type leaves existing entities valid but behind.
 /// The fill migration must move them, or the new relation type can never be used on them.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one schema history goes from a rejected relation through the migration to a created relation"
-)]
 async fn a_behind_but_valid_entity_migrates_and_can_use_a_new_relation_type() {
-    use axum::http::StatusCode;
     use serde_json::json;
     use yorishiro::models::{entity_entities, entity_relations, schema_schemas};
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
-        let key = format!("Bearer {}", tenant.api_key);
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let definition = |relation_types: serde_json::Value| {
             serde_json::from_value(json!({
                 "name": "note",
@@ -726,22 +623,7 @@ async fn a_behind_but_valid_entity_migrates_and_can_use_a_new_relation_type() {
         assert_eq!(preview.behind_but_valid, 2);
         assert_eq!(preview.needs_values, 0);
 
-        let response = request
-            .post("/api/migration-jobs/fill-defaults")
-            .add_header("Authorization", &key)
-            .await;
-        response.assert_status(StatusCode::ACCEPTED);
-        let job_id = crate::requests::fixtures::uuid(
-            &response.json::<serde_json::Value>()["migration_job_id"],
-        );
-        finish_via_api(
-            &request,
-            &ctx,
-            job_id,
-            &tenant.api_key,
-            &format!("/api/migration-jobs/{job_id}"),
-        )
-        .await;
+        fill_and_finish(&request, &ctx, &tenant.api_key).await;
 
         for (id, title) in [(note.id, "note"), (project.id, "project")] {
             let migrated = entity_entities::get(&ctx.db, tenant.workspace_id, id)
@@ -755,4 +637,48 @@ async fn a_behind_but_valid_entity_migrates_and_can_use_a_new_relation_type() {
             .expect("the new relation type applies after the migration");
     })
     .await;
+}
+
+/// Stores the next version of the `note` schema with `fields`.
+async fn create_note_version(
+    ctx: &loco_rs::app::AppContext,
+    tenant: &crate::requests::fixtures::TestTenant,
+    fields: serde_json::Value,
+) {
+    let definition = serde_json::from_value(serde_json::json!({
+        "name": "note",
+        "entity_types": {"note": {"fields": fields}}
+    }))
+    .unwrap();
+    yorishiro::models::schema_schemas::create_schema(
+        &ctx.db,
+        tenant.tenant_id,
+        tenant.workspace_id,
+        definition,
+        yorishiro::models::schema_schemas::SchemaOrigin::Inherit,
+    )
+    .await
+    .unwrap();
+}
+
+/// Runs a fill-defaults job to completion and returns its status path.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn fill_and_finish(
+    request: &loco_rs::TestServer,
+    ctx: &loco_rs::app::AppContext,
+    api_key: &str,
+) -> String {
+    let response = request
+        .post("/api/migration-jobs/fill-defaults")
+        .add_header("Authorization", format!("Bearer {api_key}"))
+        .await;
+    response.assert_status(axum::http::StatusCode::ACCEPTED);
+    let job_id =
+        crate::requests::fixtures::uuid(&response.json::<serde_json::Value>()["migration_job_id"]);
+    let path = format!("/api/migration-jobs/{job_id}");
+    finish_via_api(request, ctx, job_id, api_key, &path).await;
+    path
 }

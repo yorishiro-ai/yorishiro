@@ -5,7 +5,7 @@ use loco_rs::{Result, app::AppContext};
 pub(crate) fn install(ctx: &AppContext, settings: &crate::data::settings::Settings) {
     ctx.shared_store
         .insert(std::sync::Arc::new(tokio::sync::Semaphore::new(
-            settings.embedding.provider_concurrency,
+            settings.embedding.provider_concurrency.get(),
         )));
 }
 

@@ -17,7 +17,7 @@ crate::models::stamped::stamped_behavior!(id, created);
 mod trust;
 
 const DEFAULT_SESSION_SECONDS: u32 = 60 * 60;
-/// AWS `MaxSessionDuration`: one hour to twelve hours.
+/// The accepted `MaxSessionDuration`: one hour to twelve hours.
 const MAX_SESSION_SECONDS_RANGE: std::ops::RangeInclusive<u32> =
     DEFAULT_SESSION_SECONDS..=12 * 60 * 60;
 

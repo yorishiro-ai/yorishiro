@@ -3,78 +3,20 @@
 use super::{
     Action, ActiveModel, ActiveModelTrait, AuthContext, ChunkStatus, Column, ColumnTrait,
     DatabaseTransaction, Entity, EntityTrait, LifecycleStatus, Model, PaginatorTrait, QueryFilter,
-    QuerySelect, ResultExt, Set, Uuid, Value, YorishiroError, invalid, jobs, lock_parent,
-    parent_is_open, reindex_metadata, workspace_transaction,
+    QuerySelect, ResultExt, Set, Uuid, YorishiroError, invalid, jobs, lock_parent, parent_is_open,
+    reindex_metadata, workspace_transaction,
 };
-
-pub struct ChunkSpec<'a> {
-    pub order: i32,
-    pub split_count: i32,
-    pub model_version: &'a str,
-    pub range: std::ops::Range<i64>,
-}
-
-pub(super) async fn issue_split(
-    txn: &DatabaseTransaction,
-    actor: &AuthContext,
-    parent: &jobs::Model,
-    split: &ChunkSpec<'_>,
-    range: Value,
-) -> Result<Uuid, YorishiroError> {
-    let workspace = actor.require_workspace()?;
-    let existing = Entity::find()
-        .filter(Column::TenantId.eq(actor.tenant_id))
-        .filter(Column::WorkspaceId.eq(workspace))
-        .filter(Column::ParentJobId.eq(parent.id))
-        .filter(Column::SplitOrder.eq(split.order))
-        .one(txn)
-        .await
-        .internal()?;
-    let id = if let Some(row) = existing {
-        if row.split_count != split.split_count
-            || row.model_version != split.model_version
-            || row.split != range
-        {
-            return Err(YorishiroError::conflict(
-                "chunk already records a different split",
-            ));
-        }
-        row.id
-    } else {
-        if !parent_is_open(parent)? {
-            return Err(YorishiroError::conflict("parent job no longer admits work"));
-        }
-        ActiveModel {
-            tenant_id: Set(actor.tenant_id),
-            workspace_id: Set(workspace),
-            parent_job_id: Set(parent.id),
-            split_order: Set(split.order),
-            split_count: Set(split.split_count),
-            model_version: Set(split.model_version.into()),
-            split: Set(range),
-            status: Set(ChunkStatus::Pending.as_db_str().into()),
-            claimed_node_id: Set(None),
-            claim_generation: Set(0),
-            claim_attempt: Set(0),
-            ..Default::default()
-        }
-        .insert(txn)
-        .await
-        .internal()?
-        .id
-    };
-    Ok(id)
-}
 
 pub(super) async fn issue_reindex_ranges(
     txn: &DatabaseTransaction,
     actor: &AuthContext,
-    parent: &jobs::Model,
+    parent_id: Uuid,
     model_version: &str,
     total: u64,
     chunk_size: u64,
     (revision, content_revision, source): (i64, i64, Option<&str>),
 ) -> Result<Vec<Uuid>, YorishiroError> {
+    let workspace = actor.require_workspace()?;
     let split_count = i32::try_from(total.div_ceil(chunk_size))
         .map_err(|_| invalid("reindex splits into too many chunks"))?;
     let (total, chunk_size) = (
@@ -85,19 +27,25 @@ pub(super) async fn issue_reindex_ranges(
     for order in 0..split_count {
         let start = i64::from(order) * chunk_size;
         let end = total.min(start.saturating_add(chunk_size));
-        let id = issue_split(
-            txn,
-            actor,
-            parent,
-            &ChunkSpec {
-                order,
-                split_count,
-                model_version,
-                range: start..end,
-            },
-            serde_json::json!({"start": start, "end": end, "revision": revision, "content_revision": content_revision, "source": source.unwrap_or_default()}),
-        )
-        .await?;
+        // The caller holds the parent lock and has removed the job's earlier chunks.
+        let id = ActiveModel {
+            tenant_id: Set(actor.tenant_id),
+            workspace_id: Set(workspace),
+            parent_job_id: Set(parent_id),
+            split_order: Set(order),
+            split_count: Set(split_count),
+            model_version: Set(model_version.into()),
+            split: Set(serde_json::json!({"start": start, "end": end, "revision": revision, "content_revision": content_revision, "source": source.unwrap_or_default()})),
+            status: Set(ChunkStatus::Pending.as_db_str().into()),
+            claimed_node_id: Set(None),
+            claim_generation: Set(0),
+            claim_attempt: Set(0),
+            ..Default::default()
+        }
+        .insert(txn)
+        .await
+        .internal()?
+        .id;
         ids.push(id);
     }
     Ok(ids)
@@ -199,7 +147,7 @@ pub async fn prepare_worker_reindex(
             issue_reindex_ranges(
                 &txn,
                 actor,
-                &parent,
+                parent_id,
                 &metadata.model,
                 total,
                 CHUNK_SIZE,

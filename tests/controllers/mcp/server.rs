@@ -9,12 +9,7 @@ async fn initialize_guidance_requires_a_selected_workspace_for_search() {
     use crate::requests::boot_request;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         request
             .post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")

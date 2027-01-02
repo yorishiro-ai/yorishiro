@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 #[cfg(feature = "enterprise")]
 use sea_orm::ActiveValue::Set;
 use sea_orm::QuerySelect;
@@ -31,7 +31,7 @@ async fn postgres_workspace_hnsw_promotion_and_cleanup() {
         return;
     }
     boot_request::<App, _, _>(|request, ctx| async move {
-        let fixture = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let fixture = TestTenant::new(&request, &ctx).await;
         schema_schemas::create_schema(&ctx.db, fixture.tenant_id, fixture.workspace_id,
             serde_json::from_value(note_definition()).unwrap(), schema_schemas::SchemaOrigin::Inherit).await.unwrap();
         let entity = crate::requests::fixtures::insert_entity(&ctx.db, fixture.workspace_id, "note", serde_json::json!({"title":"index fixture"})).await.unwrap();
@@ -332,13 +332,13 @@ async fn reindex_accepts_more_entities_than_sql_can_bind() {
     use yorishiro::models::{entity_embeddings, entity_entities, schema_schemas};
     use yorishiro::services::embedding::{OpenAiCompatibleConfig, OpenAiCompatibleProvider};
 
-    use crate::requests::fixtures::{TenantArgs, TestTenant};
+    use crate::requests::fixtures::TestTenant;
 
     const TOTAL: usize = 65_536;
     const BATCH_SIZE: usize = 512;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let fixture = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let fixture = TestTenant::new(&request, &ctx).await;
         let (schema, _) = schema_schemas::create_schema(
             &ctx.db,
             fixture.tenant_id,
@@ -402,7 +402,7 @@ async fn insert_workspace(
         tenant_id,
         workspace_id,
         ..
-    } = TestTenant::create(request, ctx, TenantArgs::default()).await;
+    } = TestTenant::new(request, ctx).await;
     let (previous, _server) = http_provider(stamped_model, usize::MAX).await;
     entity_embeddings::reindex_workspace(&ctx.db, workspace_id, &previous)
         .await

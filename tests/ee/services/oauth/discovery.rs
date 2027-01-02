@@ -114,7 +114,7 @@ async fn production_transport_fetches_discovery_and_jwks_and_exchanges_code() {
 }
 
 #[tokio::test]
-async fn token_transport_failure_redacts_client_secret() {
+async fn token_transport_failure_does_not_leak_client_secret() {
     let http = ReqwestOAuthHttp::with_client(client(Duration::from_millis(100)));
     let error = http
         .exchange_code_for_tokens(

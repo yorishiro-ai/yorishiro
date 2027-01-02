@@ -56,20 +56,6 @@ pub(super) async fn is_stale_for_subscription(
     Ok(latest.is_some_and(|row| created < row.stripe_created))
 }
 
-pub(super) async fn was_canceled(
-    conn: &impl ConnectionTrait,
-    customer_id: &str,
-    subscription_id: &str,
-) -> Result<bool, YorishiroError> {
-    Entity::find()
-        .filter(Column::CustomerId.eq(customer_id))
-        .filter(Column::SubscriptionId.eq(subscription_id))
-        .filter(Column::EventType.eq(EventKind::SubscriptionDeleted.as_db_str()))
-        .exists(conn)
-        .await
-        .internal()
-}
-
 /// Picks the latest paid plan among the latest known states of the surviving subscriptions.
 /// Stripe does not order events within a second: an update follows the creation, and event ID breaks the remaining ties consistently across deliveries.
 pub(super) async fn surviving_plan(

@@ -110,7 +110,7 @@ async fn a_signed_licence_key_activates_enterprise_at_boot() {
             .get::<std::sync::Arc<LicenceState>>()
             .expect("production boot installs licence state");
         assert!(state.is_active(), "the signed key does not verify at boot");
-        let tenant = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let (_, provider, _) = crate::http_stub::keyword_provider(32).await;
         let response = request.put("/api/workspace/embedding-provider")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))

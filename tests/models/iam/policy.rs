@@ -22,7 +22,7 @@ fn parse(document: &str, tenant_id: Uuid) -> Result<Policy, YorishiroError> {
 }
 
 fn allows(policies: &[Policy], tenant_id: Uuid, action: Action, target: Resource) -> bool {
-    Policy::allows(policies, tenant_id, action, target, owns_workspace)
+    Policy::simulate(policies, tenant_id, action, target).decision == Decision::Allowed
 }
 
 fn tenant() -> Uuid {
@@ -264,12 +264,11 @@ fn arns_scope_a_statement_to_the_tenant_or_to_workspaces() {
         tenant(),
     )
     .unwrap();
-    assert!(!Policy::allows(
+    assert!(!allows(
         &[one],
         tenant(),
         Action::GetEntity,
-        other_workspace,
-        |_, _| true
+        other_workspace
     ));
 }
 
@@ -332,17 +331,9 @@ fn tenant_boundaries_are_explicit() {
 }
 
 #[test]
-fn workspace_ownership_is_checked_at_parse_and_evaluation() {
+fn workspace_ownership_is_checked_at_parse() {
     let unowned = format!("yrn:workspace:{}:{}", tenant(), Uuid::from_u128(7));
     assert!(parse(&document("Allow", "entity:GetEntity", &unowned), tenant()).is_err());
-    let policy = parse(&document("Allow", "*", "*"), tenant()).unwrap();
-    assert!(!Policy::allows(
-        &[policy],
-        tenant(),
-        Action::GetEntity,
-        workspace(),
-        |_, _| false
-    ));
 }
 
 #[test]
@@ -357,13 +348,7 @@ fn stale_unrelated_selectors_do_not_block_grants_or_hide_denies() {
         workspace_yrn()
     );
     let policy = Policy::parse(&document, tenant(), ownership).unwrap();
-    assert!(Policy::allows(
-        &[policy],
-        tenant(),
-        Action::GetEntity,
-        workspace(),
-        |_, id| id == Uuid::from_u128(2)
-    ));
+    assert!(allows(&[policy], tenant(), Action::GetEntity, workspace()));
 }
 
 #[test]

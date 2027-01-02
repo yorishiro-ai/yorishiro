@@ -40,7 +40,7 @@ async fn create_policy(
 async fn get_policy(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath<uuid::Uuid>>,
+    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath>,
 ) -> Result<Json<PolicyRecord>, ApiError> {
     Ok(Json(
         crate::models::iam_policies::Model::get_as(&ctx.db, &actor, policy_id)
@@ -52,7 +52,7 @@ async fn get_policy(
 async fn update_policy(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath<uuid::Uuid>>,
+    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath>,
     Json(input): Json<UpdatePolicyRequest>,
 ) -> Result<Json<PolicyRecord>, ApiError> {
     Ok(Json(
@@ -70,7 +70,7 @@ async fn update_policy(
 async fn delete_policy(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath<uuid::Uuid>>,
+    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     crate::models::iam_policies::Model::delete_as(&ctx.db, &actor, policy_id).await?;
     Ok(axum::response::NoContent)
@@ -79,7 +79,7 @@ async fn delete_policy(
 async fn list_policy_versions(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath<uuid::Uuid>>,
+    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath>,
 ) -> Result<Json<Vec<PolicyVersionRecord>>, ApiError> {
     let versions =
         crate::models::iam_policy_versions::Model::list_as(&ctx.db, &actor, policy_id).await?;
@@ -89,7 +89,7 @@ async fn list_policy_versions(
 async fn create_policy_version(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath<uuid::Uuid>>,
+    Path(PolicyIdPath { policy_id }): Path<PolicyIdPath>,
     Json(body): Json<CreatePolicyVersionRequest>,
 ) -> Result<Created<PolicyVersionRecord>, ApiError> {
     let version = crate::models::iam_policy_versions::Model::create_as(

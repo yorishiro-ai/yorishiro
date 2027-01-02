@@ -36,7 +36,7 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-in
     && rustup toolchain install --no-self-update
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo/config.toml .cargo/config.toml
-COPY config/production.yaml config/production.yaml
+COPY config/development.yaml config/production.yaml config/
 COPY src/ src/
 COPY ee/ ee/
 COPY migration/ migration/
@@ -49,7 +49,7 @@ ENV BUILD_SHA=${BUILD_SHA}
 RUN --mount=type=cache,id=cargo-registry-${EDITION}-${TARGETPLATFORM},target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=cargo-target-${EDITION}-${TARGETPLATFORM},target=/build/target,sharing=locked \
     (case "$EDITION" in \
-      ce) cargo build --locked --no-default-features --features community --release --bin yorishiro ;; \
+      ce) cargo build --locked --no-default-features --release --bin yorishiro ;; \
       ee) cargo build --locked --features enterprise --release --bin yorishiro ;; \
       *) echo "unknown EDITION=$EDITION" >&2; exit 1 ;; \
     esac) \

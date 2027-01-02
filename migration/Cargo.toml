@@ -8,10 +8,6 @@ publish = false
 [lints]
 workspace = true
 
-[lib]
-name = "migration"
-path = "src/lib.rs"
-
 # Only enables the sea-orm features the migrations need; nothing is imported from it.
 [package.metadata.cargo-machete]
 ignored = ["sea-orm"]

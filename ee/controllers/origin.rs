@@ -58,6 +58,7 @@ async fn merge_apply(
 
 pub fn routes() -> Routes {
     Routes::new()
+        .gated()
         .tag("enterprise")
         .prefix("api/schemas")
         .add(

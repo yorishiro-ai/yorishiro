@@ -1,12 +1,12 @@
 use yorishiro::App;
 use yorishiro::edition::ee::models::tenant_billing;
 
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 async fn a_paying_tenant_keeps_its_stripe_customer() {
     crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let customer = async || {
             tenant_billing::get_billing(&ctx.db, tenant.tenant_id)
                 .await

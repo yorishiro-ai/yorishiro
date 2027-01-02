@@ -76,16 +76,15 @@ pub(crate) fn sign_in_page_headers() -> HeaderMap {
 /// Creates a new tenant whose root is the caller, with no workspace yet.
 async fn signup(
     State(ctx): State<AppContext>,
-    Json(mut body): Json<SignupRequest>,
+    Json(body): Json<SignupRequest>,
 ) -> Result<Created<SignupResponse>, ApiError> {
-    let resource_tags = body.take_resource_tags();
     let max_tenants = tenant_policy::cap(&ctx)?;
     let (user, tenant_id) = tenancy::signup_account(
         &ctx.db,
         max_tenants,
         &body.email,
         &body.password,
-        resource_tags,
+        body.resource_tags,
     )
     .await?;
     access_log::attributed(Ok(Some(tenant_id)));
@@ -127,14 +126,8 @@ async fn finish_login(
     expected_tenant: Option<uuid::Uuid>,
     duration_seconds: Option<u32>,
 ) -> Result<LoginResult, ApiError> {
-    let (created, tenant_id, expires_in) = issue_password_session(
-        ctx,
-        &user,
-        expected_tenant,
-        duration_seconds,
-        SessionSource::Password,
-    )
-    .await?;
+    let (created, tenant_id, expires_in) =
+        issue_password_session(ctx, &user, expected_tenant, duration_seconds).await?;
     Ok((
         credential_response_headers(),
         Json(LoginResponse {
@@ -152,7 +145,6 @@ async fn issue_password_session(
     user: &user_users::Model,
     expected_tenant: Option<uuid::Uuid>,
     duration_seconds: Option<u32>,
-    source: SessionSource,
 ) -> Result<(CreatedTenantAccessKey, uuid::Uuid, u32), ApiError> {
     let hash = user
         .password_hash
@@ -164,26 +156,17 @@ async fn issue_password_session(
         Some(hash),
         expected_tenant,
         duration_seconds,
-        Some(source),
+        Some(SessionSource::Password),
     )
     .await?)
 }
 
 async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
-    use crate::models::access_keys::PresentedCredential::{Bearer, RestOAuth};
-    let Some(key @ (Bearer(_) | RestOAuth(_))) = extract_credential(&headers) else {
+    let Some(key @ PresentedCredential::Bearer(_)) = extract_credential(&headers) else {
         return Err(YorishiroError::Unauthenticated.into());
     };
     let headers = crate::controllers::middleware::auth::header_pairs(&headers)?;
-    let actor = RequestAuth::new(&ctx)
-        .resolve(
-            &match key {
-                Bearer(_) => key.for_mcp(),
-                _ => key,
-            },
-            &headers,
-        )
-        .await?;
+    let actor = RequestAuth::new(&ctx).resolve(&key, &headers).await?;
     crate::models::access_keys::Entity::logout(&ctx.db, &actor).await?;
     Ok(StatusCode::NO_CONTENT)
 }

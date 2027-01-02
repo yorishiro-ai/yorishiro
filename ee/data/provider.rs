@@ -7,7 +7,7 @@ use crate::error::{ResultExt, YorishiroError};
 pub(crate) fn check_client(ctx: &AppContext) -> Result<reqwest::Client, YorishiroError> {
     let settings = crate::data::settings::configured(ctx).internal()?;
     Ok(crate::edition::ee::services::outbound::tenant_client(
-        Duration::from_secs(settings.http_timeouts.provider_check_seconds),
+        Duration::from_secs(settings.http_timeouts.provider_check_seconds.get()),
         &settings.provider_allowed_networks,
     ))
 }

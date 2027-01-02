@@ -1,4 +1,4 @@
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 use crate::requests::{boot_request, boot_request_with, unlicensed};
 use axum::http::StatusCode;
 use std::collections::BTreeMap;
@@ -15,7 +15,7 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
     use yorishiro::models::access_keys;
     use yorishiro::models::template_templates::{self, UpdateTemplateInput};
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let created = request.post("/api/template-library")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
@@ -41,7 +41,7 @@ async fn template_update_rejects_a_revoked_previously_authenticated_actor() {
 #[tokio::test]
 async fn member_role_cannot_manage_the_template_library() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let member_key = fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
 
         let response = request
@@ -62,7 +62,7 @@ async fn template_titles_can_repeat_and_forks_do_not_copy_resource_tags() {
     boot_request::<App, _, _>(|request, ctx| async move {
         use serde_json::{Value, json};
 
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         let create = || async {
@@ -114,7 +114,7 @@ async fn template_titles_can_repeat_and_forks_do_not_copy_resource_tags() {
 async fn a_non_unique_insert_failure_is_internal_not_a_conflict() {
     use sea_orm::{ConnectionTrait, DbBackend};
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         // Direct write (c): the insert has to fail for a reason other than a unique violation, which no valid request can cause, so the target table is dropped.
         let mut drop = sea_orm::sea_query::Table::drop();
@@ -142,7 +142,7 @@ async fn a_non_unique_insert_failure_is_internal_not_a_conflict() {
 #[tokio::test]
 async fn official_templates_are_listed_and_usable_from_the_start() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let listed = request
             .get("/api/template-library")
@@ -179,7 +179,7 @@ async fn official_templates_are_listed_and_usable_from_the_start() {
 #[tokio::test]
 async fn other_tenants_community_templates_are_hidden_without_a_licence() {
     boot_request_with::<App, _, _>(&[unlicensed()], |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let foreign = fixtures::foreign_community_template(&ctx).await;
         fixtures::assert_template_shared(&request, &tenant.api_key, foreign, false).await;
     })
@@ -191,7 +191,7 @@ async fn an_archived_memory_card_is_left_out_of_an_ordinary_search() {
     boot_request::<App, _, _>(|request, ctx| async move {
         use serde_json::{Value, json};
 
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let workspace = tenant.workspace_id.to_string();
         fixtures::create_schema(
@@ -235,7 +235,7 @@ async fn the_observation_records_template_keeps_unsettled_things_visible() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let listed = request
             .get("/api/template-library")
@@ -363,7 +363,7 @@ async fn the_observation_records_template_keeps_unsettled_things_visible() {
 #[tokio::test]
 async fn an_empty_update_returns_only_an_owned_template() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         let official = yorishiro::models::template_templates::seed_official_library(&ctx.db)

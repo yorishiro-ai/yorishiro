@@ -63,13 +63,13 @@ fn configure_start(
         WorkerStart::Targets(_) => processes.worker,
     };
     if let Some(max_connections) = process.max_connections {
-        config.database.max_connections = max_connections;
+        config.database.max_connections = max_connections.get();
     }
     if let Some(num_workers) = process.num_workers {
         match config.queue.as_mut() {
-            Some(QueueConfig::Postgres(queue)) => queue.num_workers = num_workers,
-            Some(QueueConfig::Redis(queue)) => queue.num_workers = num_workers,
-            Some(QueueConfig::Sqlite(queue)) => queue.num_workers = num_workers,
+            Some(QueueConfig::Postgres(queue)) => queue.num_workers = num_workers.get(),
+            Some(QueueConfig::Redis(queue)) => queue.num_workers = num_workers.get(),
+            Some(QueueConfig::Sqlite(queue)) => queue.num_workers = num_workers.get(),
             _ => {}
         }
     }

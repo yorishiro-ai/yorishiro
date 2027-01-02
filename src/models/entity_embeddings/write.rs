@@ -1,8 +1,6 @@
 //! Builds the text to embed from an entity and syncs its vector, checking the workspace's provider assignment and concurrency token.
 
-use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -40,10 +38,13 @@ pub(super) fn compose_embedding_text(
 }
 
 /// Removes a vector only while the entity still matches the no-text snapshot.
+///
+/// Captures the index revision, so a failed removal is listed with the failed embeddings and can be retried.
 async fn remove_embedding(
     conn: &DatabaseConnection,
     workspace_id: Uuid,
     record: &EmbeddingSnapshot,
+    attempt_revision: &mut Option<i64>,
 ) -> Result<(), YorishiroError> {
     use crate::models::_entities::{entity_embeddings as vectors, entity_entities as entities};
     use sea_orm::sea_query::{Expr, ExprTrait, Query};
@@ -51,6 +52,7 @@ async fn remove_embedding(
     let txn = crate::db::begin_write(conn).await.internal()?;
     let revision =
         crate::models::workspace_workspaces::embedding_revision(&txn, workspace_id).await?;
+    *attempt_revision = Some(revision);
     crate::models::workspace_workspaces::fence_embedding(&txn, workspace_id, revision).await?;
     let current = Query::select()
         .expr(Expr::val(1))
@@ -59,22 +61,15 @@ async fn remove_embedding(
         .and_where(Expr::col(entities::Column::Id).eq(record.id))
         .and_where(Expr::col(entities::Column::EmbeddingSyncToken).eq(&record.embedding_sync_token))
         .to_owned();
-    let deletion = txn.begin().await.internal()?;
-    let result = vectors::Entity::delete_many()
+    vectors::Entity::delete_many()
         .filter(vectors::Column::WorkspaceId.eq(workspace_id))
         .filter(vectors::Column::EntityId.eq(record.id))
         .filter(Expr::exists(current))
-        .exec(&deletion)
-        .await;
-    if let Err(error) = result {
-        deletion.rollback().await.internal()?;
-        // Keep the workspace fence while marking the old vectors for repair.
-        crate::models::workspace_workspaces::set_embedding_reindexing(&txn, workspace_id, true)
-            .await?;
-        txn.commit().await.internal()?;
-        return Err(YorishiroError::Internal(error.into()));
-    }
-    deletion.commit().await.internal()?;
+        .exec(&txn)
+        .await
+        .internal()?;
+    super::results::clear_failure(&txn, workspace_id, record.id, &record.embedding_sync_token)
+        .await?;
     txn.commit().await.internal()?;
     Ok(())
 }
@@ -116,17 +111,29 @@ async fn check_stamp(
     Ok(())
 }
 
-/// Generates and stores one entity's embedding, checking it against what the workspace already holds.
-async fn sync_embedding(
+/// Resolves the schema definition for an entity snapshot, then generates and stores its embedding, checking it against what the workspace already holds.
+///
+/// Captures the index revision only if the worker attempts to change the entity's vector.
+pub(crate) async fn sync_embedding_for_snapshot(
     conn: &DatabaseConnection,
     workspace_id: Uuid,
     record: &EmbeddingSnapshot,
-    entity_type_def: &EntityTypeDef,
     provider: Option<&dyn EmbeddingProvider>,
     attempt_revision: &mut Option<i64>,
 ) -> Result<EmbeddingWriteOutcome, YorishiroError> {
+    let schema = crate::models::schema_schemas::get_exact_version(
+        conn,
+        workspace_id,
+        record.schema_id,
+        record.schema_version,
+    )
+    .await?;
+    let entity_type_def = crate::models::entity_entities::resolve_entity_type(
+        &schema.definition,
+        &record.entity_type,
+    )?;
     let Some(text) = compose_embedding_text(entity_type_def, &record.data) else {
-        remove_embedding(conn, workspace_id, record).await?;
+        remove_embedding(conn, workspace_id, record, attempt_revision).await?;
         return Ok(EmbeddingWriteOutcome::Noop);
     };
 
@@ -192,15 +199,7 @@ async fn sync_embedding(
         super::results::record_success(conn, workspace_id, Some(record.id), revision).await?;
     }
     if chain.embedding_model.is_none() && written {
-        let dimensions = i32::try_from(provider.dimensions()).map_err(|_| {
-            YorishiroError::Internal(
-                format!(
-                    "provider dimensions {} do not fit in an i32 column",
-                    provider.dimensions()
-                )
-                .into(),
-            )
-        })?;
+        let dimensions = i32::try_from(provider.dimensions()).internal()?;
         crate::models::workspace_workspaces::stamp_embedding_if_missing(
             conn,
             workspace_id,
@@ -218,37 +217,4 @@ async fn sync_embedding(
     } else {
         EmbeddingWriteOutcome::Noop
     })
-}
-
-/// Resolves the schema definition for an entity snapshot and synchronizes its embedding.
-///
-/// Captures the index revision only if the worker attempts to generate a vector.
-pub(crate) async fn sync_embedding_for_snapshot(
-    conn: &DatabaseConnection,
-    workspace_id: Uuid,
-    record: &EmbeddingSnapshot,
-    provider: Option<&dyn EmbeddingProvider>,
-    attempt_revision: &mut Option<i64>,
-) -> Result<EmbeddingWriteOutcome, YorishiroError> {
-    let schema = crate::models::schema_schemas::get_exact_version(
-        conn,
-        workspace_id,
-        record.schema_id,
-        record.schema_version,
-    )
-    .await?;
-    let entity_type_def = crate::models::entity_entities::resolve_entity_type(
-        &schema.definition,
-        &record.entity_type,
-    )?;
-
-    sync_embedding(
-        conn,
-        workspace_id,
-        record,
-        entity_type_def,
-        provider,
-        attempt_revision,
-    )
-    .await
 }

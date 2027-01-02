@@ -631,7 +631,8 @@ async fn restore_candidates(
         .internal()?;
     let ids: Vec<Uuid> = records.iter().map(|(id, _)| *id).collect();
     let histories = history(conn, workspace_id, ids.clone()).await?;
-    let since: BTreeMap<Uuid, DateTime<Utc>> = histories
+    // The latest demotion or dismissal of each record: when it happened and its place in the history.
+    let answers: BTreeMap<Uuid, (DateTime<Utc>, i64)> = histories
         .iter()
         .filter_map(|(id, entries)| {
             entries
@@ -640,24 +641,17 @@ async fn restore_candidates(
                     entry.kind == RetentionEvent::Demoted.as_db_str()
                         || entry.kind == RetentionEvent::Dismissed.as_db_str()
                 })
-                .map(|entry| entry.created_at.with_timezone(&Utc))
-                .reduce(Ord::max)
-                .map(|at| (*id, at))
+                .map(|entry| (entry.created_at.with_timezone(&Utc), entry.seq))
+                .reduce(|a, b| (Ord::max(a.0, b.0), Ord::max(a.1, b.1)))
+                .map(|answer| (*id, answer))
         })
         .collect();
-    let mut reasons = signal_reasons(conn, workspace_id, ids, &since).await?;
+    let mut reasons = signal_reasons(conn, workspace_id, ids, &answers).await?;
     Ok(records
         .into_iter()
         .map(|(entity_id, entity_type)| {
             let entries = histories.get(&entity_id).map_or(&[][..], Vec::as_slice);
-            let last_answer = entries
-                .iter()
-                .rev()
-                .find(|entry| {
-                    entry.kind == RetentionEvent::Demoted.as_db_str()
-                        || entry.kind == RetentionEvent::Dismissed.as_db_str()
-                })
-                .map_or(0, |entry| entry.seq);
+            let last_answer = answers.get(&entity_id).map_or(0, |(_, seq)| *seq);
             let mut all: Vec<String> = entries
                 .iter()
                 .filter(|entry| {
@@ -676,14 +670,15 @@ async fn restore_candidates(
         .collect())
 }
 
-/// Why each record came up again or is affected by a change, each after that record's `since`.
+/// Why each record came up again or is affected by a change, each after that record's latest answer.
 async fn signal_reasons(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
     ids: Vec<Uuid>,
-    since: &BTreeMap<Uuid, DateTime<Utc>>,
+    answers: &BTreeMap<Uuid, (DateTime<Utc>, i64)>,
 ) -> Result<BTreeMap<Uuid, Vec<String>>, YorishiroError> {
-    let newer = |id: &Uuid, at: DateTime<Utc>| since.get(id).is_some_and(|since| at > *since);
+    let newer =
+        |id: &Uuid, at: DateTime<Utc>| answers.get(id).is_some_and(|(since, _)| at > *since);
     let declared = entity_reference_counts::Entity::find()
         .filter(entity_reference_counts::Column::WorkspaceId.eq(workspace_id))
         .filter(entity_reference_counts::Column::EntityId.is_in(ids.clone()))

@@ -38,6 +38,7 @@ case "$PREVIOUS" in
   "$package_name"-*"-${PACKAGE##*-}") ;;
   *) echo "package edition, architecture and format must match: $PREVIOUS" >&2; exit 2 ;;
 esac
+units=(yorishiro.service yorishiro-worker.service yorishiro-jobs.service yorishiro-scheduler.service)
 NET="ysr-sd-$$" APP="ysr-sd-app-$$" PG="ysr-sd-pg-$$"
 SYSTEMD_IMAGE="yorishiro-systemd-test:$$"
 
@@ -115,88 +116,28 @@ if [ "$package_name" = yorishiro-ee ]; then
 fi
 
 # Packaging assertions: the worker unit serves the shared target, and no wrapper is installed.
-execstart=$(docker exec "$APP" bash -c '
-  grep -m1 "^ExecStart=" /lib/systemd/system/yorishiro-worker.service' 2>/dev/null)
-[ "$execstart" = "ExecStart=/usr/bin/yorishiro start --worker=worker-target:shared" ] \
-  && ok "yorishiro-worker.service serves the shared target" \
-  || bad "yorishiro-worker.service has an unexpected ExecStart: $execstart"
-jobs_execstart=$(docker exec "$APP" grep -m1 "^ExecStart=" /lib/systemd/system/yorishiro-jobs.service 2>/dev/null)
-[ "$jobs_execstart" = "ExecStart=/usr/bin/yorishiro start --worker=job-target:shared" ] \
-  && ok "application jobs use a separate consumer" \
-  || bad "unexpected application job consumer: $jobs_execstart"
+for expected in \
+  "yorishiro-worker start --worker=worker-target:shared" \
+  "yorishiro-jobs start --worker=job-target:shared" \
+  "yorishiro-scheduler scheduler"; do
+  read -r unit args <<<"$expected"
+  execstart=$(docker exec "$APP" grep -m1 "^ExecStart=" "/lib/systemd/system/$unit.service" 2>/dev/null)
+  [ "$execstart" = "ExecStart=/usr/bin/yorishiro $args" ] \
+    && ok "$unit.service runs yorishiro $args" \
+    || bad "$unit.service has an unexpected ExecStart: $execstart"
+done
 docker exec "$APP" test ! -e /var/lib/yorishiro/worker-wrapper.sh \
   && ok "no worker wrapper is installed" \
   || bad "a worker wrapper is still installed at /var/lib/yorishiro/worker-wrapper.sh"
-scheduler_execstart=$(docker exec "$APP" bash -c '
-  grep -m1 "^ExecStart=" /lib/systemd/system/yorishiro-scheduler.service' 2>/dev/null)
-echo "$scheduler_execstart" | grep -q '^ExecStart=/usr/bin/yorishiro scheduler$' \
-  && ok "yorishiro-scheduler.service starts the Loco scheduler" \
-  || bad "yorishiro-scheduler.service has an unexpected ExecStart: $scheduler_execstart"
 
 # Verify the sticky state directory protects root-owned files from the service account.
-integrity=$(docker exec "$APP" bash -c '
-  stat -c "%U:%G" /var/lib/yorishiro | grep -q "^root:yorishiro$" && echo "INTEG_OWNER" || echo "INTEG_OWNERFAIL"
-  stat -c "%a" /var/lib/yorishiro | grep -q "^1770$" && echo "INTEG_PERMS" || echo "INTEG_PERMSFAIL"
-  # The package ships no root-owned file in the state directory, so the probes use one the test creates.
-  install -m 0755 -o root -g yorishiro /dev/null /var/lib/yorishiro/root-owned-probe
-  stat -c "%U:%G %a" /var/lib/yorishiro/root-owned-probe > /tmp/probe-meta.bak
-  md5sum /var/lib/yorishiro/root-owned-probe > /tmp/probe-md5.bak
-  cp /var/lib/yorishiro/root-owned-probe /root/root-owned-probe.backup
-  echo "INTEG_BACKED"
-')
-unpriv=$(docker exec --user yorishiro "$APP" bash -c '
-  touch /var/lib/yorishiro/writable-as-yorishiro && echo "UNPRIV_WRITE" || echo "UNPRIV_WRITEFAIL"
-  rm -f /var/lib/yorishiro/root-owned-probe 2>/dev/null || true
-  if [ -f /var/lib/yorishiro/root-owned-probe ]; then
-    echo "UNPRIV_UNRMED"
-  else
-    echo "UNPRIV_GONE"
-  fi
-  # The sticky bit must also block replacing a root-owned target by rename.
-  touch /var/lib/yorishiro/unpriv-tempfile
-  mv -f /var/lib/yorishiro/unpriv-tempfile /var/lib/yorishiro/root-owned-probe 2>/dev/null || true
-  if [ -f /var/lib/yorishiro/root-owned-probe ] \
-     && [ "$(stat -c %U /var/lib/yorishiro/root-owned-probe 2>/dev/null)" = "root" ]; then
-    echo "UNPRIV_MV_INTEGRITY"
-  else
-    echo "UNPRIV_MV_CORRUPT"
-  fi
-  echo "tampered" > /var/lib/yorishiro/root-owned-probe 2>/dev/null && {
-    echo "UNPRIV_REDIRECT_OK"
-  } || echo "UNPRIV_REDIRECT_FAIL"
-')
-# Fail closed if integrity verification or atomic restoration fails.
-restore=$(docker exec "$APP" bash -c '
-  set -e
-  meta=$(stat -c "%U:%G %a" /var/lib/yorishiro/root-owned-probe 2>/dev/null)
-  orig=$(cat /tmp/probe-meta.bak)
-  if [ "$meta" = "$orig" ]; then
-    echo "INTEG_META_INTACT"
-  else
-    echo "INTEG_META_CHANGED"
-  fi
-  cp /root/root-owned-probe.backup /var/lib/yorishiro/root-owned-probe.tmp
-  chown root:root /var/lib/yorishiro/root-owned-probe.tmp
-  chmod 0755 /var/lib/yorishiro/root-owned-probe.tmp
-  mv -f /var/lib/yorishiro/root-owned-probe.tmp /var/lib/yorishiro/root-owned-probe
-  chown root:yorishiro /var/lib/yorishiro/root-owned-probe
-  restored_md5=$(md5sum /var/lib/yorishiro/root-owned-probe | cut -d" " -f1)
-  orig_md5=$(cat /tmp/probe-md5.bak | cut -d" " -f1)
-  restored_meta=$(stat -c "%U:%G %a" /var/lib/yorishiro/root-owned-probe)
-  if [ "$restored_md5" = "$orig_md5" ] && [ "$restored_meta" = "root:yorishiro 755" ]; then
-    echo "INTEG_RESTORED"
-  else
-    echo "INTEG_RESTORE_FAILED"
-  fi
-')
-for marker in INTEG_OWNER INTEG_PERMS; do
-  grep -Fxq -- "$marker" <<<"$integrity" && ok "$marker" || bad "$marker ($integrity)"
-done
-for marker in UNPRIV_WRITE UNPRIV_UNRMED UNPRIV_MV_INTEGRITY UNPRIV_REDIRECT_FAIL; do
-  grep -Fxq -- "$marker" <<<"$unpriv" && ok "$marker" || bad "$marker ($unpriv)"
-done
-for marker in INTEG_META_INTACT INTEG_RESTORED; do
-  grep -Fxq -- "$marker" <<<"$restore" && ok "$marker" || bad "$marker ($restore)"
+state_dir=$(for phase in root unprivileged verify; do
+  user=root
+  [ "$phase" = unprivileged ] && user=yorishiro
+  docker exec -i --user "$user" "$APP" bash -s -- "$phase" <"$REPO/.github/packaging/test-state-dir.sh"
+done)
+for marker in STATEOWNER STATEGRP STATEPERMS PROBEOWNER PROBEPERMS STATEWRITE PROBE_UNRMED_BY_YORISHIRO PROBE_INTACT_AFTER_MV REDIRECTOVERWRITE_FAILED POST_META_INTACT POST_RESTORED; do
+  grep -Fxq -- "$marker" <<<"$state_dir" && ok "$marker" || bad "$marker ($state_dir)"
 done
 
 # Construct an OpenAI-compatible provider without downloading a local model or contacting the endpoint.
@@ -263,92 +204,47 @@ if [ -z "$server_ready" ]; then
   bad "server did not become ready before starting worker"
   dump_logs
   worker_skipped=1
-  worker_assertion_recorded=1
-fi
-
-if [ -z "${worker_skipped:-}" ]; then
-  docker exec "$APP" bash -c '
-    systemctl reset-failed yorishiro-worker
-    systemctl restart yorishiro-worker' >/dev/null 2>&1
-fi
-
-if [ -z "${worker_skipped:-}" ]; then
-  docker exec "$APP" bash -c '
-    systemctl reset-failed yorishiro-jobs
-    systemctl restart yorishiro-jobs' >/dev/null 2>&1
-fi
-
-if [ -z "${worker_skipped:-}" ]; then
-  docker exec "$APP" bash -c '
-    systemctl reset-failed yorishiro-scheduler
-    systemctl restart yorishiro-scheduler' >/dev/null 2>&1
 fi
 
 worker_ready=
 if [ -z "${worker_skipped:-}" ]; then
+  for unit in "${units[@]:1}"; do
+    docker exec "$APP" sh -c 'systemctl reset-failed "$1"; systemctl restart "$1"' sh "$unit" >/dev/null 2>&1
+  done
   for _ in $(seq 1 120); do
     docker exec "$APP" systemctl is-active --quiet yorishiro-worker 2>/dev/null \
       && worker_ready=1
     [ -n "$worker_ready" ] && break
     sleep 3
   done
-fi
-
-if [ -z "${worker_skipped:-}" ] && [ -z "$worker_ready" ]; then
-  bad "worker did not become ready"
-  dump_logs
-  worker_assertion_recorded=1
-fi
-
-state=$(docker exec "$APP" bash -c '
-  echo "active=$(systemctl is-active yorishiro)"
-  echo "worker-active=$(systemctl is-active yorishiro-worker)"
-  echo "jobs-active=$(systemctl is-active yorishiro-jobs)"
-  echo "scheduler-active=$(systemctl is-active yorishiro-scheduler)"
-  echo "enabled=$(systemctl is-enabled yorishiro)"
-  echo "worker-enabled=$(systemctl is-enabled yorishiro-worker)"
-  echo "jobs-enabled=$(systemctl is-enabled yorishiro-jobs)"
-  echo "scheduler-enabled=$(systemctl is-enabled yorishiro-scheduler)"
-  echo "ping=$(curl --noproxy localhost -s -o /dev/null -w %{http_code} http://localhost:5150/_ping)"' 2>&1)
-
-grep -qx 'active=active' <<<"$state" \
-  && ok "the service is active" \
-  || bad "expected active, got: $(grep -o 'active=[a-z-]*' <<<"$state")"
-if [ -n "${worker_skipped:-}" ]; then
-  :
-elif [ -n "${worker_assertion_recorded:-}" ]; then
-  :
-elif grep -qx 'worker-active=active' <<<"$state"; then
-  ok "the worker is active"
-else
-  bad "expected worker active, got: $(grep -o 'worker-active=[a-z-]*' <<<"$state")"
-  dump_logs
-fi
-if [ -z "${worker_skipped:-}" ]; then
-  if grep -qx 'jobs-active=active' <<<"$state"; then
-    ok "the application jobs consumer is active"
-  else
-    bad "expected application jobs consumer active, got: $(grep -o 'jobs-active=[a-z-]*' <<<"$state")"
+  if [ -z "$worker_ready" ]; then
+    bad "worker did not become ready"
     dump_logs
   fi
 fi
-if [ -z "${worker_skipped:-}" ] && grep -qx 'scheduler-active=active' <<<"$state"; then
-  ok "the scheduler is active"
-else
-  [ -n "${worker_skipped:-}" ] || bad "expected scheduler active, got: $(grep -o 'scheduler-active=[a-z-]*' <<<"$state")"
-fi
-grep -qx 'enabled=enabled' <<<"$state" \
-  && ok "the service is enabled" \
-  || bad "expected enabled, got: $(grep -o 'enabled=[a-z-]*' <<<"$state")"
-grep -qx 'worker-enabled=enabled' <<<"$state" \
-  && ok "the worker is enabled" \
-  || bad "expected worker enabled, got: $(grep -o 'worker-enabled=[a-z-]*' <<<"$state")"
-grep -qx 'scheduler-enabled=enabled' <<<"$state" \
-  && ok "the scheduler is enabled" \
-  || bad "expected scheduler enabled, got: $(grep -o 'scheduler-enabled=[a-z-]*' <<<"$state")"
-grep -qx 'jobs-enabled=enabled' <<<"$state" \
-  && ok "the application jobs consumer is enabled" \
-  || bad "expected application jobs consumer enabled, got: $(grep -o 'jobs-enabled=[a-z-]*' <<<"$state")"
+
+state=$(docker exec "$APP" bash -c '
+  for unit; do
+    echo "$unit active=$(systemctl is-active "$unit") enabled=$(systemctl is-enabled "$unit")"
+  done
+  echo "ping=$(curl --noproxy localhost -s -o /dev/null -w %{http_code} http://localhost:5150/_ping)"' sh "${units[@]}" 2>&1)
+
+for unit in "${units[@]}"; do
+  line=$(grep "^$unit " <<<"$state")
+  # Only the server starts when it never became ready, and a worker that did not start is already reported.
+  if [ "$unit" = yorishiro.service ] || { [ -z "${worker_skipped:-}" ] \
+    && { [ "$unit" != yorishiro-worker.service ] || [ -n "$worker_ready" ]; }; }; then
+    if [[ "$line" == *" active=active "* ]]; then
+      ok "$unit is active"
+    else
+      bad "expected $unit active, got: $line"
+      dump_logs
+    fi
+  fi
+  [[ "$line" == *" enabled=enabled" ]] \
+    && ok "$unit is enabled" \
+    || bad "expected $unit enabled, got: $line"
+done
 grep -q 'ping=200' <<<"$state" \
   && ok "it answers /_ping" \
   || { bad "expected 200 from /_ping, got: $(grep -o 'ping=[0-9]*' <<<"$state")"; dump_logs; }
@@ -371,7 +267,6 @@ else
 fi
 
 note "installing the current package stops all running roles before starting any new role"
-units=(yorishiro.service yorishiro-worker.service yorishiro-jobs.service yorishiro-scheduler.service)
 docker exec "$APP" sh -ec '
   cp /etc/yorishiro/production.yaml.example /etc/yorishiro/production.yaml
   # The MCP list settings changed shape; an administrator updates them before upgrading.

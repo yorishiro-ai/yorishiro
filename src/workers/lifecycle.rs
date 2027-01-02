@@ -18,7 +18,7 @@ use crate::workers::target::WorkerTarget;
 const SATURATED: &str = "worker capacity saturated";
 
 /// Waits before each retry of an admission that hit a busy database.
-/// SQLite lock contention clears on its own, and a delivery that gives up leaves its lifecycle in flight.
+/// SQLite lock contention clears on its own, and a delivery that gives up waits for the relay to retry it.
 const CLAIM_RETRY_DELAYS: [std::time::Duration; 3] = [
     std::time::Duration::from_millis(200),
     std::time::Duration::from_millis(500),
@@ -37,11 +37,7 @@ pub(super) enum Start {
 }
 
 impl Start {
-    pub(super) async fn claim(
-        db: &DatabaseConnection,
-        id: Uuid,
-        resources: Vec<serde_json::Value>,
-    ) -> Result<Self, DbErr> {
+    pub(super) async fn claim(db: &DatabaseConnection, id: Uuid) -> Result<Self, DbErr> {
         let mut delays = CLAIM_RETRY_DELAYS.into_iter();
         loop {
             let error = match Entity::start(db, id).await {
@@ -52,8 +48,7 @@ impl Start {
                 .next()
                 .filter(|_| crate::error::is_retryable_database_error(&error))
             else {
-                // The provider marks this delivery failed and will not run it again, so nothing else would ever move its lifecycle out of in-flight.
-                close_failed_delivery(db, id, &error, resources).await;
+                // The lifecycle stays queued or retrying, and the relay retries the delivery the provider marks failed.
                 return Err(error);
             };
             tracing::warn!(
@@ -78,23 +73,6 @@ impl Start {
             Admission::Duplicate { .. } | Admission::NotDue | Admission::Terminal => Self::Skip,
             Admission::Saturated { attempt } => Self::Saturated { attempt },
         }
-    }
-}
-
-/// Marks the lifecycle of a delivery that could not be admitted as failed.
-async fn close_failed_delivery(
-    db: &DatabaseConnection,
-    id: Uuid,
-    error: &DbErr,
-    resources: Vec<serde_json::Value>,
-) {
-    let diagnostic = format!("delivery failed before admission: {error}");
-    if let Err(note) = Entity::fail_unadmitted(db, id, &diagnostic, resources).await {
-        tracing::warn!(
-            lifecycle_id = %id,
-            error = %note,
-            "could not close a delivery that failed before admission"
-        );
     }
 }
 
@@ -168,14 +146,15 @@ where
         .await
         .map_err(|error| message(&error))?
         .ok_or_else(|| loco_rs::Error::Message("the job row is missing".into()))?;
-    let (attempt, heartbeat) = match Start::claim(&ctx.db, id, Vec::new())
+    let (attempt, heartbeat) = match Start::claim(&ctx.db, id)
         .await
         .map_err(|error| message(&error))?
     {
         Start::Running { attempt, heartbeat } => (attempt, heartbeat),
         Start::Skip => return Ok(()),
         Start::Saturated { attempt } => {
-            return defer_and_requeue(ctx, id, attempt, class, workspace_id, &worker_name).await;
+            let why = Requeue::Saturated { attempt };
+            return requeue(ctx, id, class, workspace_id, &worker_name, why).await;
         }
     };
     // Every log line of the attempt carries the job's identifiers.
@@ -201,16 +180,11 @@ where
         }) => {
             // Join the heartbeat before returning the attempt to the queue.
             let _ = heartbeat.await;
-            let deferred = release_for_retry(
-                ctx,
-                id,
-                attempt.number,
-                class,
-                workspace_id,
-                &worker_name,
+            let why = Requeue::Waiting {
+                attempt: attempt.number,
                 delay,
-            )
-            .await;
+            };
+            let deferred = requeue(ctx, id, class, workspace_id, &worker_name, why).await;
             if let Err(error) = &deferred {
                 // The relay republishes only queued or retrying jobs, so a row left running would wait for a lease nobody collects.
                 if let Err(note) = attempt
@@ -261,52 +235,44 @@ where
     }
 }
 
-/// Returns a running attempt to the queue to be retried after `delay`.
-async fn release_for_retry(
-    ctx: &AppContext,
-    id: Uuid,
-    attempt: i32,
-    class: WorkerClass,
-    workspace_id: Uuid,
-    worker_name: &str,
-    delay: std::time::Duration,
-) -> loco_rs::Result<()> {
-    let target = WorkerTarget::for_job(&ctx.db, class, workspace_id)
-        .await
-        .map_err(loco_rs::Error::wrap)?;
-    let tag = super::registry::routing_tag(worker_name, target);
-    let txn = crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
-        .await
-        .map_err(loco_rs::Error::wrap)?;
-    Entity::release_admission_after(&txn, id, attempt, "waiting for reindex chunks", delay)
-        .await
-        .map_err(|error| message(&error))?;
-    crate::models::queue_job_dispatch_outbox::rearm(&txn, id, tag)
-        .await
-        .map_err(|error| message(&error))?;
-    txn.commit().await.map_err(loco_rs::Error::wrap)?;
-    Ok(())
+/// Why a delivery goes back to the queue.
+enum Requeue {
+    /// No capacity admits it yet.
+    Saturated { attempt: Option<i32> },
+    /// The running attempt waits on other work and is retried after `delay`.
+    Waiting {
+        attempt: i32,
+        delay: std::time::Duration,
+    },
 }
 
-async fn defer_and_requeue(
+/// Defers the lifecycle and rearms its dispatch in one transaction.
+async fn requeue(
     ctx: &AppContext,
-    lifecycle_id: Uuid,
-    attempt: Option<i32>,
+    id: Uuid,
     class: WorkerClass,
     workspace_id: Uuid,
     worker_name: &str,
+    why: Requeue,
 ) -> loco_rs::Result<()> {
     let target = WorkerTarget::for_job(&ctx.db, class, workspace_id)
         .await
         .map_err(loco_rs::Error::wrap)?;
+    let tag = super::registry::routing_tag(worker_name, target);
     let txn = crate::models::workspace_workspaces::begin_write_scope(ctx, workspace_id)
         .await
         .map_err(loco_rs::Error::wrap)?;
-    Entity::defer_for_capacity(&txn, lifecycle_id, attempt, SATURATED)
-        .await
-        .map_err(|error| message(&error))?;
-    let tag = super::registry::routing_tag(worker_name, target);
-    crate::models::queue_job_dispatch_outbox::rearm(&txn, lifecycle_id, tag)
+    match why {
+        Requeue::Saturated { attempt } => {
+            Entity::defer_for_capacity(&txn, id, attempt, SATURATED).await
+        }
+        Requeue::Waiting { attempt, delay } => {
+            Entity::release_admission_after(&txn, id, attempt, "waiting for reindex chunks", delay)
+                .await
+        }
+    }
+    .map_err(|error| message(&error))?;
+    crate::models::queue_job_dispatch_outbox::rearm(&txn, id, tag)
         .await
         .map_err(|error| message(&error))?;
     txn.commit().await.map_err(loco_rs::Error::wrap)?;

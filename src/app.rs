@@ -94,8 +94,6 @@ impl Hooks for App {
         let ctx = install_services(ctx)?;
         initializers::queue::install(&ctx);
         ctx.shared_store
-            .insert(crate::data::quotas::default_policy());
-        ctx.shared_store
             .insert(crate::workers::target::default_resolver());
         let settings = crate::data::settings::configured(&ctx)?;
         let tenants: std::sync::Arc<dyn crate::data::tenant_policy::TenantPolicy> =
@@ -408,7 +406,6 @@ pub(crate) fn register_base_tasks(tasks: &mut Tasks) {
 /// Only a process that consumes the queue installs it, in [`connect_workers`].
 fn install_services(ctx: AppContext) -> Result<AppContext> {
     let settings = ctx.config.settings::<crate::data::settings::Settings>()?;
-    initializers::auth::install(&ctx);
     initializers::embedding::install(&ctx, &settings);
     initializers::rate_limit::install(&ctx, &settings);
     ctx.shared_store.insert(settings.timezone);

@@ -8,15 +8,12 @@ use yorishiro::{
 };
 
 use super::create_schema_version;
-use crate::requests::{
-    boot_request,
-    fixtures::{TenantArgs, TestTenant},
-};
+use crate::requests::{boot_request, fixtures::TestTenant};
 
 #[tokio::test]
 async fn deleting_the_latest_archived_schema_version_does_not_reuse_its_number() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let definition =
             json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
@@ -56,7 +53,7 @@ async fn deleting_the_latest_archived_schema_version_does_not_reuse_its_number()
 #[tokio::test]
 async fn archived_schema_deletion_names_every_history_reference() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let definition = json!({"name":"history-blockers", "entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let mut versions = Vec::new();
         for _ in 0..7 {
@@ -102,7 +99,7 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
     use yorishiro::models::{schema_schemas, tenancy};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let definition = json!({"name":"incoming-fork", "entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         let source_body = create_schema_version(&request, &tenant.api_key, &definition).await.parse().unwrap();
         create_schema_version(&request, &tenant.api_key, &definition).await;
@@ -142,7 +139,7 @@ async fn schema_deletion_sees_incoming_forks_outside_the_selected_workspace() {
 #[tokio::test]
 async fn deleting_a_schema_with_several_versions_requires_all_versions() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let definition =
             json!({"name":"many","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});

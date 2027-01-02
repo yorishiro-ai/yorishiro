@@ -1,6 +1,6 @@
 use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use serde_json::{Value, json};
 use std::time::Duration;
 use yorishiro::App;
@@ -15,7 +15,7 @@ where
     Fut: Future<Output = ()>,
 {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let response = call_tool(
             &request,

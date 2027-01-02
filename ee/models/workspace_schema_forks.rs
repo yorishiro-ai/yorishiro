@@ -375,10 +375,6 @@ pub async fn create<C: ConnectionTrait>(
             "choose a schema from another workspace in the same tenant",
         ));
     }
-    let target = crate::models::workspace_workspaces::get_workspace(conn, workspace_id).await?;
-    if target.tenant_id != tenant_id {
-        return Err(YorishiroError::not_found("workspace was not found"));
-    }
     // A single transaction-wide lock makes cycle validation atomic even when two requests try to create opposite edges at the same time.
     crate::db::lock_for_update(conn, "schema-fork-cycle")
         .await
@@ -462,10 +458,7 @@ pub async fn update<C: ConnectionTrait>(
         ));
     }
     let (definition, source_update) = match input.change {
-        ForkChange::Edit(definition) => {
-            validate_definition(&definition)?;
-            (*definition, None)
-        }
+        ForkChange::Edit(definition) => (*definition, None),
         ForkChange::Follow {
             force,
             expected_source_schema_version,
@@ -493,31 +486,17 @@ pub async fn update<C: ConnectionTrait>(
             (parse_definition(source.definition.clone())?, Some(source))
         }
     };
-    let previous_head = (fork.fork_schema_body_id, fork.fork_schema_version);
     let head = insert_fork_head(conn, tenant_id, workspace_id, &definition).await?;
     let head_body_id = head.schema_body_id;
     let mut active: ActiveModel = fork.into();
     active.fork_schema_body_id = ActiveValue::Set(head_body_id);
     active.fork_schema_version = ActiveValue::Set(head.version);
     active.customized = ActiveValue::Set(source_update.is_none());
-    active.updated_at = ActiveValue::Set(crate::data::time::now().into());
     if let Some(source) = source_update {
         active.source_schema_version = ActiveValue::Set(source.version);
         active.source_schema_name = ActiveValue::Set(source.name);
     }
-    let updated = Entity::update_many()
-        .set(active)
-        .filter(Column::Id.eq(fork_id))
-        .filter(Column::ForkSchemaBodyId.eq(previous_head.0))
-        .filter(Column::ForkSchemaVersion.eq(previous_head.1))
-        .exec(conn)
-        .await
-        .internal()?;
-    if updated.rows_affected == 0 {
-        return Err(YorishiroError::conflict(
-            "the schema fork changed since it was read",
-        ));
-    }
+    let row = active.update(conn).await.internal()?;
     fork_heads::ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
         workspace_id: ActiveValue::Set(workspace_id),
@@ -529,7 +508,7 @@ pub async fn update<C: ConnectionTrait>(
     .insert(conn)
     .await
     .internal()?;
-    get(conn, tenant_id, workspace_id, fork_id).await
+    to_record(conn, row).await
 }
 
 pub async fn delete<C: ConnectionTrait>(

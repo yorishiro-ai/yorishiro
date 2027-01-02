@@ -6,7 +6,7 @@ use yorishiro::App;
 use yorishiro::models::schema_schemas;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 async fn mcp_import_rolls_back_prior_records_when_a_later_line_is_invalid() {
@@ -16,7 +16,7 @@ async fn mcp_import_rolls_back_prior_records_when_a_later_line_is_invalid() {
             workspace_id,
             api_key: schema_key,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &schema_key).await;
         let schema_id = Uuid::new_v4();
         let jsonl = format!(

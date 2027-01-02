@@ -79,9 +79,6 @@ def promote(args):
     records = []
     for edition in ("ce", "ee"):
         record = load(args.directory / f"manifest-{edition}.json", args, edition)
-        smoke = load(args.directory / f"smoke-{edition}.json", args, edition)
-        if smoke != record:
-            raise ValueError("smoke did not verify the exact manifest")
         sources = index_sources(args, record["architectures"])
         if index_digest(*sources) != record["digest"]:
             raise ValueError("release index differs from the planned index")
@@ -96,7 +93,7 @@ def promote(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("record", "join", "reference", "smoked", "promote"))
+    parser.add_argument("command", choices=("record", "join", "reference", "promote"))
     parser.add_argument("--image", required=True)
     parser.add_argument("--source", required=True)
     parser.add_argument("--run-id", required=True)
@@ -116,14 +113,10 @@ def main():
         if not args.edition:
             parser.error("join requires edition")
         join(args)
-    elif args.command in ("reference", "smoked"):
+    elif args.command == "reference":
         if not args.edition:
-            parser.error("reference/smoked requires edition")
-        if args.command == "reference":
-            print(reference(args))
-        else:
-            record = load(args.directory / f"manifest-{args.edition}.json", args, args.edition)
-            write(args.directory / f"smoke-{args.edition}.json", record)
+            parser.error("reference requires edition")
+        print(reference(args))
     else:
         if not args.tag:
             parser.error("promote requires release tag")

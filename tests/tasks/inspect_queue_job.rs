@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use loco_rs::app::AppContext;
 use loco_rs::task::Vars;
@@ -78,7 +78,7 @@ async fn inspect_queue_job_reads_an_accepted_job_without_admitting_it() {
             loco_rs::Error::CustomError(StatusCode::NOT_FOUND, _)
         ));
 
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let id = submit_import(&request, &tenant.api_key).await;
         let pending = inspect_output(&ctx, id).await;
         assert_eq!(pending["dispatch_state"], "unconfirmed");

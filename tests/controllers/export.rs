@@ -7,10 +7,7 @@ use yorishiro::{
     models::{_entities::entity_entities::Column, entity_entities},
 };
 
-use crate::requests::{
-    boot_request,
-    fixtures::{TenantArgs, TestTenant},
-};
+use crate::requests::{boot_request, fixtures::TestTenant};
 
 #[tokio::test]
 async fn export_uses_one_postgres_snapshot_across_schema_and_entity_reads() {
@@ -23,7 +20,7 @@ async fn export_uses_one_postgres_snapshot_across_schema_and_entity_reads() {
     }
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let writer = ctx.db.begin().await.unwrap();
         // Pause the real export at its entity read, after it has read the schemas.
         writer.execute_unprepared("LOCK TABLE entity_entities IN ACCESS EXCLUSIVE MODE").await.unwrap();
@@ -76,7 +73,7 @@ async fn export_orders_schema_history_by_version_across_pages_despite_renames() 
     use yorishiro::models::schema_schemas;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let mut ids: Vec<_> = (0..67).map(|_| Uuid::now_v7()).collect();
         ids.sort_by(|a, b| b.cmp(a));
         let body_id = ids[0];
@@ -113,7 +110,7 @@ async fn export_orders_schema_history_by_version_across_pages_despite_renames() 
 #[tokio::test]
 async fn export_pages_all_rows_and_rejects_byte_and_record_overflow() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let response = crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &json!({"name":"bounded-export","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
         let schema_id: Uuid = serde_json::from_value(response["schema"]["schema_id"].clone()).unwrap();
         // Direct write (a): bulk rows with chosen IDs, which no operation allows; the request exercises the normal export endpoint.

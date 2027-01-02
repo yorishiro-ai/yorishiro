@@ -2,96 +2,39 @@
 //!
 //! PostgreSQL takes a session-scoped advisory lock on a detached connection; SQLite relies on the model's transactional writes.
 
-use sea_orm::sqlx::{Connection, PgPool};
+use sea_orm::sqlx::Connection;
 use uuid::Uuid;
 
-/// A guard that holds a session-scoped advisory lock on a workspace for reindex serialization.
+/// Runs `work` while holding the workspace's reindex lock.
 ///
-/// `conn` is detached so returning it to the pool does not release the lock.
-/// `release().await` closes the connection, which ends the session and releases the lock.
-///
-/// `Drop` is only a backstop: it spawns `conn.close()` on the current runtime when there is one.
-pub struct WorkspaceReindexLockGuard {
-    conn: Option<sea_orm::sqlx::PgConnection>,
-}
-
-impl WorkspaceReindexLockGuard {
-    /// A close failure is logged and returned.
-    pub async fn release(mut self) -> Result<(), sea_orm::sqlx::Error> {
-        if let Some(conn) = self.conn.take() {
-            let result = conn.close().await;
-            if let Err(ref e) = result {
-                tracing::error!(error = %e, "failed to close reindex lock connection");
-            }
-            result
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl Drop for WorkspaceReindexLockGuard {
-    fn drop(&mut self) {
-        // Reached only when the caller skipped `release()`.
-        if let Some(conn) = self.conn.take()
-            && let Ok(handle) = tokio::runtime::Handle::try_current()
-        {
-            handle.spawn(async move {
-                let _ = conn.close().await;
-            });
-        }
-    }
-}
-
-/// The advisory lock namespace for reindexes, separate from entity quota locks.
-#[must_use]
-pub fn workspace_reindex_lock_key(workspace_id: Uuid) -> String {
-    format!("embedding-reindex:{workspace_id}")
-}
-
-/// Acquires a session-scoped advisory lock on a workspace for reindex serialization.
-/// Returning the connection to the pool instead would keep the session, and the lock, alive.
-///
-/// Does not time out, because a reindex of a large workspace can legitimately take long.
-/// Log lines before and after acquisition make a wait visible.
-pub async fn acquire_workspace_reindex_lock(
-    pool: PgPool,
-    workspace_id: Uuid,
-) -> Result<WorkspaceReindexLockGuard, sea_orm::sqlx::Error> {
-    // Reindexes serialize with each other, not with entity quota locks during provider calls.
-    let key = workspace_reindex_lock_key(workspace_id);
-    tracing::info!(%key, "waiting for workspace reindex lock");
-
-    let conn = crate::db::postgres_session_lock(&pool, &key, true)
-        .await?
-        .ok_or_else(|| sea_orm::sqlx::Error::Protocol("blocking lock was not acquired".into()))?;
-
-    tracing::info!(%key, "acquired workspace reindex lock");
-
-    Ok(WorkspaceReindexLockGuard { conn: Some(conn) })
-}
-
+/// The lock namespace is separate from entity quota locks, which are not held during provider calls.
+/// It does not time out, because a reindex of a large workspace can legitimately take long, and log lines around the acquisition make a wait visible.
+/// The connection is detached, so closing it, also by dropping a cancelled future, ends the session and releases the lock.
 pub(crate) async fn with_reindex_lock<T>(
     ctx: &loco_rs::app::AppContext,
     workspace_id: Uuid,
     work: impl AsyncFnOnce() -> Result<T, crate::YorishiroError>,
 ) -> Result<T, crate::YorishiroError> {
     let lock = if let Some(pool) = crate::db::reindex_lock_pool(ctx)? {
-        Some(
-            acquire_workspace_reindex_lock(pool, workspace_id)
-                .await
-                .map_err(|err| {
-                    crate::YorishiroError::Internal(
-                        format!("failed to acquire workspace lock: {err}").into(),
-                    )
-                })?,
-        )
+        let key = format!("embedding-reindex:{workspace_id}");
+        tracing::info!(%key, "waiting for workspace reindex lock");
+        let conn = crate::db::postgres_session_lock(&pool, &key, true)
+            .await
+            .map_err(|err| {
+                crate::YorishiroError::Internal(
+                    format!("failed to acquire workspace lock: {err}").into(),
+                )
+            })?;
+        tracing::info!(%key, "acquired workspace reindex lock");
+        conn
     } else {
         None
     };
     let outcome = work().await;
-    if let Some(lock) = lock {
-        let _ = lock.release().await;
+    if let Some(conn) = lock
+        && let Err(error) = conn.close().await
+    {
+        tracing::error!(%error, "failed to close reindex lock connection");
     }
     outcome
 }

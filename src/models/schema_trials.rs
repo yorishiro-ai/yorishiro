@@ -144,15 +144,14 @@ pub(crate) async fn record_for_actor(
 ) -> Result<TrialSummary, YorishiroError> {
     let input = trimmed(input);
     validate(&input)?;
-    let workspace_id =
-        super::iam::access::read_workspace(&ctx.db, actor, Action::RecordEntityReference).await?;
     WorkspaceSession::run(
         ctx,
         actor.clone(),
-        WorkspaceTarget::Workspace(workspace_id),
+        WorkspaceTarget::Permission(Action::RecordEntityReference),
         Some(Action::RecordEntityReference),
         async |session| {
             let txn = session.txn();
+            let workspace_id = session.workspace_id()?;
             if let Some(entity_id) = input.entity_id {
                 require_record(txn, workspace_id, entity_id).await?;
             }
@@ -251,15 +250,14 @@ pub(crate) async fn list_for_actor(
     actor: &crate::models::access_keys::AuthContext,
     query: TrialQuery,
 ) -> Result<Vec<TrialSummary>, YorishiroError> {
-    let workspace_id =
-        super::iam::access::read_workspace(&ctx.db, actor, Action::GetSchema).await?;
     WorkspaceSession::snapshot_read(
         ctx,
         actor.clone(),
-        WorkspaceTarget::Workspace(workspace_id),
+        WorkspaceTarget::Permission(Action::GetSchema),
         Action::GetSchema,
         async |session| {
             let txn = session.txn();
+            let workspace_id = session.workspace_id()?;
             let mut select = Entity::find()
                 .filter(Column::WorkspaceId.eq(workspace_id))
                 .order_by_desc(Column::CreatedAt)
@@ -309,15 +307,14 @@ pub(crate) async fn decide_for_actor(
     reason: String,
 ) -> Result<TrialSummary, YorishiroError> {
     require_text("reason", &reason, MAX_TEXT_CHARS)?;
-    let workspace_id =
-        super::iam::access::read_workspace(&ctx.db, actor, Action::UpdateSchema).await?;
     WorkspaceSession::run(
         ctx,
         actor.clone(),
-        WorkspaceTarget::Workspace(workspace_id),
+        WorkspaceTarget::Permission(Action::UpdateSchema),
         Some(Action::UpdateSchema),
         async |session| {
             let txn = session.txn();
+            let workspace_id = session.workspace_id()?;
             let trial = Entity::find_by_id(trial_id)
                 .filter(Column::WorkspaceId.eq(workspace_id))
                 .one(txn)

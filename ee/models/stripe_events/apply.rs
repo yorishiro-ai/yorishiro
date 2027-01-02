@@ -31,16 +31,9 @@ async fn subscription_change<'a>(
     config: &StripeConfig,
     object: &Value,
     customer_id: &'a str,
-    subscription_id: Option<&str>,
     kind: EventKind,
 ) -> Result<Option<SubscriptionChange<'a>>, YorishiroError> {
     let deleted = matches!(kind, EventKind::SubscriptionDeleted);
-    if !deleted
-        && let Some(subscription_id) = subscription_id
-        && stripe_events::was_canceled(txn, customer_id, subscription_id).await?
-    {
-        return Ok(None);
-    }
     let tenant = tenant_billing::get_by_stripe_customer(txn, customer_id)
         .await?
         .ok_or_else(unlinked_customer)?;
@@ -167,9 +160,7 @@ pub(crate) async fn apply_stripe_event(
         }
         Some(kind) => {
             let customer_id = customer_id.ok_or_else(unlinked_customer)?;
-            let Some(change) =
-                subscription_change(&txn, config, object, customer_id, subscription_id, kind)
-                    .await?
+            let Some(change) = subscription_change(&txn, config, object, customer_id, kind).await?
             else {
                 return Ok(());
             };

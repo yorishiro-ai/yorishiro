@@ -1,5 +1,5 @@
 //! IAM roles: the rename of workload roles (`iam_workload_roles` to `iam_roles`, `access_keys.workload_role_id` to `role_id`),
-//! the policies attached to a role, and the AWS-style trust policy that replaces the pinned issuer, audience and subject.
+//! the policies attached to a role, and the trust policy that replaces the pinned issuer, audience and subject.
 //!
 //! The PostgreSQL foreign-key constraint keeps the name it was created with; it is an internal name that no code reads.
 //! The trust-policy column stays nullable on both backends: SQLite cannot add a NOT NULL column with a computed backfill, and the model refuses a role without one.

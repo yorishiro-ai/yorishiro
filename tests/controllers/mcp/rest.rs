@@ -3,10 +3,7 @@ use crate::controllers::mcp::{
     tool_result_json,
 };
 use crate::requests::fixtures::issue_access_key;
-use crate::requests::{
-    boot_request,
-    fixtures::{TenantArgs, TestTenant},
-};
+use crate::requests::{boot_request, fixtures::TestTenant};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use yorishiro::App;
@@ -68,7 +65,7 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
     boot_request::<App, _, _>(|request, ctx| async move {
         #[cfg(feature = "enterprise")]
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,
@@ -147,7 +144,7 @@ async fn rest_operations_and_mcp_tools_share_names_and_descriptions() {
 #[tokio::test]
 async fn a_null_page_argument_is_absent_for_bridged_tools() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let listed = call_tool(
             &request,
@@ -167,7 +164,7 @@ async fn a_null_page_argument_is_absent_for_bridged_tools() {
 #[tokio::test]
 async fn disable_tenant_over_mcp_reports_an_empty_result() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let result = call_tool(
             &request,
@@ -185,7 +182,7 @@ async fn disable_tenant_over_mcp_reports_an_empty_result() {
 #[tokio::test]
 async fn an_object_result_is_structured_content_and_a_list_stays_text() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = issue_access_key(&ctx, tenant.workspace_id, tenant.owner_id).await;
         let session = initialize(&request, &tenant.api_key).await;
         let identity = call_tool(&request, &session, &key, "get_caller_identity", json!({})).await;
@@ -212,7 +209,7 @@ async fn an_accept_encoding_header_does_not_break_the_bridge() {
         serde_json::json!(true),
     )];
     crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let response = request
             .post("/mcp")

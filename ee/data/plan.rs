@@ -55,29 +55,11 @@ pub enum Plan {
     Team,
 }
 
-/// Internal scheduling priority derived from the tenant's subscription plan.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PriorityTier {
-    Low,
-    Normal,
-    High,
-}
-
 /// Bounded compute policy used by the worker-class resolver.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ComputePolicy {
-    pub priority: PriorityTier,
     pub queue_start_objective_seconds: Option<u32>,
     pub base_official_concurrency: u32,
-    pub burst_ceiling: u32,
-}
-
-/// Operation-time plan caps, never persisted over explicit operator limits.
-#[derive(Clone, Copy)]
-pub(crate) struct PlanCaps {
-    pub(crate) max_workspaces: Option<i32>,
-    pub(crate) default_max_entities: Option<i32>,
 }
 
 impl Plan {
@@ -126,36 +108,30 @@ impl Plan {
         }
     }
 
-    pub(crate) const fn caps(self) -> PlanCaps {
-        match self {
-            Self::Free => PlanCaps {
-                max_workspaces: Some(1),
-                default_max_entities: Some(500),
-            },
-            Self::Pro => PlanCaps {
-                max_workspaces: Some(5),
-                default_max_entities: Some(50_000),
-            },
-            Self::Team => PlanCaps {
-                max_workspaces: None,
-                default_max_entities: None,
-            },
+    /// Operation-time plan caps, never persisted over explicit operator limits.
+    pub(crate) const fn caps(self) -> crate::data::quotas::Quotas {
+        let (workspaces, entities) = match self {
+            Self::Free => (Some(1), Some(500)),
+            Self::Pro => (Some(5), Some(50_000)),
+            Self::Team => (None, None),
+        };
+        crate::data::quotas::Quotas {
+            workspaces,
+            entities,
         }
     }
 
     /// Returns the bounded scheduling policy for this plan.
     #[must_use]
     pub const fn compute_policy(self) -> ComputePolicy {
-        let (priority, queue_start_objective_seconds, base_official_concurrency) = match self {
-            Self::Free => (PriorityTier::Low, None, 1),
-            Self::Pro => (PriorityTier::Normal, Some(60), 4),
-            Self::Team => (PriorityTier::High, Some(15), 8),
+        let (queue_start_objective_seconds, base_official_concurrency) = match self {
+            Self::Free => (None, 1),
+            Self::Pro => (Some(60), 4),
+            Self::Team => (Some(15), 8),
         };
         ComputePolicy {
-            priority,
             queue_start_objective_seconds,
             base_official_concurrency,
-            burst_ceiling: base_official_concurrency + base_official_concurrency.div_ceil(2),
         }
     }
 

@@ -135,7 +135,7 @@ impl Routes {
         self
     }
 
-    /// Marks the operations as available only while the edition allows them; their MCP tools must be gated by the tool policy.
+    /// Marks the operations whose MCP tools are served only while the tool policy serves gated tools.
     #[must_use]
     pub const fn gated(mut self) -> Self {
         self.gated = true;

@@ -56,7 +56,6 @@ pub struct PendingDispatch {
     pub queue_name: Option<String>,
     pub tags: Option<Vec<String>>,
     pub workspace_id: Option<Uuid>,
-    pub priority: Option<i32>,
 }
 
 impl TryFrom<(Model, lifecycle::Model)> for PendingDispatch {
@@ -79,7 +78,6 @@ impl TryFrom<(Model, lifecycle::Model)> for PendingDispatch {
             queue_name: row.queue_name,
             tags,
             workspace_id: row.workspace_id,
-            priority: row.priority,
         })
     }
 }

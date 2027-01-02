@@ -276,11 +276,7 @@ pub(crate) async fn select_workspace(
     let evaluation = IamEvaluation::load(&txn, actor).await?;
     let workspaces = evaluation.workspace_ids(action).await?;
     txn.commit().await.internal()?;
-    match workspaces.as_slice() {
-        [workspace] => Ok(*workspace),
-        [] => Err(YorishiroError::WorkspaceAccessDenied),
-        _ => Err(YorishiroError::WorkspaceSelectionRequired { workspaces }),
-    }
+    only_workspace(workspaces)
 }
 
 /// The one workspace a read applies to: the selected one when the caller may read it, else the only one the caller may read.
@@ -382,10 +378,7 @@ pub(crate) async fn simulate_principal_policy(
     }
     let effective =
         crate::models::iam_policies::Model::effective_for_user(&txn, tenant_id, user_id).await?;
-    let policies = effective
-        .iter()
-        .map(|policy| policy.parse(tenant_id))
-        .collect::<Result<Vec<Policy>, _>>()?;
+    let (policies, names) = parse_named(effective, tenant_id)?;
     let evaluation = Policy::simulate(&policies, tenant_id, action, target);
     txn.commit().await.internal()?;
     Ok(SimulatePrincipalPolicyResponse {
@@ -393,9 +386,23 @@ pub(crate) async fn simulate_principal_policy(
         matched_policies: evaluation
             .matched
             .into_iter()
-            .map(|index| effective[index].name.clone())
+            .map(|index| names[index].clone())
             .collect(),
     })
+}
+
+/// Parses the effective policies, keeping each name at the same position as its document.
+fn parse_named(
+    records: Vec<crate::models::iam_policies::EffectivePolicy>,
+    tenant_id: Uuid,
+) -> Result<(Vec<crate::models::iam::policy::Policy>, Vec<String>), YorishiroError> {
+    let mut policies = Vec::with_capacity(records.len());
+    let mut names = Vec::with_capacity(records.len());
+    for record in records {
+        policies.push(record.parse(tenant_id)?);
+        names.push(record.name);
+    }
+    Ok((policies, names))
 }
 
 impl<'a> IamEvaluation<'a> {
@@ -484,12 +491,8 @@ impl<'a> IamEvaluation<'a> {
         crate::db::lock_tenant_membership_shared(txn, actor.tenant_id)
             .await
             .internal()?;
-        let current = crate::models::access_keys::Model::current_context(txn, actor).await?;
-        let key = crate::models::access_keys::Entity::find_by_id(current.access_key_id)
-            .one(txn)
-            .await
-            .internal()?
-            .ok_or(YorishiroError::Unauthenticated)?;
+        let (key, current) =
+            crate::models::access_keys::Model::current_key_context(txn, actor).await?;
         if let Some(role_id) = key.role_id {
             let role = crate::models::iam_roles::Entity::find_by_id(role_id)
                 .one(txn)
@@ -503,16 +506,15 @@ impl<'a> IamEvaluation<'a> {
                 |tenant, _| tenant == role.tenant_id,
             )?];
             let mut policy_names = vec![format!("IAM role {role_id}")];
-            for policy in crate::models::iam_policies::Model::effective_for_role(
+            let attached = crate::models::iam_policies::Model::effective_for_role(
                 txn,
                 current.tenant_id,
                 role_id,
             )
-            .await?
-            {
-                policies.push(policy.parse(current.tenant_id)?);
-                policy_names.push(policy.name);
-            }
+            .await?;
+            let (attached, names) = parse_named(attached, current.tenant_id)?;
+            policies.extend(attached);
+            policy_names.extend(names);
             return Ok(Self {
                 txn,
                 current,
@@ -530,12 +532,7 @@ impl<'a> IamEvaluation<'a> {
             crate::models::iam_policies::Model::effective_for_user(txn, current.tenant_id, user_id)
                 .await?
         };
-        let mut policies = Vec::with_capacity(effective.len());
-        let mut policy_names = Vec::with_capacity(effective.len());
-        for policy in effective {
-            policies.push(policy.parse(current.tenant_id)?);
-            policy_names.push(policy.name);
-        }
+        let (policies, policy_names) = parse_named(effective, current.tenant_id)?;
         Ok(Self {
             txn,
             current,
@@ -617,7 +614,9 @@ impl<'a> IamEvaluation<'a> {
                 tenant_id,
                 workspace_id,
             } if tenant_id == self.current.tenant_id => {
+                // A selected workspace equals the target here, and `current_context` already checked its owner.
                 if !tenant_owns_workspace
+                    && self.current.workspace_id.is_none()
                     && crate::models::workspace_workspaces::get_workspace_tenant(
                         self.txn,
                         workspace_id,
@@ -698,7 +697,8 @@ pub async fn identity(
     actor: &AuthContext,
 ) -> Result<AccessIdentity, YorishiroError> {
     use sea_orm::EntityTrait;
-    let current = crate::models::access_keys::Model::current_context(conn, actor).await?;
+    let (key, current) =
+        crate::models::access_keys::Model::current_key_context(conn, actor).await?;
     let workspace = if let Some(workspace_id) = current.workspace_id {
         Some(
             crate::models::workspace_workspaces::Entity::find_by_id(workspace_id)
@@ -712,11 +712,6 @@ pub async fn identity(
         None
     };
     let tenant = crate::models::tenant_tenants::Model::find_by_id(conn, current.tenant_id).await?;
-    let key = crate::models::access_keys::Entity::find_by_id(current.access_key_id)
-        .one(conn)
-        .await
-        .internal()?
-        .ok_or(YorishiroError::Unauthenticated)?;
     let tenant_root = key.has_root_principal(conn).await?;
     let yrn = if let Some(user_id) = current.user_id {
         crate::models::user_users::Entity::find_by_id(user_id)

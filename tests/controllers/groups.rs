@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use yorishiro::App;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 
 #[expect(
     clippy::future_not_send,
@@ -29,7 +29,7 @@ async fn create_user(request: &loco_rs::TestServer, auth: &str, name: &str) -> S
 )]
 async fn groups_have_case_insensitive_names_members_and_policies() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         let created = request
@@ -210,7 +210,7 @@ async fn groups_have_case_insensitive_names_members_and_policies() {
 #[tokio::test]
 async fn group_tag_updates_preserve_the_group_identity() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         let create = || {
@@ -289,7 +289,7 @@ async fn group_tag_updates_preserve_the_group_identity() {
 #[tokio::test]
 async fn group_listings_page_by_limit_and_offset() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         for name in ["alpha", "bravo", "charlie"] {
@@ -322,7 +322,7 @@ async fn group_listings_page_by_limit_and_offset() {
 #[tokio::test]
 async fn a_list_without_a_limit_returns_every_row() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         for n in 0..230 {

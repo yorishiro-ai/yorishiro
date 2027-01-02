@@ -9,7 +9,7 @@ Run commands from the repository root, or use `make -C /path/to/repo <target>`.
 | `make test-sqlite` | Full suite; `EDITION=ce` selects community, and `ee` is the default | SQLite |
 | `make test-valkey` | Valkey queue tests; override the default Compose endpoint with `VALKEY_URL`, only with a disposable instance: the tests run `FLUSHDB` on it | SQLite + Valkey |
 | `make test-postgres` | Full suite; request tests use disposable databases | PostgreSQL |
-| `make check-ce` | `cargo check --locked --no-default-features --features community --workspace` | CE |
+| `make check-ce` | `cargo check --locked --no-default-features --workspace` | CE |
 | `make check-ee` | `cargo check --locked --features enterprise --workspace` | EE |
 | `make clippy-ce` | Strict Clippy for every CE target, including tests | CE |
 | `make clippy-ee` | Strict Clippy for every EE target, including tests | EE |
@@ -91,7 +91,7 @@ Keep items private or crate-visible unless production callers or integration tes
 Do not add test-only seams to production code.
 To replace a dispatcher, insert an `Arc<dyn Trait>` into `AppContext::shared_store` as production code does.
 
-`tests/` builds without the enterprise feature (`--no-default-features --features community`).
+`tests/` builds without the enterprise feature (`--no-default-features`).
 A module that needs `ee/` is declared with `#[cfg(feature = "enterprise")]`, and a test that asserts an enterprise-only behaviour is gated the same way.
 
 ## Lints and rust-analyzer

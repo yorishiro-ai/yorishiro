@@ -13,9 +13,6 @@ mod write;
 pub use failure::EmbeddingFailure;
 pub use indexes::maintain_workspace_indexes;
 pub(crate) use lock::with_reindex_lock;
-pub use lock::{
-    WorkspaceReindexLockGuard, acquire_workspace_reindex_lock, workspace_reindex_lock_key,
-};
 pub use recovery::{FailedEmbeddingsPage, RetryFailedEmbeddings};
 pub(crate) use recovery::{list_failures_for_actor, retry_failures_for_actor};
 pub use reindex::{ReindexFailure, ReindexOutcome, reindex_workspace};

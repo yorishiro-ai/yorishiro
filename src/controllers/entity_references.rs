@@ -4,7 +4,6 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
@@ -29,9 +28,7 @@ async fn record_references(
 async fn get_entity_reference_summary(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
 ) -> Result<Json<ReferenceSummary>, ApiError> {
     Ok(Json(
         entity_reference_counts::summary_for_actor(&ctx, &actor, entity_id).await?,

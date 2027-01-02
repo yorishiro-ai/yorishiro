@@ -88,20 +88,12 @@ pub(crate) trait WorkspaceEmbeddingResolver: Send + Sync {
         workspace_id: Uuid,
     ) -> Result<Option<EmbeddingMetadata>, YorishiroError>;
 
-    /// The overrides of several workspaces at once; a resolver that stores them batches the lookup.
+    /// The overrides of several workspaces in one lookup.
     async fn metadata_many(
         &self,
         ctx: &AppContext,
         workspace_ids: &[Uuid],
-    ) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError> {
-        let mut resolved = BTreeMap::new();
-        for workspace_id in workspace_ids {
-            if let Some(metadata) = self.metadata(ctx, *workspace_id).await? {
-                resolved.insert(*workspace_id, metadata);
-            }
-        }
-        Ok(resolved)
-    }
+    ) -> Result<BTreeMap<Uuid, EmbeddingMetadata>, YorishiroError>;
 }
 
 /// The workspace override on the deployment provider, when an edition supplies one.

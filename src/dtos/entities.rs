@@ -78,8 +78,9 @@ pub(crate) struct PatchEntityParams {
     pub(crate) expected_updated_at: Option<DateTime<Utc>>,
 }
 
+/// The filters `list_entities` and `list_entity_page` share.
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct ListEntitiesParams {
+pub struct EntityListFilter {
     pub entity_type: Option<String>,
     /// JSON-encoded containment filter, e.g. `{"status":"active"}`.
     #[schemars(extend("x-yorishiro-json-query" = true))]
@@ -89,7 +90,7 @@ pub struct ListEntitiesParams {
     #[schemars(with = "Option<i32>")]
     pub schema_version: Option<i32>,
     /// Omit the entity data from each result.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "bool_or_text")]
     pub omit_data: bool,
     /// Top-level data field containing a date. Requires `due_on_or_before`.
     pub due_date_field: Option<String>,
@@ -99,6 +100,17 @@ pub struct ListEntitiesParams {
     pub order_by: Option<entity_entities::EntityOrderBy>,
     /// `desc` (default, newest first) or `asc`.
     pub order: Option<entity_entities::SortDirection>,
+}
+
+/// A flattened query string reaches serde as text, so a boolean may arrive quoted.
+fn bool_or_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(crate::dtos::common::number_or_text(deserializer)?.unwrap_or_default())
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ListEntitiesParams {
+    #[serde(flatten)]
+    pub list: EntityListFilter,
     #[serde(flatten)]
     pub page: crate::dtos::common::PageParams,
 }
@@ -106,25 +118,8 @@ pub struct ListEntitiesParams {
 /// The filters of `list_entities` with a cursor instead of an offset, so a caller can read a large listing in pages and learn its size.
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ListEntityPageParams {
-    pub entity_type: Option<String>,
-    /// JSON-encoded containment filter, e.g. `{"status":"active"}`.
-    #[schemars(extend("x-yorishiro-json-query" = true))]
-    pub filter: Option<String>,
-    /// Restricts results to entities stored at this schema version.
-    #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
-    #[schemars(with = "Option<i32>")]
-    pub schema_version: Option<i32>,
-    /// Omit the entity data from each result.
-    #[serde(default)]
-    pub omit_data: bool,
-    /// Top-level data field containing a date. Requires `due_on_or_before`.
-    pub due_date_field: Option<String>,
-    /// Include dates on or before this day (YYYY-MM-DD). Requires `due_date_field`.
-    pub due_on_or_before: Option<chrono::NaiveDate>,
-    /// The timestamp to sort by: `created_at` (default) or `updated_at`.
-    pub order_by: Option<entity_entities::EntityOrderBy>,
-    /// `desc` (default, newest first) or `asc`.
-    pub order: Option<entity_entities::SortDirection>,
+    #[serde(flatten)]
+    pub list: EntityListFilter,
     /// Page size, from 1 to 500 (default 50).
     #[serde(default, deserialize_with = "crate::dtos::common::number_or_text")]
     #[schemars(with = "Option<i64>")]
@@ -152,22 +147,19 @@ impl TryFrom<ListEntityPageParams> for entity_entities::ListEntitiesQuery {
     type Error = crate::YorishiroError;
 
     fn try_from(params: ListEntityPageParams) -> Result<Self, Self::Error> {
-        let order_by = params.order_by.unwrap_or_default();
-        let direction = params.order.unwrap_or_default();
+        let order_by = params.list.order_by.unwrap_or_default();
+        let direction = params.list.order.unwrap_or_default();
         let after = params
             .cursor
             .as_deref()
             .map(|cursor| entity_entities::EntityCursor::decode(cursor, order_by, direction))
             .transpose()?;
         let mut query: Self = ListEntitiesParams {
-            entity_type: params.entity_type,
-            filter: params.filter,
-            schema_version: params.schema_version,
-            omit_data: params.omit_data,
-            due_date_field: params.due_date_field,
-            due_on_or_before: params.due_on_or_before,
-            order_by: Some(order_by),
-            order: Some(direction),
+            list: EntityListFilter {
+                order_by: Some(order_by),
+                order: Some(direction),
+                ..params.list
+            },
             page: crate::dtos::common::PageParams::default(),
         }
         .try_into()?;
@@ -190,7 +182,8 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
     type Error = crate::YorishiroError;
 
     fn try_from(params: ListEntitiesParams) -> Result<Self, Self::Error> {
-        let due = match (params.due_date_field, params.due_on_or_before) {
+        let filter = params.list;
+        let due = match (filter.due_date_field, filter.due_on_or_before) {
             (None, None) => None,
             (Some(field), Some(date)) if !field.trim().is_empty() => Some((field, date)),
             _ => {
@@ -201,14 +194,14 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
             }
         };
         Ok(Self {
-            entity_type: params.entity_type,
-            filter: crate::dtos::common::parse_filter_param(params.filter)?,
-            schema_version: params.schema_version,
-            omit_data: params.omit_data,
+            entity_type: filter.entity_type,
+            filter: crate::dtos::common::parse_filter_param(filter.filter)?,
+            schema_version: filter.schema_version,
+            omit_data: filter.omit_data,
             due,
             page: params.page.into(),
-            order_by: params.order_by.unwrap_or_default(),
-            direction: params.order.unwrap_or_default(),
+            order_by: filter.order_by.unwrap_or_default(),
+            direction: filter.order.unwrap_or_default(),
             after: None,
         })
     }
@@ -250,20 +243,11 @@ pub(crate) struct BulkPatchRequest {
     pub(crate) patch: serde_json::Map<String, Value>,
 }
 
-/// One record and the merge patch for its own data.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EntityPatchItem {
-    pub(crate) entity_id: Uuid,
-    /// JSON Merge Patch applied to this record's data.
-    pub(crate) patch: serde_json::Map<String, Value>,
-}
-
 /// A different patch for each of up to 100 records.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PatchEachRequest {
-    pub(crate) patches: Vec<EntityPatchItem>,
+    pub(crate) patches: Vec<entity_entities::EntityPatch>,
 }
 
 /// What a per-record patch wrote and what it did not.

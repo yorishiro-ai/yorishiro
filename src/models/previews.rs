@@ -3,16 +3,11 @@
 //! Each preview runs the real operation inside a savepoint and always rolls it back, so it refuses exactly what the operation refuses and counts exactly what it would touch.
 
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
-    TransactionTrait,
+    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait,
 };
 use uuid::Uuid;
 
-use super::iam::{
-    access::{WorkspaceTarget, permits_iam_action},
-    policy::{Action, Resource},
-    session::WorkspaceSession,
-};
+use super::iam::{access::WorkspaceTarget, policy::Action, session::WorkspaceSession};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::{entity_entities, entity_versions};
 use crate::models::access_keys::AuthContext;
@@ -68,27 +63,6 @@ fn refusal(error: YorishiroError) -> Result<String, YorishiroError> {
     }
 }
 
-async fn allowed(
-    ctx: &loco_rs::app::AppContext,
-    actor: &AuthContext,
-    workspace_id: Uuid,
-    action: Action,
-) -> Result<bool, YorishiroError> {
-    let txn: DatabaseTransaction = crate::db::begin_write(&ctx.db).await.internal()?;
-    let permitted = permits_iam_action(
-        &txn,
-        actor,
-        action,
-        Resource::Workspace {
-            tenant_id: actor.tenant_id,
-            workspace_id,
-        },
-    )
-    .await?;
-    txn.commit().await.internal()?;
-    Ok(permitted)
-}
-
 fn blocked(permitted: bool, refused: Option<String>) -> Option<String> {
     if permitted {
         refused
@@ -129,7 +103,7 @@ pub(crate) async fn entity_deletion_for_actor(
     actor: &AuthContext,
     entity_id: Uuid,
 ) -> Result<EntityDeletionPreview, YorishiroError> {
-    let (mut preview, workspace_id) = WorkspaceSession::run(
+    WorkspaceSession::run(
         ctx,
         actor.clone(),
         WorkspaceTarget::Entity(entity_id),
@@ -151,24 +125,18 @@ pub(crate) async fn entity_deletion_for_actor(
                 refused.is_none() && !record_exists(&savepoint, workspace_id, entity_id).await?;
             let versions_kept = versions_of(&savepoint, workspace_id, entity_id).await?;
             savepoint.rollback().await.internal()?;
-            Ok((
-                EntityDeletionPreview {
-                    entity_id,
-                    permanent,
-                    relations_removed,
-                    versions_kept,
-                    can_delete: false,
-                    blocked_reason: refused,
-                },
-                workspace_id,
-            ))
+            let blocked_reason = blocked(session.permits(Action::DeleteEntity).await?, refused);
+            Ok(EntityDeletionPreview {
+                entity_id,
+                permanent,
+                relations_removed,
+                versions_kept,
+                can_delete: blocked_reason.is_none(),
+                blocked_reason,
+            })
         },
     )
-    .await?;
-    let permitted = allowed(ctx, actor, workspace_id, Action::DeleteEntity).await?;
-    preview.blocked_reason = blocked(permitted, preview.blocked_reason);
-    preview.can_delete = preview.blocked_reason.is_none();
-    Ok(preview)
+    .await
 }
 
 pub(crate) async fn version_deletion_for_actor(
@@ -177,7 +145,7 @@ pub(crate) async fn version_deletion_for_actor(
     entity_id: Uuid,
     version: i32,
 ) -> Result<VersionDeletionPreview, YorishiroError> {
-    let (mut preview, workspace_id) = WorkspaceSession::run(
+    WorkspaceSession::run(
         ctx,
         actor.clone(),
         WorkspaceTarget::Entity(entity_id),
@@ -202,24 +170,19 @@ pub(crate) async fn version_deletion_for_actor(
             let versions_remaining = versions_of(&savepoint, workspace_id, entity_id).await?;
             let entity_removed = !record_exists(&savepoint, workspace_id, entity_id).await?;
             savepoint.rollback().await.internal()?;
-            Ok((
-                VersionDeletionPreview {
-                    entity_id,
-                    version,
-                    versions_remaining,
-                    entity_removed,
-                    can_delete: false,
-                    blocked_reason: refused,
-                },
-                workspace_id,
-            ))
+            let permitted = session.permits(Action::DeleteEntityVersion).await?;
+            let blocked_reason = blocked(permitted, refused);
+            Ok(VersionDeletionPreview {
+                entity_id,
+                version,
+                versions_remaining,
+                entity_removed,
+                can_delete: blocked_reason.is_none(),
+                blocked_reason,
+            })
         },
     )
-    .await?;
-    let permitted = allowed(ctx, actor, workspace_id, Action::DeleteEntityVersion).await?;
-    preview.blocked_reason = blocked(permitted, preview.blocked_reason);
-    preview.can_delete = preview.blocked_reason.is_none();
-    Ok(preview)
+    .await
 }
 
 pub(crate) async fn undo_for_actor(
@@ -227,7 +190,7 @@ pub(crate) async fn undo_for_actor(
     actor: &AuthContext,
     job_id: Uuid,
 ) -> Result<UndoPreview, YorishiroError> {
-    let (mut preview, workspace_id) = WorkspaceSession::run(
+    WorkspaceSession::run(
         ctx,
         actor.clone(),
         WorkspaceTarget::SnapshotJob(job_id, Action::GetMigrationJob),
@@ -256,12 +219,11 @@ pub(crate) async fn undo_for_actor(
                 }
                 Err(error) => preview.blocked_reason = Some(refusal(error)?),
             }
-            Ok((preview, workspace_id))
+            let permitted = session.permits(Action::UndoMigrationJob).await?;
+            preview.blocked_reason = blocked(permitted, preview.blocked_reason);
+            preview.can_undo = preview.blocked_reason.is_none();
+            Ok(preview)
         },
     )
-    .await?;
-    let permitted = allowed(ctx, actor, workspace_id, Action::UndoMigrationJob).await?;
-    preview.blocked_reason = blocked(permitted, preview.blocked_reason);
-    preview.can_undo = preview.blocked_reason.is_none();
-    Ok(preview)
+    .await
 }

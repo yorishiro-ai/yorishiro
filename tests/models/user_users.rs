@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use yorishiro::App;
 use yorishiro::models::{access_keys, tenant_memberships, user_users};
@@ -9,7 +9,7 @@ const NEW_PASSWORD: &str = "new-root-password-123";
 #[tokio::test]
 async fn root_reset_keeps_issued_keys_and_fences_verified_old_password() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let before = user_users::Entity::find_by_id(tenant.owner_id)
             .one(&ctx.db)
             .await
@@ -105,7 +105,7 @@ async fn postgres_root_reset_fences_login_waiting_with_verified_old_password() {
     boot_request::<App, _, _>(|request, ctx| async move {
         use sea_orm::{QuerySelect, TransactionTrait};
 
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let row_lock = ctx.db.begin().await.unwrap();
         let before = user_users::Entity::find_by_id(tenant.owner_id)
             .lock_exclusive()
@@ -158,7 +158,7 @@ async fn root_reset_gives_a_passwordless_root_its_first_password() {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         // Direct write (c): an SSO root has no password, and no community operation creates one.
         user_users::ActiveModel {
             id: Set(tenant.owner_id),

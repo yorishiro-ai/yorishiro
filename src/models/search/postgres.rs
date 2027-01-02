@@ -1,10 +1,10 @@
 //! PostgreSQL candidate retrieval: the workspace HNSW index selects candidates and the distance is the original full-precision cosine distance.
 
-use super::{ANN_CANDIDATE_LIMIT, Excluded, SearchQuery, SearchRow, join_embedding, scoped_search};
+use super::{ANN_CANDIDATE_LIMIT, Excluded, SearchQuery, SearchRow, entity_scope, join_embedding};
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::entity_embeddings::{PGVECTOR_HNSW_VECTOR_MAX_DIMS, hnsw_halfvec_dimensions};
 use sea_orm::sea_query::{
-    Alias, Expr, ExprTrait, Func, JoinType, Order, SelectStatement,
+    Alias, Expr, ExprTrait, Func, Order, SelectStatement,
     extension::postgres::{PgBinOper, PgExpr},
 };
 use sea_orm::{ConnectionTrait, FromQueryResult, TransactionSession, TransactionTrait};
@@ -105,12 +105,8 @@ async fn count_excluded(
 /// The workspace's live records in scope that hold an embedding of the query's width.
 fn embedded_scope(workspace_id: Uuid, dimensions: usize, query: &SearchQuery) -> SelectStatement {
     let embedding = Expr::col((Alias::new("ee"), Alias::new("embedding")));
-    let mut select = scoped_search(workspace_id, query);
-    join_embedding(
-        &mut select,
-        crate::models::entity_embeddings::TABLE,
-        JoinType::InnerJoin,
-    );
+    let mut select = entity_scope(workspace_id, query);
+    join_embedding(&mut select);
     select.and_where(Expr::col((Alias::new("ee"), Alias::new("workspace_id"))).eq(workspace_id));
     // A literal typmod and dimension predicate match workspace partial expression indexes.
     select.and_where(

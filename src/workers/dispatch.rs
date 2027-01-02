@@ -93,7 +93,7 @@ pub(crate) async fn recover_pending_while(
         .map_err(loco_rs::Error::wrap)?;
     // Bound provider pressure while letting unrelated deliveries pass a slow publish.
     let keep_running = &keep_running;
-    stream::iter(pending).for_each_concurrent(timing.publish_concurrency, |id| async move {
+    stream::iter(pending).for_each_concurrent(timing.publish_concurrency.get(), |id| async move {
         if !keep_running() {
             return;
         }
@@ -166,9 +166,9 @@ async fn retry_orphaned_deliveries(
         return Ok(());
     };
     let older_than = (crate::data::time::now()
-        - chrono::Duration::seconds(i64::from(timing.orphaned_grace_seconds)))
+        - chrono::Duration::seconds(i64::from(timing.orphaned_grace_seconds.get())))
     .fixed_offset();
-    let deliveries = Entity::orphaned_deliveries(db, older_than, timing.orphaned_batch)
+    let deliveries = Entity::orphaned_deliveries(db, older_than, timing.orphaned_batch.get())
         .await
         .map_err(loco_rs::Error::wrap)?;
     for (lifecycle_id, provider_job_id) in deliveries {
@@ -223,8 +223,7 @@ async fn enqueue_pending(
             row.queue_name.clone(),
             row.payload.clone(),
             row.tags.clone(),
-            row.priority
-                .or_else(|| Some(crate::workers::queue::priority(row.worker_class))),
+            Some(crate::workers::queue::priority(row.worker_class)),
         )
         .await
         .map_err(loco_rs::Error::wrap)?
@@ -299,20 +298,14 @@ async fn dispatch_to_target(
         (None, None, None)
     };
 
-    let payload = match spec.dispatch_payload {
-        serde_json::Value::Object(mut fields) => {
-            fields.insert(
-                "lifecycle_id".into(),
-                serde_json::Value::String(lifecycle_id.to_string()),
-            );
-            fields.insert(
-                "workspace_id".into(),
-                serde_json::Value::String(spec.workspace_id.to_string()),
-            );
-            serde_json::Value::Object(fields)
-        }
-        value => value,
-    };
+    // The outbox reads its workspace from the payload, and not every argument type carries one.
+    let mut payload = spec.dispatch_payload;
+    if let serde_json::Value::Object(fields) = &mut payload {
+        fields.insert(
+            "workspace_id".into(),
+            serde_json::Value::String(spec.workspace_id.to_string()),
+        );
+    }
     let mut owned_txn = None;
     let txn = match caller_txn {
         Some(txn) => txn,

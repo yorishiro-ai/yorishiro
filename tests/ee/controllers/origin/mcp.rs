@@ -7,7 +7,7 @@ use yorishiro::edition::ee::controllers::middleware::edition::LicenceState;
 use yorishiro::models::schema_schemas;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
+use crate::requests::fixtures::{TestTenant, issue_access_key};
 
 /// A server instance is retained by rmcp for the whole session.
 #[tokio::test]
@@ -18,7 +18,7 @@ async fn mcp_origin_tools_disappear_with_rest_when_same_session_licence_state_is
             workspace_id,
             owner_id,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let key = issue_access_key(&ctx, workspace_id, owner_id).await;
         let session = initialize(&request, &key).await;
 
@@ -82,7 +82,7 @@ async fn origin_mcp_tools_enforce_scope_and_commit_the_merge() {
             workspace_id,
             owner_id,
             api_key: schema_key,
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let administrator =
             crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant_id).await;
         let read_key = issue_access_key(&ctx, workspace_id, administrator).await;
@@ -218,7 +218,7 @@ async fn list_upstream_changes_pages_by_limit_and_offset() {
             workspace_id,
             owner_id,
             api_key: schema_key,
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let library_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant_id, owner_id).await;
         // A workspace has one schema, so each changed schema sits in its own workspace.

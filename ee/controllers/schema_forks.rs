@@ -10,7 +10,6 @@ use crate::models::iam::policy::Action;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 use crate::edition::ee::dtos::schema_forks::{EditForkRequest, FollowForkRequest};
 use crate::edition::ee::models::workspace_schema_forks as model;
@@ -28,7 +27,7 @@ async fn list(
 async fn get(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
+    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath>,
 ) -> Result<Json<model::ForkRecord>, ApiError> {
     Ok(Json(model::get_for_actor(&ctx, actor, fork_id).await?))
 }
@@ -49,7 +48,7 @@ async fn create(
 async fn update(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
+    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath>,
     Json(input): Json<EditForkRequest>,
 ) -> Result<Json<model::ForkRecord>, ApiError> {
     let input = model::UpdateInput {
@@ -64,7 +63,7 @@ async fn update(
 async fn follow(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
+    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath>,
     Json(input): Json<FollowForkRequest>,
 ) -> Result<Json<model::ForkRecord>, ApiError> {
     let input = model::UpdateInput {
@@ -82,7 +81,7 @@ async fn follow(
 async fn delete(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath<Uuid>>,
+    Path(crate::dtos::common::ForkIdPath { fork_id }): Path<crate::dtos::common::ForkIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     model::delete_for_actor(&ctx, actor, fork_id).await?;
     Ok(axum::response::NoContent)
@@ -90,6 +89,7 @@ async fn delete(
 
 pub fn routes() -> Routes {
     Routes::new()
+        .gated()
         .tag("enterprise")
         .prefix("api/schema-forks")
         .add(

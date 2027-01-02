@@ -4,7 +4,7 @@ use crate::models::_entities::access_keys::Column;
 
 use super::{
     ActiveModel, ActiveModelTrait, ActiveValue, AuthContext, ColumnTrait, CreatedAccessKey,
-    CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity, EntityTrait, Model,
+    CreatedTenantAccessKey, CredentialKind, DatabaseConnection, Entity, EntityTrait,
     PaginatorTrait, QueryFilter, ResultExt, SessionSource, Uuid, YorishiroError, hash_key,
 };
 
@@ -129,8 +129,6 @@ impl Entity {
             resource_tags,
             crate::models::resource_tags::Keys::Exact,
         )?;
-        crate::models::iam::access::require_key_attribution(&txn, issuer.tenant_id, issuer.user_id)
-            .await?;
         crate::models::iam::access::require_iam_action(
             &txn,
             issuer,
@@ -143,7 +141,8 @@ impl Entity {
         let Some(user_id) = issuer.user_id else {
             return Err(long_term_requires_iam_user());
         };
-        if Model::is_root_credential(&txn, issuer.access_key_id).await? {
+        if crate::models::iam_tenant_roots::Model::contains(&txn, issuer.tenant_id, user_id).await?
+        {
             return Err(long_term_requires_iam_user());
         }
         let count = Self::find()

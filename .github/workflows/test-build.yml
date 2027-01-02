@@ -30,7 +30,7 @@ jobs:
           tool: cargo-llvm-cov@0.9.4
       - name: Build and archive the native test harness and CLI
         run: |
-          case "$EDITION" in ce) features=community ;; ee) features=enterprise ;; *) exit 1 ;; esac
+          case "$EDITION" in ce) features= ;; ee) features=enterprise ;; *) exit 1 ;; esac
           coverage_env=$(cargo llvm-cov show-env --sh --no-cfg-coverage)
           eval "$coverage_env"
           cargo test --locked --no-default-features --features "$features" --test mod \

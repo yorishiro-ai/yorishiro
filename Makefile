@@ -5,7 +5,7 @@ DATABASE_URL ?= postgres://yorishiro:yorishiro@localhost:15432/yorishiro
 TEST_COMPOSE := docker compose -f tests/docker-compose.yaml
 # Select the edition for the test targets.
 EDITION ?= ee
-TEST_FEATURES = $(if $(filter ce,$(EDITION)),--no-default-features --features community,--features enterprise)
+TEST_FEATURES = $(if $(filter ce,$(EDITION)),--no-default-features,--features enterprise)
 # Override BUILD_TOOL to compare standalone builds and tests with another Cargo-compatible tool.
 BUILD_TOOL ?= cargo
 TEST_RUN = $(if $(TEST_BINARY),$(TEST_BINARY),CARGO_TARGET_DIR="$(TEST_TARGET_DIR)" $(BUILD_TOOL) test --locked --workspace $(TEST_FEATURES))
@@ -29,7 +29,7 @@ test-postgres test-sqlite test-licence test-valkey: export RUST_BACKTRACE ?= 1
 check: check-ce
 
 check-ce: patch-check
-	cargo check --locked --no-default-features --features community --workspace
+	cargo check --locked --no-default-features --workspace
 
 check-ee: patch-check
 	cargo check --locked --features enterprise --workspace
@@ -43,7 +43,7 @@ analyzer-native: patch-check
 clippy: clippy-ce
 
 clippy-ce: patch-check
-	cargo clippy --locked --no-default-features --features community --workspace --all-targets -- -D warnings
+	cargo clippy --locked --no-default-features --workspace --all-targets -- -D warnings
 
 clippy-ee: patch-check
 	cargo clippy --locked --workspace --all-targets --features enterprise -- -D warnings
@@ -111,7 +111,7 @@ build: build-ce
 # Loco commands below run the executable at Cargo's target path.
 build-loco-cli: private override BUILD_TOOL = cargo
 build-ce build-loco-cli: patch-check
-	$(BUILD_TOOL) build --locked --no-default-features --features community --workspace
+	$(BUILD_TOOL) build --locked --no-default-features --workspace
 
 build-ee: patch-check
 	$(BUILD_TOOL) build --locked --features enterprise --workspace

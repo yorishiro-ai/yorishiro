@@ -1,6 +1,6 @@
 use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 async fn provider_settings_reject_invalid_base_urls_before_saving() {
@@ -8,7 +8,7 @@ async fn provider_settings_reject_invalid_base_urls_before_saving() {
         &[("settings.http_timeouts.provider_check_seconds", 1.into())],
         |request, ctx| async move {
             crate::requests::require_licence(&ctx);
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let auth = format!("Bearer {}", tenant.api_key);
             for (path, mut body) in [(
                 "/api/workspace/embedding-provider",
@@ -73,7 +73,7 @@ async fn document_prefix_revision_contract() {
     use yorishiro::models::workspace_workspaces;
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let read = || workspace_workspaces::Entity::find_by_id(setup.workspace_id).one(&ctx.db);
         let initial = read().await.unwrap().unwrap();
         let (_, provider, _) = crate::http_stub::keyword_provider(768).await;
@@ -134,7 +134,7 @@ async fn document_prefix_revision_contract() {
 async fn embedding_key_set_get_and_clear_round_trip() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let (_, provider, _) = crate::http_stub::keyword_provider(1536).await;
 
         let missing = request
@@ -213,7 +213,7 @@ async fn embedding_key_set_get_and_clear_round_trip() {
 async fn a_non_http_base_url_is_refused() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         for bad_url in [
             "file:///etc/passwd",
@@ -249,7 +249,7 @@ async fn a_dimension_mismatch_against_the_workspace_stamp_stores_and_triggers_re
         stamp_provider,
         |request, ctx| async move {
             crate::requests::require_licence(&ctx);
-            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let setup = TestTenant::new(&request, &ctx).await;
             crate::requests::jobs::embedded_notes(&request, &ctx, &setup, &["alpha"]).await;
 
             let (_, provider, _) = crate::http_stub::keyword_provider(1024).await;
@@ -301,7 +301,7 @@ async fn set_accepts_arbitrary_positive_widths_without_creating_tables() {
 
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let (_, provider, _) = crate::http_stub::keyword_provider(3072).await;
 
         let refused = request
@@ -408,7 +408,7 @@ pub(crate) async fn provider_tools_keep_secrets_private_and_match_rest(
 ) {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let tool = |action: &str| format!("{action}_workspace_{kind}_provider");
         let saved = call_tool(
@@ -492,7 +492,7 @@ async fn stored_api_keys_are_sealed_and_removed_with_the_tenant() {
 
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let stub = crate::http_stub::HttpStub::start(axum::Router::new().route(
             "/embeddings",

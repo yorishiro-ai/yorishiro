@@ -51,6 +51,7 @@ async fn delete_worker_class(
 
 pub fn routes() -> Routes {
     Routes::new()
+        .gated()
         .tag("enterprise")
         .prefix("api/workspace")
         .add(

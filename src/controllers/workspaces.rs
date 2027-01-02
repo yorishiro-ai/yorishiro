@@ -4,7 +4,6 @@ use crate::controllers::Created;
 use axum::Json;
 use axum::extract::{Path, State};
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
@@ -32,14 +31,14 @@ async fn create_workspace(
 ) -> Result<Created<WorkspaceRecord>, ApiError> {
     let workspace = tenancy::create_workspace_in_context(&ctx, &auth, body).await?;
     Ok(Created(
-        WorkspaceRecord::try_from(workspace)?.present(&ctx).await,
+        WorkspaceRecord::try_from(workspace)?.present(&ctx).await?,
     ))
 }
 
 async fn get_workspace(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
 ) -> Result<Json<WorkspaceDetail>, ApiError> {
     Ok(Json(
         workspace_workspaces::detail_for_actor(&ctx, &actor, workspace_id).await?,
@@ -49,21 +48,21 @@ async fn get_workspace(
 async fn update_workspace(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
     Json(body): Json<crate::dtos::workspaces::UpdateWorkspaceRequest>,
 ) -> Result<Json<WorkspaceRecord>, ApiError> {
     Ok(Json(
         workspace_workspaces::update_as(&ctx.db, &actor, workspace_id, body)
             .await?
             .present(&ctx)
-            .await,
+            .await?,
     ))
 }
 
 async fn get_workspace_versioning(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
 ) -> Result<Json<WorkspaceVersioningRecord>, ApiError> {
     Ok(Json(
         workspace_workspaces::versioning_for_actor(&ctx, &actor, workspace_id).await?,
@@ -73,7 +72,7 @@ async fn get_workspace_versioning(
 async fn put_workspace_versioning(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
     Json(body): Json<PutWorkspaceVersioningRequest>,
 ) -> Result<Json<WorkspaceVersioningRecord>, ApiError> {
     Ok(Json(
@@ -85,7 +84,7 @@ async fn put_workspace_versioning(
 pub(crate) async fn delete_workspace(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
-    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     tenancy::delete_workspace_as(&ctx.db, &auth, workspace_id).await?;
     Ok(axum::response::NoContent)
@@ -94,7 +93,7 @@ pub(crate) async fn delete_workspace(
 async fn preview_workspace_deletion(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
 ) -> Result<Json<crate::dtos::workspaces::WorkspaceDeletionPreview>, ApiError> {
     Ok(Json(
         workspace_workspaces::deletion_preview_for_actor(&ctx, &actor, workspace_id).await?,
@@ -167,7 +166,7 @@ pub fn routes() -> Routes {
 async fn observe_inbox(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath<Uuid>>,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
     Json(query): Json<workspace_workspaces::inbox::InboxQuery>,
 ) -> Result<Json<workspace_workspaces::inbox::Inbox>, ApiError> {
     Ok(Json(

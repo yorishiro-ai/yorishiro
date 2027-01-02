@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 #[cfg(feature = "enterprise")]
 use sea_orm::{ColumnTrait, QueryFilter};
 use uuid::Uuid;
@@ -17,7 +17,7 @@ async fn lists_due_entities_without_data_over_rest_and_mcp() {
     use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema = json!({
             "name": "review",
@@ -105,7 +105,7 @@ async fn entity_update_uses_its_exact_schema_version_after_a_new_version_is_crea
     use serde_json::json;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema = |name, field_type| {
             json!({
@@ -156,7 +156,7 @@ async fn entity_plan_quota_expires_but_manual_limit_remains() {
     use yorishiro::edition::ee::controllers::middleware::edition::{LicenceClaims, LicenceState};
     let overrides = [("initializers.plan_policy_enabled", "true".into())];
     crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let definition = serde_json::from_value(serde_json::json!({
             "name":"quota-note", "entity_types":{"note":{"fields":{"title":{"type":"string"}}}}
         })).unwrap();
@@ -208,7 +208,7 @@ async fn entity_plan_quota_expires_but_manual_limit_remains() {
 )]
 async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         request
             .put(&format!(
                 "/api/workspaces/{}/versioning",
@@ -219,22 +219,17 @@ async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
             .await
             .assert_status_ok();
 
-        let definition = serde_json::from_value(serde_json::json!({
-            "name": "note",
-            "entity_types": {
-                "note": { "fields": { "title": { "type": "string", "required": true } } }
-            }
-        }))
-        .expect("parse definition");
-        schema_schemas::create_schema(
-            &ctx.db,
-            setup.tenant_id,
-            setup.workspace_id,
-            definition,
-            schema_schemas::SchemaOrigin::Inherit,
+        create_stored_schema(
+            &ctx,
+            &setup,
+            serde_json::json!({
+                "name": "note",
+                "entity_types": {
+                    "note": { "fields": { "title": { "type": "string", "required": true } } }
+                }
+            }),
         )
-        .await
-        .expect("create schema");
+        .await;
 
         let survivor = crate::requests::fixtures::insert_entity(
             &ctx.db,
@@ -337,7 +332,7 @@ async fn undo_restores_live_entities_and_counts_a_delete_marker_as_missing() {
 #[tokio::test]
 async fn undo_an_unknown_job_is_refused() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         let response = request
             .post(&format!("/api/migration-jobs/{}:undo", Uuid::new_v4()))
@@ -360,7 +355,7 @@ async fn rest_and_mcp_list_entities_apply_json_filter_before_pagination() {
     use super::mcp::{call_tool, initialize, tool_result_json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -463,7 +458,7 @@ async fn entity_writes_enforce_date_format_and_allow_legacy_correction() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -539,21 +534,11 @@ async fn entity_update_refuses_a_stale_expected_updated_at() {
     use axum::http::StatusCode;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let definition = serde_json::from_value(serde_json::json!({
+        let setup = TestTenant::new(&request, &ctx).await;
+        create_stored_schema(&ctx, &setup, serde_json::json!({
             "name": "note",
             "entity_types": { "note": { "fields": { "title": { "type": "string" } } } }
-        }))
-        .expect("parse definition");
-        schema_schemas::create_schema(
-            &ctx.db,
-            setup.tenant_id,
-            setup.workspace_id,
-            definition,
-            schema_schemas::SchemaOrigin::Inherit,
-        )
-        .await
-        .expect("create schema");
+        })).await;
 
         let record = crate::requests::fixtures::create_entity(&request, &format!("Bearer {}", setup.api_key), &serde_json::json!({ "entity_type": "note", "data": { "title": "first" } })).await;
         let id = record["entity_id"].as_str().unwrap().to_owned();
@@ -628,7 +613,7 @@ async fn sqlite_write_contention_is_a_retryable_service_unavailable() {
         if ctx.db.get_database_backend() != sea_orm::DatabaseBackend::Sqlite {
             return;
         }
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -670,7 +655,7 @@ async fn update_keeps_stored_undeclared_keys_but_rejects_new_ones() {
     use yorishiro::models::_entities::entity_entities::{Column, Entity};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         let definition = serde_json::from_value(json!({
             "name": "note",
@@ -727,7 +712,7 @@ async fn a_bulk_patch_writes_every_selected_record() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema = json!({"name":"bulk","entity_types":{"note":{"fields":{"title":{"type":"string"},"tag":{"type":"string"}}}}});
         crate::requests::fixtures::create_schema(&request, &auth, &schema).await;
@@ -811,7 +796,7 @@ async fn list_entity_page_reads_in_cursor_order_with_an_optional_total() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -949,7 +934,7 @@ async fn patch_each_entity_writes_every_record_it_can_and_reports_the_rest() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -1080,7 +1065,7 @@ async fn a_record_the_caller_may_not_read_is_indistinguishable_from_a_missing_on
     };
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -1159,7 +1144,7 @@ async fn provenance_rises_only_with_a_check_and_a_draft_names_what_it_drops() {
 
     boot_request::<App, _, _>(|request, ctx| async move {
         use crate::requests::fixtures;
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default())
+        let tenant = TestTenant::new(&request, &ctx)
             .await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
@@ -1247,4 +1232,21 @@ async fn provenance_rises_only_with_a_check_and_a_draft_names_what_it_drops() {
         assert!(row.get("lapsed_quotes").is_none(), "{row}");
     })
     .await;
+}
+
+/// Stores `definition` as a schema of the tenant's workspace through the model.
+async fn create_stored_schema(
+    ctx: &loco_rs::app::AppContext,
+    tenant: &TestTenant,
+    definition: serde_json::Value,
+) {
+    schema_schemas::create_schema(
+        &ctx.db,
+        tenant.tenant_id,
+        tenant.workspace_id,
+        serde_json::from_value(definition).expect("parse definition"),
+        schema_schemas::SchemaOrigin::Inherit,
+    )
+    .await
+    .expect("create schema");
 }

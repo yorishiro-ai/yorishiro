@@ -60,26 +60,9 @@ impl From<crate::models::compute_nodes::Model> for NodeState {
     }
 }
 
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct ChunkWork {
-    pub chunk_id: Uuid,
-    pub attempt: i32,
-    pub model: String,
-    pub dimensions: usize,
-    pub document_prefix: String,
-    pub inputs: Vec<ChunkInput>,
-}
-
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct ChunkPath {
     pub chunk_id: Uuid,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct ChunkInput {
-    pub entity_id: Uuid,
-    pub sync_token: String,
-    pub text: String,
 }
 
 #[derive(Deserialize, JsonSchema)]

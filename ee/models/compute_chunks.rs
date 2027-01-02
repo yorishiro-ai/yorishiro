@@ -5,7 +5,6 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, QueryTrait, Set,
 };
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::{OptionExt, ResultExt, YorishiroError};
@@ -44,14 +43,9 @@ pub use self::publish::*;
 const MAX_REINDEX_NODE_ATTEMPTS: i32 = 3;
 
 fn permits_node_attempt(chunk: &Model, node_id: Uuid) -> bool {
-    !is_reindex(chunk)
-        || (chunk.claim_attempt < MAX_REINDEX_NODE_ATTEMPTS
-            && (chunk.status != ChunkStatus::Failed.as_db_str()
-                || chunk.claimed_node_id != Some(node_id)))
-}
-
-fn is_reindex(chunk: &Model) -> bool {
-    chunk.split.get("revision").is_some()
+    chunk.claim_attempt < MAX_REINDEX_NODE_ATTEMPTS
+        && (chunk.status != ChunkStatus::Failed.as_db_str()
+            || chunk.claimed_node_id != Some(node_id))
 }
 
 async fn admit(

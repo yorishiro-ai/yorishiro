@@ -1,6 +1,6 @@
 //! MCP tools backed by explicitly selected REST operations.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use aide::{openapi::OpenApi, transform::TransformOperation};
 use axum::{
@@ -19,7 +19,7 @@ use rmcp::{
 use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
-use super::{McpToolPolicy, YorishiroMcpServer};
+use super::YorishiroMcpServer;
 use crate::controllers::extractors::{AuthenticationFailure, InvalidAuthParameters};
 use crate::controllers::middleware::access_log;
 use crate::error::mcp_internal;
@@ -42,12 +42,12 @@ pub(crate) fn document_tool<'a>(
 pub(super) fn tools(
     api: &OpenApi,
     router: &Router,
-    policy: &dyn McpToolPolicy,
-) -> loco_rs::Result<ToolRouter<YorishiroMcpServer>> {
+) -> loco_rs::Result<(ToolRouter<YorishiroMcpServer>, HashSet<String>)> {
     let document = serde_json::to_value(api).map_err(loco_rs::Error::wrap)?;
     let mut tools = ToolRouter::new();
+    let mut gated = HashSet::new();
     let Some(paths) = document["paths"].as_object() else {
-        return Ok(tools);
+        return Ok((tools, gated));
     };
     for (path, routes) in paths {
         for (method, operation) in routes.as_object().into_iter().flatten() {
@@ -62,15 +62,15 @@ pub(super) fn tools(
                 "delete" => Method::DELETE,
                 _ => return Err(invalid_operation(name, "unsupported HTTP method")),
             };
-            // A gated route is bridged only when the MCP policy can withhold its tool too.
-            let ungated_tool = operation["x-yorishiro-gated"] == true && !policy.gates(name);
+            if operation["x-yorishiro-gated"] == true {
+                gated.insert(name.to_owned());
+            }
             if !path.starts_with("/api/")
                 || !operation["security"].as_array().is_some_and(|security| {
                     security
                         .iter()
                         .any(|requirement| requirement.get("session_bearer").is_some())
                 })
-                || ungated_tool
                 || tools.map.contains_key(name)
             {
                 return Err(invalid_operation(name, "unsafe or duplicate operation"));
@@ -85,7 +85,7 @@ pub(super) fn tools(
             )?);
         }
     }
-    Ok(tools)
+    Ok((tools, gated))
 }
 
 fn invalid_operation(name: &str, reason: &str) -> loco_rs::Error {
@@ -288,13 +288,6 @@ impl RestOperation {
             .extensions
             .get::<Parts>()
             .ok_or_else(|| ErrorData::invalid_request("HTTP request required", None))?;
-        if super::auth::extract_credential(&parts.headers).is_none() {
-            access_log::denied();
-            return Err(ErrorData::invalid_request(
-                "missing or malformed Authorization header",
-                None,
-            ));
-        }
         let mut arguments = Value::Object(context.arguments.unwrap_or_default());
         // REST treats a null query value as absent, so drop it before validation.
         if let Value::Object(fields) = &mut arguments {
@@ -416,13 +409,7 @@ impl RestOperation {
         };
         let mut request = builder.body(body).map_err(mcp_internal)?;
         request.extensions_mut().insert(super::McpRestRequest);
-        if let Some(id) = access_log::request_id(&parts.extensions) {
-            request.headers_mut().insert(
-                "x-request-id",
-                header::HeaderValue::from_str(id).map_err(mcp_internal)?,
-            );
-        }
-        // The inner request carries its own framing, encoding and request id; every other header (including any a custom Authenticator reads) must look like the original.
+        // The inner request carries its own framing and encoding; every other header must look like the original.
         for (name, value) in &parts.headers {
             if matches!(
                 *name,
@@ -433,8 +420,7 @@ impl RestOperation {
                     | header::CONNECTION
                     | header::COOKIE
                     | header::ACCEPT_ENCODING
-            ) || name.as_str() == "x-request-id"
-            {
+            ) {
                 continue;
             }
             request.headers_mut().append(name.clone(), value.clone());
