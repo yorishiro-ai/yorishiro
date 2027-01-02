@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use yorishiro::models::api_events::{Entity, Model};
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 async fn events_of(ctx: &loco_rs::app::AppContext, request_id: &str) -> Vec<Model> {
     Entity::find()
@@ -24,7 +24,7 @@ async fn root_key(ctx: &loco_rs::app::AppContext, tenant: &TestTenant) -> String
 #[tokio::test]
 async fn a_read_and_a_write_record_who_when_where_what_and_the_outcome() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
 
         request
@@ -114,7 +114,7 @@ async fn calls_with_no_resolvable_tenant_are_not_stored() {
 #[tokio::test]
 async fn refused_keys_and_sign_ins_are_filed_under_the_tenant_they_name() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let (key_id, _) = tenant.api_key.split_once('_').unwrap();
         request
             .get("/api/workspaces")
@@ -154,7 +154,7 @@ async fn refused_keys_and_sign_ins_are_filed_under_the_tenant_they_name() {
 #[tokio::test]
 async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = root_key(&ctx, &tenant).await;
         let session = crate::controllers::mcp::initialize(&request, &tenant.api_key).await;
         let called = request
@@ -202,7 +202,7 @@ async fn mcp_calls_leave_the_envelope_and_the_tool_call() {
 #[tokio::test]
 async fn mcp_prompt_discovery_records_outcomes_without_prompt_arguments() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = root_key(&ctx, &tenant).await;
         let session = crate::controllers::mcp::initialize(&request, &key).await;
         for (id, method, params, outcome) in [
@@ -257,7 +257,7 @@ async fn mcp_public_protocol_requests_are_audited() {
     use crate::controllers::mcp::rpc_body;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
         let initialized = request.post("/mcp")
             .add_header("Accept", "application/json, text/event-stream")
@@ -316,7 +316,7 @@ async fn mcp_entity_access_can_be_filtered_by_entity_id() {
     use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = root_key(&ctx, &tenant).await;
         let bearer = format!("Bearer {key}");
         crate::requests::fixtures::create_schema(
@@ -395,8 +395,8 @@ async fn the_trail_is_listed_by_policy_and_only_for_the_callers_tenant() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
+        let other = TestTenant::new(&request, &ctx).await;
         let administrator =
             crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
                 .await;
@@ -478,7 +478,7 @@ async fn the_trail_is_listed_by_policy_and_only_for_the_callers_tenant() {
 #[tokio::test]
 async fn a_background_job_is_followed_from_its_request_to_its_end() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         request
             .get("/api/workspaces")
             .add_header(
@@ -551,7 +551,7 @@ async fn a_background_job_is_followed_from_its_request_to_its_end() {
 #[tokio::test]
 async fn the_trail_can_be_filtered_by_a_resource_and_a_correlation() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
         let group = request
             .post("/api/groups")
@@ -598,7 +598,7 @@ async fn iam_writes_keep_ids_without_names_or_policy_documents() {
     use crate::requests::fixtures::policy_document;
 
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = root_key(&ctx, &tenant).await;
         let bearer = format!("Bearer {key}");
         let document = policy_document("Allow", &["iam:ListGroups"], &["*".to_owned()]);
@@ -652,7 +652,7 @@ async fn iam_writes_keep_ids_without_names_or_policy_documents() {
 #[tokio::test]
 async fn the_trail_keeps_identifiers_and_paging_but_never_content() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
         request
             .get(&format!(
@@ -704,7 +704,7 @@ async fn the_trail_keeps_identifiers_and_paging_but_never_content() {
 #[tokio::test]
 async fn a_failure_records_its_code_and_a_description_that_repeats_no_input() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let missing = uuid::Uuid::new_v4();
         request
             .get(&format!("/api/migration-jobs/{missing}"))
@@ -751,7 +751,7 @@ async fn a_failure_records_its_code_and_a_description_that_repeats_no_input() {
 #[tokio::test]
 async fn a_failed_import_names_its_error_code_in_the_job_row() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let accepted = request
             .post("/api/import-jobs")
             .add_header("Authorization", format!("Bearer {}", tenant.api_key))
@@ -795,7 +795,7 @@ async fn audit_survives_disabled_logging_and_request_ids() {
             ("server.middlewares.request_id.enable", json!(false)),
         ],
         |request, ctx| async move {
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let key = root_key(&ctx, &tenant).await;
             let bearer = format!("Bearer {key}");
 
@@ -873,7 +873,7 @@ async fn audit_survives_disabled_logging_and_request_ids() {
 #[tokio::test]
 async fn changes_can_be_found_by_the_id_of_what_changed() {
     boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let bearer = format!("Bearer {}", root_key(&ctx, &tenant).await);
         let schema = crate::requests::fixtures::create_schema(
             &request,

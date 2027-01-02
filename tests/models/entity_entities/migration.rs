@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use yorishiro::App;
 use yorishiro::models::{entity_entities, schema_schemas};
 
@@ -10,7 +10,7 @@ use yorishiro::models::{entity_entities, schema_schemas};
 )]
 async fn migration_diagnostics_inspect_each_stored_body_and_nested_required_fields() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let fixture = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let fixture = TestTenant::new(&request, &ctx).await;
         let fields = serde_json::json!({
             "title": {"type":"string", "required":true},
             "category": {"type":"string"},

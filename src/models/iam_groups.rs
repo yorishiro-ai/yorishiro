@@ -71,9 +71,6 @@ impl Model {
             Self::find(txn, actor.tenant_id, id)
                 .await?
                 .or_not_found("IAM group was not found")?;
-            crate::db::lock_tenant_membership(txn, actor.tenant_id)
-                .await
-                .internal()?;
             let members =
                 crate::models::iam_group_memberships::Model::count(txn, actor.tenant_id, id).await?;
             let policies =
@@ -183,9 +180,6 @@ impl Model {
         tenant_id: Uuid,
         id: Uuid,
     ) -> Result<bool, YorishiroError> {
-        crate::db::lock_tenant_membership(txn, tenant_id)
-            .await
-            .internal()?;
         Ok(Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::Id.eq(id))

@@ -6,7 +6,7 @@ use yorishiro::App;
 use yorishiro::models::system_maintenance::{self, MaintenanceMode};
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 fn assert_drain_conflict(error: loco_rs::Error, expected: &str) {
     let loco_rs::Error::CustomError(StatusCode::CONFLICT, detail) = error else {
@@ -35,7 +35,7 @@ async fn cutover_drain_status_waits_for_accepted_jobs() {
         system_maintenance::set(&ctx.db, MaintenanceMode::Off, 30, None)
             .await
             .unwrap();
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let accepted = request
             .post("/api/import-jobs")

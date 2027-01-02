@@ -1,4 +1,4 @@
-//! AWS Signature Version 4 verification for REST requests.
+//! Signature Version 4 verification for REST requests.
 //!
 //! The client signs with the secret it was issued, and the server recomputes
 //! the signature from the stored ciphertext's plaintext. Only the headers the
@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use crate::error::YorishiroError;
 
 const ALGORITHM: &str = "AWS4-HMAC-SHA256";
-/// Requests outside this window are rejected, as in AWS (15 minutes).
+/// Requests outside this window are rejected (15 minutes).
 const MAX_CLOCK_SKEW_SECONDS: i64 = 15 * 60;
 
 /// The parts of a request that a signature covers.
@@ -199,7 +199,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
             == 0
 }
 
-/// Percent-encodes every byte except the unreserved set, as AWS canonicalization requires.
+/// Percent-encodes every byte except the unreserved set, as Signature Version 4 canonicalization requires.
 fn uri_encode(value: &str, encode_slash: bool) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {

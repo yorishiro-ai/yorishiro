@@ -1,16 +1,12 @@
 //! The authentication guard every entry point (REST, MCP) resolves a request through.
 //!
 //! Persistence of keys lives on `models::access_keys`; this module turns a presented credential into an [`AuthContext`] for one tenant and, when selected, one workspace.
-//! [`Authenticator`] is the seam an edition replaces, so a new authenticated entry point must go through it rather than calling `Entity::authenticate` directly.
-
-use crate::error::OptionExt;
-use std::sync::Arc;
+//! A new authenticated entry point goes through [`RequestAuth`] rather than calling `Entity::authenticate_for_app` directly.
 
 use axum::http::HeaderMap;
 use axum::http::header;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use loco_rs::app::AppContext;
-use loco_rs::prelude::async_trait;
 
 use crate::error::YorishiroError;
 use crate::models::access_keys::{AuthContext, Entity, PresentedCredential, WORKSPACE_HEADER};
@@ -56,10 +52,6 @@ pub(crate) fn web_session_cookie(headers: &HeaderMap) -> Option<PresentedCredent
     let secret = sessions.next()?;
     if secret.is_empty() || sessions.next().is_some() {
         return None;
-    }
-    // Sessions issued before the unified credential keep their own prefix until they expire.
-    if secret.starts_with("YSWS") {
-        return Some(PresentedCredential::WebSession(secret));
     }
     Some(PresentedCredential::Bearer(secret))
 }
@@ -130,9 +122,6 @@ pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredent
         return Some(PresentedCredential::SigV4(full));
     }
     if scheme.eq_ignore_ascii_case("bearer") {
-        if value.starts_with("YSRA") {
-            return Some(PresentedCredential::RestOAuth(value));
-        }
         return (!value.is_empty()).then_some(PresentedCredential::Bearer(value));
     }
     if !scheme.eq_ignore_ascii_case("basic") {
@@ -150,10 +139,10 @@ pub(crate) fn extract_credential(headers: &HeaderMap) -> Option<PresentedCredent
 ///
 /// A caller without an HTTP request in hand passes no method or URI, and a credential that needs them (a signed request) is then rejected.
 #[derive(Clone, Copy)]
-pub struct PresentedRequest<'a> {
-    pub method: Option<&'a axum::http::Method>,
-    pub uri: Option<&'a axum::http::Uri>,
-    pub headers: &'a [(String, String)],
+pub(crate) struct PresentedRequest<'a> {
+    pub(crate) method: Option<&'a axum::http::Method>,
+    pub(crate) uri: Option<&'a axum::http::Uri>,
+    pub(crate) headers: &'a [(String, String)],
 }
 
 impl<'a> PresentedRequest<'a> {
@@ -165,30 +154,6 @@ impl<'a> PresentedRequest<'a> {
         }
     }
 }
-
-/// A seam: a deployment can replace this rule (a key issued by an external identity system, for example) without touching the routes that call it.
-///
-/// `DefaultAuthenticator` is the behaviour of every deployment that does not replace it.
-///
-/// # Contract
-///
-/// - **must** reject a key it cannot verify, by returning [`YorishiroError::Unauthenticated`].
-/// - **must** return a context whose `tenant_id` owns its `workspace_id`, when it has one.
-///   The RLS session variables are set from both, so a mismatched pair would let a session see one tenant's workspace under another tenant's policies.
-/// - **may** read `headers` for anything the key itself does not carry.
-#[async_trait]
-pub trait Authenticator: Send + Sync {
-    async fn authenticate(
-        &self,
-        app: &AppContext,
-        presented_key: &PresentedCredential<'_>,
-        request: PresentedRequest<'_>,
-    ) -> Result<AuthContext, YorishiroError>;
-}
-
-/// Authentication resolves the workspace from the request, or from the tenant's only workspace.
-/// When neither applies, each operation decides whether to span workspaces or ask for a selection.
-pub(crate) struct DefaultAuthenticator;
 
 /// A present but unparseable value is a validation error, never "not sent": treating it as absent would send a request meant for one workspace to another.
 fn requested_workspace(headers: &[(String, String)]) -> Result<Option<Uuid>, YorishiroError> {
@@ -211,36 +176,24 @@ fn requested_workspace(headers: &[(String, String)]) -> Result<Option<Uuid>, Yor
     Ok(requested)
 }
 
-#[async_trait]
-impl Authenticator for DefaultAuthenticator {
-    async fn authenticate(
-        &self,
-        app: &AppContext,
-        presented_key: &PresentedCredential<'_>,
-        request: PresentedRequest<'_>,
-    ) -> Result<AuthContext, YorishiroError> {
-        let requested = requested_workspace(request.headers)?;
-        if let PresentedCredential::SigV4(header) = presented_key {
-            let (Some(method), Some(uri)) = (request.method, request.uri) else {
-                return Err(YorishiroError::Unauthenticated);
-            };
-            return Entity::authenticate_signed(
-                app,
-                header,
-                method,
-                uri,
-                request.headers,
-                requested,
-            )
+/// Authentication resolves the workspace from the request, or from the tenant's only workspace.
+/// When neither applies, each operation decides whether to span workspaces or ask for a selection.
+///
+/// The returned context's `tenant_id` owns its `workspace_id`, since the RLS session variables are set from both.
+async fn verify(
+    app: &AppContext,
+    presented_key: &PresentedCredential<'_>,
+    request: PresentedRequest<'_>,
+) -> Result<AuthContext, YorishiroError> {
+    let requested = requested_workspace(request.headers)?;
+    if let PresentedCredential::SigV4(header) = presented_key {
+        let (Some(method), Some(uri)) = (request.method, request.uri) else {
+            return Err(YorishiroError::Unauthenticated);
+        };
+        return Entity::authenticate_signed(app, header, method, uri, request.headers, requested)
             .await;
-        }
-        Entity::authenticate_for_app(app, presented_key, requested).await
     }
-}
-
-#[must_use]
-pub fn default_authenticator() -> Arc<dyn Authenticator> {
-    Arc::new(DefaultAuthenticator)
+    Entity::authenticate_for_app(app, presented_key, requested).await
 }
 
 pub(crate) struct RequestAuth<'a> {
@@ -268,12 +221,7 @@ impl<'a> RequestAuth<'a> {
         request: PresentedRequest<'_>,
     ) -> Result<AuthContext, YorishiroError> {
         let headers = request.headers;
-        let authenticator = self
-            .app
-            .shared_store
-            .get::<Arc<dyn Authenticator>>()
-            .or_internal("Authenticator missing")?;
-        let ctx = authenticator.authenticate(self.app, key, request).await?;
+        let ctx = verify(self.app, key, request).await?;
         for (_, value) in headers.iter().filter(|(name, _)| name == "x-tenant-id") {
             let tenant_id = Uuid::parse_str(value.trim()).map_err(|_| {
                 YorishiroError::invalid_input(

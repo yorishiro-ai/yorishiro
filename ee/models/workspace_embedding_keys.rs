@@ -103,7 +103,7 @@ pub(crate) async fn resolve(
     let provider = OpenAiCompatibleProvider::with_client(
         config,
         crate::edition::ee::services::outbound::tenant_client(
-            std::time::Duration::from_secs(settings.http_timeouts.embedding_request_seconds),
+            std::time::Duration::from_secs(settings.http_timeouts.embedding_request_seconds.get()),
             &settings.provider_allowed_networks,
         ),
     );
@@ -372,17 +372,9 @@ pub(crate) async fn metadata(
     workspace_id: Uuid,
     deployment: Option<&str>,
 ) -> Result<Option<EmbeddingMetadata>, YorishiroError> {
-    describe(conn, workspace_id)
+    Ok(metadata_many(conn, &[workspace_id], deployment)
         .await?
-        .map(|description| {
-            Ok(EmbeddingMetadata {
-                source: VectorSource::endpoint(&description.base_url, deployment),
-                model: description.model,
-                dimensions: usize::try_from(description.dimensions).internal()?,
-                document_prefix: description.document_prefix,
-            })
-        })
-        .transpose()
+        .remove(&workspace_id))
 }
 
 /// Kept well under every backend's bind-parameter limit: PostgreSQL allows 65535, and SQLite builds can allow as few as 999.

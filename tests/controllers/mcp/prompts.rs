@@ -1,8 +1,5 @@
-use crate::controllers::mcp::{initialize, mcp_call, tool_inventory};
-use crate::requests::{
-    boot_request,
-    fixtures::{TenantArgs, TestTenant},
-};
+use crate::controllers::mcp::{initialize, mcp_call};
+use crate::requests::{boot_request, fixtures::TestTenant};
 use serde_json::{Value, json};
 use yorishiro::App;
 use yorishiro::models::iam::policy::Action;
@@ -10,7 +7,7 @@ use yorishiro::models::iam::policy::Action;
 #[tokio::test]
 async fn the_prompts_are_listed_and_filled() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,
@@ -100,68 +97,11 @@ async fn the_prompts_are_listed_and_filled() {
     .await;
 }
 
-/// `tools/list` pages by cursor: each page is bounded, pages do not overlap, and a bad cursor is refused.
-#[tokio::test]
-async fn tools_list_pages_by_cursor_without_gaps() {
-    boot_request::<App, _, _>(|request, ctx| async move {
-        #[cfg(feature = "enterprise")]
-        crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let session = initialize(&request, &tenant.api_key).await;
-        let auth = format!("Bearer {}", tenant.api_key);
-        let mut names = Vec::new();
-        let mut cursor = None;
-        let mut pages = 0;
-        loop {
-            let params = cursor
-                .as_ref()
-                .map_or_else(|| json!({}), |c| json!({ "cursor": c }));
-            let page = super::mcp_page(&request, &session, &auth, 2, "tools/list", params).await;
-            let tools = tool_inventory(&page);
-            assert!(
-                !tools.is_empty() && tools.len() <= 32,
-                "page of {}",
-                tools.len()
-            );
-            names.extend(
-                tools
-                    .iter()
-                    .map(|tool| tool["name"].as_str().unwrap().to_owned()),
-            );
-            pages += 1;
-            cursor = page["result"]["nextCursor"].as_str().map(str::to_owned);
-            if cursor.is_none() {
-                break;
-            }
-        }
-        assert!(pages > 1, "inventory fits one page");
-        let mut sorted = names.clone();
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(sorted, names, "pages overlap or are unordered");
-
-        let bad = request
-            .post("/mcp")
-            .add_header("Accept", "application/json, text/event-stream")
-            .add_header("MCP-Session-Id", &session)
-            .add_header("MCP-Protocol-Version", "2025-03-26")
-            .add_header("Authorization", &auth)
-            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"cursor":"nope"}}))
-            .await;
-        assert!(
-            bad.text().contains("invalid tools cursor"),
-            "{}",
-            bad.text()
-        );
-    })
-    .await;
-}
-
 /// The documents the prompt prints must be accepted as policies, with only the workspace statement narrowed to one workspace.
 #[tokio::test]
 async fn recommended_permission_documents_are_accepted_as_policies() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;

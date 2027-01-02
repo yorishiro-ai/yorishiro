@@ -51,14 +51,14 @@ async fn disabled_policy_bypasses_resolution_even_with_valid_licence() {
 #[cfg(feature = "enterprise")]
 #[tokio::test]
 async fn billing_plan_defaults_to_free_while_checkout_is_pending() {
-    use crate::requests::fixtures::{TenantArgs, TestTenant, install_licence};
+    use crate::requests::fixtures::{TestTenant, install_licence};
     use yorishiro::edition::ee::models::tenant_billing;
 
     let overrides = [("initializers.plan_policy_enabled", "true".into())];
     crate::requests::boot_request_with::<yorishiro::App, _, _>(
         &overrides,
         |request, ctx| async move {
-            let fixture = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let fixture = TestTenant::new(&request, &ctx).await;
             // Keep plan policy enabled while exercising the billing fallback.
             install_licence(&ctx, "unrecognized");
             let resolve = || concurrency_for(&ctx, fixture.workspace_id, WorkerClass::Official);
@@ -100,12 +100,7 @@ async fn enabled_policy_rechecks_licence_before_each_admission() {
     crate::requests::boot_request_with::<yorishiro::App, _, _>(
         &overrides,
         |request, ctx| async move {
-            let fixture = crate::requests::fixtures::TestTenant::create(
-                &request,
-                &ctx,
-                crate::requests::fixtures::TenantArgs::default(),
-            )
-            .await;
+            let fixture = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
             let now = chrono::Utc::now().timestamp();
             crate::requests::fixtures::install_licence(&ctx, "pro");
             let active = concurrency_for(&ctx, fixture.workspace_id, WorkerClass::Official)

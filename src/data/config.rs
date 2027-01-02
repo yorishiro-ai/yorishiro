@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     str::FromStr,
     time::Duration,
 };
@@ -28,7 +28,13 @@ pub fn load(environment: &Environment) -> Result<Config> {
         ));
     }
     let config = if production {
-        load_production(environment, path)?
+        load_over(
+            environment,
+            include_str!("../../config/production.yaml"),
+            &path.join("production.yaml"),
+        )?
+    } else if matches!(environment, Environment::Test) {
+        load_test(environment, path)?
     } else if let Some(folder) = folder.as_deref() {
         // `Environment::load` reads the variable as UTF-8 and would fall back to `./config` for any other path.
         environment.load_from_folder(folder)?
@@ -39,21 +45,32 @@ pub fn load(environment: &Environment) -> Result<Config> {
     Ok(config)
 }
 
-/// `production.yaml` states only what differs from the defaults, so it is staged as the local file Loco merges over them.
-fn load_production(environment: &Environment, folder: &Path) -> Result<Config> {
+/// `test.yaml` states only what differs from `development.yaml`, and `test.local.yaml` merges over the result.
+fn load_test(environment: &Environment, folder: &Path) -> Result<Config> {
+    let shipped = load_over(
+        environment,
+        include_str!("../../config/development.yaml"),
+        &folder.join("test.yaml"),
+    )?;
+    let local = folder.join("test.local.yaml");
+    if local.try_exists()? {
+        // JSON is YAML, so the merged result serves as the defaults of the next layer.
+        return load_over(environment, &serde_json::to_string(&shipped)?, &local);
+    }
+    Ok(shipped)
+}
+
+/// Merges the file at `written`, if any, over `defaults` by staging it as the local file Loco merges.
+fn load_over(environment: &Environment, defaults: &str, written: &Path) -> Result<Config> {
     let mut builder = tempfile::Builder::new();
     // The administrator's file holds secrets.
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     let staging = builder.tempdir()?;
-    fs::write(
-        staging.path().join("production.yaml"),
-        include_str!("../../config/production.yaml"),
-    )?;
-    let written = folder.join("production.yaml");
-    let staged = staging.path().join("production.local.yaml");
+    fs::write(staging.path().join(format!("{environment}.yaml")), defaults)?;
+    let staged = staging.path().join(format!("{environment}.local.yaml"));
     if written.try_exists()? {
-        fs::copy(&written, &staged)?;
+        fs::copy(written, &staged)?;
     }
     Config::from_folder(environment, staging.path()).map_err(|error| {
         // Name the administrator's file, not its staged copy.
@@ -103,21 +120,6 @@ fn validate_settings(config: &Config) -> Result<()> {
     let settings = config.settings::<crate::data::settings::Settings>()?;
     crate::workers::target::targets_for_start(&settings.worker_targets)
         .map_err(|error| Error::Message(format!("settings.worker_targets: {error}")))?;
-    let t = &settings.http_timeouts;
-    if [
-        t.embedding_request_seconds,
-        t.local_embedding_seconds,
-        t.model_fetch_connect_seconds,
-        t.model_fetch_read_seconds,
-        t.oauth_discovery_seconds,
-        t.provider_check_seconds,
-    ]
-    .contains(&0)
-    {
-        return Err(Error::Message(
-            "settings.http_timeouts values must be greater than zero".into(),
-        ));
-    }
     if settings.trusted_proxies.is_empty()
         && config
             .server
@@ -150,44 +152,8 @@ fn validate_settings(config: &Config) -> Result<()> {
         ));
     }
     validate_embedding(config, &settings.embedding)?;
-    if settings.embedding.local_max_sequence_length == 0
-        || settings.rate_limit.auth_max_requests == 0
-        || settings.rate_limit.auth_window_seconds == 0
-        || settings.rate_limit.search_tokens_per_minute == 0
-        || settings.db_load_guard.sustain_seconds == 0
-        || settings.db_load_guard.poll_seconds == 0
-        || settings.embedding.provider_concurrency == 0
-    {
-        return Err(Error::Message(
-            "embedding provider concurrency, sequence length, rate limits, and database load guard durations must be greater than zero".into(),
-        ));
-    }
-    let processes = settings.processes;
-    if [processes.server, processes.worker, processes.jobs]
-        .iter()
-        .any(|process| process.num_workers == Some(0) || process.max_connections == Some(0))
-    {
-        return Err(Error::Message(
-            "settings.processes num_workers and max_connections must be greater than zero".into(),
-        ));
-    }
     settings.limits.audit_cutoff()?;
     let dispatch = settings.dispatch;
-    if dispatch.poll_interval().is_zero()
-        || dispatch.enqueue_timeout().is_zero()
-        || dispatch.publish_concurrency == 0
-    {
-        return Err(Error::Message(
-            "settings.dispatch poll_interval_ms, enqueue_timeout_ms and publish_concurrency must be greater than zero"
-                .into(),
-        ));
-    }
-    if dispatch.orphaned_grace_seconds == 0 || dispatch.orphaned_batch == 0 {
-        return Err(Error::Message(
-            "settings.dispatch.orphaned_grace_seconds and orphaned_batch must be greater than zero"
-                .into(),
-        ));
-    }
     if Duration::from_secs(dispatch.claim_lease_seconds.into()) <= dispatch.enqueue_timeout() {
         return Err(Error::Message(
             "settings.dispatch.claim_lease_seconds must exceed enqueue_timeout_ms".into(),
@@ -221,19 +187,6 @@ fn validate_embedding(config: &Config, embedding: &crate::data::settings::Embedd
     Ok(())
 }
 
-/// The configured worker count of the selected queue provider.
-///
-/// The SQL and Redis-compatible providers all carry `num_workers`; a provider added later must decide its own value here rather than at each call site.
-#[must_use]
-pub const fn queue_workers(queue: &QueueConfig) -> Option<u32> {
-    match queue {
-        QueueConfig::Postgres(queue) => Some(queue.num_workers),
-        QueueConfig::Redis(queue) => Some(queue.num_workers),
-        QueueConfig::Sqlite(queue) => Some(queue.num_workers),
-        _ => None,
-    }
-}
-
 pub fn validate_queue_policy(config: &Config) -> Result<()> {
     if config.workers.mode != WorkerMode::BackgroundQueue {
         return Err(Error::Message(
@@ -263,15 +216,17 @@ pub fn validate_queue_policy(config: &Config) -> Result<()> {
         )
         .into());
     }
-    let workers = queue_workers(queue)
-        .ok_or_else(|| Error::Message("queue provider is not supported by this build".into()))?;
-    let uri = match queue {
-        QueueConfig::Postgres(queue) => Some(&queue.uri),
-        QueueConfig::Redis(queue) => Some(&queue.uri),
-        QueueConfig::Sqlite(queue) => Some(&queue.uri),
-        _ => None,
+    let (uri, workers) = match queue {
+        QueueConfig::Postgres(queue) => (&queue.uri, queue.num_workers),
+        QueueConfig::Redis(queue) => (&queue.uri, queue.num_workers),
+        QueueConfig::Sqlite(queue) => (&queue.uri, queue.num_workers),
+        _ => {
+            return Err(Error::Message(
+                "queue provider is not supported by this build".into(),
+            ));
+        }
     };
-    if uri.is_some_and(String::is_empty) {
+    if uri.is_empty() {
         return Err(Error::Message(
             "the queue has no URL; set QUEUE_URL or queue.uri".into(),
         ));
@@ -341,13 +296,13 @@ fn reject_shared_sqlite_file(config: &Config, queue: &QueueConfig) -> Result<()>
     let QueueConfig::Sqlite(queue) = queue else {
         return Ok(());
     };
-    let Some(database_file) = sqlite_file_identity(&config.database.uri)? else {
+    let Some(database_file) = sqlite_file(&config.database.uri)? else {
         return Ok(());
     };
-    let Some(queue_file) = sqlite_file_identity(&queue.uri)? else {
+    let Some(queue_file) = sqlite_file(&queue.uri)? else {
         return Ok(());
     };
-    if database_file == queue_file || same_existing_file(&database_file, &queue_file) {
+    if database_file == queue_file {
         return Err(Error::Message(format!(
             "SQLite database and queue resolve to the same file ({}); set QUEUE_URL or queue.uri to a separate SQLite file such as sqlite://yorishiro_queue.sqlite3?mode=rwc",
             database_file.display()
@@ -356,26 +311,12 @@ fn reject_shared_sqlite_file(config: &Config, queue: &QueueConfig) -> Result<()>
     Ok(())
 }
 
-#[cfg(unix)]
-fn same_existing_file(first: &Path, second: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-
-    match (fs::metadata(first), fs::metadata(second)) {
-        (Ok(first), Ok(second)) => first.dev() == second.dev() && first.ino() == second.ino(),
-        _ => false,
-    }
-}
-
-#[cfg(not(unix))]
-fn same_existing_file(_first: &Path, _second: &Path) -> bool {
-    false
-}
-
 fn is_sqlite_uri(uri: &str) -> bool {
     uri.starts_with("sqlite:")
 }
 
-fn sqlite_file_identity(uri: &str) -> Result<Option<PathBuf>> {
+/// The file behind a SQLite URI, or `None` for an in-memory database.
+fn sqlite_file(uri: &str) -> Result<Option<PathBuf>> {
     let options = SqliteConnectOptions::from_str(uri)
         .map_err(|err| Error::Message(format!("invalid SQLite URI {uri:?}: {err}")))?;
     let filename = options.get_filename();
@@ -386,46 +327,15 @@ fn sqlite_file_identity(uri: &str) -> Result<Option<PathBuf>> {
     {
         return Ok(None);
     }
-
-    let path = if filename.is_absolute() {
-        filename.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|err| Error::Message(format!("failed to resolve SQLite URI path: {err}")))?
-            .join(filename)
-    };
-    Ok(Some(normalize_sqlite_path(&path)))
-}
-
-fn normalize_sqlite_path(path: &Path) -> PathBuf {
-    let mut unresolved = path.to_path_buf();
-    let mut suffix = Vec::new();
-    while !unresolved.exists() {
-        if let Some(name) = unresolved.file_name() {
-            suffix.push(name.to_owned());
-        }
-        if !unresolved.pop() {
-            break;
-        }
-    }
-    let base = fs::canonicalize(&unresolved).unwrap_or(unresolved);
-    let mut normalized = lexical_normalize(&base);
-    for component in suffix.iter().rev() {
-        normalized.push(component);
-    }
-    lexical_normalize(&normalized)
-}
-
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            component => normalized.push(component.as_os_str()),
-        }
-    }
-    normalized
+    let path = std::path::absolute(filename)
+        .map_err(|err| Error::Message(format!("failed to resolve SQLite URI path: {err}")))?;
+    // A file that does not exist yet is resolved through its directory.
+    let resolved = fs::canonicalize(&path).ok().or_else(|| {
+        Some(
+            fs::canonicalize(path.parent()?)
+                .ok()?
+                .join(path.file_name()?),
+        )
+    });
+    Ok(Some(resolved.unwrap_or(path)))
 }

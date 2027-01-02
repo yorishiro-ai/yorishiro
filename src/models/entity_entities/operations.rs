@@ -347,8 +347,6 @@ pub(super) async fn write_update(
     let into_active = matches!(&change, EntityDataUpdate::MergeIntoActive(_));
     let schema = schema_to_write(conn, workspace_id, &existing, into_active).await?;
     let entity_type_def = resolve_entity_type(&schema.definition, &existing.entity_type)?;
-    let conditional =
-        expected_updated_at.is_some() || !matches!(&change, EntityDataUpdate::Replace(_));
     let data = match change {
         EntityDataUpdate::Replace(data) => data,
         EntityDataUpdate::Merge(patch) | EntityDataUpdate::MergeIntoActive(patch) => {
@@ -410,22 +408,15 @@ pub(super) async fn write_update(
     if workspace_versioning == WorkspaceVersioning::Enabled {
         active.version = ActiveValue::Set(existing.version + 1);
     }
-    let saved = if conditional {
-        update_if_token_matches(conn, workspace_id, id, current_token, active)
-            .await?
-            .map(EntityRecord::from)
-            .ok_or_else(|| YorishiroError::Conflict {
-                message: format!(
-                    "entity '{id}' changed while it was being edited; re-read it and retry"
-                ),
-            })?
-    } else {
-        active
-            .update(conn)
-            .await
-            .map_err(|error| YorishiroError::not_found_on_missing(error, "entity was not found"))
-            .map(EntityRecord::from)?
-    };
+    // Every writer of the row holds `lock_entity`, so the token read above is still current.
+    let saved = update_if_token_matches(conn, workspace_id, id, current_token, active)
+        .await?
+        .map(EntityRecord::from)
+        .ok_or_else(|| YorishiroError::Conflict {
+            message: format!(
+                "entity '{id}' changed while it was being edited; re-read it and retry"
+            ),
+        })?;
     record_saved(conn, workspace_versioning, &saved).await?;
     Ok(saved)
 }
@@ -585,6 +576,10 @@ pub(crate) async fn delete_counting(
         .ok_or_else(|| YorishiroError::not_found(format!("entity '{id}' was not found")))?;
     let workspace_versioning =
         crate::models::workspace_workspaces::versioning(conn, workspace_id).await?;
+    // Locks the workspace row before any entity row, the order embedding publication takes them in.
+    super::touch_content_revision(conn, workspace_id)
+        .await
+        .internal()?;
 
     // Removed before the record: a physical delete would otherwise cascade to them unseen.
     let relations = entity_relations::Entity::delete_many()
@@ -624,9 +619,6 @@ pub(crate) async fn delete_counting(
         .filter(entity_embeddings::Column::WorkspaceId.eq(workspace_id))
         .filter(entity_embeddings::Column::EntityId.eq(id))
         .exec(conn)
-        .await
-        .internal()?;
-    super::touch_content_revision(conn, workspace_id)
         .await
         .internal()?;
     Ok(relations.rows_affected)
@@ -870,19 +862,21 @@ pub(crate) async fn bulk_patch_for_actor(
         async |session| {
             let txn = session.txn();
             let workspace_id = session.workspace_id()?;
-            let mut ids = bulk_targets(txn, workspace_id, &input).await?;
+            let mut ids = bulk_targets(txn, workspace_id, &input, &input.entity_ids).await?;
             // Lock every target in a stable order first: a single PATCH locks one entity before the
             // workspace row, so writing as we select could close a lock cycle. The second lock is the same one.
             ids.sort();
             for id in &ids {
                 crate::models::entity_versions::lock_entity(txn, workspace_id, *id).await?;
             }
+            // The selection was read before the locks; a record that no longer matches is left alone.
+            // An empty ID list would select by type and filter alone, so nothing is read again then.
+            if !ids.is_empty() {
+                let matching = bulk_targets(txn, workspace_id, &input, &ids).await?;
+                ids.retain(|id| matching.contains(id));
+            }
             let mut updated = Vec::new();
             for id in &ids {
-                // The selection was read before the locks; a record that no longer matches is left alone.
-                if !selection_matches(txn, workspace_id, &input, *id).await? {
-                    continue;
-                }
                 let record = write_update(
                     txn,
                     workspace_id,
@@ -920,39 +914,12 @@ pub(crate) async fn bulk_patch_for_actor(
     Ok(updated.len())
 }
 
-/// Whether a locked record still satisfies the selection's type and filter.
-async fn selection_matches(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    input: &BulkPatchInput,
-    id: Uuid,
-) -> Result<bool, YorishiroError> {
-    use crate::models::_entities::entity_entities::{Column, Entity};
-
-    let Some(row) = Entity::find_by_id(id)
-        .filter(Column::WorkspaceId.eq(workspace_id))
-        .filter(Column::DeletedAt.is_null())
-        .one(conn)
-        .await
-        .internal()?
-    else {
-        return Ok(false);
-    };
-    Ok(input
-        .entity_type
-        .as_ref()
-        .is_none_or(|entity_type| row.entity_type == *entity_type)
-        && input
-            .filter
-            .as_ref()
-            .is_none_or(|filter| crate::models::json_containment::contains(&row.data, filter)))
-}
-
 /// The IDs the selection names, refused when it names more than [`MAX_BULK_PATCH`].
 async fn bulk_targets(
     conn: &(impl ConnectionTrait + StreamTrait),
     workspace_id: Uuid,
     input: &BulkPatchInput,
+    entity_ids: &[Uuid],
 ) -> Result<Vec<Uuid>, YorishiroError> {
     use crate::models::_entities::entity_entities::{Column, Entity};
 
@@ -960,8 +927,8 @@ async fn bulk_targets(
         let mut select = Entity::find()
             .filter(Column::WorkspaceId.eq(workspace_id))
             .filter(Column::DeletedAt.is_null());
-        if !input.entity_ids.is_empty() {
-            select = select.filter(Column::Id.is_in(input.entity_ids.iter().copied()));
+        if !entity_ids.is_empty() {
+            select = select.filter(Column::Id.is_in(entity_ids.iter().copied()));
         }
         if let Some(entity_type) = &input.entity_type {
             select = select.filter(Column::EntityType.eq(entity_type.clone()));

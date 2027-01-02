@@ -8,7 +8,6 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use loco_rs::app::AppContext;
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
@@ -40,9 +39,7 @@ pub(crate) async fn create_entity(
 async fn get_entity(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
 ) -> Result<Json<EntityRecord>, ApiError> {
     let record = entity_entities::get_for_actor(&ctx, &actor, entity_id).await?;
     Ok(Json(record))
@@ -51,9 +48,7 @@ async fn get_entity(
 pub(crate) async fn update_entity(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
     Json(body): Json<UpdateEntityRequest>,
 ) -> Result<Json<EntityRecord>, ApiError> {
     let record = entity_entities::update_for_actor(
@@ -71,9 +66,7 @@ pub(crate) async fn update_entity(
 async fn patch_entity(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
     Query(params): Query<PatchEntityParams>,
     headers: HeaderMap,
     patch: Result<Json<Map<String, Value>>, JsonRejection>,
@@ -112,9 +105,7 @@ async fn patch_entity(
 async fn preview_delete_entity(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
 ) -> Result<Json<crate::models::previews::EntityDeletionPreview>, ApiError> {
     Ok(Json(
         crate::models::previews::entity_deletion_for_actor(&ctx, &actor, entity_id).await?,
@@ -147,9 +138,7 @@ async fn preview_undo_migration_job(
 pub(crate) async fn delete_entity(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     entity_entities::delete_for_actor(&ctx, &actor, entity_id).await?;
     Ok(axum::response::NoContent)
@@ -193,9 +182,7 @@ async fn get_entities(
 async fn get_entity_drift(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
 ) -> Result<Json<EntityDrift>, ApiError> {
     Ok(Json(
         entity_entities::drift_for_actor(&ctx, actor, entity_id).await?,
@@ -205,9 +192,7 @@ async fn get_entity_drift(
 async fn recall_entity_context(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
     Query(params): Query<RecallParams>,
 ) -> Result<Json<RecallContext>, ApiError> {
     Ok(Json(
@@ -227,9 +212,7 @@ async fn preview_migration(
 async fn list_entity_versions(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
 ) -> Result<Json<Vec<EntityVersionRecord>>, ApiError> {
     Ok(Json(
         entity_versions::list_for_actor(&ctx, &actor, entity_id).await?,
@@ -382,15 +365,7 @@ async fn patch_each_entity(
     AuthContext(actor): AuthContext,
     Json(body): Json<crate::dtos::entities::PatchEachRequest>,
 ) -> Result<Json<crate::dtos::entities::PatchEachResponse>, ApiError> {
-    let patches = body
-        .patches
-        .into_iter()
-        .map(|item| entity_entities::EntityPatch {
-            entity_id: item.entity_id,
-            patch: item.patch,
-        })
-        .collect();
-    let results = entity_entities::patch_each_for_actor(&ctx, &actor, patches).await?;
+    let results = entity_entities::patch_each_for_actor(&ctx, &actor, body.patches).await?;
     let updated = results.iter().filter(|outcome| outcome.updated).count();
     Ok(Json(crate::dtos::entities::PatchEachResponse {
         updated,
@@ -505,9 +480,7 @@ pub fn routes() -> Routes {
 async fn preview_entity_thinning(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<
-        crate::dtos::common::EntityIdPath<Uuid>,
-    >,
+    Path(crate::dtos::common::EntityIdPath { entity_id }): Path<crate::dtos::common::EntityIdPath>,
     Json(body): Json<crate::dtos::entities::PreviewThinningRequest>,
 ) -> Result<Json<entity_entities::thinning::Thinning>, ApiError> {
     Ok(Json(

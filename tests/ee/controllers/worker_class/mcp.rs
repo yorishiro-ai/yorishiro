@@ -4,13 +4,13 @@ use serde_json::{Value, json};
 use yorishiro::App;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let saved = crate::controllers::mcp::call_tool(
             &request,
@@ -82,7 +82,7 @@ async fn worker_class_tools_match_rest_and_enforce_schema_scope() {
 async fn per_workspace_setting_tools_all_accept_a_workspace_selector() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,

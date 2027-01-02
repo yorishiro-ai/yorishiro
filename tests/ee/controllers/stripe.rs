@@ -2,7 +2,7 @@ mod inbound;
 
 use crate::requests::boot_request;
 use crate::requests::boot_request_with;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::{HeaderValue, StatusCode};
 use chrono::Utc;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -129,9 +129,7 @@ async fn a_duplicate_event_id_is_not_reapplied() {
             "YORISHIRO_STRIPE_PRICE_TEAM",
             "changed-team-after-config-load",
         );
-        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
-            .await
-            .tenant_id;
+        let tenant_id = TestTenant::new(&request, &ctx).await.tenant_id;
         tenant_billing::link_stripe_customer(&ctx.db, tenant_id, "cus_1")
             .await
             .unwrap();
@@ -194,7 +192,7 @@ async fn a_cancellation_returns_the_tenant_to_free() {
         &[&stripe_overrides()[..], &overrides[..]].concat(),
         |request, ctx| async move {
             crate::requests::fixtures::install_licence(&ctx, "pro");
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let tenant_id = tenant.tenant_id;
             tenant_billing::link_stripe_customer(&ctx.db, tenant_id, "cus_cancel")
                 .await
@@ -259,7 +257,7 @@ async fn disabled_policy_grandfathers_workspace_cap_on_stripe_changes() {
         &[&stripe_overrides()[..], &overrides[..]].concat(),
         |request, ctx| async move {
             crate::requests::fixtures::install_licence(&ctx, "pro");
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let tenant_id = tenant.tenant_id;
             // A custom cap set through the tenant API must survive webhook changes.
             let tenant_key =
@@ -410,7 +408,7 @@ async fn malformed_json_is_rejected_after_signature_verification() {
 async fn subscription_update_uses_the_plan_after_an_add_on() {
     boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
         crate::requests::fixtures::install_licence(&ctx, "pro");
-        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
+        let tenant_id = TestTenant::new(&request, &ctx)
             .await
             .tenant_id;
         let customer = "cus_add_on";
@@ -471,9 +469,7 @@ async fn subscription_update_uses_the_plan_after_an_add_on() {
 async fn a_stale_subscription_event_is_not_reapplied() {
     boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
         crate::requests::fixtures::install_licence(&ctx, "pro");
-        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
-            .await
-            .tenant_id;
+        let tenant_id = TestTenant::new(&request, &ctx).await.tenant_id;
         tenant_billing::link_stripe_customer(&ctx.db, tenant_id, "cus_stale")
             .await
             .unwrap();
@@ -516,9 +512,7 @@ async fn a_stale_subscription_event_is_not_reapplied() {
 async fn a_same_second_cancellation_cannot_be_reversed_by_a_delayed_update() {
     boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
         crate::requests::fixtures::install_licence(&ctx, "pro");
-        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
-            .await
-            .tenant_id;
+        let tenant_id = TestTenant::new(&request, &ctx).await.tenant_id;
         let customer = "cus_same_second";
         tenant_billing::link_stripe_customer(&ctx.db, tenant_id, customer)
             .await
@@ -583,25 +577,7 @@ async fn a_same_second_cancellation_cannot_be_reversed_by_a_delayed_update() {
                 "pro",
             ),
         ] {
-            let now = Utc::now().timestamp();
-            request
-                .post("/api/stripe/webhook")
-                .add_header(
-                    "stripe-signature",
-                    format!("t={now},v1={}", sign(WEBHOOK_SECRET, now, &body)),
-                )
-                .bytes(body.into())
-                .await
-                .assert_status_ok();
-            assert_eq!(
-                tenant_billing::get_billing(&ctx.db, tenant_id)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .plan
-                    .as_deref(),
-                Some(plan),
-            );
+            deliver_and_expect_plan(&request, &ctx, tenant_id, body, plan, format_args!("")).await;
         }
     })
     .await;
@@ -612,9 +588,7 @@ async fn a_same_second_cancellation_cannot_be_reversed_by_a_delayed_update() {
 async fn checkout_completion_links_the_stripe_customer() {
     boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
         crate::requests::fixtures::install_licence(&ctx, "pro");
-        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
-            .await
-            .tenant_id;
+        let tenant_id = TestTenant::new(&request, &ctx).await.tenant_id;
         let body = checkout_completed_body("evt_checkout", 1_000, tenant_id);
         let now = Utc::now().timestamp();
         let subscription = subscription_updated_body("evt_before_checkout", 1_001, "cus_checkout");
@@ -684,9 +658,7 @@ async fn a_refused_webhook_leaves_no_trail_row() {
 async fn only_a_subscription_in_good_standing_grants_its_plan() {
     boot_request_with::<App, _, _>(&stripe_overrides(), |request, ctx| async move {
         crate::requests::fixtures::install_licence(&ctx, "pro");
-        let tenant_id = TestTenant::create(&request, &ctx, TenantArgs::default())
-            .await
-            .tenant_id;
+        let tenant_id = TestTenant::new(&request, &ctx).await.tenant_id;
         let customer = "cus_standing";
         tenant_billing::link_stripe_customer(&ctx.db, tenant_id, customer)
             .await
@@ -708,27 +680,51 @@ async fn only_a_subscription_in_good_standing_grants_its_plan() {
                 created,
                 &object,
             );
-            let now = Utc::now().timestamp();
-            request
-                .post("/api/stripe/webhook")
-                .add_header(
-                    "stripe-signature",
-                    format!("t={now},v1={}", sign(WEBHOOK_SECRET, now, &body)),
-                )
-                .bytes(body.into())
-                .await
-                .assert_status_ok();
-            assert_eq!(
-                tenant_billing::get_billing(&ctx.db, tenant_id)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .plan
-                    .as_deref(),
-                Some(plan),
-                "after {event_id}"
-            );
+            deliver_and_expect_plan(
+                &request,
+                &ctx,
+                tenant_id,
+                body,
+                plan,
+                format_args!("after {event_id}"),
+            )
+            .await;
         }
     })
     .await;
+}
+
+/// Delivers a signed webhook and checks the tenant's plan afterwards.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn deliver_and_expect_plan(
+    request: &loco_rs::TestServer,
+    ctx: &loco_rs::app::AppContext,
+    tenant_id: Uuid,
+    body: Vec<u8>,
+    plan: &str,
+    context: std::fmt::Arguments<'_>,
+) {
+    let now = Utc::now().timestamp();
+    request
+        .post("/api/stripe/webhook")
+        .add_header(
+            "stripe-signature",
+            format!("t={now},v1={}", sign(WEBHOOK_SECRET, now, &body)),
+        )
+        .bytes(body.into())
+        .await
+        .assert_status_ok();
+    assert_eq!(
+        tenant_billing::get_billing(&ctx.db, tenant_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .plan
+            .as_deref(),
+        Some(plan),
+        "{context}"
+    );
 }

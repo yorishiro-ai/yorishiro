@@ -42,7 +42,7 @@ It keeps base behaviour in `src/app.rs` and takes overlay contributions from the
 The active contribution is `ee/app.rs` with the `enterprise` feature and the inline community module otherwise.
 They expose identical functions, checked by both builds.
 No wiring trait is needed for compile-time selection.
-Runtime differences use traits in `shared_store`: `QueuePolicy`, `Authenticator`, `WorkerClassResolver`, `TenantPolicy`, `DocumentPolicy` and `TemplateSharing`, and `McpToolPolicy` on the MCP tool set.
+Runtime differences use traits in `shared_store`: `QueuePolicy`, `WorkerClassResolver`, `TenantPolicy`, `DocumentPolicy` and `TemplateSharing`, and `McpToolPolicy` on the MCP tool set.
 An absent `DocumentPolicy` or `TemplateSharing` hides nothing from the document and shares no template.
 A route that changes state although it arrives as a read method is declared with `Routes::add_write_on_read`.
 
@@ -59,7 +59,7 @@ Enterprise-specific behaviour lives in `ee/models/`.
 `ee/controllers/middleware/edition.rs` verifies licence signatures against `ee/keys/licence-public.pem`.
 Without an active licence an Enterprise build behaves like the CE build: no enterprise feature, setting or configuration applies.
 `ee/app.rs` puts every enterprise route group behind `licence_gate`, and the `DocumentPolicy` in `ee/controllers/openapi/swagger.rs` leaves the `enterprise`-tagged operations out of the served OpenAPI document.
-`Routes::gated()` additionally marks operations in the document, and the boot fails unless `McpToolPolicy::gates` covers their tools.
+Every enterprise route builder that has MCP tools starts with `Routes::gated()`, and `McpToolPolicy::serves_gated` withholds the tools of those routes without a licence.
 Anything else the overlay contributes (resolvers, queue policy, reindex strategy, MCP tools, initializers, tasks) asks `edition::is_active` each time it acts.
 An invalid enterprise setting stops a licensed start only.
 

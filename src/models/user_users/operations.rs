@@ -30,13 +30,7 @@ pub async fn reset_root_password_by_operator(
             message: "confirmed_user_id must match user_id".into(),
         });
     }
-    if password.chars().count() < MIN_TENANT_PASSWORD_CHARS {
-        return Err(YorishiroError::Conflict {
-            message: format!(
-                "password must contain at least {MIN_TENANT_PASSWORD_CHARS} characters"
-            ),
-        });
-    }
+    validate_password(password)?;
     let txn = crate::db::begin_write(db).await.internal()?;
     let current = memberships::Entity::find()
         .filter(memberships::Column::UserId.eq(user_id))
@@ -164,10 +158,6 @@ pub(crate) async fn update_user(
     changes: BTreeMap<String, Option<String>>,
     session_seconds: Option<i32>,
 ) -> Result<Model, YorishiroError> {
-    // SQLite's write transaction already serializes writers; PostgreSQL needs a per-user lock before reading the map.
-    crate::db::lock_for_update(conn, &format!("user-resource-tags:{user_id}"))
-        .await
-        .internal()?;
     let mut user = find_in_tenant(conn, tenant_id, user_id).await?;
     let tags = if changes.is_empty() {
         None

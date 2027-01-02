@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use sea_orm::TransactionTrait;
 use serde_json::json;
@@ -70,30 +70,15 @@ async fn a_relation_only_template_revision_stays_pending_after_merge_is_refused(
 
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let auth = format!("Bearer {}", setup.api_key);
-        let library_key =
-            crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
-                .await;
-        let mut definition = note_definition();
-        definition["entity_types"]["topic"] = definition["entity_types"]["note"].clone();
-        let template = create_template(&request, &library_key, definition.clone()).await;
-        let schema = crate::requests::fixtures::create_schema(
-            &request,
-            &auth,
-            &json!({"template_id": template}),
-        )
-        .await["schema"]["schema_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        definition["relation_types"] = json!({"about": {"source": "note", "target": "topic"}});
-        request
-            .patch(&format!("/api/template-library/{template}"))
-            .add_header("Authorization", format!("Bearer {library_key}"))
-            .json(&json!({"definition": definition}))
-            .await
-            .assert_status_ok();
+        let setup = TestTenant::new(&request, &ctx).await;
+        let LinkedTopicSchema {
+            auth,
+            library_key,
+            mut definition,
+            template,
+            schema,
+        } = linked_topic_schema(&request, &ctx, &setup).await;
+        add_about_relation(&request, &library_key, &template, &mut definition).await;
         for _ in 0..2 {
             let preview = request
                 .get(&format!("/api/schemas/{schema}/versions/1/merge-preview"))
@@ -137,18 +122,14 @@ async fn accepting_upstream_writes_the_template_definition_over_local_edits() {
 
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let auth = format!("Bearer {}", setup.api_key);
-        let library_key =
-            crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
-                .await;
-        let mut definition = note_definition();
-        definition["entity_types"]["topic"] = definition["entity_types"]["note"].clone();
-        let template = create_template(&request, &library_key, definition.clone()).await;
-        let schema = crate::requests::fixtures::create_schema(&request, &auth, &json!({"template_id": template})).await["schema"]["schema_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let setup = TestTenant::new(&request, &ctx).await;
+        let LinkedTopicSchema {
+            auth,
+            library_key,
+            mut definition,
+            template,
+            schema,
+        } = linked_topic_schema(&request, &ctx, &setup).await;
 
         // The workspace adds a field of its own.
         let mut local = definition.clone();
@@ -156,13 +137,7 @@ async fn accepting_upstream_writes_the_template_definition_over_local_edits() {
         crate::requests::fixtures::create_schema(&request, &auth, &local).await;
 
         // The template revision changes relation types.
-        definition["relation_types"] = json!({"about": {"source": "note", "target": "topic"}});
-        request
-            .patch(&format!("/api/template-library/{template}"))
-            .add_header("Authorization", format!("Bearer {library_key}"))
-            .json(&json!({"definition": definition}))
-            .await
-            .assert_status_ok();
+        add_about_relation(&request, &library_key, &template, &mut definition).await;
 
         // A merge refuses the relation-type change...
         request
@@ -206,7 +181,7 @@ async fn accepting_upstream_writes_the_template_definition_over_local_edits() {
 async fn a_schema_with_no_origin_is_never_reported_or_mergeable() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         let create = request
             .post("/api/schemas")
@@ -263,7 +238,7 @@ async fn a_schema_with_no_origin_is_never_reported_or_mergeable() {
 async fn upstream_changes_preview_and_merge_round_trip() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let library_key = crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id).await;
         let template = create_template(&request, &library_key, note_definition()).await;
 
@@ -436,7 +411,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
         let request = std::sync::Arc::new(request);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let library_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
                 .await;
@@ -525,7 +500,7 @@ async fn publication_waits_for_merge_revision_lock_and_remains_pending() {
 async fn merging_a_conflicting_field_is_refused() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let base_def = json!({
             "name": "library-note",
             "entity_types": {
@@ -609,7 +584,7 @@ async fn a_merge_refuses_when_a_newer_version_lands_while_it_waits() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
         let request = std::sync::Arc::new(request);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let library_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, setup.tenant_id, setup.owner_id)
                 .await;
@@ -682,8 +657,8 @@ async fn upstream_changes_hide_a_template_made_private_again() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let publisher = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let reader = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let publisher = TestTenant::new(&request, &ctx).await;
+        let reader = TestTenant::new(&request, &ctx).await;
         let publisher_key = crate::requests::fixtures::issue_tenant_key(
             &ctx,
             publisher.tenant_id,
@@ -743,4 +718,67 @@ async fn upstream_changes_hide_a_template_made_private_again() {
         }
     })
     .await;
+}
+
+/// A schema linked to a library template with `note` and `topic` types.
+struct LinkedTopicSchema {
+    auth: String,
+    library_key: String,
+    definition: serde_json::Value,
+    template: Uuid,
+    schema: String,
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn linked_topic_schema(
+    request: &loco_rs::TestServer,
+    ctx: &loco_rs::app::AppContext,
+    setup: &TestTenant,
+) -> LinkedTopicSchema {
+    let auth = format!("Bearer {}", setup.api_key);
+    let library_key =
+        crate::requests::fixtures::issue_tenant_key(ctx, setup.tenant_id, setup.owner_id).await;
+    let mut definition = note_definition();
+    definition["entity_types"]["topic"] = definition["entity_types"]["note"].clone();
+    let template = create_template(request, &library_key, definition.clone()).await;
+    let schema = crate::requests::fixtures::create_schema(
+        request,
+        &auth,
+        &serde_json::json!({"template_id": template}),
+    )
+    .await["schema"]["schema_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    LinkedTopicSchema {
+        auth,
+        library_key,
+        definition,
+        template,
+        schema,
+    }
+}
+
+/// Revises the template's relation types.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn add_about_relation(
+    request: &loco_rs::TestServer,
+    library_key: &str,
+    template: &Uuid,
+    definition: &mut serde_json::Value,
+) {
+    definition["relation_types"] =
+        serde_json::json!({"about": {"source": "note", "target": "topic"}});
+    request
+        .patch(&format!("/api/template-library/{template}"))
+        .add_header("Authorization", format!("Bearer {library_key}"))
+        .json(&serde_json::json!({"definition": definition}))
+        .await
+        .assert_status_ok();
 }

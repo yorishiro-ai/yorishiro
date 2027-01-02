@@ -30,7 +30,7 @@ async fn set_columns(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
     Path(crate::dtos::common::EntityTypePath { entity_type }): Path<
-        crate::dtos::common::EntityTypePath<String>,
+        crate::dtos::common::EntityTypePath,
     >,
     Json(body): Json<SetColumnsRequest>,
 ) -> Result<Json<ColumnPreference>, ApiError> {
@@ -44,7 +44,7 @@ async fn reset_columns(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
     Path(crate::dtos::common::EntityTypePath { entity_type }): Path<
-        crate::dtos::common::EntityTypePath<String>,
+        crate::dtos::common::EntityTypePath,
     >,
 ) -> Result<axum::response::NoContent, ApiError> {
     entity_column_preferences::clear_for_actor(&ctx, actor, &entity_type).await?;
@@ -53,6 +53,7 @@ async fn reset_columns(
 
 pub fn routes() -> Routes {
     Routes::new()
+        .gated()
         .tag("enterprise")
         .prefix("api/workspace")
         .add(

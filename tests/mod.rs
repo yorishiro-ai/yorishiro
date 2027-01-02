@@ -51,11 +51,8 @@ pub(crate) fn sqlite_fixture_config(uri: &str) -> loco_rs::config::Config {
     guard.set("DATABASE_URL", uri);
     guard.set("QUEUE_URL", "sqlite::memory:");
     guard.remove("YORISHIRO_QUEUE_KIND");
-    let config = loco_rs::environment::Environment::Test
-        .load()
-        .expect("render SQLite fixture configuration");
-    yorishiro::data::config::validate_queue_policy(&config).expect("validate SQLite fixture pair");
-    config
+    yorishiro::data::config::load(&loco_rs::environment::Environment::Test)
+        .expect("render SQLite fixture configuration")
 }
 
 use std::env as process_env;

@@ -4,7 +4,7 @@ use loco_rs::app::{AppContext, Hooks};
 use tower::ServiceExt;
 use yorishiro::App;
 
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 
 /// Sends a request whose body never arrives, so only a response that does not wait for it completes.
 async fn send_without_body(ctx: &AppContext, access_key_id: &str) -> StatusCode {
@@ -64,7 +64,7 @@ async fn the_network_allow_list_is_checked_before_a_signed_body() {
 #[tokio::test]
 async fn a_malformed_percent_escape_is_an_ordinary_rejection() {
     crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let session = fixtures::issue_login(&ctx.db, tenant.tenant_id, Some(administrator)).await;

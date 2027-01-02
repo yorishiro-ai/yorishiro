@@ -43,14 +43,10 @@ fn extract_credential(parts: &Parts) -> Result<access_keys::PresentedCredential<
 
 pub(crate) fn search_token_limiter(
     ctx: &AppContext,
-) -> Result<Arc<crate::controllers::middleware::rate_limit::RateLimiter>, ApiError> {
+) -> Result<Arc<crate::controllers::middleware::rate_limit::RateLimiter>, YorishiroError> {
     ctx.shared_store
         .get::<Arc<crate::controllers::middleware::rate_limit::RateLimiter>>()
-        .ok_or_else(|| {
-            ApiError(YorishiroError::Internal(
-                "search token RateLimiter missing".into(),
-            ))
-        })
+        .ok_or_else(|| YorishiroError::Internal("search token RateLimiter missing".into()))
 }
 
 pub struct AuthContext(pub access_keys::AuthContext);
@@ -88,16 +84,6 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let presented_key = extract_credential(parts).map_err(IntoResponse::into_response)?;
-        let presented_key = if parts
-            .extensions
-            .get::<crate::controllers::mcp::McpRestRequest>()
-            .is_some()
-        {
-            presented_key.for_mcp()
-        } else {
-            presented_key
-        };
-
         let app_ctx = AppContext::from_ref(state);
 
         let headers = auth::header_pairs(&parts.headers).map_err(authentication_rejection)?;

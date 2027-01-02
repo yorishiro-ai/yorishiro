@@ -123,13 +123,9 @@ async fn perform_embedding_with_lifecycle(
             .map(|_| ())
             .map_err(Into::into);
     };
-    let (attempt, heartbeat) = match Start::claim(
-        &ctx.db,
-        id,
-        vec![serde_json::json!({"detail": {"entity_id": args.entity_id}})],
-    )
-    .await
-    .map_err(loco_rs::Error::wrap)?
+    let (attempt, heartbeat) = match Start::claim(&ctx.db, id)
+        .await
+        .map_err(loco_rs::Error::wrap)?
     {
         Start::Running { attempt, heartbeat } => (attempt, heartbeat),
         Start::Skip => return Ok(()),

@@ -217,7 +217,7 @@ async fn search_text(
                     embedding: Some(embedding.clone()),
                 });
             }
-            ensure_available(txn, workspace_id).await?;
+            // Every start of a reindex advances the revision, so this also catches one that began during the queries.
             if search_revisions(txn, workspace_id).await? != revisions {
                 return Err(search_generation_changed());
             }
@@ -727,41 +727,20 @@ const PREFILTERED_SCAN_LIMIT: u64 = 20_000;
 /// Applies the prefilter to a scan that did not apply it in SQL, counting what it removed.
 /// The scan is complete only when it returned fewer rows than [`PREFILTERED_SCAN_LIMIT`].
 fn retain_prefiltered(query: &SearchQuery, rows: &mut Vec<SearchRow>) -> Option<Excluded> {
-    query.prefilter.as_ref()?;
+    let prefilter = query.prefilter.as_ref()?;
     let scanned = rows.len();
-    rows.retain(|row| passes_prefilter(query, &row.entity.data));
+    rows.retain(|row| crate::models::json_containment::contains(&row.entity.data, prefilter));
     Some(Excluded {
         count: (scanned - rows.len()) as u64,
         exact: (scanned as u64) < PREFILTERED_SCAN_LIMIT,
     })
 }
 
-/// Whether `row` satisfies the prefilter, for backends that cannot push containment into SQL.
-fn passes_prefilter(query: &SearchQuery, data: &Value) -> bool {
-    query
-        .prefilter
-        .as_ref()
-        .is_none_or(|filter| crate::models::json_containment::contains(data, filter))
-}
-
-/// Shared projection and workspace scope for vector search, which also refuses to run while the workspace is reindexing.
-fn scoped_search(workspace_id: Uuid, query: &SearchQuery) -> SelectStatement {
-    let mut select = entity_scope(workspace_id, query);
-    let reindexing = Query::select()
-        .expr(Expr::val(1))
-        .from_as(Alias::new("workspace_workspaces"), Alias::new("w"))
-        // Workspace is fixed above; an uncorrelated guard avoids distorting ANN join estimates.
-        .and_where(Expr::col((Alias::new("w"), Alias::new("id"))).eq(workspace_id))
-        .and_where(Expr::col((Alias::new("w"), Alias::new("embedding_reindexing"))).eq(true))
-        .to_owned();
-    select.and_where(Expr::exists(reindexing).not());
-    select
-}
-
-fn join_embedding(select: &mut SelectStatement, table: &str, join: JoinType) {
+/// Joins each entity to its vector.
+fn join_embedding(select: &mut SelectStatement) {
     select.join_as(
-        join,
-        Alias::new(table),
+        JoinType::InnerJoin,
+        Alias::new(crate::models::entity_embeddings::TABLE),
         Alias::new("ee"),
         Expr::col((Alias::new("ee"), Alias::new("entity_id")))
             .equals((Alias::new("e"), Alias::new("id")))

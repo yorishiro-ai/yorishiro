@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -50,21 +50,10 @@ fn parse_timestamp(value: &Value) -> chrono::DateTime<chrono::FixedOffset> {
 )]
 async fn relation_reference_snapshot_detects_target_changes_and_refreshes() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
-        let source = create_note(
-            &request,
-            &auth,
-            json!({"entity_type": "note", "data": {"title": "source"}}),
-        )
-        .await;
-        let target = create_note(
-            &request,
-            &auth,
-            json!({"entity_type": "note", "data": {"title": "target"}}),
-        )
-        .await;
+        let (source, target) = source_and_target(&request, &auth).await;
         let relation =
             create_relation(&request, &auth, &source["entity_id"], &target["entity_id"]).await;
         let relation_id = relation["relation_id"].as_str().unwrap().to_owned();
@@ -205,27 +194,12 @@ async fn relation_reference_snapshot_detects_target_changes_and_refreshes() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one round trip covers the verification stamp, demotion rules and MCP parity"
-)]
 async fn relation_verification_stamp_demotion_requires_reason_and_does_not_promote() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
-        let source = create_note(
-            &request,
-            &auth,
-            json!({"entity_type": "note", "data": {"title": "source"}}),
-        )
-        .await;
-        let target = create_note(
-            &request,
-            &auth,
-            json!({"entity_type": "note", "data": {"title": "target"}}),
-        )
-        .await;
+        let (source, target) = source_and_target(&request, &auth).await;
         let relation =
             create_relation(&request, &auth, &source["entity_id"], &target["entity_id"]).await;
         let relation_id = relation["relation_id"].as_str().unwrap().to_owned();
@@ -344,7 +318,7 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
         }]
     });
     boot_request::<App, _, _>(move |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
         let source = create_note(
@@ -542,24 +516,13 @@ async fn provenance_surfaces_in_recall_and_round_trips_through_export() {
 #[tokio::test]
 async fn a_change_only_in_an_exempt_field_leaves_relations_fresh() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let mut schema = fixtures::general_notes();
         let note = &mut schema["entity_types"]["note"]["fields"];
         note["last_seen"] = json!({"type": "string", "x-stale": false});
         fixtures::create_schema(&request, &auth, &schema).await;
-        let source = create_note(
-            &request,
-            &auth,
-            json!({"entity_type": "note", "data": {"title": "source"}}),
-        )
-        .await;
-        let target = create_note(
-            &request,
-            &auth,
-            json!({"entity_type": "note", "data": {"title": "target"}}),
-        )
-        .await;
+        let (source, target) = source_and_target(&request, &auth).await;
         let target_path = format!("/api/entities/{}", target["entity_id"].as_str().unwrap());
         let relation =
             create_relation(&request, &auth, &source["entity_id"], &target["entity_id"]).await;
@@ -652,18 +615,9 @@ async fn a_change_only_in_an_exempt_field_leaves_relations_fresh() {
 #[tokio::test]
 async fn stale_report_explains_what_changed_in_each_target() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .put(&format!(
-                "/api/workspaces/{}/versioning",
-                tenant.workspace_id
-            ))
-            .add_header("Authorization", &auth)
-            .json(&json!({"versioning": "enabled"}))
-            .await
-            .assert_status_ok();
-        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
+        versioned_notes(&request, &auth, tenant.workspace_id).await;
         let note = |title: &str| json!({"entity_type": "note", "data": {"title": title}});
         let mut ids = Vec::new();
         for title in ["first", "second", "edited", "rewritten", "moved"] {
@@ -758,7 +712,7 @@ async fn stale_report_explains_what_changed_in_each_target() {
 #[tokio::test]
 async fn stale_report_does_not_compare_an_overwritten_version() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let versioning = format!("/api/workspaces/{}/versioning", tenant.workspace_id);
         let set_versioning = async |state: &str| {
@@ -806,18 +760,9 @@ async fn stale_report_does_not_date_a_snapshot_by_its_neighbour() {
     use yorishiro::models::_entities::entity_relations;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
-        request
-            .put(&format!(
-                "/api/workspaces/{}/versioning",
-                tenant.workspace_id
-            ))
-            .add_header("Authorization", &auth)
-            .json(&json!({"versioning": "enabled"}))
-            .await
-            .assert_status_ok();
-        fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
+        versioned_notes(&request, &auth, tenant.workspace_id).await;
         let note = |title: &str| json!({"entity_type": "note", "data": {"title": title}});
         let target = create_note(&request, &auth, note("before")).await["entity_id"].clone();
         let mut relations = Vec::new();
@@ -946,7 +891,7 @@ async fn assert_type_filter(request: &loco_rs::TestServer, auth: &str) {
 #[tokio::test]
 async fn a_relation_type_dropped_by_the_active_version_is_refused_for_older_entities() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let mut schema = fixtures::general_notes();
         fixtures::create_schema(&request, &auth, &schema).await;
@@ -978,4 +923,31 @@ async fn a_relation_type_dropped_by_the_active_version_is_refused_for_older_enti
         assert_eq!(listed.json::<Vec<Value>>(), Vec::<Value>::new());
     })
     .await;
+}
+
+/// A `source` and a `target` note in the workspace's `note` schema.
+#[expect(
+    clippy::future_not_send,
+    reason = "the REST test client is thread-local"
+)]
+async fn source_and_target(request: &loco_rs::TestServer, auth: &str) -> (Value, Value) {
+    let note = |title: &str| serde_json::json!({"entity_type": "note", "data": {"title": title}});
+    let source = create_note(request, auth, note("source")).await;
+    let target = create_note(request, auth, note("target")).await;
+    (source, target)
+}
+
+/// Enables versioning on the workspace and creates the `note` schema.
+#[expect(
+    clippy::future_not_send,
+    reason = "the REST test client is thread-local"
+)]
+async fn versioned_notes(request: &loco_rs::TestServer, auth: &str, workspace_id: uuid::Uuid) {
+    request
+        .put(&format!("/api/workspaces/{workspace_id}/versioning"))
+        .add_header("Authorization", auth)
+        .json(&serde_json::json!({"versioning": "enabled"}))
+        .await
+        .assert_status_ok();
+    fixtures::create_schema(request, auth, &fixtures::general_notes()).await;
 }

@@ -5,12 +5,9 @@ use sea_orm::{
 };
 use uuid::Uuid;
 use yorishiro::App;
-use yorishiro::edition::ee::models::compute_daily_token_usage::{Reservation, reserve, settle};
+use yorishiro::edition::ee::models::compute_daily_token_usage::{Reservation, reserve};
 
-use crate::requests::{
-    boot_request,
-    fixtures::{TenantArgs, TestTenant},
-};
+use crate::requests::{boot_request, fixtures::TestTenant};
 
 async fn admit(
     db: &DatabaseConnection,
@@ -36,9 +33,7 @@ async fn transaction(db: &DatabaseConnection) -> DatabaseTransaction {
 #[tokio::test]
 async fn daily_token_reservations_serialize_and_reset_at_utc_midnight() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default())
-            .await
-            .tenant_id;
+        let tenant = TestTenant::new(&request, &ctx).await.tenant_id;
         let db = &ctx.db;
         let before = DateTime::parse_from_rfc3339("2026-12-05T08:59:59+09:00").unwrap();
         let midnight = DateTime::parse_from_rfc3339("2026-12-05T09:00:00+09:00").unwrap();
@@ -58,22 +53,6 @@ async fn daily_token_reservations_serialize_and_reset_at_utc_midnight() {
             Reservation::Admitted
         );
 
-        let txn = transaction(db).await;
-        settle(&txn, tenant, winner).await.unwrap();
-        txn.rollback().await.unwrap();
-        assert_eq!(
-            admit(db, tenant, winner, before).await,
-            Reservation::Admitted
-        );
-
-        let txn = transaction(db).await;
-        settle(&txn, tenant, winner).await.unwrap();
-        settle(&txn, tenant, winner).await.unwrap();
-        txn.commit().await.unwrap();
-        assert_eq!(
-            admit(db, tenant, winner, midnight).await,
-            Reservation::Settled
-        );
         assert_eq!(
             admit(db, tenant, other, before).await,
             Reservation::Exhausted

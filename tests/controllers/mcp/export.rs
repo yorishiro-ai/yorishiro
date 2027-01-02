@@ -7,12 +7,12 @@ use yorishiro::App;
 use yorishiro::models::_entities::entity_entities::{Column, Entity};
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 async fn export_jsonl_tool_matches_the_rest_export() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let definition = json!({"name":"export-history","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
         crate::requests::fixtures::create_schema(&request, &format!("Bearer {}", tenant.api_key), &definition).await;

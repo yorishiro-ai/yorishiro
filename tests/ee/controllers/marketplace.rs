@@ -4,7 +4,7 @@ use serde_json::json;
 use uuid::Uuid;
 use yorishiro::App;
 
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 fn note_definition() -> serde_json::Value {
     crate::requests::fixtures::note_schema("crm-starter", false)
@@ -40,7 +40,7 @@ async fn the_marketplace_answers_501_on_sqlite() {
     }
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let mut owner = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut owner = TestTenant::new(&request, &ctx).await;
         owner.api_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, owner.tenant_id, owner.owner_id)
                 .await;
@@ -85,7 +85,7 @@ async fn publish_list_fork_and_review_round_trip() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let mut owner = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut owner = TestTenant::new(&request, &ctx).await;
         owner.api_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, owner.tenant_id, owner.owner_id)
                 .await;
@@ -436,7 +436,7 @@ async fn publish_list_fork_and_review_round_trip() {
             assert_eq!(crate::controllers::mcp::tool_result_json(&mcp), rest, "{name}");
         }
 
-        let mut forker = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut forker = TestTenant::new(&request, &ctx).await;
         forker.api_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, forker.tenant_id, forker.owner_id)
                 .await;
@@ -591,11 +591,11 @@ async fn another_tenant_cannot_manage_a_template_it_does_not_own() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let mut owner = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut owner = TestTenant::new(&request, &ctx).await;
         owner.api_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, owner.tenant_id, owner.owner_id)
                 .await;
-        let mut other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut other = TestTenant::new(&request, &ctx).await;
         other.api_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, other.tenant_id, other.owner_id)
                 .await;
@@ -643,11 +643,11 @@ async fn a_rating_outside_the_range_is_rejected() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let mut owner = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut owner = TestTenant::new(&request, &ctx).await;
         owner.api_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, owner.tenant_id, owner.owner_id)
                 .await;
-        let mut reviewer = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let mut reviewer = TestTenant::new(&request, &ctx).await;
         reviewer.api_key = crate::requests::fixtures::issue_tenant_key(
             &ctx,
             reviewer.tenant_id,
@@ -703,7 +703,7 @@ async fn published_source_identity_survives_schema_deletion_and_name_reuse() {
     }
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let owner = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let owner = TestTenant::new(&request, &ctx).await;
         let key = issue_tenant_key(&ctx, owner.tenant_id, owner.owner_id).await;
         let auth = format!("Bearer {key}");
         let mut definition = note_definition();
@@ -846,8 +846,8 @@ async fn an_unlisted_template_is_reachable_by_link_but_not_listed() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let owner = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let owner = TestTenant::new(&request, &ctx).await;
+        let other = TestTenant::new(&request, &ctx).await;
         let created = request
             .post("/api/template-library")
             .add_header("Authorization", format!("Bearer {}", owner.api_key))

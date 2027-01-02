@@ -16,7 +16,7 @@ mod reindex_scheduler;
 mod reset_root_password;
 pub(crate) mod resync_embeddings;
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use loco_rs::task::Vars;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use yorishiro::models::api_events;
@@ -31,7 +31,7 @@ async fn a_workspace_task_row_names_its_workspace_and_tenant() {
     use yorishiro::models::_entities::api_events;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let mut tasks = Tasks::default();
         App::register_tasks(&mut tasks);
         // A conflicting tenant_id must not override the tenant that owns the workspace.

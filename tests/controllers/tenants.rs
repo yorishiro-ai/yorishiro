@@ -3,7 +3,7 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 #[cfg(feature = "enterprise")]
@@ -12,11 +12,11 @@ async fn owner_can_inspect_and_confirm_disablement_without_deleting_data() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
         let target_admin =
             crate::requests::fixtures::issue_tenant_key(&ctx, target.tenant_id, target.owner_id)
                 .await;
-        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let other = TestTenant::new(&request, &ctx).await;
         request
             .get("/api/tenants/current/retirement")
             .await

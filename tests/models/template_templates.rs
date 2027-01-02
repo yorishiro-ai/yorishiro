@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 #[cfg(feature = "enterprise")]
 use serde_json::json;
 #[cfg(feature = "enterprise")]
@@ -19,15 +19,15 @@ fn note_definition(name: &str) -> serde_json::Value {
     reason = "one scenario publishes a template and checks list and get for every tenant"
 )]
 async fn list_and_get_respect_tenant_and_community_visibility() {
-    use crate::requests::fixtures::{TenantArgs, TestTenant};
+    use crate::requests::fixtures::TestTenant;
     use yorishiro::models::pagination::ListParams;
 
     if !crate::require_postgres_backend() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let owner_a = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let owner_b = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let owner_a = TestTenant::new(&request, &ctx).await;
+        let owner_b = TestTenant::new(&request, &ctx).await;
         let tenant_a = owner_a.tenant_id;
         let key_a =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant_a, owner_a.owner_id).await;
@@ -187,7 +187,7 @@ async fn deleting_a_template_waits_for_a_version_being_created_from_it() {
         if ctx.db.get_database_backend() != DbBackend::Postgres {
             return;
         }
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let built_in = seed_official_library(&ctx.db).await.unwrap();
         let official = Entity::find_by_id(built_in[0].id)
             .one(&ctx.db)

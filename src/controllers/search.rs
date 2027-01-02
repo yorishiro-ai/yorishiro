@@ -23,7 +23,7 @@ pub(crate) async fn search_entities(
     query.mode = params.mode.unwrap_or_default();
     query.use_default_filter = params.default_filter.unwrap_or(true);
 
-    let limiter = search_token_limiter(&ctx).map_err(|error| error.0)?;
+    let limiter = search_token_limiter(&ctx)?;
     let hits = search::search_for_actor(
         &ctx,
         &actor,
@@ -47,7 +47,7 @@ async fn search_entities_across(
     query.mode = body.mode.unwrap_or_default();
     query.use_default_filter = body.default_filter.unwrap_or(true);
 
-    let limiter = search_token_limiter(&ctx).map_err(|error| error.0)?;
+    let limiter = search_token_limiter(&ctx)?;
     Ok(Json(
         search::search_across(
             &ctx,

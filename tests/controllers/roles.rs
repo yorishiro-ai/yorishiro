@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use yorishiro::App;
 
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 const ISSUER: &str = "https://workloads.example.org";
 const AUDIENCE: &str = "yorishiro-test";
@@ -30,7 +30,7 @@ fn role_public_key() -> String {
 async fn role_policy_attachments_can_be_managed() {
     let public_key = role_public_key();
     crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root = format!("Bearer {}", tenant.api_key);
         let role = request
             .post("/api/roles")
@@ -114,7 +114,7 @@ fn trust_policy() -> Value {
 async fn role_trust_policy_is_validated_without_enabling_token_exchange() {
     let public_key = role_public_key();
     crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root = format!("Bearer {}", tenant.api_key);
         let create = |trust: Value| {
             request

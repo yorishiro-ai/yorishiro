@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use yorishiro::App;
@@ -14,7 +14,7 @@ async fn named_workspace_policy_resources_bind_at_save_time() {
     boot_request::<App, _, _>(|request, ctx| async move {
         use crate::controllers::mcp::{initialize, tool_result_json};
 
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         let create_workspace = async || {
@@ -83,7 +83,7 @@ async fn named_workspace_policy_resources_bind_at_save_time() {
 )]
 async fn policies_are_named_and_versioned_and_evaluate_their_default_version() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         let created = request
@@ -337,7 +337,7 @@ fn assert_managed_versions(listed: &[Value]) {
 #[tokio::test]
 async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         let listed = request
@@ -436,7 +436,7 @@ async fn managed_policies_have_one_generated_version_and_cannot_be_changed() {
 #[tokio::test]
 async fn a_policy_author_may_write_a_policy_that_grants_everything() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let root_auth = format!("Bearer {root}");
         let create = async |auth: &str, name: &str, document: Value| {
@@ -497,7 +497,7 @@ async fn a_stored_policy_with_a_managed_name_is_not_managed() {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         // A row from before names were reserved ignoring case: the name alone must not make it managed.
@@ -523,7 +523,7 @@ async fn a_stored_policy_with_a_managed_name_is_not_managed() {
 #[tokio::test]
 async fn the_default_can_switch_to_an_administrator_equivalent_version() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!(
             "Bearer {}",
             fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await

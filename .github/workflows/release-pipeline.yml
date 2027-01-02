@@ -26,7 +26,6 @@ jobs:
     outputs:
       image: ${{ steps.plan.outputs.image }}
       tag: ${{ steps.plan.outputs.tag }}
-      ref: ${{ steps.plan.outputs.ref }}
       commit: ${{ steps.snapshot.outputs.commit || github.sha }}
       package-version: ${{ steps.plan.outputs.package-version }}
       file-version: ${{ steps.plan.outputs.file-version }}
@@ -76,7 +75,6 @@ jobs:
           echo "image=$IMAGE_NAME" >> "$GITHUB_OUTPUT"
           echo "package-version=$package_version" >> "$GITHUB_OUTPUT"
           echo "file-version=$file_version" >> "$GITHUB_OUTPUT"
-          echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   binary:
     needs: prepare
@@ -104,7 +102,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
 
       - uses: ./.github/actions/prepare-stable-source
@@ -127,7 +124,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
 
       - uses: ./.github/actions/prepare-stable-source
@@ -149,7 +145,6 @@ jobs:
       contents: read
     with:
       image: ${{ needs.prepare.outputs.image }}
-      ref: ${{ needs.prepare.outputs.ref }}
       tag: ${{ needs.prepare.outputs.tag }}
       source: ${{ needs.prepare.outputs.commit }}
       file-version: ${{ needs.prepare.outputs.file-version }}
@@ -164,7 +159,6 @@ jobs:
       packages: write
     with:
       image: ${{ needs.prepare.outputs.image }}
-      ref: ${{ needs.prepare.outputs.ref }}
       tag: ${{ needs.prepare.outputs.tag }}
       source: ${{ needs.prepare.outputs.commit }}
       file-version: ${{ needs.prepare.outputs.file-version }}
@@ -183,7 +177,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
 
       - uses: ./.github/actions/docker-manifest
@@ -221,7 +214,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
 
       - uses: ./.github/actions/smoke
@@ -244,13 +236,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.prepare.outputs.ref }}
           fetch-depth: 0
           persist-credentials: false
 
       - uses: ./.github/actions/publish-release
         with:
-          base: ${{ needs.prepare.outputs.ref }}
+          base: ${{ github.sha }}
           commit: ${{ needs.prepare.outputs.commit }}
           tag: ${{ needs.prepare.outputs.tag }}
           stable-version: ${{ inputs.version }}

@@ -1,6 +1,6 @@
 use crate::controllers::mcp;
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use sea_orm::EntityTrait;
 use yorishiro::App;
@@ -22,7 +22,7 @@ async fn a_tenant_scoped_key_resolves_the_workspace_named_by_the_header() {
             tenant_id,
             workspace_id,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let user_id = crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant_id).await;
 
         let db = ctx.shared_store.get::<DbHandle>().unwrap();
@@ -214,7 +214,7 @@ async fn tenant_key_rechecks_iam_policy_after_detachment() {
         return;
     }
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let member = crate::requests::fixtures::create_member(&request, &ctx, tenant.tenant_id, "tenant-target").await;
         let key = crate::requests::fixtures::try_issue_login(&ctx.db, tenant.tenant_id, Some(member.id)).await.unwrap();
         let root_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
@@ -265,8 +265,8 @@ async fn a_tenant_scoped_key_cannot_retarget_another_tenants_workspace() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let caller = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let foreign = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let caller = TestTenant::new(&request, &ctx).await;
+        let foreign = TestTenant::new(&request, &ctx).await;
         let db = ctx.shared_store.get::<DbHandle>().unwrap();
         let identity = sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(db.identity.clone());
         let tenant_key = crate::requests::fixtures::try_issue_login(

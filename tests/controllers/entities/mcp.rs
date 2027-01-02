@@ -7,12 +7,12 @@ use yorishiro::App;
 use yorishiro::models::{entity_entities, schema_schemas};
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
+use crate::requests::fixtures::{TestTenant, issue_access_key};
 
 #[tokio::test]
 async fn update_entity_advertises_replacement_and_patch_entity_merge_patch() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let listed = mcp_call(
             &request,
@@ -62,7 +62,7 @@ async fn update_entity_advertises_replacement_and_patch_entity_merge_patch() {
 #[tokio::test]
 async fn merge_patch_shares_validation_and_concurrency_across_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"merge","entity_types":{"note":{"fields":{
                 "title":{"type":"string","required":true},
@@ -115,7 +115,7 @@ async fn merge_patch_shares_validation_and_concurrency_across_rest_and_mcp() {
 #[tokio::test]
 async fn update_entity_rejects_fields_not_declared_in_entity_data() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"note","entity_types":{"note":{"fields":{
                 "details":{"type":"object","properties":{"text":{"type":"string"}}},
@@ -152,7 +152,7 @@ async fn update_entity_rejects_fields_not_declared_in_entity_data() {
 #[tokio::test]
 async fn update_entity_rejects_misspelled_conflict_guard() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let response = call_tool(
             &request,
@@ -175,7 +175,7 @@ async fn update_entity_rejects_misspelled_conflict_guard() {
 #[tokio::test]
 async fn patch_entity_fills_fields_a_newer_schema_version_added() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let mut schema = json!({"name": "note", "entity_types": {"note": {"fields": {
             "title": {"type": "string", "required": true}
@@ -244,7 +244,7 @@ async fn patch_entity_fills_fields_a_newer_schema_version_added() {
 #[tokio::test]
 async fn migration_previews_and_fills_required_array_item_fields() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let mut schema = json!({"name": "order", "entity_types": {"order": {"fields": {
             "lines": {"type": "array", "items": {"type": "object", "properties": {
                 "sku": {"type": "string", "required": true}, "qty": {"type": "integer"}
@@ -335,7 +335,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
             workspace_id,
             api_key: migration_key,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let administrator =
             crate::requests::fixtures::create_iam_reader(&request, &ctx, tenant_id).await;
         let read_key = issue_access_key(&ctx, workspace_id, administrator).await;
@@ -582,7 +582,7 @@ async fn fill_defaults_mcp_executes_and_enforces_migration_scope() {
 #[tokio::test]
 async fn entity_version_tools_list_and_restore_history() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let versioning_path = format!("/api/workspaces/{}/versioning", tenant.workspace_id);
         request

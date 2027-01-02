@@ -1,0 +1,42 @@
+name: Docker validation
+description: Packages the built CE binary into an image and checks its configuration ownership (checkout and the amd64 archive in dist/ come from the caller)
+
+inputs:
+  tag:
+    description: Docker-safe tag of the validation image
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    # The image packages the CE binary under test instead of compiling it again.
+    - name: Unpack the CE binary
+      shell: bash
+      run: |
+        mkdir -p dist-binary/ce
+        tar -xzf dist/yorishiro-ce-*-amd64.tar.gz -C dist-binary/ce yorishiro
+
+    - name: Build the Docker validation image
+      uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+      env:
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        IMAGE: yorishiro-package-test
+        TAG: ${{ inputs.tag }}
+        EDITION: ce
+      with:
+        source: .
+        files: .github/docker/docker-bake.hcl
+        targets: app
+        load: true
+        set: |
+          app.target=release-image
+          app.contexts.prebuilt=dist-binary/ce
+          app.cache-from=type=gha,scope=release-image-amd64
+
+    - name: Test Docker configuration ownership and fallback
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: make package-docker-check IMAGE="yorishiro-package-test:$TAG"

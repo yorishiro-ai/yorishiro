@@ -4,12 +4,12 @@ use uuid::Uuid;
 use yorishiro::App;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 
 #[tokio::test]
 async fn declarations_count_per_outcome_and_summarize_by_record() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema =
             json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
@@ -117,7 +117,7 @@ async fn declarations_count_per_outcome_and_summarize_by_record() {
 #[tokio::test]
 async fn summaries_stay_inside_the_selected_workspace() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let schema =
             json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
@@ -185,7 +185,7 @@ async fn summaries_stay_inside_the_selected_workspace() {
 #[tokio::test]
 async fn an_inventory_finds_records_by_what_was_declared_about_them() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
         let mut ids = std::collections::BTreeMap::new();
@@ -295,7 +295,7 @@ async fn an_inventory_finds_records_by_what_was_declared_about_them() {
 #[tokio::test]
 async fn scene_arrivals_give_declared_outcomes_a_denominator() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &fixtures::general_notes()).await;
         let note = fixtures::create_entity(
@@ -388,7 +388,7 @@ async fn scene_arrivals_give_declared_outcomes_a_denominator() {
 #[tokio::test]
 async fn an_inventory_without_a_limit_returns_more_than_one_declaration_batch() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         fixtures::create_schema(&request, &auth, &json!({"name":"evidence","entity_types":{"note":{"fields":{"title":{"type":"string"}}}}})).await;
         for index in 0..101 {

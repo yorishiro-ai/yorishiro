@@ -9,12 +9,7 @@ use yorishiro::models::iam::policy::{Action, Service};
 async fn tool_names_match_the_policy_action_catalog() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let response = mcp_call(
             &request,
@@ -25,6 +20,25 @@ async fn tool_names_match_the_policy_action_catalog() {
             serde_json::json!({}),
         )
         .await;
+        assert!(response["result"]["nextCursor"].is_null(), "{response}");
+        // Only a tool with a workspace-scoped action takes the selector.
+        for (name, selects) in [
+            ("get_entity", true),
+            ("get_caller_identity", true),
+            ("list_groups", false),
+        ] {
+            let tool = tool_inventory(&response)
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            assert_eq!(
+                tool["inputSchema"]["properties"]
+                    .get("workspace_id")
+                    .is_some(),
+                selects,
+                "{name}"
+            );
+        }
         let tools: Vec<rmcp::model::Tool> = tool_inventory(&response)
             .iter()
             .cloned()

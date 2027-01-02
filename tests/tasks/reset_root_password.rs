@@ -4,14 +4,14 @@ use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use yorishiro::App;
 use yorishiro::models::_entities::api_events;
 
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 const NEW_PASSWORD: &str = "new-root-password-123";
 
 #[tokio::test]
 async fn root_reset_task_rejects_argv_secrets_and_bad_confirmation_before_stdin() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let id = tenant.owner_id;
         for args in [
             vec![

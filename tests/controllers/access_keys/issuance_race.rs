@@ -2,15 +2,12 @@ use axum::http::StatusCode;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
 use yorishiro::{App, models::access_keys};
 
-use crate::requests::{
-    boot_request,
-    fixtures::{TenantArgs, TestTenant},
-};
+use crate::requests::{boot_request, fixtures::TestTenant};
 
 #[tokio::test]
 async fn concurrent_issuance_respects_the_two_key_limit() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let user =
             crate::requests::fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id)
                 .await;
@@ -36,7 +33,7 @@ async fn tenant_key_issuance_rechecks_authority_after_waiting_for_policy_detachm
         return;
     }
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let admin = crate::requests::fixtures::create_member(
             &request,
             &ctx,

@@ -12,4 +12,5 @@
 !migration/src/**/*.rs
 !patches/loco-rs/verify.py
 !patches/loco-rs/patches/**/*.patch
+!config/development.yaml
 !config/production.yaml

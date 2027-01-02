@@ -12,12 +12,7 @@ async fn community_task_scans_mismatch_without_constructing_a_provider() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let mut ctx = ctx;
         configure_deployment_metadata(&mut ctx);
-        let fixture = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let fixture = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let settings = ctx
             .config
             .settings::<yorishiro::data::settings::Settings>()
@@ -140,7 +135,7 @@ async fn all_enqueue_failures_are_aggregated_with_each_workspace_id() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let mut ctx = ctx;
         configure_deployment_metadata(&mut ctx);
-        let first = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
+        let first = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let second_workspace = crate::requests::fixtures::create_workspace(&ctx, first.tenant_id, "second-workspace").await;
         let settings = ctx.config.settings::<yorishiro::data::settings::Settings>().unwrap();
         let metadata = yorishiro::services::embedding::deployment_embedding_metadata(&settings)
@@ -201,12 +196,7 @@ async fn the_scan_waits_after_a_failed_scheduled_reindex() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         let mut ctx = ctx;
         configure_deployment_metadata(&mut ctx);
-        let fixture = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let fixture = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         stamp_workspace(&ctx, fixture.workspace_id, "previous-model", 1).await;
         let task = yorishiro::tasks::reindex_scheduler::ReindexScheduler;
         let count = || async {

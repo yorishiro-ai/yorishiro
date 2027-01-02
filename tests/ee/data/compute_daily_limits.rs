@@ -3,8 +3,7 @@ use yorishiro::edition::ee::data::compute_daily_limits::DailyTokenLimits;
 #[tokio::test]
 async fn a_yaml_mapping_with_unquoted_tenant_ids_is_still_read() {
     let _environment = crate::EnvironmentRead::enter();
-    let mut config = loco_rs::environment::Environment::Test
-        .load()
+    let mut config = yorishiro::data::config::load(&loco_rs::environment::Environment::Test)
         .expect("test configuration");
     let mut parse = |text: &str| {
         config

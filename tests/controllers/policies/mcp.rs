@@ -1,5 +1,5 @@
 use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use crate::requests::{boot_request, fixtures};
 use serde_json::{Value, json};
 use yorishiro::App;
@@ -10,7 +10,7 @@ async fn policy_tag_updates_preserve_identity_and_versions_across_rest_and_mcp()
         use axum::http::StatusCode;
         use yorishiro::models::iam::builtin::managed_policy_id;
 
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {key}");
         let session = initialize(&request, &tenant.api_key).await;

@@ -114,7 +114,7 @@ pub(crate) async fn fence_embedding(
     use crate::models::_entities::workspace_workspaces::Column;
     use sea_orm::sea_query::Expr;
     let tenant_id = get_workspace_tenant(conn, workspace_id).await?;
-    crate::db::lock_tenant_membership(conn, tenant_id)
+    crate::db::lock_tenant_membership_shared(conn, tenant_id)
         .await
         .internal()?;
     crate::models::tenant_tenants::Model::require_active(conn, tenant_id).await?;
@@ -274,23 +274,6 @@ pub(crate) async fn embedding_chain(
         .one(conn)
         .await
         .internal()
-}
-
-pub(crate) async fn set_embedding_reindexing(
-    conn: &impl ConnectionTrait,
-    workspace_id: Uuid,
-    reindexing: bool,
-) -> Result<(), YorishiroError> {
-    use crate::models::_entities::workspace_workspaces::Column;
-    use sea_orm::sea_query::Expr;
-
-    Entity::update_many()
-        .col_expr(Column::EmbeddingReindexing, Expr::value(reindexing))
-        .filter(Column::Id.eq(workspace_id))
-        .exec(conn)
-        .await
-        .internal()?;
-    Ok(())
 }
 
 /// Starts a reindex generation while the caller holds the workspace revision fence.
@@ -473,10 +456,9 @@ pub(crate) async fn update_as(
     db: &DatabaseConnection,
     actor: &crate::models::access_keys::AuthContext,
     id: Uuid,
-    mut input: crate::dtos::workspaces::UpdateWorkspaceRequest,
+    input: crate::dtos::workspaces::UpdateWorkspaceRequest,
 ) -> Result<WorkspaceRecord, YorishiroError> {
     use sea_orm::ActiveValue::Set;
-    input.fold_legacy();
     let txn = crate::db::begin_write(db).await.internal()?;
     let workspace = get_workspace_in_tenant(&txn, actor.tenant_id, id).await?;
     if !input.max_entities.is_keep() {
@@ -689,7 +671,7 @@ pub(crate) async fn detail_for_actor(
     // The plan caps may open their own connection, so resolve them after this request has released both of its transactions.
     let quotas = crate::data::quotas::for_tenant(ctx, workspace.tenant_id).await?;
     let created_at = crate::data::time::render(ctx, &workspace.created_at);
-    let record = WorkspaceRecord::try_from(workspace)?.present(ctx).await;
+    let record = WorkspaceRecord::try_from(workspace)?.present(ctx).await?;
     Ok(crate::dtos::workspaces::WorkspaceDetail {
         id,
         tenant_id: record.tenant_id,
@@ -823,16 +805,22 @@ pub(crate) struct WorkspaceRecord {
 impl WorkspaceRecord {
     /// The record as a caller sees it: the display timezone, and the embedding the workspace uses.
     /// The stored model is stamped by the first embedded write, so a workspace that has none yet would read as having no embedding although the deployment default applies.
-    pub(crate) async fn present(self, ctx: &loco_rs::app::AppContext) -> Self {
-        let record = self.with_rendered_time(ctx);
-        if record.embedding_model.is_none()
-            && let Ok(settings) = crate::data::settings::configured(ctx)
-            && let Ok(Some(metadata)) =
-                effective_embedding_metadata(ctx, record.id, &settings).await
-        {
-            return record.with_metadata(Some(&metadata));
+    pub(crate) async fn present(
+        self,
+        ctx: &loco_rs::app::AppContext,
+    ) -> Result<Self, YorishiroError> {
+        Ok(Self::present_many(vec![self], ctx).await?.remove(0))
+    }
+
+    /// Presents the record of a committed write, which a failed embedding lookup must not report as failed.
+    pub(crate) async fn present_committed(self, ctx: &loco_rs::app::AppContext) -> Self {
+        match self.clone().present(ctx).await {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::warn!(workspace_id = %self.id, error = %error, "could not resolve the embedding of a saved workspace");
+                self.with_rendered_time(ctx)
+            }
         }
-        record
     }
 
     /// Presents a list: every workspace without a stored embedding resolves its identity in one lookup.

@@ -6,7 +6,7 @@ use yorishiro::App;
 async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
     use crate::requests::fixtures;
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
-        let tenant = fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
+        let tenant = fixtures::TestTenant::new(&request, &ctx).await;
         let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let other_workspace = fixtures::rest_create_workspace(&request, &root).await;
         for workspace in [tenant.workspace_id, other_workspace] {
@@ -81,12 +81,7 @@ async fn unselected_lists_do_not_expose_workspaces_without_iam_grants() {
 #[tokio::test]
 async fn entity_creation_selects_the_only_authorized_workspace() {
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         crate::requests::fixtures::create_schema(
             &request,
             &format!("Bearer {}", tenant.api_key),
@@ -119,7 +114,7 @@ async fn entity_creation_selects_the_only_authorized_workspace() {
 async fn relation_operations_resolve_the_source_and_relation_workspaces() {
     use crate::requests::fixtures;
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
-        let tenant = fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
+        let tenant = fixtures::TestTenant::new(&request, &ctx).await;
         let administrator = fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
         fixtures::create_schema(&request, &format!("Bearer {key}"), &fixtures::general_notes()).await;
@@ -152,8 +147,7 @@ async fn relation_operations_resolve_the_source_and_relation_workspaces() {
 async fn schema_ids_resolve_the_workspace_and_creation_refuses_ambiguity() {
     use crate::requests::fixtures;
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
-        let tenant =
-            fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
+        let tenant = fixtures::TestTenant::new(&request, &ctx).await;
         let administrator =
             fixtures::create_iam_administrator(&request, &ctx, tenant.tenant_id).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, administrator).await;
@@ -213,12 +207,7 @@ async fn schema_ids_resolve_the_workspace_and_creation_refuses_ambiguity() {
 )]
 async fn root_sessions_have_full_access_but_issued_keys_retain_their_limits() {
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let root =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -340,8 +329,7 @@ async fn iam_writes_are_noted_with_their_action_on_the_completed_request_row() {
     boot_request_with::<App, _, _>(
         &[crate::requests::max_tenants(1)],
         |request, ctx| async move {
-            let tenant =
-                fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
+            let tenant = fixtures::TestTenant::new(&request, &ctx).await;
             let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
             let auth = format!("Bearer {root}");
             let group = request
@@ -410,7 +398,7 @@ async fn simulation_reports_decisions_and_matching_policies_like_real_requests()
     use crate::requests::fixtures;
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
         let tenant =
-            fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
+            fixtures::TestTenant::new(&request, &ctx).await;
         let root = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let auth = format!("Bearer {root}");
         let user = request
@@ -540,8 +528,7 @@ async fn simulation_reports_decisions_and_matching_policies_like_real_requests()
 async fn iam_permissions_allow_granting_administrator_access() {
     use crate::requests::fixtures;
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
-        let tenant =
-            fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
+        let tenant = fixtures::TestTenant::new(&request, &ctx).await;
         let root = format!("Bearer {}", tenant.api_key);
         let administrator_policy =
             yorishiro::models::iam::builtin::managed_policy_id("AdministratorAccess").unwrap();
@@ -576,8 +563,7 @@ async fn iam_permissions_allow_granting_administrator_access() {
 async fn simulation_hides_unknown_workspaces_and_permitted_lists_stay_empty() {
     use crate::requests::fixtures;
     boot_request_with::<App, _, _>(&[], |request, ctx| async move {
-        let tenant =
-            fixtures::TestTenant::create(&request, &ctx, fixtures::TenantArgs::default()).await;
+        let tenant = fixtures::TestTenant::new(&request, &ctx).await;
         let root = format!("Bearer {}", tenant.api_key);
         let missing = format!(
             "yrn:workspace:{}:{}",

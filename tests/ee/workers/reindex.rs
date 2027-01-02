@@ -47,9 +47,7 @@ async fn requested_private_reindex_runs_chunks_through_the_real_queue() {
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = crate::requests::fixtures::TestTenant::create(
-            &request, &ctx, crate::requests::fixtures::TenantArgs::default(),
-        ).await;
+        let setup = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"notes","entity_types":{"note":{"fields":{"title":{"type":"string","x-embed":true}}}}})).await;
         crate::requests::fixtures::create_entity(&request, &auth, &json!({"entity_type":"note","data":{"title":"example"}})).await;
@@ -135,11 +133,7 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        ).await;
+        let setup = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"reindex-test","entity_types":{"note":{"fields":{
                 "title":{"type":"string","x-embed":true}
@@ -201,7 +195,7 @@ async fn reindex_retries_when_the_provider_is_removed_during_embedding() {
 async fn worker_uses_workspace_provider_and_keeps_key_out_of_payload() {
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-    let crate::requests::fixtures::TestTenant { tenant_id, workspace_id, api_key, .. } = crate::requests::fixtures::TestTenant::create(&request, &ctx, crate::requests::fixtures::TenantArgs::default()).await;
+    let crate::requests::fixtures::TestTenant { tenant_id, workspace_id, api_key, .. } = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
     let default_calls = Arc::new(Mutex::new(0));
     let workspace_calls = Arc::new(Mutex::new(0));
     let (default, _default_server) =
@@ -283,11 +277,7 @@ async fn workspace_provider_honors_the_configured_embedding_timeout() {
         &[("settings.http_timeouts.embedding_request_seconds", 1.into())],
         |request, ctx| async move {
         crate::requests::require_licence(&ctx);
-            let setup = crate::requests::fixtures::TestTenant::create(
-                &request,
-                &ctx,
-                crate::requests::fixtures::TenantArgs::default(),
-            ).await;
+            let setup = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
             let auth = format!("Bearer {}", setup.api_key);
             crate::requests::fixtures::create_schema(&request, &auth, &json!({"name":"timeout-test","entity_types":{"note":{"fields":{
                     "title":{"type":"string","x-embed":true}

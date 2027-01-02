@@ -1,12 +1,12 @@
 //! Explicit operations that compose more than one tenancy table.
 
 use sea_orm::{
-    ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
-    PaginatorTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue, ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait,
+    QueryFilter,
 };
 use uuid::Uuid;
 
-use crate::error::{OptionExt, ResultExt, YorishiroError};
+use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::{tenant_memberships, workspace_workspaces};
 use crate::models::access_keys::SessionSource;
 use crate::models::iam::policy::Resource;
@@ -99,9 +99,7 @@ pub(crate) async fn issue_login_session(
         .await
         .internal()?
         .ok_or(YorishiroError::Unauthenticated)?;
-    if expected_password_hash.is_some_and(|hash| user.password_hash.as_deref() != Some(hash))
-        || user.tenant_id.is_some_and(|id| id != tenant_id)
-    {
+    if expected_password_hash.is_some_and(|hash| user.password_hash.as_deref() != Some(hash)) {
         return Err(YorishiroError::Unauthenticated);
     }
     let is_root =
@@ -240,142 +238,26 @@ pub(crate) async fn discover_workspaces(
             },
         )
         .await?;
+    let allowed = evaluation.workspace_ids(Action::GetWorkspace).await?;
     let workspaces = workspace_workspaces::Entity::find()
-        .filter(workspace_workspaces::Column::TenantId.eq(actor.tenant_id))
+        .filter(workspace_workspaces::Column::Id.is_in(allowed))
         .find_also_related(crate::models::_entities::tenant_tenants::Entity)
         .all(&txn)
         .await
         .internal()?;
     let mut candidates = Vec::new();
     for (workspace, tenant) in workspaces {
-        match evaluation
-            .require(
-                Action::GetWorkspace,
-                Resource::Workspace {
-                    tenant_id: actor.tenant_id,
-                    workspace_id: workspace.id,
-                },
-            )
-            .await
-        {
-            Ok(()) => {
-                let tenant = tenant.ok_or(YorishiroError::Unauthenticated)?;
-                candidates.push(LoginWorkspace {
-                    workspace_id: workspace.id,
-                    workspace_name: crate::models::resource_tags::display_name(
-                        &workspace.resource_tags,
-                    )
-                    .map(str::to_owned),
-                    tenant_id: tenant.id,
-                    tenant_name: crate::models::resource_tags::display_name(&tenant.resource_tags)
-                        .map(str::to_owned),
-                });
-            }
-            Err(YorishiroError::AccessDenied { .. }) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    txn.commit().await.internal()?;
-    Ok(candidates)
-}
-
-struct LoginMembership {
-    tenant_id: Uuid,
-    tenant_name: Option<String>,
-}
-
-/// Lists the workspaces a verified user may open, across the tenants they belong to.
-pub async fn login_options(
-    conn: &impl ConnectionTrait,
-    user_id: Uuid,
-) -> Result<Vec<LoginWorkspace>, YorishiroError> {
-    use crate::models::_entities::tenant_tenants;
-    let rows = tenant_memberships::Entity::find()
-        .filter(tenant_memberships::Column::UserId.eq(user_id))
-        .find_also_related(tenant_tenants::Entity)
-        .all(conn)
-        .await
-        .internal()?;
-    let mut memberships = Vec::with_capacity(rows.len());
-    for (_, tenant) in rows {
-        let tenant = tenant.or_internal("membership tenant missing")?;
-        if tenant.disabled_at.is_some() {
-            continue;
-        }
-        memberships.push(LoginMembership {
+        let tenant = tenant.ok_or(YorishiroError::Unauthenticated)?;
+        candidates.push(LoginWorkspace {
+            workspace_id: workspace.id,
+            workspace_name: crate::models::resource_tags::display_name(&workspace.resource_tags)
+                .map(str::to_owned),
             tenant_id: tenant.id,
             tenant_name: crate::models::resource_tags::display_name(&tenant.resource_tags)
                 .map(str::to_owned),
         });
     }
-    memberships.sort_by_key(|membership| membership.tenant_id);
-    let mut candidates = Vec::new();
-    if !memberships.is_empty() {
-        let workspaces = workspace_workspaces::Entity::find()
-            .filter(
-                workspace_workspaces::Column::TenantId
-                    .is_in(memberships.iter().map(|membership| membership.tenant_id)),
-            )
-            .all(conn)
-            .await
-            .internal()?;
-        let names: std::collections::BTreeMap<_, _> = memberships
-            .iter()
-            .map(|membership| (membership.tenant_id, &membership.tenant_name))
-            .collect();
-        let mut permissions = std::collections::BTreeMap::new();
-        for membership in &memberships {
-            let root = crate::models::iam_tenant_roots::Model::contains(
-                conn,
-                membership.tenant_id,
-                user_id,
-            )
-            .await?;
-            let mut policies = Vec::new();
-            if !root {
-                for record in crate::models::iam_policies::Model::effective_for_user(
-                    conn,
-                    membership.tenant_id,
-                    user_id,
-                )
-                .await?
-                {
-                    policies.push(record.parse(membership.tenant_id)?);
-                }
-            }
-            permissions.insert(membership.tenant_id, (root, policies));
-        }
-        for workspace in workspaces {
-            let (root, policies) = &permissions[&workspace.tenant_id];
-            if !root
-                && !crate::models::iam::policy::Policy::allows(
-                    policies,
-                    workspace.tenant_id,
-                    crate::models::iam::policy::Action::GetWorkspace,
-                    Resource::Workspace {
-                        tenant_id: workspace.tenant_id,
-                        workspace_id: workspace.id,
-                    },
-                    |tenant, id| tenant == workspace.tenant_id && id == workspace.id,
-                )
-            {
-                continue;
-            }
-            let tenant_name = names
-                .get(&workspace.tenant_id)
-                .or_internal("workspace membership missing")?;
-            candidates.push(LoginWorkspace {
-                workspace_id: workspace.id,
-                workspace_name: crate::models::resource_tags::display_name(
-                    &workspace.resource_tags,
-                )
-                .map(str::to_owned),
-                tenant_id: workspace.tenant_id,
-                tenant_name: (*tenant_name).clone(),
-            });
-        }
-    }
-    candidates.sort_by_key(|candidate| (candidate.tenant_id, candidate.workspace_id));
+    txn.commit().await.internal()?;
     Ok(candidates)
 }
 
@@ -452,12 +334,15 @@ async fn create_workspace_with_quota(
     })
 }
 
-pub(crate) async fn create_workspace_in_context(
+/// Creates a workspace for `actor`, rechecking the credential and its permissions in the writing transaction.
+///
+/// # Errors
+/// Rejects revoked credentials, missing permission, invalid input and an exhausted workspace limit.
+pub async fn create_workspace_in_context(
     ctx: &loco_rs::app::AppContext,
     actor: &crate::models::access_keys::AuthContext,
-    mut input: crate::dtos::workspaces::CreateWorkspaceRequest,
+    input: crate::dtos::workspaces::CreateWorkspaceRequest,
 ) -> Result<workspace_workspaces::Model, YorishiroError> {
-    input.fold_legacy();
     let tags = crate::models::resource_tags::from_map(
         input.resource_tags,
         crate::models::resource_tags::Keys::Exact,

@@ -79,7 +79,10 @@ pub(crate) async fn list_failed_embeddings(
     Ok(rows
         .into_iter()
         .map(|(entity_id, entity_type, error, failed_at)| {
-            let error = EmbeddingFailure::from_stored(error.as_deref());
+            let error = error
+                .as_deref()
+                .and_then(EmbeddingFailure::from_db_str)
+                .unwrap_or(EmbeddingFailure::Unknown);
             FailedEmbedding {
                 entity_id,
                 entity_type,
@@ -114,7 +117,10 @@ pub(crate) async fn record_failure(
         .col_expr(Column::EmbeddingResultToken, Expr::value(token))
         .col_expr(Column::EmbeddingResultRevision, Expr::value(revision))
         .col_expr(Column::EmbeddingResultFailed, Expr::value(true))
-        .col_expr(Column::EmbeddingResultError, Expr::value(failure.as_str()))
+        .col_expr(
+            Column::EmbeddingResultError,
+            Expr::value(failure.as_db_str()),
+        )
         .col_expr(
             Column::EmbeddingResultFailedAt,
             Expr::value(chrono::DateTime::<chrono::FixedOffset>::from(
@@ -165,5 +171,32 @@ pub(super) async fn record_success(
         update = update.filter(Column::Id.eq(entity_id));
     }
     update.exec(txn).await.internal()?;
+    Ok(())
+}
+
+/// Drops a recorded failure once the same content has no vector left to repair.
+pub(super) async fn clear_failure(
+    txn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+    token: &str,
+) -> Result<(), YorishiroError> {
+    Entity::update_many()
+        .col_expr(Column::EmbeddingResultFailed, Expr::value(false))
+        .col_expr(
+            Column::EmbeddingResultError,
+            Expr::value(Option::<String>::None),
+        )
+        .col_expr(
+            Column::EmbeddingResultFailedAt,
+            Expr::value(Option::<chrono::DateTime<chrono::FixedOffset>>::None),
+        )
+        .filter(Column::WorkspaceId.eq(workspace_id))
+        .filter(Column::Id.eq(entity_id))
+        .filter(Column::EmbeddingSyncToken.eq(token))
+        .filter(Column::EmbeddingResultFailed.eq(true))
+        .exec(txn)
+        .await
+        .internal()?;
     Ok(())
 }

@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::requests::boot_request_with;
 #[cfg(feature = "enterprise")]
 use crate::requests::close_app_pools;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use crate::tasks::inspect_queue_job::{cli_config, inspect_output, submit_import};
 #[cfg(feature = "enterprise")]
 use chrono::TimeZone;
@@ -181,8 +181,7 @@ where
                 .into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .expect("build queue test server");
-        let tenant =
-            TestTenant::create(&request, &boot_res.app_context, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &boot_res.app_context).await;
         test(
             boot_res.app_context.clone(),
             pool.clone(),
@@ -216,6 +215,45 @@ fn args_for(class: WorkerClass, workspace_id: Uuid) -> EmbeddingSyncArgs {
         entity_id: Uuid::now_v7(),
         worker_class: class,
     }
+}
+
+#[cfg(feature = "enterprise")]
+/// Publishes a delivery, fails its queue job and ages it past the check grace and cooldown.
+async fn age_failed_delivery(
+    ctx: &AppContext,
+    pool: &sea_orm::sqlx::SqlitePool,
+    workspace_id: Uuid,
+) {
+    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
+    use yorishiro::workers::dispatch::recover_pending;
+
+    embedding_sync::enqueue_for_class(ctx, args_for(WorkerClass::Shared, workspace_id))
+        .await
+        .unwrap();
+    recover_pending(ctx).await.unwrap();
+    let jobs = sqlt::get_jobs(pool, None, None).await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    sea_orm::sqlx::query("UPDATE sqlt_loco_queue SET status = 'failed' WHERE id = ?")
+        .bind(&jobs[0].id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    // Age the published delivery past the check grace and cooldown.
+    let expired = Utc.timestamp_opt(1_000, 0).unwrap().fixed_offset();
+    let lifecycle = Entity::find().one(&ctx.db).await.unwrap().unwrap();
+    let id = lifecycle.id;
+    let mut lifecycle = lifecycle.into_active_model();
+    lifecycle.updated_at = Set(expired);
+    lifecycle.update(&ctx.db).await.unwrap();
+    let outbox = outbox::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut outbox = outbox.into_active_model();
+    outbox.published_at = Set(Some(expired));
+    outbox.update(&ctx.db).await.unwrap();
 }
 
 #[cfg(feature = "enterprise")]
@@ -351,40 +389,13 @@ async fn relay_republishes_an_expired_attempt_after_delivery_is_lost() {
 #[tokio::test]
 async fn relay_retries_a_failed_delivery_that_never_admitted() {
     use loco_rs::bgworker::JobStatus;
-    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
     use yorishiro::workers::dispatch::recover_pending;
 
     if !crate::require_sqlite_backend() {
         return;
     }
     with_sqlite_queue(|ctx, pool, workspace_id| async move {
-        embedding_sync::enqueue_for_class(&ctx, args_for(WorkerClass::Shared, workspace_id))
-            .await
-            .unwrap();
-        recover_pending(&ctx).await.unwrap();
-        let jobs = sqlt::get_jobs(&pool, None, None).await.unwrap();
-        assert_eq!(jobs.len(), 1);
-        sea_orm::sqlx::query("UPDATE sqlt_loco_queue SET status = 'failed' WHERE id = ?")
-            .bind(&jobs[0].id)
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        // Age the published delivery past the check grace and cooldown.
-        let expired = Utc.timestamp_opt(1_000, 0).unwrap().fixed_offset();
-        let lifecycle = Entity::find().one(&ctx.db).await.unwrap().unwrap();
-        let id = lifecycle.id;
-        let mut lifecycle = lifecycle.into_active_model();
-        lifecycle.updated_at = Set(expired);
-        lifecycle.update(&ctx.db).await.unwrap();
-        let outbox = outbox::Entity::find_by_id(id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut outbox = outbox.into_active_model();
-        outbox.published_at = Set(Some(expired));
-        outbox.update(&ctx.db).await.unwrap();
+        age_failed_delivery(&ctx, &pool, workspace_id).await;
 
         assert_eq!(
             sqlt::get_jobs(&pool, None, None).await.unwrap()[0].status,
@@ -402,7 +413,6 @@ async fn relay_retries_a_failed_delivery_that_never_admitted() {
 #[cfg(feature = "enterprise")]
 #[tokio::test]
 async fn relay_records_a_failed_retry_so_the_batch_moves_on() {
-    use yorishiro::models::_entities::queue_job_dispatch_outbox as outbox;
     use yorishiro::models::queue_job_lifecycles::Entity;
     use yorishiro::workers::dispatch::recover_pending;
 
@@ -410,33 +420,7 @@ async fn relay_records_a_failed_retry_so_the_batch_moves_on() {
         return;
     }
     with_sqlite_queue(|ctx, pool, workspace_id| async move {
-        embedding_sync::enqueue_for_class(&ctx, args_for(WorkerClass::Shared, workspace_id))
-            .await
-            .unwrap();
-        recover_pending(&ctx).await.unwrap();
-        let jobs = sqlt::get_jobs(&pool, None, None).await.unwrap();
-        assert_eq!(jobs.len(), 1);
-        sea_orm::sqlx::query("UPDATE sqlt_loco_queue SET status = 'failed' WHERE id = ?")
-            .bind(&jobs[0].id)
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        // Age the published delivery past the check grace and cooldown.
-        let expired = Utc.timestamp_opt(1_000, 0).unwrap().fixed_offset();
-        let lifecycle = Entity::find().one(&ctx.db).await.unwrap().unwrap();
-        let id = lifecycle.id;
-        let mut lifecycle = lifecycle.into_active_model();
-        lifecycle.updated_at = Set(expired);
-        lifecycle.update(&ctx.db).await.unwrap();
-        let outbox = outbox::Entity::find_by_id(id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut outbox = outbox.into_active_model();
-        outbox.published_at = Set(Some(expired));
-        outbox.update(&ctx.db).await.unwrap();
+        age_failed_delivery(&ctx, &pool, workspace_id).await;
 
         sea_orm::sqlx::query(
             "CREATE TRIGGER fail_retry BEFORE UPDATE ON sqlt_loco_queue \
@@ -487,12 +471,7 @@ mod concurrency {
         request: &loco_rs::TestServer,
         ctx: &loco_rs::app::AppContext,
     ) -> (Uuid, Uuid) {
-        let fixture = crate::requests::fixtures::TestTenant::create(
-            request,
-            ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let fixture = crate::requests::fixtures::TestTenant::new(request, ctx).await;
         (fixture.tenant_id, fixture.workspace_id)
     }
 
@@ -536,6 +515,58 @@ mod concurrency {
         Entity::start_at(&ctx.db, row.id, chrono::Utc::now().fixed_offset())
             .await
             .expect("admit the job")
+    }
+
+    /// Two jobs of `first_tenant` share its key and one of `other_tenant` takes its own; none is capped.
+    async fn assert_private_keys_uncapped(
+        ctx: &loco_rs::app::AppContext,
+        workspaces: [Uuid; 3],
+        [first_tenant, other_tenant]: [Uuid; 2],
+    ) {
+        let [a_first, a_second, b_first] = workspaces;
+        let first = dispatch(ctx, a_first, WorkerClass::TenantPrivate).await;
+        let second = dispatch(ctx, a_second, WorkerClass::TenantPrivate).await;
+        let other = dispatch(ctx, b_first, WorkerClass::TenantPrivate).await;
+
+        assert_eq!(
+            first.concurrency_key.as_deref(),
+            Some(format!("tenant_private:tenant:{first_tenant}").as_str())
+        );
+        assert_eq!(second.concurrency_key, first.concurrency_key);
+        assert_eq!(
+            other.concurrency_key.as_deref(),
+            Some(format!("tenant_private:tenant:{other_tenant}").as_str())
+        );
+        assert_eq!(
+            other.concurrency_key == first.concurrency_key,
+            first_tenant == other_tenant
+        );
+        assert_eq!(first.concurrency_limit, None);
+
+        assert!(started(start(ctx, &first).await));
+        assert!(started(start(ctx, &second).await));
+        assert!(started(start(ctx, &other).await));
+    }
+
+    /// Two jobs of `class` share the deployment-wide `key` without a cap.
+    async fn assert_shared_key_uncapped(
+        ctx: &loco_rs::app::AppContext,
+        [first_workspace, second_workspace]: [Uuid; 2],
+        class: WorkerClass,
+        key: &str,
+    ) {
+        let first = dispatch(ctx, first_workspace, class).await;
+        let second = dispatch(ctx, second_workspace, class).await;
+
+        assert_eq!(first.concurrency_key.as_deref(), Some(key));
+        assert_eq!(second.concurrency_key.as_deref(), Some(key));
+        assert_eq!(
+            first.concurrency_limit, None,
+            "the default {key} cap is disabled"
+        );
+
+        assert!(started(start(ctx, &first).await), "{key}");
+        assert!(started(start(ctx, &second).await), "{key}");
     }
 
     fn started(admission: Admission) -> bool {
@@ -591,24 +622,12 @@ mod concurrency {
                 let a_second = workspace_of(&ctx, tenant_a).await;
                 let b_first = workspace_of(&ctx, tenant_a).await;
 
-                let first = dispatch(&ctx, a_first, WorkerClass::TenantPrivate).await;
-                let second = dispatch(&ctx, a_second, WorkerClass::TenantPrivate).await;
-                let other = dispatch(&ctx, b_first, WorkerClass::TenantPrivate).await;
-
-                assert_eq!(
-                    first.concurrency_key.as_deref(),
-                    Some(format!("tenant_private:tenant:{tenant_a}").as_str())
-                );
-                assert_eq!(second.concurrency_key, first.concurrency_key);
-                assert_eq!(
-                    other.concurrency_key.as_deref(),
-                    Some(format!("tenant_private:tenant:{tenant_a}").as_str())
-                );
-                assert_eq!(first.concurrency_limit, None);
-
-                assert!(started(start(&ctx, &first).await));
-                assert!(started(start(&ctx, &second).await));
-                assert!(started(start(&ctx, &other).await));
+                assert_private_keys_uncapped(
+                    &ctx,
+                    [a_first, a_second, b_first],
+                    [tenant_a, tenant_a],
+                )
+                .await;
             },
         )
         .await;
@@ -634,25 +653,12 @@ mod concurrency {
                 let (tenant_b, b_first) = workspace_of_new_tenant(&request, &ctx).await;
                 assert_ne!(tenant_a, tenant_b);
 
-                let first = dispatch(&ctx, a_first, WorkerClass::TenantPrivate).await;
-                let second = dispatch(&ctx, a_second, WorkerClass::TenantPrivate).await;
-                let other = dispatch(&ctx, b_first, WorkerClass::TenantPrivate).await;
-
-                assert_eq!(
-                    first.concurrency_key.as_deref(),
-                    Some(format!("tenant_private:tenant:{tenant_a}").as_str())
-                );
-                assert_eq!(second.concurrency_key, first.concurrency_key);
-                assert_eq!(
-                    other.concurrency_key.as_deref(),
-                    Some(format!("tenant_private:tenant:{tenant_b}").as_str())
-                );
-                assert_ne!(other.concurrency_key, first.concurrency_key);
-                assert_eq!(first.concurrency_limit, None);
-
-                assert!(started(start(&ctx, &first).await));
-                assert!(started(start(&ctx, &second).await));
-                assert!(started(start(&ctx, &other).await));
+                assert_private_keys_uncapped(
+                    &ctx,
+                    [a_first, a_second, b_first],
+                    [tenant_a, tenant_b],
+                )
+                .await;
             },
         )
         .await;
@@ -675,18 +681,13 @@ mod concurrency {
                 ] {
                     let first_workspace = workspace_of(&ctx, tenant_id).await;
                     let second_workspace = workspace_of(&ctx, tenant_id).await;
-                    let first = dispatch(&ctx, first_workspace, class).await;
-                    let second = dispatch(&ctx, second_workspace, class).await;
-
-                    assert_eq!(first.concurrency_key.as_deref(), Some(key));
-                    assert_eq!(second.concurrency_key.as_deref(), Some(key));
-                    assert_eq!(
-                        first.concurrency_limit, None,
-                        "the default {key} cap is disabled"
-                    );
-
-                    assert!(started(start(&ctx, &first).await), "{key}");
-                    assert!(started(start(&ctx, &second).await), "{key}");
+                    assert_shared_key_uncapped(
+                        &ctx,
+                        [first_workspace, second_workspace],
+                        class,
+                        key,
+                    )
+                    .await;
                 }
             },
         )
@@ -718,18 +719,13 @@ mod concurrency {
                     let (other_tenant, second_workspace) =
                         workspace_of_new_tenant(&request, &ctx).await;
                     assert_ne!(tenant_id, other_tenant);
-                    let first = dispatch(&ctx, first_workspace, class).await;
-                    let second = dispatch(&ctx, second_workspace, class).await;
-
-                    assert_eq!(first.concurrency_key.as_deref(), Some(key));
-                    assert_eq!(second.concurrency_key.as_deref(), Some(key));
-                    assert_eq!(
-                        first.concurrency_limit, None,
-                        "the default {key} cap is disabled"
-                    );
-
-                    assert!(started(start(&ctx, &first).await), "{key}");
-                    assert!(started(start(&ctx, &second).await), "{key}");
+                    assert_shared_key_uncapped(
+                        &ctx,
+                        [first_workspace, second_workspace],
+                        class,
+                        key,
+                    )
+                    .await;
                 }
             },
         )
@@ -828,7 +824,7 @@ async fn a_saturated_import_waits_for_capacity_on_its_original_target() {
     ];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let first = submit_import(&request, &tenant.api_key).await;
         let blocker = ctx.db.begin().await.unwrap();
         yorishiro::db::lock_for_update(&blocker, &format!("import:{first}"))
@@ -924,7 +920,7 @@ async fn a_replacement_worker_recovers_stalled_work_on_the_original_target() {
         if ctx.db.get_database_backend() != sea_orm::DatabaseBackend::Postgres {
             return;
         }
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let id = submit_import(&request, &tenant.api_key).await;
         let blocker = ctx.db.begin().await.unwrap();
         yorishiro::db::lock_for_update(&blocker, &format!("import:{id}"))
@@ -1088,7 +1084,7 @@ async fn a_refusal_inside_a_callers_transaction_is_still_recorded() {
     use yorishiro::workers::queue::QueuePolicy;
 
     crate::requests::boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         ctx.shared_store
             .remove::<std::sync::Arc<dyn QueuePolicy>>()
             .expect("boot installs the edition's production policy");

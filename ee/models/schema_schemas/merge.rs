@@ -274,27 +274,18 @@ pub fn apply_plan(
                 let upstream_field = upstream
                     .entity_types
                     .get(&field.entity_type)
-                    .and_then(|t| t.fields.get(&field.field));
+                    .and_then(|t| t.fields.get(&field.field).map(|def| (t, def)));
 
                 match upstream_field {
-                    Some(def) => {
+                    Some((upstream_type, def)) => {
                         // The entity type may not exist locally yet: an upstream addition of a whole type arrives field by field.
                         merged
                             .entity_types
                             .entry(field.entity_type.clone())
-                            .or_insert_with(|| {
-                                upstream.entity_types.get(&field.entity_type).map_or_else(
-                                    || EntityTypeDef {
-                                        description: None,
-                                        fields: std::collections::BTreeMap::default(),
-                                        search_default_filter: None,
-                                    },
-                                    |t| EntityTypeDef {
-                                        description: t.description.clone(),
-                                        fields: std::collections::BTreeMap::default(),
-                                        search_default_filter: t.search_default_filter.clone(),
-                                    },
-                                )
+                            .or_insert_with(|| EntityTypeDef {
+                                description: upstream_type.description.clone(),
+                                fields: std::collections::BTreeMap::default(),
+                                search_default_filter: upstream_type.search_default_filter.clone(),
                             })
                             .fields
                             .insert(field.field.clone(), def.clone());

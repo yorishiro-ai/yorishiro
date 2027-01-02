@@ -94,10 +94,10 @@ pub(crate) fn configured_client(
 ) -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(
-            timeouts.model_fetch_connect_seconds,
+            timeouts.model_fetch_connect_seconds.get(),
         ))
         .read_timeout(std::time::Duration::from_secs(
-            timeouts.model_fetch_read_seconds,
+            timeouts.model_fetch_read_seconds.get(),
         ))
         .build()
 }

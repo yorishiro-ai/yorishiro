@@ -4,7 +4,7 @@ use yorishiro::App;
 use yorishiro::models::user_users;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 async fn delete(
     ctx: &loco_rs::app::AppContext,
@@ -27,7 +27,7 @@ async fn operator_user_deletion_requires_confirmation_and_refuses_a_tenant_root(
     use yorishiro::models::_entities::tenant_tenants;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         assert!(
             delete(&ctx, tenant.owner_id, uuid::Uuid::new_v4())
                 .await
@@ -79,7 +79,7 @@ async fn a_scheduled_tenant_is_reaped_once_the_deadline_passes() {
     use yorishiro::models::tenant_tenants::{self, retirement};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         // Direct write (c): no operation schedules a deletion.
         tenant_tenants::ActiveModel {
             id: Set(tenant.tenant_id),

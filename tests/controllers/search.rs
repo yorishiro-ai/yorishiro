@@ -1,7 +1,7 @@
 use crate::http_stub::{keyword_provider, unavailable_provider};
 use crate::requests::boot_request;
 use crate::requests::boot_request_with;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use crate::requests::jobs::{embedded_notes, wait_embedded};
 use crate::workers::query_embedding::harness::{
     boot_with_query_worker, boot_with_query_worker_and_drain,
@@ -42,7 +42,6 @@ fn titles(response: &serde_json::Value) -> Vec<String> {
 async fn search_reports_a_failed_document_embedding_until_it_recovers() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use axum::{Json, Router, response::IntoResponse, routing::post};
     use loco_rs::task::Vars;
     use sea_orm::PaginatorTrait;
     use serde_json::{Value, json};
@@ -53,28 +52,10 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
     // Reject a document that exceeds the stub's input limit while accepting the short query.
     let reject_long = Arc::new(AtomicBool::new(true));
     let reject = reject_long.clone();
-    let server = crate::http_stub::HttpStub::start(Router::new().route(
-        "/embeddings",
-        post(move |Json(body): Json<Value>| {
-            let reject = reject.load(Ordering::Relaxed);
-            async move {
-                let inputs = body["input"].as_array().expect("embedding inputs");
-                if reject && inputs.iter().any(|text| text.as_str().unwrap().len() > 64) {
-                    return (StatusCode::BAD_REQUEST, "input exceeds the context length")
-                        .into_response();
-                }
-                crate::http_stub::embeddings(&body, |_| vec![1.0; 768]).into_response()
-            }
-        }),
-    ))
-    .await;
-    let provider = Arc::new(crate::http_stub::openai_provider(
-        &server.url,
-        "limited-input",
-        768,
-    ));
+    let (provider, _server) =
+        limited_input_provider(reject, "input exceeds the context length").await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let search = async || {
             let response = request
@@ -98,19 +79,7 @@ async fn search_reports_a_failed_document_embedding_until_it_recovers() {
             super::mcp::tool_result_json(&response)
         };
         assert_eq!(search().await["index"]["has_failed_embeddings"], false);
-        crate::requests::fixtures::create_schema(
-            &request,
-            &auth,
-            &crate::requests::fixtures::note_schema("bounded-input", true),
-        )
-        .await;
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"alpha ".repeat(64)}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let entity_id = created.json::<entity_entities::EntityRecord>().id;
+        let entity_id = create_oversized_note(&request, &auth).await;
         let wait_for_failures = async |count| {
             crate::requests::jobs::wait_until(
                 "document embedding failures to be recorded",
@@ -275,7 +244,7 @@ async fn postgres_search_and_listing_match_equivalent_numeric_filters() {
     }
     let (provider, _server, _) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         let mut definition = crate::requests::fixtures::note_schema("scores", true);
         definition["entity_types"]["note"]["fields"]["score"] =
@@ -334,7 +303,7 @@ async fn semantic_search_indexes_only_marked_nested_fields() {
             ("settings.embedding.dimensions", 768.into()),
         ],
         |request, ctx| async move {
-            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let setup = TestTenant::new(&request, &ctx).await;
             let auth = format!("Bearer {}", setup.api_key);
             let post = async |path: &str, body: Value| {
                 let response = request
@@ -459,7 +428,7 @@ async fn semantic_search_returns_indexed_hits_while_document_embeddings_are_pend
             ("queue.num_workers", 2.into()),
         ],
         |request, ctx| async move {
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             embedded_notes(&request, &ctx, &tenant, &["indexed note"]).await;
             let authorization = format!("Bearer {}", tenant.api_key);
             crate::requests::fixtures::create_entity(
@@ -496,7 +465,7 @@ async fn search_correlates_query_dispatch_and_worker_audit() {
 
     let (provider, _server, _) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         embedded_notes(&request, &ctx, &tenant, &["indexed note"]).await;
         let correlation_id = "query-audit-test";
         request
@@ -545,7 +514,7 @@ async fn search_correlates_query_dispatch_and_worker_audit() {
 async fn search_needs_one_workspace_and_returns_only_its_results() {
     let (provider, _server, _) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let first = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let first = TestTenant::new(&request, &ctx).await;
         let administrator =
             crate::requests::fixtures::create_iam_administrator(&request, &ctx, first.tenant_id)
                 .await;
@@ -609,7 +578,7 @@ async fn an_unavailable_workspace_does_not_spend_the_search_budget() {
 
     let overrides = [("settings.rate_limit.search_tokens_per_minute", 1.into())];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let first = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let first = TestTenant::new(&request, &ctx).await;
         let root =
             crate::requests::fixtures::issue_tenant_key(&ctx, first.tenant_id, first.owner_id)
                 .await;
@@ -667,7 +636,7 @@ async fn keyword_note_schema(request: &loco_rs::TestServer, auth: &str) {
 #[tokio::test]
 async fn keyword_search_matches_words_without_embeddings() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         keyword_note_schema(&request, &auth).await;
         for title in ["Alpha report", "beta report", "100% done", "100 done"] {
@@ -744,7 +713,7 @@ async fn search_observation_checks_the_control_inside_the_returned_scope() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         keyword_note_schema(&request, &auth).await;
         let record = crate::requests::fixtures::create_entity(
@@ -827,7 +796,7 @@ async fn auto_search_falls_back_to_keywords_while_embeddings_change() {
     use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         keyword_note_schema(&request, &auth).await;
         let record = crate::requests::fixtures::create_entity(
@@ -954,7 +923,7 @@ async fn configured_live_provider_embeds_stores_and_searches() {
         assert!(vector.iter().any(|value| *value != 0.0));
     }
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let documents = [
             "A cat sleeps on a warm sofa.",
             "PostgreSQL database backup and recovery.",
@@ -1019,7 +988,7 @@ fn not_counted() -> [Option<serde_json::Value>; 2] {
 async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
     let (provider, _server, _inputs) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -1131,7 +1100,7 @@ async fn a_default_search_filter_narrows_the_candidates_unless_overridden() {
 async fn search_asks_a_worker_to_embed_the_query_and_ranks_by_the_result() {
     let (provider, _server, inputs) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         embedded_notes(
             &request,
             &ctx,
@@ -1188,7 +1157,7 @@ async fn search_asks_a_worker_to_embed_the_query_and_ranks_by_the_result() {
 async fn search_without_a_worker_times_out_as_service_unavailable_without_a_fallback() {
     let overrides = [("settings.embedding.query_timeout_ms", 300.into())];
     boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         let started = std::time::Instant::now();
         let response = request
@@ -1248,7 +1217,7 @@ async fn a_result_for_an_expired_request_is_discarded() {
         Arc::new(provider),
         &[],
         |request, ctx| async move {
-            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let setup = TestTenant::new(&request, &ctx).await;
             let search = async {
                 request
                     .get("/api/search?query_text=alpha")
@@ -1294,7 +1263,7 @@ async fn a_result_for_an_expired_request_is_discarded() {
 async fn a_worker_failure_reaches_the_caller_as_service_unavailable() {
     let (provider, _server) = unavailable_provider().await;
     boot_with_query_worker(provider, |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let response = request
             .get("/api/search?query_text=alpha")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -1326,7 +1295,7 @@ async fn a_width_the_workspace_does_not_hold_is_refused_by_the_worker() {
     let (provider, _server, _) = keyword_provider(768).await;
     let (wide_provider, _wide_server, _) = keyword_provider(1024).await;
     boot_with_query_worker(provider, |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         embedded_notes(&request, &ctx, &setup, &["alpha plan"]).await;
         ctx.shared_store.insert(wide_provider);
 
@@ -1355,7 +1324,7 @@ async fn removing_the_last_embed_field_removes_the_entity_from_semantic_search()
 
     let (provider, _server, _) = keyword_provider(768).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -1448,7 +1417,7 @@ async fn search_rejects_a_different_model_of_the_same_width() {
         crate::http_stub::openai_provider(&server.url, "previous-document-model", 768);
     let document_provider = Arc::new(document_provider) as Arc<dyn EmbeddingProvider>;
     boot_with_query_worker(document_provider, |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         embedded_notes(&request, &ctx, &setup, &["alpha plan"]).await;
         let path = "/api/search?query_text=alpha";
         let auth = format!("Bearer {}", setup.api_key);
@@ -1501,7 +1470,7 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
         provider,
         &[("settings.embedding.provider_concurrency", 2.into())],
         |request, ctx| async move {
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let auth = format!("Bearer {}", tenant.api_key);
             crate::requests::fixtures::create_schema(
                 &request,
@@ -1594,8 +1563,7 @@ async fn a_stale_no_text_worker_preserves_the_restored_search_hit() {
 }
 
 #[tokio::test]
-async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
-    use loco_rs::task::{Task, Vars};
+async fn a_failed_no_text_embedding_delete_is_listed_and_can_be_retried() {
     use sea_orm::{ConnectionTrait, DbBackend};
     use serde_json::{Value, json};
 
@@ -1612,7 +1580,7 @@ async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
             ("settings.embedding.dimensions", 768.into()),
         ],
         |request, ctx| async move {
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let auth = format!("Bearer {}", tenant.api_key);
             crate::requests::fixtures::create_schema(
                 &request,
@@ -1666,30 +1634,32 @@ async fn scheduled_reindex_repairs_a_failed_no_text_embedding_delete() {
                 .json(&json!({"data": {}}))
                 .await
                 .assert_status_ok();
-            wait_until(
-                "failed deletion to gate search",
-                Duration::from_secs(15),
-                || async {
-                    let response = search().await;
-                    is_generation_change(response.status_code(), &response.text()).then_some(())
-                },
-            )
-            .await;
-            ctx.db.execute_unprepared(remove).await.unwrap();
-            yorishiro::tasks::reindex_scheduler::ReindexScheduler
-                .run(&ctx, &Vars::default())
-                .await
-                .unwrap();
-            let repaired = wait_until("repaired index", Duration::from_secs(15), || async {
-                let response = search().await;
-                if is_generation_change(response.status_code(), &response.text()) {
-                    return None;
-                }
+            let failed = || async {
+                let response = request
+                    .get("/api/entities/embedding-failures")
+                    .add_header("Authorization", &auth)
+                    .await;
                 response.assert_status_ok();
-                Some(response.json::<Value>())
+                response.json::<Value>()["total"].as_u64()
+            };
+            wait_until("recorded failure", Duration::from_secs(15), || async {
+                (failed().await == Some(1)).then_some(())
             })
             .await;
-            assert_eq!(repaired["hits"], json!([]));
+            ctx.db.execute_unprepared(remove).await.unwrap();
+            request
+                .post("/api/entities/embedding-failures/retry")
+                .add_header("Authorization", &auth)
+                .json(&json!({}))
+                .await
+                .assert_status_success();
+            wait_until("removed vector", Duration::from_secs(15), || async {
+                let response = search().await;
+                response.assert_status_ok();
+                (response.json::<Value>()["hits"] == json!([])).then_some(())
+            })
+            .await;
+            assert_eq!(failed().await, Some(0));
         },
         |_| async {},
     )
@@ -1716,7 +1686,7 @@ async fn a_disabled_embedding_provider_is_reported_by_the_worker() {
         .await
         .expect("provider");
     boot_with_query_worker(settings_provider, |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let response = request
             .get("/api/search?query_text=alpha")
             .add_header("Authorization", format!("Bearer {}", setup.api_key))
@@ -1763,7 +1733,7 @@ async fn search_results_include_entity_provenance_over_rest_and_mcp() {
     });
     let (provider, _server, _) = keyword_provider(768).await;
     boot_with_query_worker(provider, |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -1807,43 +1777,20 @@ async fn search_results_include_entity_provenance_over_rest_and_mcp() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one rejected document is found, explained and retried over REST and MCP"
-)]
 async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use axum::{Json, Router, response::IntoResponse, routing::post};
     use serde_json::{Value, json};
 
     let reject_long = Arc::new(AtomicBool::new(true));
     let reject = reject_long.clone();
-    let server = crate::http_stub::HttpStub::start(Router::new().route(
-        "/embeddings",
-        post(move |Json(body): Json<Value>| {
-            let reject = reject.load(Ordering::Relaxed);
-            async move {
-                let inputs = body["input"].as_array().expect("embedding inputs");
-                if reject && inputs.iter().any(|text| text.as_str().unwrap().len() > 64) {
-                    return (
-                        StatusCode::BAD_REQUEST,
-                        "request (82627 tokens) exceeds the available context size (32768 tokens)",
-                    )
-                        .into_response();
-                }
-                crate::http_stub::embeddings(&body, |_| vec![1.0; 768]).into_response()
-            }
-        }),
-    ))
+    let (provider, _server) = limited_input_provider(
+        reject,
+        "request (82627 tokens) exceeds the available context size (32768 tokens)",
+    )
     .await;
-    let provider = Arc::new(crate::http_stub::openai_provider(
-        &server.url,
-        "limited-input",
-        768,
-    ));
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let workspace = tenant.workspace_id.to_string();
         let session = super::mcp::initialize(&request, &tenant.api_key).await;
@@ -1869,19 +1816,7 @@ async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
 
         // Checked before the entity exists: the queue worker is already running and may record the failure at once.
         assert_eq!(get("/api/entities/embedding-failures").await["total"], 0);
-        crate::requests::fixtures::create_schema(
-            &request,
-            &auth,
-            &crate::requests::fixtures::note_schema("bounded-input", true),
-        )
-        .await;
-        let created = request
-            .post("/api/entities")
-            .add_header("Authorization", &auth)
-            .json(&json!({"entity_type":"note","data":{"title":"alpha ".repeat(64)}}))
-            .await;
-        created.assert_status(StatusCode::CREATED);
-        let entity_id = created.json::<entity_entities::EntityRecord>().id;
+        let entity_id = create_oversized_note(&request, &auth).await;
 
         crate::requests::jobs::wait_until(
             "the failure to be recorded",
@@ -1954,4 +1889,58 @@ async fn a_failed_document_embedding_can_be_listed_explained_and_retried() {
         assert_eq!(titles(&recovered), ["alpha ".repeat(64)]);
     })
     .await;
+}
+
+/// A provider that answers 400 with `rejection` to inputs over 64 bytes while `reject_long` is set.
+async fn limited_input_provider(
+    reject_long: Arc<std::sync::atomic::AtomicBool>,
+    rejection: &'static str,
+) -> (
+    Arc<yorishiro::services::embedding::OpenAiCompatibleProvider>,
+    crate::http_stub::HttpStub,
+) {
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+    use serde_json::Value;
+
+    let server = crate::http_stub::HttpStub::start(Router::new().route(
+        "/embeddings",
+        post(move |Json(body): Json<Value>| {
+            let reject = reject_long.load(std::sync::atomic::Ordering::Relaxed);
+            async move {
+                let inputs = body["input"].as_array().expect("embedding inputs");
+                if reject && inputs.iter().any(|text| text.as_str().unwrap().len() > 64) {
+                    return (StatusCode::BAD_REQUEST, rejection).into_response();
+                }
+                crate::http_stub::embeddings(&body, |_| vec![1.0; 768]).into_response()
+            }
+        }),
+    ))
+    .await;
+    let provider = Arc::new(crate::http_stub::openai_provider(
+        &server.url,
+        "limited-input",
+        768,
+    ));
+    (provider, server)
+}
+
+/// Creates the embedded `note` schema and one note too long for [`limited_input_provider`].
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn create_oversized_note(request: &loco_rs::TestServer, auth: &str) -> uuid::Uuid {
+    crate::requests::fixtures::create_schema(
+        request,
+        auth,
+        &crate::requests::fixtures::note_schema("bounded-input", true),
+    )
+    .await;
+    let created = request
+        .post("/api/entities")
+        .add_header("Authorization", auth)
+        .json(&serde_json::json!({"entity_type":"note","data":{"title":"alpha ".repeat(64)}}))
+        .await;
+    created.assert_status(StatusCode::CREATED);
+    created.json::<entity_entities::EntityRecord>().id
 }

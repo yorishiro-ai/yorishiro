@@ -10,7 +10,6 @@ pub(crate) mod sigv4;
 
 pub(crate) enum SessionSource {
     Password,
-    WebPassword,
     AccessKey(Uuid),
     Browser(Uuid),
     McpOAuth(Uuid),
@@ -43,7 +42,7 @@ impl SessionSourceKind {
 impl SessionSource {
     const fn into_columns(self) -> (SessionSourceKind, Option<Uuid>) {
         match self {
-            Self::Password | Self::WebPassword => (SessionSourceKind::Password, None),
+            Self::Password => (SessionSourceKind::Password, None),
             Self::AccessKey(id) => (SessionSourceKind::AccessKey, Some(id)),
             Self::Browser(id) => (SessionSourceKind::Browser, Some(id)),
             Self::McpOAuth(id) => (SessionSourceKind::McpOAuth, Some(id)),
@@ -75,8 +74,6 @@ use crate::db::DbHandle;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::db_enum::db_enum;
 
-const KEY_PREFIX_LENGTH: usize = 12;
-const KEY_SECRET_LENGTH: usize = 48;
 pub(crate) const DEFAULT_SESSION_SECONDS: u32 = 12 * 3600;
 pub(crate) const ROOT_SESSION_SECONDS: u32 = 3600;
 const CLIENT_SESSION_SECONDS: u32 = 15 * 60;
@@ -133,31 +130,17 @@ pub(crate) fn user_session_seconds(
 pub enum PresentedCredential<'a> {
     Bearer(&'a str),
     Basic(String),
-    WebSession(&'a str),
-    McpOAuth(&'a str),
-    RestOAuth(&'a str),
     /// An `AWS4-HMAC-SHA256` Authorization header value, scheme included.
     SigV4(&'a str),
 }
 
 impl PresentedCredential<'_> {
-    pub(crate) fn for_mcp(self) -> Self {
-        match self {
-            Self::Bearer(value) if value.starts_with("YSMC") => Self::McpOAuth(value),
-            Self::RestOAuth(value) => Self::Bearer(value),
-            other => other,
-        }
-    }
-
     /// The hash of the session token this credential presents, when it carries one.
     ///
     /// A temporary credential is `id_secret_token`; a legacy two-part one ends with its secret, and its row has no token hash to match.
     pub(crate) fn session_token_hash(&self) -> Option<Vec<u8>> {
         match self {
-            Self::Bearer(value)
-            | Self::WebSession(value)
-            | Self::McpOAuth(value)
-            | Self::RestOAuth(value) => value.rsplit_once('_').map(|(_, token)| hash_key(token)),
+            Self::Bearer(value) => value.rsplit_once('_').map(|(_, token)| hash_key(token)),
             Self::Basic(_) | Self::SigV4(_) => None,
         }
     }
@@ -169,9 +152,6 @@ impl PresentedCredential<'_> {
             }
             Self::Bearer(value) => (hash_key(value), CredentialKind::Legacy),
             Self::Basic(value) => (hash_key(value), CredentialKind::LongTerm),
-            Self::WebSession(value) => (hash_key(value), CredentialKind::WebSession),
-            Self::McpOAuth(value) => (hash_key(value), CredentialKind::McpOAuth),
-            Self::RestOAuth(value) => (hash_key(value), CredentialKind::RestOAuth),
             // A signed request resolves its key by prefix before this runs.
             Self::SigV4(_) => (Vec::new(), CredentialKind::Temporary),
         }
@@ -272,6 +252,14 @@ impl Model {
         conn: &impl ConnectionTrait,
         presented: &AuthContext,
     ) -> Result<AuthContext, YorishiroError> {
+        Ok(Self::current_key_context(conn, presented).await?.1)
+    }
+
+    /// [`Self::current_context`] with the key row it read.
+    pub(crate) async fn current_key_context(
+        conn: &impl ConnectionTrait,
+        presented: &AuthContext,
+    ) -> Result<(Self, AuthContext), YorishiroError> {
         use crate::models::_entities::access_keys::Column;
         // The tenant and the revocation state are scoped in SQL as well as checked below:
         // without RLS (SQLite) another tenant's row would otherwise be materialized first.
@@ -288,14 +276,15 @@ impl Model {
             crate::models::iam::access::require_tenant_workspace(conn, key.tenant_id, workspace_id)
                 .await?;
         }
-        AuthContext {
+        let context = AuthContext {
             access_key_id: key.id,
             workspace_id: presented.workspace_id,
             tenant_id: key.tenant_id,
             user_id: key.user_id,
         }
         .with_current_membership(conn)
-        .await
+        .await?;
+        Ok((key, context))
     }
 
     pub(crate) fn grant_metadata(&self) -> Result<KeyGrant, YorishiroError> {
@@ -457,14 +446,6 @@ impl CreatedTenantAccessKey {
 #[must_use]
 pub fn hash_key(raw: &str) -> Vec<u8> {
     digest(&SHA256, raw.as_bytes()).as_ref().to_vec()
-}
-
-/// Generates the shared credential format; only the hash is persisted.
-pub(crate) fn generate_key() -> (String, String) {
-    let prefix = format!("ysr_{}", loco_rs::hash::random_string(KEY_PREFIX_LENGTH));
-    let secret = loco_rs::hash::random_string(KEY_SECRET_LENGTH);
-    let plaintext = format!("{prefix}_{secret}");
-    (prefix, plaintext)
 }
 
 pub use crate::models::_entities::access_keys::{ActiveModel, Entity, Model};

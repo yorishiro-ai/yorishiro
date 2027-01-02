@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use loco_rs::app::Hooks;
 use loco_rs::task::{Tasks, Vars};
 use sea_orm::ConnectionTrait;
@@ -36,7 +36,7 @@ async fn recovery_task_fails_if_it_cannot_scan_the_outbox() {
 #[tokio::test]
 async fn queue_diagnostics_tracks_work_before_and_after_a_consumer_starts() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let id = submit_import(&request, &tenant.api_key).await;
         let status_path = format!("/api/import-jobs/{id}");
         let dispatch = Outbox::find_by_id(id).one(&ctx.db).await.unwrap().unwrap();
@@ -86,7 +86,7 @@ async fn recovery_publishes_a_fresh_import_behind_a_full_batch_of_claimed_import
     use chrono::{TimeDelta, Utc};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let older = (Utc::now() - TimeDelta::minutes(3)).fixed_offset();
         for _ in 0..100 {
             let id = submit_import(&request, &tenant.api_key).await;

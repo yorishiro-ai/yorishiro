@@ -11,17 +11,6 @@ pub(crate) struct CreateAccessKeyRequest {
     /// Tags for the new key; `Name` is its display name.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, String>,
-    /// Legacy display name; sent as the `Name` tag instead.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub(crate) name: Option<String>,
-}
-
-impl CreateAccessKeyRequest {
-    pub(crate) fn take_resource_tags(&mut self) -> BTreeMap<String, String> {
-        crate::dtos::legacy::name_into_tags(&mut self.resource_tags, "name", self.name.take());
-        std::mem::take(&mut self.resource_tags)
-    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -37,22 +26,13 @@ pub(crate) struct UpdateAccessKeyRequest {
     pub(crate) resource_tags: BTreeMap<String, Option<String>>,
     /// `false` disables the key so it no longer authenticates; `true` enables it again.
     pub(crate) enabled: Option<bool>,
-    /// Legacy display name; sent as the `Name` tag instead.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub(crate) name: Option<String>,
 }
 
-impl UpdateAccessKeyRequest {
-    pub(crate) fn into_change(mut self) -> crate::models::access_keys::AccessKeyChange {
-        crate::dtos::legacy::name_change_into_tags(
-            &mut self.resource_tags,
-            "name",
-            self.name.take(),
-        );
-        crate::models::access_keys::AccessKeyChange {
-            resource_tags: self.resource_tags,
-            enabled: self.enabled,
+impl From<UpdateAccessKeyRequest> for crate::models::access_keys::AccessKeyChange {
+    fn from(request: UpdateAccessKeyRequest) -> Self {
+        Self {
+            resource_tags: request.resource_tags,
+            enabled: request.enabled,
         }
     }
 }

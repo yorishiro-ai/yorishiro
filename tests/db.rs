@@ -38,14 +38,14 @@ mod advisory_lock_tests {
         use axum::http::StatusCode;
         use std::time::{Duration, Instant};
 
-        use crate::requests::fixtures::{TenantArgs, TestTenant};
+        use crate::requests::fixtures::TestTenant;
         use yorishiro::db::lock_tenant_membership_shared;
 
         if !crate::require_postgres_backend() {
             return;
         }
         boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let key = crate::requests::fixtures::issue_tenant_key(
                 &ctx,
                 tenant.tenant_id,

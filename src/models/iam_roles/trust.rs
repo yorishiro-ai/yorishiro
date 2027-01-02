@@ -1,4 +1,4 @@
-//! An AWS-style trust policy for an IAM role: which OIDC issuer may assume it,
+//! The trust policy for an IAM role: which OIDC issuer may assume it,
 //! and under which `StringEquals` conditions.
 //!
 //! The document is stored data, so it is parsed with `serde` and validated

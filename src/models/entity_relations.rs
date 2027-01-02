@@ -281,16 +281,23 @@ pub struct CreateRelationInput {
     pub properties: Value,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "UpdateRelationRequest")]
 pub(crate) struct UpdateRelationInput {
+    /// The path names the relation, so the body never does.
+    #[serde(skip)]
     pub id: Uuid,
+    /// `active`, `deprecated`, `archived`, or `reference`.
+    /// Demoting to `reference` requires `demotion_reason`.
     pub status: Option<RelationStatus>,
-    /// Records a fresh verification stamp using the authenticated actor and server time.
+    /// Records a verification stamp: the server stores this method, the authenticated actor, and the current time.
     pub verification_method: Option<String>,
-    /// When the relation should next be doubted or checked.
+    /// Date after which the relation should be doubted or checked again (YYYY-MM-DD).
     pub doubt_after: Option<NaiveDate>,
-    /// Required when demoting to `reference`; stored as a closed kind.
+    /// Kind of reason for demoting to `reference`: `evidence_unavailable`, `source_changed`, `verification_failed`, or `other`.
     pub demotion_reason: Option<DemotionReason>,
-    /// Captures the target's current version and `updated_at` as the reference snapshot.
+    /// When true, records the referenced target's current version and updated time as a fresh reference snapshot.
     pub refresh_reference: Option<bool>,
 }
 
@@ -558,11 +565,8 @@ pub(crate) async fn set_status(
         .await
         .internal()?
         .or_not_found(format!("relation '{}' was not found", input.id))?;
-    let existing_record = {
-        let target = target_state(conn, workspace_id, existing_model.target_id).await?;
-        into_record(existing_model.clone(), target)?
-    };
-    let effective_status = input.status.unwrap_or(existing_record.status);
+    let existing_status = parse_status(&existing_model)?;
+    let effective_status = input.status.unwrap_or(existing_status);
 
     if input.demotion_reason.is_some() && effective_status != RelationStatus::Reference {
         return Err(YorishiroError::invalid_input(
@@ -570,7 +574,7 @@ pub(crate) async fn set_status(
             "set status to 'reference' with a demotion_reason kind",
         ));
     }
-    let existing_reason = existing_record.demotion_reason;
+    let existing_reason = parse_demotion_reason(&existing_model)?;
     if effective_status == RelationStatus::Reference
         && input.demotion_reason.is_none()
         && existing_reason.is_none()
@@ -608,9 +612,7 @@ pub(crate) async fn set_status(
         if let Some(reason) = input.demotion_reason {
             active.demotion_reason = ActiveValue::Set(Some(reason.as_db_str().to_string()));
         }
-        if existing_record.status != RelationStatus::Reference
-            || existing_record.demoted_at.is_none()
-        {
+        if existing_status != RelationStatus::Reference || existing_model.demoted_at.is_none() {
             active.demoted_at = ActiveValue::Set(Some(now));
         }
     }

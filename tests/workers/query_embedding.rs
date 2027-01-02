@@ -53,13 +53,9 @@ async fn pending_queries_compare_deadlines_as_instants() {
     reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
 )]
 async fn workspace(request: &loco_rs::TestServer, ctx: &AppContext) -> Uuid {
-    crate::requests::fixtures::TestTenant::create(
-        request,
-        ctx,
-        crate::requests::fixtures::TenantArgs::default(),
-    )
-    .await
-    .workspace_id
+    crate::requests::fixtures::TestTenant::new(request, ctx)
+        .await
+        .workspace_id
 }
 
 async fn provider() -> (
@@ -144,12 +140,7 @@ async fn deliver_stale_request(ctx: &AppContext, workspace_id: Uuid, request_id:
 #[tokio::test]
 async fn tenant_disabled_while_query_waits_for_capacity_makes_no_provider_call() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let (provider, _server, calls) = provider().await;
         ctx.shared_store.insert(provider);
         let capacity = Arc::new(tokio::sync::Semaphore::new(0));
@@ -235,12 +226,7 @@ async fn the_worker_stores_a_vector_of_the_width_the_workspace_holds() {
     let (provider, _server, _) = provider().await;
     harness::boot_with_query_worker(provider, |request, ctx| async move {
         let ws = workspace(&request, &ctx).await;
-        let tenant = yorishiro::models::_entities::workspace_workspaces::Entity::find_by_id(ws)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap()
-            .tenant_id;
+        let tenant = tenant_of(&ctx, ws).await;
         let vector = yorishiro::workers::query_embedding::embed_query(&ctx, tenant, ws, "beta")
             .await
             .unwrap();
@@ -253,8 +239,8 @@ async fn the_worker_stores_a_vector_of_the_width_the_workspace_holds() {
 #[tokio::test]
 async fn enqueue_failure_discards_the_request() {
     boot_request::<App, _, _>(|request, mut ctx| async move {
-        use crate::requests::fixtures::{TenantArgs, TestTenant};
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        use crate::requests::fixtures::TestTenant;
+        let tenant = TestTenant::new(&request, &ctx).await;
         ctx.queue_provider = Some(Arc::new(loco_rs::bgworker::Queue::empty()));
         let error = tokio::time::timeout(
             Duration::from_secs(2),
@@ -288,9 +274,7 @@ async fn timed_out_submission_cannot_be_answered_by_a_late_delivery() {
             let Some(QueueConfig::Sqlite(queue_config)) = ctx.config.queue.as_ref() else {
                 return;
             };
-            let tenant = crate::requests::fixtures::TestTenant::create(
-                &request, &ctx, crate::requests::fixtures::TenantArgs::default(),
-            ).await;
+            let tenant = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
             let mut blocker = SqliteConnection::connect(&queue_config.uri).await.unwrap();
             sea_orm::sqlx::query("BEGIN IMMEDIATE").execute(&mut blocker).await.unwrap();
             let submission = yorishiro::workers::query_embedding::embed_query(
@@ -395,12 +379,7 @@ async fn a_failure_is_recorded_on_the_request_and_returned_to_loco() {
     )) as Arc<dyn EmbeddingProvider>;
     harness::boot_with_query_worker(provider, |request, ctx| async move {
         let ws = workspace(&request, &ctx).await;
-        let tenant = yorishiro::models::_entities::workspace_workspaces::Entity::find_by_id(ws)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap()
-            .tenant_id;
+        let tenant = tenant_of(&ctx, ws).await;
         let error = yorishiro::workers::query_embedding::embed_query(&ctx, tenant, ws, "alpha")
             .await
             .unwrap_err();
@@ -460,16 +439,20 @@ async fn a_zero_query_vector_is_recorded_as_a_failure() {
     )) as Arc<dyn EmbeddingProvider>;
     harness::boot_with_query_worker(provider, |request, ctx| async move {
         let ws = workspace(&request, &ctx).await;
-        let tenant = yorishiro::models::_entities::workspace_workspaces::Entity::find_by_id(ws)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap()
-            .tenant_id;
+        let tenant = tenant_of(&ctx, ws).await;
         let error = yorishiro::workers::query_embedding::embed_query(&ctx, tenant, ws, "alpha")
             .await
             .unwrap_err();
         assert!(error.to_string().contains("all zeros"), "{error}");
     })
     .await;
+}
+
+async fn tenant_of(ctx: &AppContext, workspace_id: Uuid) -> Uuid {
+    yorishiro::models::_entities::workspace_workspaces::Entity::find_by_id(workspace_id)
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .tenant_id
 }

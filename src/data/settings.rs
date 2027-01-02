@@ -1,6 +1,7 @@
 //! The application's typed `settings` section and the operator-tunable defaults nested in it.
 
 use serde::{Deserialize, Serialize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -81,9 +82,9 @@ pub(crate) struct Processes {
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Process {
     /// Replaces `queue.num_workers`.
-    pub(crate) num_workers: Option<u32>,
+    pub(crate) num_workers: Option<NonZeroU32>,
     /// Replaces `database.max_connections`.
-    pub(crate) max_connections: Option<u32>,
+    pub(crate) max_connections: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -117,35 +118,35 @@ fn default_worker_targets() -> Vec<String> {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Dispatch {
-    pub(crate) publish_concurrency: usize,
-    poll_interval_ms: u64,
+    pub(crate) publish_concurrency: NonZeroUsize,
+    poll_interval_ms: NonZeroU64,
     pub(crate) claim_lease_seconds: u32,
-    enqueue_timeout_ms: u64,
+    enqueue_timeout_ms: NonZeroU64,
     /// How long a published delivery may wait without admission before its provider job is checked.
-    pub(crate) orphaned_grace_seconds: u32,
+    pub(crate) orphaned_grace_seconds: NonZeroU32,
     /// Bounds provider calls per scheduler run.
-    pub(crate) orphaned_batch: u64,
+    pub(crate) orphaned_batch: NonZeroU64,
 }
 
 impl Dispatch {
     pub(crate) const fn poll_interval(self) -> Duration {
-        Duration::from_millis(self.poll_interval_ms)
+        Duration::from_millis(self.poll_interval_ms.get())
     }
 
     pub(crate) const fn enqueue_timeout(self) -> Duration {
-        Duration::from_millis(self.enqueue_timeout_ms)
+        Duration::from_millis(self.enqueue_timeout_ms.get())
     }
 }
 
 impl Default for Dispatch {
     fn default() -> Self {
         Self {
-            publish_concurrency: 4,
-            poll_interval_ms: 500,
+            publish_concurrency: NonZeroUsize::MIN.saturating_add(3),
+            poll_interval_ms: NonZeroU64::MIN.saturating_add(499),
             claim_lease_seconds: 30,
-            enqueue_timeout_ms: 5_000,
-            orphaned_grace_seconds: 5 * 60,
-            orphaned_batch: 50,
+            enqueue_timeout_ms: NonZeroU64::MIN.saturating_add(4_999),
+            orphaned_grace_seconds: NonZeroU32::MIN.saturating_add(5 * 60 - 1),
+            orphaned_batch: NonZeroU64::MIN.saturating_add(49),
         }
     }
 }
@@ -158,7 +159,7 @@ pub(crate) struct Limits {
     pub(crate) maintenance_retry_after_seconds: u32,
     /// How long the API trail keeps a row before the scheduler deletes it.
     /// Zero is rejected, as it would delete the whole trail.
-    pub(crate) audit_retention_days: std::num::NonZeroU32,
+    pub(crate) audit_retention_days: NonZeroU32,
     /// How long a finished queue job keeps its record before the scheduler deletes it.
     pub(crate) queue_retention_days: u32,
 }
@@ -167,7 +168,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             maintenance_retry_after_seconds: 300,
-            audit_retention_days: std::num::NonZeroU32::MIN.saturating_add(364),
+            audit_retention_days: NonZeroU32::MIN.saturating_add(364),
             queue_retention_days: 30,
         }
     }
@@ -196,28 +197,28 @@ impl Limits {
 )]
 pub(crate) struct HttpTimeouts {
     /// One embedding request to an OpenAI-compatible provider.
-    pub(crate) embedding_request_seconds: u64,
+    pub(crate) embedding_request_seconds: NonZeroU64,
     /// One batch through the in-process local embedding model.
-    pub(crate) local_embedding_seconds: u64,
+    pub(crate) local_embedding_seconds: NonZeroU64,
     /// Connecting to the host that serves the local model files.
-    pub(crate) model_fetch_connect_seconds: u64,
+    pub(crate) model_fetch_connect_seconds: NonZeroU64,
     /// Reading from it.
-    pub(crate) model_fetch_read_seconds: u64,
+    pub(crate) model_fetch_read_seconds: NonZeroU64,
     /// One OIDC discovery or token call.
-    pub(crate) oauth_discovery_seconds: u64,
+    pub(crate) oauth_discovery_seconds: NonZeroU64,
     /// One sample request when saving workspace provider credentials.
-    pub(crate) provider_check_seconds: u64,
+    pub(crate) provider_check_seconds: NonZeroU64,
 }
 
 impl Default for HttpTimeouts {
     fn default() -> Self {
         Self {
-            embedding_request_seconds: 30,
-            local_embedding_seconds: 30,
-            model_fetch_connect_seconds: 30,
-            model_fetch_read_seconds: 60,
-            oauth_discovery_seconds: 10,
-            provider_check_seconds: 10,
+            embedding_request_seconds: NonZeroU64::MIN.saturating_add(29),
+            local_embedding_seconds: NonZeroU64::MIN.saturating_add(29),
+            model_fetch_connect_seconds: NonZeroU64::MIN.saturating_add(29),
+            model_fetch_read_seconds: NonZeroU64::MIN.saturating_add(59),
+            oauth_discovery_seconds: NonZeroU64::MIN.saturating_add(9),
+            provider_check_seconds: NonZeroU64::MIN.saturating_add(9),
         }
     }
 }
@@ -299,10 +300,10 @@ pub struct Embedding {
     pub(crate) document_prefix: String,
     pub(crate) local_model: String,
     #[serde(default = "default_local_max_sequence_length")]
-    pub(crate) local_max_sequence_length: usize,
+    pub(crate) local_max_sequence_length: NonZeroUsize,
     /// Maximum concurrent provider calls in one worker process.
     #[serde(default = "default_provider_concurrency")]
-    pub(crate) provider_concurrency: usize,
+    pub(crate) provider_concurrency: NonZeroUsize,
     /// Maximum wait for a search query's embedding, including queue submission.
     #[serde(default = "default_query_timeout_ms")]
     pub query_timeout_ms: u64,
@@ -312,12 +313,12 @@ const fn default_query_timeout_ms() -> u64 {
     15_000
 }
 
-const fn default_local_max_sequence_length() -> usize {
-    512
+const fn default_local_max_sequence_length() -> NonZeroUsize {
+    NonZeroUsize::MIN.saturating_add(511)
 }
 
-const fn default_provider_concurrency() -> usize {
-    1
+const fn default_provider_concurrency() -> NonZeroUsize {
+    NonZeroUsize::MIN
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -332,19 +333,19 @@ pub enum EmbeddingProvider {
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct RateLimit {
     /// Authentication attempts allowed per window.
-    pub(crate) auth_max_requests: u32,
+    pub(crate) auth_max_requests: NonZeroU32,
     /// Length of that window.
-    pub(crate) auth_window_seconds: u64,
+    pub(crate) auth_window_seconds: NonZeroU64,
     /// Search embedding tokens allowed per minute.
-    pub(crate) search_tokens_per_minute: u32,
+    pub(crate) search_tokens_per_minute: NonZeroU32,
 }
 
 impl Default for RateLimit {
     fn default() -> Self {
         Self {
-            auth_max_requests: 10,
-            auth_window_seconds: 60,
-            search_tokens_per_minute: 100_000,
+            auth_max_requests: NonZeroU32::MIN.saturating_add(9),
+            auth_window_seconds: NonZeroU64::MIN.saturating_add(59),
+            search_tokens_per_minute: NonZeroU32::MIN.saturating_add(99_999),
         }
     }
 }
@@ -354,16 +355,16 @@ impl Default for RateLimit {
 pub(crate) struct DbLoadGuard {
     /// Zero disables the guard.
     pub(crate) threshold: i64,
-    pub(crate) sustain_seconds: u64,
-    pub(crate) poll_seconds: u64,
+    pub(crate) sustain_seconds: NonZeroU64,
+    pub(crate) poll_seconds: NonZeroU64,
 }
 
 impl Default for DbLoadGuard {
     fn default() -> Self {
         Self {
             threshold: 0,
-            sustain_seconds: 30,
-            poll_seconds: 5,
+            sustain_seconds: NonZeroU64::MIN.saturating_add(29),
+            poll_seconds: NonZeroU64::MIN.saturating_add(4),
         }
     }
 }

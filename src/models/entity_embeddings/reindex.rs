@@ -1,6 +1,6 @@
 //! Full reindex of a workspace: recomputes every vector with the current provider and publishes them atomically.
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, ExprTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use uuid::Uuid;
 
 use crate::error::{ResultExt, YorishiroError};
@@ -9,7 +9,7 @@ use crate::services::embedding::{EmbedKind, EmbeddingProvider};
 
 use super::persistence::{VectorWriteInput, embed_and_write};
 
-const CHANGED_DURING_REINDEX: &str =
+pub(crate) const CHANGED_DURING_REINDEX: &str =
     "workspace entities changed during reindex; retry the operation";
 /// How often a reindex embeds again after entities changed before it could publish.
 const PUBLISH_ATTEMPTS: u32 = 5;
@@ -139,18 +139,11 @@ async fn clear_workspace_vectors(
     txn: &sea_orm::DatabaseTransaction,
     workspace_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    use crate::models::_entities::{entity_embeddings as vectors, entity_entities as entities};
-    use sea_orm::sea_query::{Expr, Query};
+    use crate::models::_entities::entity_embeddings as vectors;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-    let entities = Query::select()
-        .column(entities::Column::Id)
-        .from(entities::Entity)
-        .and_where(Expr::col(entities::Column::WorkspaceId).eq(workspace_id))
-        .to_owned();
     super::Entity::delete_many()
         .filter(vectors::Column::WorkspaceId.eq(workspace_id))
-        .filter(Expr::col(vectors::Column::EntityId).in_subquery(entities))
         .exec(txn)
         .await
         .internal()?;
@@ -166,12 +159,15 @@ pub(crate) async fn reindex_workspace_as(
 ) -> Result<ReindexOutcome, YorishiroError> {
     use crate::models::workspace_workspaces;
 
-    if provider.dimensions() == 0 || i32::try_from(provider.dimensions()).is_err() {
+    let Some(dimensions) = i32::try_from(provider.dimensions())
+        .ok()
+        .filter(|dimensions| *dimensions > 0)
+    else {
         return Err(YorishiroError::invalid_input(
             "provider dimensions must be a positive i32",
             "configure the provider output width",
         ));
-    }
+    };
 
     let Some((revision, content_revision)) =
         begin_reindex(conn, workspace_id, provider, actor, startup).await?
@@ -179,7 +175,7 @@ pub(crate) async fn reindex_workspace_as(
         return Ok(ReindexOutcome::default());
     };
     let mut content_revision = content_revision;
-    for attempt in 1..=PUBLISH_ATTEMPTS {
+    for _ in 1..PUBLISH_ATTEMPTS {
         match publish_attempt(
             conn,
             workspace_id,
@@ -187,20 +183,28 @@ pub(crate) async fn reindex_workspace_as(
             actor,
             revision,
             content_revision,
+            dimensions,
         )
         .await
         {
             // Writes are normal while a reindex runs; embed again from the newer entities instead of failing the job.
-            Err(YorishiroError::Conflict { message })
-                if message == CHANGED_DURING_REINDEX && attempt < PUBLISH_ATTEMPTS =>
-            {
+            Err(YorishiroError::Conflict { message }) if message == CHANGED_DURING_REINDEX => {
                 content_revision =
                     workspace_workspaces::embedding_content_revision(conn, workspace_id).await?;
             }
             outcome => return outcome,
         }
     }
-    unreachable!("the last attempt returns its outcome")
+    publish_attempt(
+        conn,
+        workspace_id,
+        provider,
+        actor,
+        revision,
+        content_revision,
+        dimensions,
+    )
+    .await
 }
 
 async fn publish_attempt(
@@ -210,6 +214,7 @@ async fn publish_attempt(
     actor: Option<&crate::models::access_keys::AuthContext>,
     revision: i64,
     content_revision: i64,
+    dimensions: i32,
 ) -> Result<ReindexOutcome, YorishiroError> {
     use crate::models::workspace_workspaces;
 
@@ -270,15 +275,6 @@ async fn publish_attempt(
             }
             reindexed += 1;
         }
-        let dimensions = i32::try_from(provider.dimensions()).map_err(|_| {
-            YorishiroError::Internal(
-                format!(
-                    "provider dimensions {} do not fit in an i32 column",
-                    provider.dimensions()
-                )
-                .into(),
-            )
-        })?;
         super::restamp_workspace_embedding(
             &txn,
             workspace_id,

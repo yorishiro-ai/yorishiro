@@ -4,7 +4,7 @@ use super::{
     Action, AuthContext, ChunkStatus, Column, ColumnTrait, DatabaseConnection, DatabaseTransaction,
     DateTime, Entity, EntityTrait, FixedOffset, Model, NodeSession, OptionExt, PaginatorTrait,
     QueryFilter, QuerySelect, ReindexInput, ResultExt, Uuid, YorishiroError, compute_nodes,
-    invalid, is_reindex, load_reindex_inputs, lock_parent, parent_is_open, reindex_split,
+    invalid, load_reindex_inputs, lock_parent, parent_is_open, reindex_split,
     workspace_transaction,
 };
 
@@ -18,7 +18,7 @@ pub(crate) async fn fail_reindex_at(
     now: DateTime<FixedOffset>,
 ) -> Result<bool, YorishiroError> {
     let txn = workspace_transaction(db, actor, Action::CompleteComputeChunk).await?;
-    let Some(chunk) = finish_node_attempt(
+    if finish_node_attempt(
         &txn,
         actor,
         session,
@@ -28,11 +28,9 @@ pub(crate) async fn fail_reindex_at(
         AttemptOutcome::Failed,
     )
     .await?
-    else {
+    .is_none()
+    {
         return Ok(false);
-    };
-    if !is_reindex(&chunk) {
-        return Err(invalid("only reindex chunks accept node failure reports"));
     }
     txn.commit().await.internal()?;
     tracing::info!(
@@ -87,7 +85,6 @@ pub async fn stage_reindex_at(
         return Err(invalid("embedding model does not match the reindex chunk"));
     }
     stage_vectors(&txn, &chunk, inputs, submitted.vectors, metadata.dimensions).await?;
-    super::super::compute_daily_token_usage::settle(&txn, chunk.tenant_id, chunk.id).await?;
     txn.commit().await.internal()?;
     Ok(true)
 }

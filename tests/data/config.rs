@@ -31,21 +31,18 @@ fn equivalent_sqlite_paths_are_rejected_but_memory_is_not() {
 
 #[cfg(unix)]
 #[test]
-fn sqlite_paths_must_not_be_hard_links_to_the_same_file() {
+fn sqlite_paths_through_a_linked_directory_name_the_same_file() {
     let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app.sqlite3");
-    let queue = dir.path().join("queue.sqlite3");
-    let config = config(
-        &format!("sqlite://{}?mode=rwc", app.display()),
-        &format!("sqlite://{}?mode=rwc", queue.display()),
-    );
-    validate_queue_policy(&config).unwrap();
-    std::fs::write(&app, b"").unwrap();
-    std::fs::write(&queue, b"").unwrap();
-    validate_queue_policy(&config).unwrap();
-    std::fs::remove_file(&queue).unwrap();
-    std::fs::hard_link(&app, &queue).unwrap();
-    let error = validate_queue_policy(&config).unwrap_err();
+    let data = dir.path().join("data");
+    let linked = dir.path().join("current");
+    std::fs::create_dir(&data).unwrap();
+    std::os::unix::fs::symlink(&data, &linked).unwrap();
+    let uri = |parent: &std::path::Path| {
+        format!("sqlite://{}?mode=rwc", parent.join("app.sqlite3").display())
+    };
+
+    let error = validate_queue_policy(&config(&uri(&data), &uri(&linked))).unwrap_err();
+
     assert!(error.to_string().contains("same file"), "{error}");
 }
 

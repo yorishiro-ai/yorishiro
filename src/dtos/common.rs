@@ -88,55 +88,55 @@ pub(crate) fn parse_filter_param(
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct EntityTypePath<T0> {
-    pub entity_type: T0,
+pub struct EntityTypePath {
+    pub entity_type: String,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct ForkIdPath<T0> {
-    pub fork_id: T0,
+pub struct ForkIdPath {
+    pub fork_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct GroupIdPath<T0> {
-    pub group_id: T0,
+pub struct GroupIdPath {
+    pub group_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct GroupIdPolicyIdPath<T0, T1> {
-    pub group_id: T0,
-    pub policy_id: T1,
+pub struct GroupIdPolicyIdPath {
+    pub group_id: uuid::Uuid,
+    pub policy_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct GroupIdUserIdPath<T0, T1> {
-    pub group_id: T0,
-    pub user_id: T1,
+pub struct GroupIdUserIdPath {
+    pub group_id: uuid::Uuid,
+    pub user_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct EntityIdPath<T> {
-    pub entity_id: T,
+pub struct EntityIdPath {
+    pub entity_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct PolicyIdPath<T> {
-    pub policy_id: T,
+pub struct PolicyIdPath {
+    pub policy_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct RelationIdPath<T> {
-    pub relation_id: T,
+pub struct RelationIdPath {
+    pub relation_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct TemplateIdPath<T> {
-    pub template_id: T,
+pub struct TemplateIdPath {
+    pub template_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct WorkspaceIdPath<T> {
-    pub workspace_id: T,
+pub struct WorkspaceIdPath {
+    pub workspace_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -150,28 +150,28 @@ pub struct MigrationJobIdPath<T = uuid::Uuid> {
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct SchemaIdPath<T0> {
-    pub schema_id: T0,
+pub struct SchemaIdPath {
+    pub schema_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct UserIdPath<T0> {
-    pub user_id: T0,
+pub struct UserIdPath {
+    pub user_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct UserIdPolicyIdPath<T0, T1> {
-    pub user_id: T0,
-    pub policy_id: T1,
+pub struct UserIdPolicyIdPath {
+    pub user_id: uuid::Uuid,
+    pub policy_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct RoleIdPath<T0> {
-    pub role_id: T0,
+pub struct RoleIdPath {
+    pub role_id: uuid::Uuid,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
-pub struct RoleIdPolicyIdPath<T0, T1> {
-    pub role_id: T0,
-    pub policy_id: T1,
+pub struct RoleIdPolicyIdPath {
+    pub role_id: uuid::Uuid,
+    pub policy_id: uuid::Uuid,
 }

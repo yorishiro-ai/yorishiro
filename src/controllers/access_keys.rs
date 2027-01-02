@@ -30,11 +30,10 @@ pub(crate) fn render_grant(
 pub(crate) async fn create(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
-    Json(mut body): Json<CreateAccessKeyRequest>,
+    Json(body): Json<CreateAccessKeyRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
-    let resource_tags = body.take_resource_tags();
     let created =
-        IdentityAccessKeys::create_delegated_access_key(&ctx.db, &auth, resource_tags).await?;
+        IdentityAccessKeys::create_delegated_access_key(&ctx.db, &auth, body.resource_tags).await?;
     Ok(Created(render_created(&ctx, created)))
 }
 
@@ -91,7 +90,7 @@ pub(crate) async fn update(
     Json(body): Json<UpdateAccessKeyRequest>,
 ) -> Result<Json<AccessKeyRecord>, ApiError> {
     let (key, grant) =
-        IdentityAccessKeys::update_as(&ctx.db, &auth, access_key_id, body.into_change()).await?;
+        IdentityAccessKeys::update_as(&ctx.db, &auth, access_key_id, body.into()).await?;
     Ok(Json(record(&ctx, key, grant)))
 }
 

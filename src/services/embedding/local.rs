@@ -289,12 +289,10 @@ impl EmbeddingProvider for LocalEmbeddingProvider {
     /// A few tokens' undercount on a quota meant to catch abuse rather than bill to the token is not worth threading `EmbedKind` through a method whose contract is "count this text", not "count what `embed_as` would eventually send".
     fn count_tokens(&self, text: &str) -> u32 {
         // A text this tokenizer cannot encode would fail embedding too, so fall back to an estimate.
-        let count = self
-            .inner
-            .tokenizer
-            .encode(text, false)
-            .map_or_else(|_| text.len().div_ceil(4), |encoding| encoding.len());
-        u32::try_from(count).unwrap_or(u32::MAX)
+        self.inner.tokenizer.encode(text, false).map_or_else(
+            |_| super::estimate_tokens(text),
+            |encoding| u32::try_from(encoding.len()).unwrap_or(u32::MAX),
+        )
     }
 
     /// Prepends the selected model's query/document prefix before embedding.
@@ -333,7 +331,7 @@ impl EmbeddingProvider for LocalEmbeddingProvider {
             .await
             .map_err(|err| internal(format!("embedding task panicked: {err}")))?
         };
-        let timeout = std::time::Duration::from_secs(self.timeouts.local_embedding_seconds);
+        let timeout = std::time::Duration::from_secs(self.timeouts.local_embedding_seconds.get());
         tokio::time::timeout(timeout, task).await.map_err(|_| {
             internal(format!(
                 "embedding timed out after {}s (inference queue congested?)",

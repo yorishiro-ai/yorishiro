@@ -7,13 +7,9 @@ pub use provisioning::find_or_create;
 use crate::error::{ResultExt, YorishiroError};
 use crate::models::_entities::user_users;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, SqlErr,
+    ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
 };
 use uuid::Uuid;
-
-pub(crate) struct OAuthUser {
-    pub(crate) id: Uuid,
-}
 
 /// Looks up a user previously provisioned through this exact provider and subject id pair.
 /// The pair is the key, not the email, because a provider can reassign an email but never changes `sub`.
@@ -22,7 +18,7 @@ pub(crate) async fn find_by_oauth_identity(
     conn: &impl ConnectionTrait,
     provider: &str,
     subject_id: &str,
-) -> Result<Option<OAuthUser>, YorishiroError> {
+) -> Result<Option<Uuid>, YorishiroError> {
     let user = user_users::Entity::find()
         .filter(user_users::Column::TenantId.is_null())
         .filter(user_users::Column::OauthProvider.eq(provider))
@@ -31,7 +27,7 @@ pub(crate) async fn find_by_oauth_identity(
         .await
         .internal()?;
 
-    Ok(user.map(|u| OAuthUser { id: u.id }))
+    Ok(user.map(|user| user.id))
 }
 
 /// Rows written before the issuer was stored carry `oidc`; the first sign-in through the configured issuer takes them over.
@@ -68,14 +64,6 @@ pub(crate) async fn adopt_identity_without_issuer(
     Ok(Some(user.id))
 }
 
-pub(crate) enum CreateOauthUserError {
-    /// Some unique constraint on `user_users` rejected the insert.
-    /// This can only be the `email` constraint: a different account already holds the email.
-    /// The first-login path holds an advisory lock on the identity and re-checks it before the insert, so the identity index cannot be the one that fired.
-    UniqueViolation,
-    Other(YorishiroError),
-}
-
 /// Creates a new OAuth-provisioned user row (`password_hash` left `NULL`, per `user_users_auth_method_check`).
 /// Does not touch tenancy: the caller wires the new user into a tenant and membership.
 ///
@@ -87,7 +75,7 @@ pub(crate) async fn create_oauth_user(
     display_name: Option<&str>,
     provider: &str,
     subject_id: &str,
-) -> Result<OAuthUser, CreateOauthUserError> {
+) -> Result<Uuid, YorishiroError> {
     let active = user_users::ActiveModel {
         email: ActiveValue::Set(Some(email.to_string())),
         resource_tags: ActiveValue::Set(name_tag(display_name)),
@@ -96,16 +84,17 @@ pub(crate) async fn create_oauth_user(
         ..Default::default()
     };
 
-    let result = active.insert(conn).await;
-
-    if let Err(err) = &result
-        && matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
-    {
-        return Err(CreateOauthUserError::UniqueViolation);
-    }
-
-    let user = result.internal().map_err(CreateOauthUserError::Other)?;
-    Ok(OAuthUser { id: user.id })
+    // The caller holds the identity lock and found no row, so only another account holding the email can collide.
+    let user = active.insert(conn).await.map_err(|error| {
+        YorishiroError::conflict_on_unique(
+            error,
+            format!(
+                "a user with email '{email}' already exists (sign in with password, or ask a \
+                 tenant admin to link this SSO identity)"
+            ),
+        )
+    })?;
+    Ok(user.id)
 }
 
 /// A `Name` tag from a name the identity provider supplied, left out when the tag rules reject it so a sign-in never fails over a label.

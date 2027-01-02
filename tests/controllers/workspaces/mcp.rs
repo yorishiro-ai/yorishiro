@@ -6,12 +6,12 @@ use yorishiro::App;
 use yorishiro::models::schema_schemas;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
+use crate::requests::fixtures::{TestTenant, issue_access_key};
 
 #[tokio::test]
 async fn tenant_and_workspace_tag_updates_preserve_identity_across_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;
@@ -116,7 +116,7 @@ async fn workspace_deletion_reports_fork_references_without_exposing_destination
     use yorishiro::models::{_entities::workspace_schema_forks, tenancy};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_admin_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let session = initialize(&request, &tenant.api_key).await;
         let definition = json!({"name":"workspace-fork", "entity_types":{"note":{"fields":{"title":{"type":"string"}}}}});
@@ -154,7 +154,7 @@ async fn workspace_deletion_reports_fork_references_without_exposing_destination
 #[tokio::test]
 async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         for header in ["x-tenant-id", "x-workspace-id"] {
             let invalid = HeaderValue::from_bytes(b"\xff").unwrap();
@@ -229,7 +229,7 @@ async fn workspace_tools_share_rest_details_updates_and_binding_limits() {
 #[tokio::test]
 async fn mcp_workspace_discovery_respects_credential_tenant_and_a_member_without_policies() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
                 .await;

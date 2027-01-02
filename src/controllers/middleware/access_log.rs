@@ -86,10 +86,7 @@ pub(crate) async fn rejected_credential(
     credential: &PresentedCredential<'_>,
 ) {
     let key_id = match credential {
-        PresentedCredential::Bearer(value)
-        | PresentedCredential::WebSession(value)
-        | PresentedCredential::McpOAuth(value)
-        | PresentedCredential::RestOAuth(value) => {
+        PresentedCredential::Bearer(value) => {
             // A `ysr_` key's public id holds an underscore itself.
             let end = usize::from(value.starts_with("ysr_"));
             value

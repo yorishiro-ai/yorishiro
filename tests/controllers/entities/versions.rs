@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 use yorishiro::App;
 
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use crate::requests::{boot_request, boot_request_with};
 
 /// Enables versioning, stores one schema and creates an entity that has already been updated once.
@@ -63,7 +63,7 @@ async fn enabled_versioned_entity(
 #[tokio::test]
 async fn versioning_records_every_write() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let (_id, versions_path) =
             enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
@@ -85,7 +85,7 @@ async fn versioning_records_every_write() {
 #[tokio::test]
 async fn versioning_delete_marker_keeps_history() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let (id, versions_path) =
             enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
@@ -158,7 +158,7 @@ async fn versioning_delete_marker_keeps_history() {
 #[tokio::test]
 async fn restoring_a_delete_marker_does_not_reuse_a_purged_version() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let (id, versions_path) =
             enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
@@ -206,7 +206,7 @@ async fn restoring_a_delete_marker_respects_the_entity_limit() {
     use yorishiro::models::workspace_workspaces;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let (id, versions_path) =
             enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
@@ -268,7 +268,7 @@ async fn restoring_a_delete_marker_respects_the_entity_limit() {
 #[tokio::test]
 async fn versioning_suspends_overwrites_and_purges() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let (id, versions_path) =
             enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
@@ -356,7 +356,7 @@ async fn concurrent_updates_keep_the_history_in_step_with_the_entity() {
     boot_request_with::<App, _, _>(
         &[("database.max_connections", 8.into())],
         |request, ctx| async move {
-            let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let tenant = TestTenant::new(&request, &ctx).await;
             let auth = format!("Bearer {}", tenant.api_key);
             let (id, versions_path) =
                 enabled_versioned_entity(&request, &auth, tenant.workspace_id).await;
@@ -418,7 +418,7 @@ async fn concurrent_updates_keep_the_history_in_step_with_the_entity() {
 #[tokio::test]
 async fn restoring_a_version_keeps_the_schema_version_it_was_written_against() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let workspace_id = tenant.workspace_id;
         request

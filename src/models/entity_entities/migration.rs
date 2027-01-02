@@ -204,10 +204,22 @@ pub(crate) async fn fill_defaults(
                 .ne(active.schema_body_id)
                 .or(Column::SchemaVersion.ne(active.version)),
         )
+        .order_by_asc(Column::Id)
         .into_model::<FillCandidate>()
         .all(conn)
         .await
         .internal()?;
+
+    // A snapshot locks its entity row, so the workspace row is locked first, as embedding publication does.
+    // Entity locks come before both, as every entity write takes them, in the ID order a bulk patch uses.
+    for record in &rows {
+        crate::models::entity_versions::lock_entity(conn, workspace_id, record.id).await?;
+    }
+    if !rows.is_empty() {
+        super::touch_content_revision(conn, workspace_id)
+            .await
+            .internal()?;
+    }
 
     let mut updated_tokens = std::collections::BTreeMap::new();
     let mut fields_filled = 0i64;

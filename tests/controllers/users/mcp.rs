@@ -1,6 +1,6 @@
 use crate::controllers::mcp::{call_tool, initialize, tool_result_json};
 use crate::requests::boot_request;
-use crate::requests::fixtures::{self, TenantArgs, TestTenant};
+use crate::requests::fixtures::{self, TestTenant};
 use serde_json::json;
 use uuid::Uuid;
 use yorishiro::App;
@@ -12,7 +12,7 @@ use yorishiro::App;
 )]
 async fn mcp_manages_users_groups_and_policies_by_id() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let session = initialize(&request, &tenant.api_key).await;
 
@@ -162,7 +162,7 @@ async fn mcp_manages_users_groups_and_policies_by_id() {
 #[tokio::test]
 async fn a_member_without_policies_cannot_read_users() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let session = initialize(&request, &tenant.api_key).await;
         let service = fixtures::issue_member_key(&request, &ctx, tenant.tenant_id).await;
         let denied = call_tool(

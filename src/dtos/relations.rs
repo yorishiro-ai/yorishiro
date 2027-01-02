@@ -1,4 +1,4 @@
-use crate::models::entity_relations::{self, DemotionReason, RelationStatus};
+use crate::models::entity_relations::{self, RelationStatus};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -35,22 +35,6 @@ pub(crate) struct StaleRelationsParams {
     pub(crate) relation_type: Option<String>,
     #[serde(flatten)]
     pub(crate) page: crate::dtos::common::PageParams,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct UpdateRelationRequest {
-    /// `active`, `deprecated`, `archived`, or `reference`.
-    /// Demoting to `reference` requires `demotion_reason`.
-    pub(crate) status: Option<RelationStatus>,
-    /// Records a verification stamp: the server stores this method, the authenticated actor, and the current time.
-    pub(crate) verification_method: Option<String>,
-    /// Date after which the relation should be doubted or checked again (YYYY-MM-DD).
-    pub(crate) doubt_after: Option<chrono::NaiveDate>,
-    /// Kind of reason for demoting to `reference`: `evidence_unavailable`, `source_changed`, `verification_failed`, or `other`.
-    pub(crate) demotion_reason: Option<DemotionReason>,
-    /// When true, records the referenced target's current version and updated time as a fresh reference snapshot.
-    pub(crate) refresh_reference: Option<bool>,
 }
 
 impl From<CreateRelationRequest> for entity_relations::CreateRelationInput {

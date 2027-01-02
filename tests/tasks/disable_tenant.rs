@@ -1,6 +1,6 @@
 #![cfg(feature = "enterprise")]
 
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use loco_rs::task::Vars;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -15,8 +15,8 @@ async fn operator_disablement_requires_confirmation_and_is_retry_safe() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
+        let other = TestTenant::new(&request, &ctx).await;
         let task = Some("disable_tenant".to_owned());
         let active = retirement::inventory(&ctx.db, target.tenant_id)
             .await

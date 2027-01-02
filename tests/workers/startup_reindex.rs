@@ -1,11 +1,11 @@
 //! The startup reindex scan runs in a worker, after its provider is installed, and is coordinated between replicas.
 
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use std::sync::Arc;
 
 use loco_rs::app::AppContext;
 use loco_rs::environment::Environment;
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use uuid::Uuid;
 use yorishiro::App;
 use yorishiro::models::queue_job_lifecycles::Entity as Lifecycles;
@@ -28,9 +28,7 @@ async fn scenario(
     ctx: &AppContext,
     model: &str,
 ) -> (AppContext, HttpStub, Uuid) {
-    let workspace = TestTenant::create(request, ctx, TenantArgs::default())
-        .await
-        .workspace_id;
+    let workspace = TestTenant::new(request, ctx).await.workspace_id;
     let server = HttpStub::start(axum::Router::new().route(
         "/embeddings",
         axum::routing::post(|| async { axum::Json(serde_json::json!({"data": []})) }),
@@ -68,7 +66,7 @@ async fn deployment_document_prefix_change_queues_and_restamps_after_publication
     use yorishiro::models::{entity_embeddings, schema_schemas, workspace_workspaces};
     use yorishiro::workers::reindex::{ReindexArgs, ReindexWorker};
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let workspace = tenant.workspace_id;
         let inputs = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
         let captured = inputs.clone();
@@ -231,7 +229,7 @@ async fn a_workspace_stamped_with_another_model_is_queued_for_reindex() {
 #[tokio::test]
 async fn dimensions_only_mismatch_is_queued_and_matching_stamp_is_not() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let workspace = tenant.workspace_id;
         let matching_workspace = crate::requests::fixtures::create_workspace(
             &ctx,
@@ -308,34 +306,6 @@ async fn a_workspace_with_a_reindex_already_active_is_skipped() {
         })
         .await;
     }
-}
-
-/// On PostgreSQL one replica scans at a time: while another holds the scan lock a starting worker skips, and once it is released the next start scans.
-#[tokio::test]
-async fn postgres_replicas_take_the_scan_lock_one_at_a_time() {
-    if !crate::require_postgres_backend() {
-        return;
-    }
-    boot_request::<App, _, _>(|request, ctx| async move {
-        let (worker, _server, workspace) = scenario(&request, &ctx, "an-older-model").await;
-
-        let holder = ctx.db.begin().await.expect("begin");
-        assert!(
-            yorishiro::db::try_lock_for_update(&holder, "startup-reindex-scan")
-                .await
-                .expect("take the lock as another replica")
-        );
-        startup_reindex::run(&worker).await;
-        assert!(
-            !queued(&ctx, workspace).await,
-            "a replica that cannot take the lock does not scan"
-        );
-
-        holder.commit().await.expect("release the lock");
-        startup_reindex::run(&worker).await;
-        assert!(queued(&ctx, workspace).await);
-    })
-    .await;
 }
 
 /// The SQLite write lock is not a process lock, so two concurrent requests in one process still contend for it.

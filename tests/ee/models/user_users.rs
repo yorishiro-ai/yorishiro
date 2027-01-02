@@ -8,12 +8,7 @@ use yorishiro::models::_entities::{user_users, workspace_workspaces};
 #[tokio::test]
 async fn find_or_create_refuses_a_new_tenant_past_the_cap() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
 
         for max_tenants in [Some(1), None] {
             if max_tenants.is_none() && crate::require_postgres_backend() {

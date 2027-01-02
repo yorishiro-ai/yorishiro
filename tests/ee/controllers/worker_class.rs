@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use yorishiro::App;
 mod mcp;
@@ -9,7 +9,7 @@ mod mcp;
 async fn worker_class_set_get_and_clear_round_trip() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         let missing = request
             .get("/api/workspace/worker-class")
@@ -72,7 +72,7 @@ async fn worker_class_set_get_and_clear_round_trip() {
 async fn an_unconfigured_target_preserves_the_old_assignment() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
 
         let first = request
             .put("/api/workspace/worker-class")

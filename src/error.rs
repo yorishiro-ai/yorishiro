@@ -415,7 +415,6 @@ pub enum ValidationErrorCode {
     NumericOnNonNumeric,
     StringConstraintOnNonString,
     ArrayConstraintOnNonArray,
-    InvalidArrayItemType,
     EmptyObjectProperties,
     MinExceedsMax,
     InvalidPattern,

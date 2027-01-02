@@ -1,6 +1,6 @@
 //! Licence state, composed after the base installer.
 //!
-//! Authentication is edition-neutral: key resolution is the base `DefaultAuthenticator`.
+//! Authentication is edition-neutral: key resolution is the base one.
 
 use std::sync::Arc;
 

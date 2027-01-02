@@ -78,14 +78,7 @@ async fn verify_user_tag_backfill(uri: &str) {
     use uuid::Uuid;
     use yorishiro::models::user_users;
 
-    let db = Database::connect(uri).await.unwrap();
-    let old_versions = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(old_versions).unwrap()))
-        .await
-        .unwrap();
+    let db = migrate_before(uri, "m20261211_000025_names_and_tags").await;
     let names = [Some("  Émilie \"Example\"  "), None];
     let mut users = Vec::new();
     for (index, name) in names.into_iter().enumerate() {
@@ -127,14 +120,7 @@ async fn verify_resource_name_backfill(uri: &str) {
     use uuid::Uuid;
     use yorishiro::models::{access_keys, tenant_tenants, workspace_workspaces};
 
-    let db = Database::connect(uri).await.unwrap();
-    let before = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
-        .await
-        .unwrap();
+    let db = migrate_before(uri, "m20261211_000025_names_and_tags").await;
     let (tenant, workspace, key) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     let now = chrono::Utc::now().fixed_offset();
     for (table, columns, values) in [
@@ -326,31 +312,17 @@ async fn verify_policy_name_collisions(
 )]
 async fn verify_template_references(uri: &str) {
     use sea_orm::ConnectionTrait;
-    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, Value};
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
     use serde_json::json;
     use uuid::Uuid;
 
-    let db = Database::connect(uri).await.unwrap();
-    let before = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == "m20261211_000025_names_and_tags")
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
-        .await
-        .unwrap();
+    let db = migrate_before(uri, "m20261211_000025_names_and_tags").await;
 
     let official = Uuid::nil();
     let [legacy, tenant, fork, version, review, workspace, schema] =
         std::array::from_fn(|_| Uuid::now_v7());
     let now = chrono::Utc::now().fixed_offset();
     let definition = json!({"name":"general-notes","entity_types":{}});
-    let insert = |table: &str, columns: &[&str], values: Vec<Value>| {
-        Query::insert()
-            .into_table(Alias::new(table))
-            .columns(columns.iter().map(|column| Alias::new(*column)))
-            .values_panic(values.into_iter().map(Into::into))
-            .to_owned()
-    };
     for id in [official, tenant] {
         db.execute(&insert(
             "tenant_tenants",
@@ -559,14 +531,7 @@ async fn verify_schema_reference_backfill(uri: &str) {
     use serde_json::json;
     use uuid::Uuid;
 
-    let db = Database::connect(uri).await.unwrap();
-    let before = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == "m20261212_000027_schema_identity")
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(before).unwrap()))
-        .await
-        .unwrap();
+    let db = migrate_before(uri, "m20261212_000027_schema_identity").await;
 
     let [tenant, workspace, archived, active, entity, snapshot, job] =
         std::array::from_fn(|_| Uuid::new_v4());
@@ -574,13 +539,6 @@ async fn verify_schema_reference_backfill(uri: &str) {
         std::array::from_fn(|_| Uuid::new_v4());
     let orphan = Uuid::new_v4();
     let now = chrono::Utc::now().fixed_offset();
-    let insert = |table: &str, columns: &[&str], values: Vec<Value>| {
-        Query::insert()
-            .into_table(Alias::new(table))
-            .columns(columns.iter().map(|column| Alias::new(*column)))
-            .values_panic(values.into_iter().map(Into::into))
-            .to_owned()
-    };
     db.execute(&insert(
         "tenant_tenants",
         &["id", "created_at"],
@@ -1211,16 +1169,8 @@ async fn delete_path_indexes_exist_and_the_tenant_role_cannot_read_the_credit_le
 async fn verify_memory_provenance_migration(uri: &str) {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
-    let db = Database::connect(uri).await.unwrap();
     // Apply exactly through the memory provenance migration; later migrations must not change this round trip.
-    let provenance = Migrator::migrations()
-        .iter()
-        .position(|migration| migration.name().starts_with("m20261218_000032"))
-        .unwrap();
-    Migrator::up(&db, Some(u32::try_from(provenance).unwrap()))
-        .await
-        .unwrap();
-    Migrator::up(&db, Some(1)).await.unwrap();
+    let db = migrate_through(uri, "m20261218_000032").await;
     let backend = db.get_database_backend();
     let columns = async |table: &str| -> Vec<String> {
         let sql = if backend == DbBackend::Postgres {
@@ -1438,6 +1388,19 @@ async fn migrate_through(uri: &str, through: &str) -> sea_orm::DatabaseConnectio
         .position(|migration| migration.name().starts_with(through))
         .unwrap();
     Migrator::up(&db, Some(u32::try_from(index + 1).unwrap()))
+        .await
+        .unwrap();
+    db
+}
+
+/// Applies every migration before the one whose name starts with `name`.
+async fn migrate_before(uri: &str, name: &str) -> sea_orm::DatabaseConnection {
+    let db = Database::connect(uri).await.unwrap();
+    let index = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name().starts_with(name))
+        .unwrap();
+    Migrator::up(&db, Some(u32::try_from(index).unwrap()))
         .await
         .unwrap();
     db

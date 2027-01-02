@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use axum::http::StatusCode;
 use yorishiro::App;
 mod deletion;
@@ -12,7 +12,7 @@ async fn schema_fixed_names_are_immutable_and_unique_in_the_tenant() {
     use crate::requests::fixtures::{issue_tenant_key, rest_create_workspace};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let mut definition = json!({
             "schema_name": "Inventory",
@@ -60,7 +60,7 @@ async fn an_omission_declaration_is_fixed_while_the_field_exists() {
     use serde_json::{Value, json};
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let post = |fields: Value| {
             request
@@ -121,7 +121,7 @@ async fn introducing_an_enum_is_reported_as_breaking() {
     use serde_json::json;
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let mut schema = json!({
             "name": "enum-revision",
             "entity_types": {"note": {"fields": {"status": {"type": "string"}}}}
@@ -167,7 +167,7 @@ async fn schema_deletion_refuses_active_versions_and_references() {
             workspace_id,
             tenant_id,
             ..
-        } = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        } = TestTenant::new(&request, &ctx).await;
         let definition = serde_json::json!({
             "name": "delete-history",
             "entity_types": {
@@ -276,8 +276,7 @@ async fn schema_deletion_refuses_active_versions_and_references() {
 #[tokio::test]
 async fn create_schema_rejects_an_unknown_template_id() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let TestTenant { api_key: key, .. } =
-            TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let TestTenant { api_key: key, .. } = TestTenant::new(&request, &ctx).await;
 
         let response = request
             .post("/api/schemas")
@@ -299,30 +298,9 @@ async fn create_schema_rejects_an_unknown_template_id() {
 async fn create_schema_from_a_library_template_links_the_origin() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let name = format!("library-note-{}", uuid::Uuid::new_v4().simple());
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let key = tenant.api_key;
-        let library_key =
-            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
-                .await;
-
-        let response = request
-            .post("/api/template-library")
-            .add_header("Authorization", format!("Bearer {library_key}"))
-            .json(&serde_json::json!({
-                "title": name,
-                "definition": {
-                    "name": name,
-                    "entity_types": {
-                        "note": { "fields": { "title": { "type": "string", "required": true } } }
-                    }
-                }
-            }))
-            .await;
-        assert_eq!(response.status_code(), StatusCode::CREATED);
-        let template_id = response.json::<serde_json::Value>()["template_id"]
-            .as_str()
-            .expect("created template ID")
-            .to_owned();
+        let tenant = TestTenant::new(&request, &ctx).await;
+        let key = tenant.api_key.clone();
+        let template_id = library_note_template(&request, &ctx, &tenant, &name).await;
 
         let response = request
             .post("/api/schemas")
@@ -352,30 +330,9 @@ async fn create_schema_from_a_library_template_links_the_origin() {
 async fn a_second_version_with_no_origin_inherits_the_first_versions_link() {
     boot_request::<App, _, _>(|request, ctx| async move {
         let name = format!("library-note-{}", uuid::Uuid::new_v4().simple());
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let key = tenant.api_key;
-        let library_key =
-            crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
-                .await;
-
-        let response = request
-            .post("/api/template-library")
-            .add_header("Authorization", format!("Bearer {library_key}"))
-            .json(&serde_json::json!({
-                "title": name,
-                "definition": {
-                    "name": name,
-                    "entity_types": {
-                        "note": { "fields": { "title": { "type": "string", "required": true } } }
-                    }
-                }
-            }))
-            .await;
-        assert_eq!(response.status_code(), StatusCode::CREATED);
-        let template_id = response.json::<serde_json::Value>()["template_id"]
-            .as_str()
-            .expect("created template ID")
-            .to_owned();
+        let tenant = TestTenant::new(&request, &ctx).await;
+        let key = tenant.api_key.clone();
+        let template_id = library_note_template(&request, &ctx, &tenant, &name).await;
 
         let response = request
             .post("/api/schemas")
@@ -425,8 +382,7 @@ async fn a_second_version_with_no_origin_inherits_the_first_versions_link() {
 #[tokio::test]
 async fn a_workspace_keeps_one_schema_whatever_a_new_definition_is_called() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let TestTenant { api_key: key, .. } =
-            TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let TestTenant { api_key: key, .. } = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {key}");
         crate::requests::fixtures::create_schema(
             &request,
@@ -461,4 +417,37 @@ async fn a_workspace_keeps_one_schema_whatever_a_new_definition_is_called() {
         assert_eq!(active.json::<serde_json::Value>()["name"], "second");
     })
     .await;
+}
+
+/// A template in the tenant's library with one `note` type, returning its ID.
+#[expect(
+    clippy::future_not_send,
+    reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+)]
+async fn library_note_template(
+    request: &loco_rs::TestServer,
+    ctx: &loco_rs::app::AppContext,
+    tenant: &TestTenant,
+    name: &str,
+) -> String {
+    let library_key =
+        crate::requests::fixtures::issue_tenant_key(ctx, tenant.tenant_id, tenant.owner_id).await;
+    let response = request
+        .post("/api/template-library")
+        .add_header("Authorization", format!("Bearer {library_key}"))
+        .json(&serde_json::json!({
+            "title": name,
+            "definition": {
+                "name": name,
+                "entity_types": {
+                    "note": { "fields": { "title": { "type": "string", "required": true } } }
+                }
+            }
+        }))
+        .await;
+    assert_eq!(response.status_code(), StatusCode::CREATED);
+    response.json::<serde_json::Value>()["template_id"]
+        .as_str()
+        .expect("created template ID")
+        .to_owned()
 }

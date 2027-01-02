@@ -2,7 +2,7 @@ use crate::requests::boot_request_with;
 use yorishiro::App;
 mod retirement;
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use sea_orm::TransactionTrait;
 use yorishiro::error::YorishiroError;
 use yorishiro::models::tenant_tenants::create_tenant;
@@ -56,7 +56,7 @@ async fn a_second_tenant_is_refused_on_sqlite_even_with_a_large_max_tenants() {
         return;
     }
     boot_request::<App, _, _>(|request, ctx| async move {
-        TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        TestTenant::new(&request, &ctx).await;
         let txn = ctx.db.begin().await.expect("begin tenant creation");
         let err = create_tenant(&txn, "second tenant", Some(1000))
             .await

@@ -721,24 +721,6 @@ impl Policy {
         })
     }
 
-    pub fn allows(
-        policies: &[Self],
-        tenant_id: Uuid,
-        action: Action,
-        target: Resource,
-        owns_workspace: impl Fn(Uuid, Uuid) -> bool,
-    ) -> bool {
-        if target.tenant_id() != tenant_id
-            || matches!(target, Resource::AllWorkspaces { .. })
-            || !action.applies_to(target)
-            || policies.iter().any(|policy| policy.tenant_id != tenant_id)
-            || matches!(target, Resource::Workspace { tenant_id, workspace_id } if !owns_workspace(tenant_id, workspace_id))
-        {
-            return false;
-        }
-        Self::decide(policies, action, target).decision == Decision::Allowed
-    }
-
     /// Whether any statement allows the workspace action on some resource, and no statement denies it on every workspace.
     pub(crate) fn allows_somewhere(policies: &[Self], action: Action) -> bool {
         let applies = |effect: Effect| {

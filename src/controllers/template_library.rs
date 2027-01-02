@@ -4,15 +4,12 @@ use crate::controllers::Created;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 use crate::controllers::ApiError;
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::common::TemplateIdPath;
-use crate::dtos::template_library::{
-    CreateTemplateRequest, ForkTemplateRequest, UpdateTemplateRequest,
-};
+use crate::dtos::template_library::{CreateTemplateRequest, ForkTemplateRequest};
 use crate::models::template_templates::{self, TemplateRecord};
 
 async fn list_templates(
@@ -27,7 +24,7 @@ async fn list_templates(
 async fn get_template(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
 ) -> Result<Json<TemplateRecord>, ApiError> {
     let template = template_templates::get_as(&ctx, &auth, template_id).await?;
     Ok(Json(template))
@@ -45,17 +42,17 @@ async fn create_template(
 async fn update_template(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
-    Json(body): Json<UpdateTemplateRequest>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
+    Json(body): Json<template_templates::UpdateTemplateInput>,
 ) -> Result<Json<TemplateRecord>, ApiError> {
-    let template = template_templates::update_as(&ctx, &auth, template_id, body.into()).await?;
+    let template = template_templates::update_as(&ctx, &auth, template_id, body).await?;
     Ok(Json(template))
 }
 
 pub(crate) async fn delete_template(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
 ) -> Result<axum::response::NoContent, ApiError> {
     template_templates::delete_as(&ctx.db, &auth, template_id).await?;
     Ok(axum::response::NoContent)
@@ -64,7 +61,7 @@ pub(crate) async fn delete_template(
 async fn fork_template(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
-    Path(TemplateIdPath { template_id }): Path<TemplateIdPath<Uuid>>,
+    Path(TemplateIdPath { template_id }): Path<TemplateIdPath>,
     Json(body): Json<ForkTemplateRequest>,
 ) -> Result<impl aide::axum::IntoApiResponse, ApiError> {
     let template = template_templates::fork_as(&ctx, &auth, template_id, body.title).await?;

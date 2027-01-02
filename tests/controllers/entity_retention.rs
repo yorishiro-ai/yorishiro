@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use yorishiro::App;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 #[expect(
@@ -15,7 +15,7 @@ use crate::requests::fixtures::{TenantArgs, TestTenant};
 )]
 async fn a_record_is_demoted_missed_and_restored_with_reasons() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,
@@ -189,7 +189,7 @@ async fn a_record_is_demoted_missed_and_restored_with_reasons() {
 #[tokio::test]
 async fn a_change_to_a_related_record_raises_a_restore_candidate_page_by_page() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         crate::requests::fixtures::create_schema(
             &request,

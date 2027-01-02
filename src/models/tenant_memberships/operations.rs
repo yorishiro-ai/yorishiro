@@ -1,8 +1,8 @@
 //! Tenant membership operations: adding and removing members, creating tenant-bound users and listing them.
 
 use sea_orm::{
-    ActiveValue, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
@@ -16,9 +16,6 @@ pub(crate) async fn protect_root(
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    crate::db::lock_tenant_membership(txn, tenant_id)
-        .await
-        .internal()?;
     if crate::models::iam_tenant_roots::Model::contains(txn, tenant_id, user_id).await? {
         return Err(YorishiroError::Conflict {
             message: "the tenant root cannot be changed or removed".into(),
@@ -32,64 +29,23 @@ pub(crate) async fn add_member_in_transaction(
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    use sea_orm::sea_query::OnConflict;
-
     crate::db::lock_tenant_membership(conn, tenant_id)
         .await
         .internal()?;
     crate::db::lock_for_update(conn, &format!("user-membership:{user_id}"))
         .await
         .internal()?;
-    if Entity::find()
-        .filter(Column::UserId.eq(user_id))
-        .filter(Column::TenantId.ne(tenant_id))
-        .one(conn)
-        .await
-        .internal()?
-        .is_some()
-    {
-        return Err(YorishiroError::Conflict {
-            message: "an account cannot belong to more than one tenant".into(),
-        });
-    }
-    guard_tenant_bound_user(conn, tenant_id, user_id).await?;
-
     let active = ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),
         user_id: ActiveValue::Set(user_id),
         ..Default::default()
     };
-    // `Entity::insert(..).on_conflict(..)` skips `before_save`, so the hook runs by hand to assign the id and timestamp.
-    let active = sea_orm::ActiveModelBehavior::before_save(active, conn, true)
-        .await
-        .internal()?;
-    Entity::insert(active)
-        .on_conflict(OnConflict::column(Column::UserId).do_nothing().to_owned())
-        .exec_without_returning(conn)
-        .await
-        .internal()?;
-    Ok(())
-}
-
-async fn guard_tenant_bound_user(
-    conn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    user_id: Uuid,
-) -> Result<(), YorishiroError> {
-    let Some(user) = user_users::Entity::find_by_id(user_id)
-        .one(conn)
-        .await
-        .internal()?
-    else {
-        return Err(YorishiroError::not_found("account not found"));
-    };
-    if let Some(bound) = user.tenant_id
-        && bound != tenant_id
-    {
-        return Err(YorishiroError::Conflict {
-            message: "a tenant user cannot join another tenant".into(),
-        });
-    }
+    active.insert(conn).await.map_err(|error| {
+        YorishiroError::conflict_on_unique(
+            error,
+            "an account cannot belong to more than one tenant",
+        )
+    })?;
     Ok(())
 }
 

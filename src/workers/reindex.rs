@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::YorishiroError;
+use crate::models::entity_embeddings::reindex::CHANGED_DURING_REINDEX;
 use crate::services::embedding::EmbeddingProviderAvailability;
 use crate::workers::embedding_sync::WorkerClass;
 use crate::workers::lifecycle::WorkStatus;
@@ -86,10 +87,12 @@ async fn perform_reindex(ctx: &AppContext, args: &ReindexArgs) -> loco_rs::Resul
     }
     let _permit = crate::workers::embedding_permit(ctx).await?;
     crate::models::entity_embeddings::with_reindex_lock(ctx, args.workspace_id, async || {
-        // A provider change or entity write can invalidate a reindex even while it holds the reindex lock.
+        // A provider change can invalidate a reindex even while it holds the reindex lock.
+        // Entity writes are already retried inside the reindex, so their conflict is final here.
         for _ in 1..MAX_REINDEX_ATTEMPTS {
             let result = reindex_current_assignment(ctx, args, actor.as_ref()).await;
-            if !matches!(result, Err(YorishiroError::Conflict { .. })) {
+            if !matches!(&result, Err(YorishiroError::Conflict { message }) if message != CHANGED_DURING_REINDEX)
+            {
                 return result;
             }
         }

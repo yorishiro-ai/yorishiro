@@ -398,8 +398,12 @@ async fn production_defaults_follow_the_database_and_queue_topology() {
         let config = load(&Environment::Production).unwrap();
         assert_eq!(config.database.max_connections, pool, "{database} pool");
         let queue = config.queue.unwrap();
-        let actual = yorishiro::data::config::queue_workers(&queue)
-            .unwrap_or_else(|| panic!("unexpected queue {queue:?}"));
+        let actual = match &queue {
+            QueueConfig::Postgres(queue) => queue.num_workers,
+            QueueConfig::Redis(queue) => queue.num_workers,
+            QueueConfig::Sqlite(queue) => queue.num_workers,
+            other => panic!("unexpected queue {other:?}"),
+        };
         assert_eq!(actual, workers, "{database} {kind:?} workers");
     }
 }
@@ -434,11 +438,8 @@ fn sql_queue_connections_and_logging_are_independent_of_the_database() {
     ] {
         guard.set("DATABASE_URL", database);
         guard.set("QUEUE_URL", queue);
-        for env in [
-            Environment::Development,
-            Environment::Test,
-            Environment::Production,
-        ] {
+        // `test.yaml` only overrides `development.yaml`, so it has no queue lines of its own to edit.
+        for env in [Environment::Development, Environment::Production] {
             let name = format!("{env}.yaml");
             let template =
                 std::fs::read_to_string(std::path::Path::new("config").join(&name)).unwrap();

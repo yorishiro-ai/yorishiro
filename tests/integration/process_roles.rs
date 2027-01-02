@@ -59,12 +59,7 @@ async fn a_job_consumer_does_not_build_the_embedding_provider() {
     use futures::FutureExt;
 
     crate::requests::boot_request::<yorishiro::App, _, _>(|request, ctx| async move {
-        let fixture = crate::requests::fixtures::TestTenant::create(
-            &request,
-            &ctx,
-            crate::requests::fixtures::TenantArgs::default(),
-        )
-        .await;
+        let fixture = crate::requests::fixtures::TestTenant::new(&request, &ctx).await;
         let accepted = request
             .post("/api/import-jobs")
             .add_header("Authorization", format!("Bearer {}", fixture.api_key))

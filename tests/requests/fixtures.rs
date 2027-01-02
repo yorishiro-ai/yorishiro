@@ -58,6 +58,15 @@ pub(crate) struct TestTenant {
 }
 
 impl TestTenant {
+    /// Signs up a tenant with a workspace under unique default names.
+    #[expect(
+        clippy::future_not_send,
+        reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"
+    )]
+    pub(crate) async fn new(request: &loco_rs::TestServer, ctx: &AppContext) -> Self {
+        Self::create(request, ctx, TenantArgs::default()).await
+    }
+
     #[expect(
         clippy::future_not_send,
         reason = "test harness supports thread-local HTTP futures, environment guards, and callbacks"

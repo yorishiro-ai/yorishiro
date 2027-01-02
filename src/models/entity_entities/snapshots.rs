@@ -2,7 +2,7 @@
 
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveValue, QueryOrder, QuerySelect, SelectExt};
+use sea_orm::{ActiveValue, DbErr, ExprTrait, QueryOrder, QuerySelect, SelectExt};
 use uuid::Uuid;
 
 use super::{EntitySnapshot, UndoReport};
@@ -29,6 +29,56 @@ pub(crate) async fn require_job_snapshots(
     Ok(())
 }
 
+/// Inserts a snapshot from the current entity row in one statement.
+/// `SeaQuery` keeps the read and insert atomic on both supported backends.
+async fn insert_snapshot(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    entity_id: Uuid,
+    job_id: Uuid,
+) -> Result<u64, DbErr> {
+    use crate::models::_entities::{entity_entities, entity_snapshots};
+    use sea_orm::sea_query::Query;
+    let mut source = Query::select()
+        .expr(Expr::val(crate::db::ordered_id()))
+        .expr(Expr::val(job_id))
+        .columns([
+            Column::WorkspaceId,
+            Column::Id,
+            Column::SchemaId,
+            Column::SchemaVersion,
+            Column::Data,
+        ])
+        .expr(Expr::val(crate::data::time::now()))
+        .from(entity_entities::Entity)
+        .and_where(Expr::col(Column::WorkspaceId).eq(workspace_id))
+        .and_where(Expr::col(Column::Id).eq(entity_id))
+        .and_where(Expr::col(Column::DeletedAt).is_null())
+        .to_owned();
+    // Keep the source entity's schema reference live until its snapshot commits.
+    if crate::db::is_postgres(conn) {
+        source.lock(sea_orm::sea_query::LockType::Update);
+    }
+    let insert = Query::insert()
+        .into_table(entity_snapshots::Entity)
+        .columns([
+            entity_snapshots::Column::Id,
+            entity_snapshots::Column::JobId,
+            entity_snapshots::Column::WorkspaceId,
+            entity_snapshots::Column::EntityId,
+            entity_snapshots::Column::SchemaId,
+            entity_snapshots::Column::SchemaVersion,
+            entity_snapshots::Column::Data,
+            entity_snapshots::Column::CreatedAt,
+        ])
+        .select_from(source)
+        .map_err(|error| DbErr::Custom(error.to_string()))?
+        .to_owned();
+    conn.execute(&insert)
+        .await
+        .map(|result| result.rows_affected())
+}
+
 /// Records what `entity_id` holds now, tagged with `job_id`.
 ///
 /// One statement (`INSERT ... SELECT`), not a read followed by a write: under READ COMMITTED, two statements can see different committed data, so a separate read could snapshot an image the row no longer holds by the time the insert runs.
@@ -40,7 +90,7 @@ pub async fn snapshot(
     entity_id: Uuid,
     job_id: Uuid,
 ) -> Result<(), YorishiroError> {
-    let rows_affected = super::backend::insert_snapshot(conn, workspace_id, entity_id, job_id)
+    let rows_affected = insert_snapshot(conn, workspace_id, entity_id, job_id)
         .await
         .internal()?;
 
@@ -138,6 +188,17 @@ pub async fn undo_job(
     let mut restored_ids = Vec::new();
     let mut missing = 0i64;
     let mut changed_since_job = 0i64;
+
+    // A restore locks its entity and then the workspace row, so every entity lock is taken before the first write, in ID order.
+    let mut entity_ids: Vec<Uuid> = snapshots
+        .iter()
+        .map(|snapshot| snapshot.entity_id)
+        .collect();
+    entity_ids.sort_unstable();
+    entity_ids.dedup();
+    for entity_id in entity_ids {
+        crate::models::entity_versions::lock_entity(conn, workspace_id, entity_id).await?;
+    }
 
     // One read for every snapshot instead of one per snapshot.
     let current_tokens: std::collections::HashMap<Uuid, String> = super::Entity::find()

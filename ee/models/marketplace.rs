@@ -262,26 +262,6 @@ impl TryFrom<TemplateVersionDbRecord> for TemplateVersionRecord {
     }
 }
 
-impl TryFrom<crate::models::_entities::template_versions::Model> for TemplateVersionRecord {
-    type Error = YorishiroError;
-
-    fn try_from(
-        row: crate::models::_entities::template_versions::Model,
-    ) -> Result<Self, Self::Error> {
-        TemplateVersionDbRecord {
-            template_id: row.template_id,
-            version: row.version,
-            definition: row.definition,
-            changelog: row.changelog,
-            status: row.status,
-            created_at: row.created_at.into(),
-            source_tenant_id: row.source_tenant_id,
-            source_schema_name: row.source_schema_name,
-        }
-        .try_into()
-    }
-}
-
 #[derive(Serialize, FromQueryResult, schemars::JsonSchema)]
 pub struct TemplateReviewRecord {
     #[serde(rename = "review_id")]
@@ -326,38 +306,6 @@ const fn default_status() -> TemplateVersionStatus {
 pub struct SubmitReviewRequest {
     pub rating: i16,
     pub comment: Option<String>,
-}
-
-/// The template columns a fork copies across, minus the definition (which comes from the chosen version rather than the template row).
-pub(crate) struct ForkSource {
-    pub(crate) title: String,
-    pub(crate) description: Option<String>,
-    pub(crate) categories: Vec<String>,
-    pub(crate) author: Option<String>,
-    pub(crate) locale: Option<String>,
-}
-
-#[derive(FromQueryResult)]
-struct ForkSourceDbRecord {
-    title: String,
-    description: Option<String>,
-    categories: Value,
-    author: Option<String>,
-    locale: Option<String>,
-}
-
-impl TryFrom<ForkSourceDbRecord> for ForkSource {
-    type Error = YorishiroError;
-
-    fn try_from(row: ForkSourceDbRecord) -> Result<Self, Self::Error> {
-        Ok(Self {
-            title: row.title,
-            description: row.description,
-            categories: crate::models::template_templates::string_list_from_json(row.categories)?,
-            author: row.author,
-            locale: row.locale,
-        })
-    }
 }
 
 /// Lists community-visible templates across every tenant, ordered by title then id, one page at a time.
@@ -743,30 +691,21 @@ pub(crate) async fn upsert_review(
     Ok(row.into())
 }
 
-/// The source template's copyable columns, if `tenant_id` may see it.
+/// The source template of a fork, if `tenant_id` may see it.
 pub(crate) async fn find_fork_source(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
     template_id: Uuid,
-) -> Result<Option<ForkSource>, YorishiroError> {
+) -> Result<Option<crate::models::template_templates::Model>, YorishiroError> {
     use crate::models::_entities::template_templates::{Column, Entity};
-    use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
+    use sea_orm::{ColumnTrait, QueryFilter};
 
     Entity::find()
-        .select_only()
-        .column(Column::Title)
-        .column(Column::Description)
-        .column(Column::Categories)
-        .column(Column::Author)
-        .column(Column::Locale)
         .filter(Column::Id.eq(template_id))
         .filter(own_or_shared(tenant_id))
-        .into_model::<ForkSourceDbRecord>()
         .one(conn)
         .await
-        .internal()?
-        .map(ForkSource::try_from)
-        .transpose()
+        .internal()
 }
 
 /// The definition to fork: the given version if published (never a draft, even by number), or the latest `stable` one when `version` is `None`.
@@ -821,34 +760,23 @@ fn validate_version_definition(definition: &Value) -> Result<(), YorishiroError>
     validate_definition(&definition)
 }
 
-/// Inserts the caller's own private copy of a forked template.
-/// The copy starts tenant-private, whatever the source's visibility.
+/// Inserts the caller's own private copy of a forked template, with the chosen version's definition.
 pub(crate) async fn insert_fork(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
-    source: &ForkSource,
-    definition: &Value,
-    fork_of: Uuid,
+    source: crate::models::template_templates::Model,
+    definition: Value,
     user_id: Option<Uuid>,
 ) -> Result<Uuid, YorishiroError> {
-    use crate::models::_entities::template_templates::ActiveModel;
-
-    validate_version_definition(definition)?;
-    let active = ActiveModel {
-        tenant_id: sea_orm::ActiveValue::Set(tenant_id),
-        title: sea_orm::ActiveValue::Set(source.title.clone()),
-        description: sea_orm::ActiveValue::Set(source.description.clone()),
-        definition: sea_orm::ActiveValue::Set(definition.clone()),
-        categories: sea_orm::ActiveValue::Set(serde_json::json!(source.categories)),
-        author: sea_orm::ActiveValue::Set(source.author.clone()),
-        locale: sea_orm::ActiveValue::Set(source.locale.clone()),
-        visibility: sea_orm::ActiveValue::Set(TemplateVisibility::Tenant.as_db_str().to_string()),
-        fork_of: sea_orm::ActiveValue::Set(Some(fork_of)),
-        created_by: sea_orm::ActiveValue::Set(user_id),
-        ..Default::default()
+    validate_version_definition(&definition)?;
+    let source = crate::models::template_templates::Model {
+        definition,
+        ..source
     };
-
-    Ok(active.insert(conn).await.internal()?.id)
+    let copy =
+        crate::models::template_templates::insert_private_copy(conn, tenant_id, source, user_id)
+            .await?;
+    Ok(copy.id)
 }
 
 pub(crate) async fn is_owned_by(

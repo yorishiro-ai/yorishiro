@@ -1,7 +1,7 @@
 #[cfg(feature = "enterprise")]
 use crate::requests::boot_request;
 #[cfg(feature = "enterprise")]
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 #[cfg(feature = "enterprise")]
 use axum::http::StatusCode;
 #[cfg(feature = "enterprise")]
@@ -34,8 +34,8 @@ async fn populated_tenant_cleanup_removes_schema_forks_entities_and_templates() 
     }
 
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
+        let other = TestTenant::new(&request, &ctx).await;
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, target.tenant_id, target.owner_id).await;
         let created = request.post("/api/template-library")
             .add_header("Authorization", format!("Bearer {tenant_key}"))
@@ -85,7 +85,7 @@ async fn deletion_audit_failure_preserves_disabled_tenant_and_allows_retry() {
     }
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
         retirement::disable_by_operator(&ctx.db, target.tenant_id, target.tenant_id).await.unwrap();
         let before = retirement::inventory(&ctx.db, target.tenant_id).await.unwrap();
         // Direct write (c): fails the last write without interfering with the already-committed disable event.
@@ -121,8 +121,8 @@ async fn irreversible_cleanup_requires_disablement_and_removes_the_root() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
+        let other = TestTenant::new(&request, &ctx).await;
         assert!(
             retirement::delete_by_operator(&ctx.db, target.tenant_id, other.tenant_id)
                 .await
@@ -207,17 +207,9 @@ async fn tenant_deletion_deletes_its_root_and_tenant_users() {
     }
 
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let target = TestTenant::create(
-            &request,
-            &ctx,
-            TenantArgs::default(),
-        )
+        let target = TestTenant::new(&request, &ctx)
         .await;
-        let other = TestTenant::create(
-            &request,
-            &ctx,
-            TenantArgs::default(),
-        )
+        let other = TestTenant::new(&request, &ctx)
         .await;
         let tenant_key = crate::requests::fixtures::issue_tenant_key(&ctx, target.tenant_id, target.owner_id).await;
         let created = request.post("/api/users")
@@ -307,7 +299,7 @@ async fn retirement_audit_failure_rolls_back_disablement_and_allows_retry() {
     }
 
     boot_request::<App, _, _>(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
         let (key, _) = yorishiro::models::tenancy::issue_login_key(
             &ctx.db, target.owner_id, None, Some(target.tenant_id),
         ).await.unwrap();
@@ -349,16 +341,14 @@ async fn retirement_audit_failure_rolls_back_disablement_and_allows_retry() {
 
 #[tokio::test]
 #[cfg(feature = "enterprise")]
-async fn disabled_tenant_rejects_credentials_issuance_and_discovery() {
-    use yorishiro::models::tenancy;
-
+async fn disabled_tenant_rejects_credentials_and_issuance() {
     if !crate::require_postgres_backend() {
         return;
     }
 
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let target = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let other = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let target = TestTenant::new(&request, &ctx).await;
+        let other = TestTenant::new(&request, &ctx).await;
         let service = crate::requests::fixtures::create_key(&ctx.db, target.workspace_id, None)
             .await
             .unwrap();
@@ -376,12 +366,6 @@ async fn disabled_tenant_rejects_credentials_issuance_and_discovery() {
                 Err(yorishiro::YorishiroError::Unauthenticated)
             ));
         }
-        assert!(
-            tenancy::login_options(&ctx.db, target.owner_id)
-                .await
-                .unwrap()
-                .is_empty()
-        );
         request
             .get("/api/caller-identity")
             .add_header("Authorization", format!("Bearer {}", other.api_key))
@@ -403,8 +387,8 @@ async fn retirement_inventory_does_not_expose_accounts() {
         return;
     }
     crate::requests::boot_multitenant_request(|request, ctx| async move {
-        let first = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
-        let second = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let first = TestTenant::new(&request, &ctx).await;
+        let second = TestTenant::new(&request, &ctx).await;
         for tenant in [&first, &second] {
             let inventory = retirement::inventory(&ctx.db, tenant.tenant_id)
                 .await

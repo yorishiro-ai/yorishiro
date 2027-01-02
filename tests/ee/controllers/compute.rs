@@ -19,7 +19,7 @@ use yorishiro::workers::{embedding_sync::WorkerClass, target::WorkerTarget};
 use crate::controllers::mcp::{initialize, tool_result_json};
 use crate::requests::{
     boot_request,
-    fixtures::{TenantArgs, TestTenant},
+    fixtures::TestTenant,
     jobs::{finish_via_api, wait_until},
 };
 
@@ -152,7 +152,7 @@ async fn inspect_node(ctx: &AppContext, node_id: &str) -> Value {
 async fn reindex_node_claim_replays_and_submits_once() {
     boot_request::<App, _, _>(|request, ctx| async move {
         crate::requests::require_licence(&ctx);
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         prepare_workspace(&request, &ctx, &tenant, &auth).await;
         let configure_limit = |limit: i64| {
@@ -210,7 +210,6 @@ async fn reindex_node_claim_replays_and_submits_once() {
         let usage = compute_daily_token_usage::Entity::find_by_id(chunk_id)
             .one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(usage.reserved_tokens, 6);
-        assert_eq!(usage.actual_tokens, None);
         let replay = request.post(&path).add_header("Authorization", &auth).json(&session).await;
         replay.assert_status(StatusCode::OK);
         assert_eq!(replay.json::<Value>(), work);
@@ -268,7 +267,7 @@ async fn reindex_node_claim_replays_and_submits_once() {
         }
         let usage = compute_daily_token_usage::Entity::find_by_id(chunk_id)
             .one(&ctx.db).await.unwrap().unwrap();
-        assert_eq!(usage.actual_tokens, Some(6));
+        assert_eq!(usage.reserved_tokens, 6);
         },
             finish_via_api(&request, &ctx, parent, &tenant.api_key, &status_path),
         );

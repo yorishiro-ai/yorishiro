@@ -1,5 +1,5 @@
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use loco_rs::task::Vars;
 use yorishiro::App;
 use yorishiro::models::tenant_tenants::retirement;
@@ -9,7 +9,7 @@ async fn retirement_inventory_is_read_only_and_target_specific() {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
     use yorishiro::models::_entities::{access_keys, workspace_workspaces};
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let before = retirement::inventory(&ctx.db, tenant.tenant_id)
             .await
             .unwrap();

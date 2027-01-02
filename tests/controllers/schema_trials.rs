@@ -5,12 +5,12 @@ use serde_json::{Value, json};
 use yorishiro::App;
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 async fn a_trial_gathers_reasons_and_recurs_in_a_second_scene() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", tenant.api_key);
         let record = |scene: &'static str, reason: &'static str| {
             let request = &request;

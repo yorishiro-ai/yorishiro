@@ -3,12 +3,12 @@ use yorishiro::App;
 use yorishiro::models::access_keys::{self, hash_key};
 
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 
 #[tokio::test]
 async fn legacy_inventory_lists_only_keys_that_still_authenticate() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let insert = |prefix: &'static str, state: &'static str| {
             let db = ctx.db.clone();
             let tenant_id = tenant.tenant_id;

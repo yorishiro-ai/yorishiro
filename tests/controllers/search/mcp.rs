@@ -3,7 +3,7 @@ use axum::http::StatusCode;
 use sea_orm::EntityTrait;
 use serde_json::{Value, json};
 
-use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
+use crate::requests::fixtures::{TestTenant, issue_access_key};
 
 /// High-dimensional HNSW retains the nearest original cosine through both transports.
 use std::sync::Arc;
@@ -19,7 +19,7 @@ async fn postgres_search_returns_the_nearest_document_across_code_collapse_and_r
     }
     let (provider, _server, _) = crate::http_stub::keyword_provider(4000).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let nearest_id =
             crate::requests::jobs::embedded_notes(&request, &ctx, &setup, &["nearest document"])
                 .await[0];
@@ -102,7 +102,7 @@ async fn mcp_search_asks_a_worker_to_embed_the_query() {
 
     let (provider, _server, inputs) = keyword_provider(4096).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let (workspace_id, owner_id) = (setup.workspace_id, setup.owner_id);
         let read_key = issue_access_key(&ctx, workspace_id, owner_id).await;
         let candidates = crate::requests::jobs::embedded_notes(
@@ -249,7 +249,7 @@ async fn batch_read_cross_search_and_embedding_health() {
 
     let (provider, _server, _inputs) = keyword_provider(4096).await;
     boot_with_query_worker(provider.clone(), |request, ctx| async move {
-        let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let setup = TestTenant::new(&request, &ctx).await;
         let auth = format!("Bearer {}", setup.api_key);
         let first = setup.workspace_id;
         let created = request
@@ -399,7 +399,7 @@ async fn slow_query_times_out(answer: StatusCode) {
         Arc::new(provider),
         &overrides,
         |request, ctx| async move {
-            let setup = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+            let setup = TestTenant::new(&request, &ctx).await;
             let auth = format!("Bearer {}", setup.api_key);
             let health = async || {
                 let response = request

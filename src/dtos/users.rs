@@ -52,21 +52,6 @@ pub(crate) struct CreateUserRequest {
     /// Tags for the new user; `Name` is its display name.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, String>,
-    /// Legacy display name; sent as the `Name` tag instead.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub(crate) display_name: Option<String>,
-}
-
-impl CreateUserRequest {
-    pub(crate) fn take_resource_tags(&mut self) -> BTreeMap<String, String> {
-        crate::dtos::legacy::name_into_tags(
-            &mut self.resource_tags,
-            "display_name",
-            self.display_name.take(),
-        );
-        std::mem::take(&mut self.resource_tags)
-    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -78,21 +63,6 @@ pub(crate) struct UpdateUserRequest {
     /// `Name` sets the display name. The user name and YRN do not change.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, Option<String>>,
-    /// Legacy display name; sent as the `Name` tag instead.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub(crate) display_name: Option<String>,
-}
-
-impl UpdateUserRequest {
-    pub(crate) fn take_resource_tags(&mut self) -> BTreeMap<String, Option<String>> {
-        crate::dtos::legacy::name_change_into_tags(
-            &mut self.resource_tags,
-            "display_name",
-            self.display_name.take(),
-        );
-        std::mem::take(&mut self.resource_tags)
-    }
 }
 
 #[derive(Deserialize, JsonSchema)]

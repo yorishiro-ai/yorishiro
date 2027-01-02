@@ -1,6 +1,6 @@
 use crate::http_stub::HttpStub;
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant};
+use crate::requests::fixtures::TestTenant;
 use loco_rs::app::AppContext;
 use loco_rs::task::Vars;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -56,7 +56,7 @@ async fn workspace_with_notes(
         tenant_id: tenant,
         workspace_id: workspace,
         ..
-    } = TestTenant::create(request, ctx, TenantArgs::default()).await;
+    } = TestTenant::new(request, ctx).await;
     let definition = serde_json::from_value(serde_json::json!({
         "name": "note",
         "entity_types": { "note": { "fields": {

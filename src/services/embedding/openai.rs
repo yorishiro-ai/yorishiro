@@ -51,7 +51,14 @@ impl OpenAiCompatibleProvider {
     ) -> Self {
         Self::with_client(
             config,
-            shared_client(Duration::from_secs(timeouts.embedding_request_seconds)),
+            // Redirects are not followed, so the API key never goes to a host nobody configured.
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(
+                    timeouts.embedding_request_seconds.get(),
+                ))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("reqwest client configuration is static and always valid"),
         )
     }
 
@@ -93,27 +100,6 @@ pub(crate) async fn read_capped(
         body.extend_from_slice(&chunk);
     }
     Ok(body)
-}
-
-/// One client per timeout for the process, so a workspace's own provider reuses connections and the TLS configuration instead of building both for every job.
-/// Redirects are not followed: a workspace sets its provider's `base_url` freely and each request carries that workspace's bearer key, so following one would re-send the key to a host nobody configured.
-/// This does not make the destination safe: `base_url` itself is still unrestricted, which is a policy question about what a tenant may point the server at.
-pub(crate) fn shared_client(timeout: Duration) -> reqwest::Client {
-    static CLIENTS: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<Duration, reqwest::Client>>,
-    > = std::sync::LazyLock::new(Default::default);
-    CLIENTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entry(timeout)
-        .or_insert_with(|| {
-            reqwest::Client::builder()
-                .timeout(timeout)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .expect("reqwest client configuration is static and always valid")
-        })
-        .clone()
 }
 
 #[derive(Serialize)]

@@ -1,5 +1,7 @@
 //! The MCP server type and its tool dispatch.
 
+use std::collections::HashSet;
+
 use crate::controllers::middleware::access_log;
 
 use super::{
@@ -8,12 +10,11 @@ use super::{
     ServerCapabilities, ServerConfig, ServerHandler, ToolRouter, err_to_tool_result, tool_handler,
 };
 
-const TOOL_PAGE_SIZE: usize = 32;
-
 #[derive(Clone)]
 pub struct YorishiroMcpServer {
     ctx: AppContext,
     tool_router: ToolRouter<Self>,
+    gated_tools: Arc<HashSet<String>>,
     tool_policy: Arc<dyn McpToolPolicy>,
 }
 
@@ -50,13 +51,19 @@ impl YorishiroMcpServer {
     pub(crate) fn new(
         ctx: AppContext,
         tool_router: ToolRouter<Self>,
+        gated_tools: Arc<HashSet<String>>,
         tool_policy: Arc<dyn McpToolPolicy>,
     ) -> Self {
         Self {
             ctx,
             tool_router,
+            gated_tools,
             tool_policy,
         }
+    }
+
+    fn allows(&self, name: &str) -> bool {
+        !self.gated_tools.contains(name) || self.tool_policy.serves_gated(&self.ctx)
     }
 
     pub(crate) const fn app_context(&self) -> &AppContext {
@@ -75,7 +82,7 @@ impl YorishiroMcpServer {
         mut request: CallToolRequestParams,
         mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if !self.tool_policy.allows(&self.ctx, request.name.as_ref()) {
+        if !self.allows(request.name.as_ref()) {
             return Err(ErrorData::invalid_params("tool not found", None));
         }
         if self
@@ -94,26 +101,10 @@ impl YorishiroMcpServer {
             if let Some(parts) = context.extensions.get_mut::<axum::http::request::Parts>() {
                 let value = axum::http::HeaderValue::from_str(&workspace.to_string())
                     .map_err(crate::error::mcp_internal)?;
-                if parts
-                    .headers
-                    .get_all(crate::models::access_keys::WORKSPACE_HEADER)
-                    .iter()
-                    .any(|header| {
-                        header
-                            .to_str()
-                            .ok()
-                            .and_then(|header| uuid::Uuid::parse_str(header.trim()).ok())
-                            != Some(workspace)
-                    })
-                {
-                    return Err(ErrorData::invalid_params(
-                        "workspace_id conflicts with x-workspace-id",
-                        None,
-                    ));
-                }
+                // Authentication rejects an argument that disagrees with the header.
                 parts
                     .headers
-                    .insert(crate::models::access_keys::WORKSPACE_HEADER, value);
+                    .append(crate::models::access_keys::WORKSPACE_HEADER, value);
             }
         }
         let maintenance = match crate::models::system_maintenance::get(&self.ctx.db).await {
@@ -130,42 +121,23 @@ impl YorishiroMcpServer {
 }
 
 impl YorishiroMcpServer {
-    fn tool_listing(
-        &self,
-        cursor: Option<&str>,
-        context: &RequestContext<RoleServer>,
-    ) -> Result<ListToolsResult, ErrorData> {
+    fn tool_listing(&self, context: &RequestContext<RoleServer>) -> ListToolsResult {
         let supports_cache_hints = context
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
-        // rmcp lists tools sorted by name, which the cursor's partition point relies on.
         let mut tools = self.tool_router.list_all();
-        tools.retain(|tool| self.tool_policy.allows(&self.ctx, tool.name.as_ref()));
-        let start = match cursor {
-            Some(cursor) => {
-                let name = cursor.strip_prefix("tools:").unwrap_or_default();
-                if self.tool_router.get(name).is_none() {
-                    return Err(ErrorData::invalid_params("invalid tools cursor", None));
-                }
-                // The policy can stop listing a tool between pages, so resume after its name, listed or not.
-                tools.partition_point(|tool| tool.name.as_ref() <= name)
-            }
-            None => 0,
-        };
-        let end = (start + TOOL_PAGE_SIZE).min(tools.len());
-        let next_cursor = (end < tools.len()).then(|| format!("tools:{}", tools[end - 1].name));
-        let tools = tools
-            .drain(start..end)
-            .map(|tool| self.advertised_tool(tool))
-            .collect();
-        Ok(ListToolsResult {
+        tools.retain(|tool| self.allows(tool.name.as_ref()));
+        ListToolsResult {
             result_type: Some(ResultType::COMPLETE),
-            tools,
+            tools: tools
+                .into_iter()
+                .map(|tool| self.advertised_tool(tool))
+                .collect(),
             meta: None,
-            next_cursor,
+            next_cursor: None,
             ttl_ms: supports_cache_hints.then_some(0),
             cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
-        })
+        }
     }
 
     async fn track_discovery<T>(
@@ -291,16 +263,15 @@ impl ServerHandler for YorishiroMcpServer {
 
     async fn list_tools(
         &self,
-        request: Option<PaginatedRequestParams>,
+        _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let cursor = request.as_ref().and_then(|params| params.cursor.as_deref());
-        self.track_discovery(&context, "tools/list", self.tool_listing(cursor, &context))
+        self.track_discovery(&context, "tools/list", Ok(self.tool_listing(&context)))
             .await
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
-        if !self.tool_policy.allows(&self.ctx, name) {
+        if !self.allows(name) {
             return None;
         }
         self.tool_router

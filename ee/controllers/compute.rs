@@ -11,8 +11,7 @@ use crate::controllers::{ApiError, extractors::AuthContext as Authenticated, ope
 use crate::models::iam::policy::Action;
 
 use super::super::dtos::compute::{
-    ChunkInput, ChunkPath, ChunkWork, FailChunk, NodeAvailability, NodePath, NodeState,
-    RegisterNode, Session, SubmitChunk,
+    ChunkPath, FailChunk, NodeAvailability, NodePath, NodeState, RegisterNode, Session, SubmitChunk,
 };
 use super::super::models::{compute_chunks, compute_nodes};
 use super::middleware::auth::WorkspaceAuthenticated;
@@ -101,26 +100,16 @@ async fn claim(
     WorkspaceAuthenticated(actor): WorkspaceAuthenticated,
     Path(ChunkPath { chunk_id }): Path<ChunkPath>,
     Json(session): Json<Session>,
-) -> Result<([(HeaderName, &'static str); 1], Json<Option<ChunkWork>>), ApiError> {
+) -> Result<
+    (
+        [(HeaderName, &'static str); 1],
+        Json<Option<compute_chunks::ReindexClaim>>,
+    ),
+    ApiError,
+> {
     let work =
         compute_chunks::claim_reindex_at(&ctx, &actor, session.into(), chunk_id, now()).await?;
-    let body = work.map(|work| ChunkWork {
-        chunk_id: work.chunk_id,
-        attempt: work.attempt,
-        model: work.model,
-        dimensions: work.dimensions,
-        document_prefix: work.document_prefix,
-        inputs: work
-            .inputs
-            .into_iter()
-            .map(|input| ChunkInput {
-                entity_id: input.entity_id,
-                sync_token: input.sync_token,
-                text: input.text,
-            })
-            .collect(),
-    });
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)))
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(work)))
 }
 
 async fn submit(
@@ -172,6 +161,7 @@ async fn fail(
 
 pub fn routes() -> Routes {
     Routes::new()
+        .gated()
         .tag("enterprise")
         .prefix("api/compute")
         .add(

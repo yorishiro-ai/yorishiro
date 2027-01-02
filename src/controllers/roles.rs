@@ -2,7 +2,6 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::NoContent;
 use loco_rs::app::AppContext;
-use uuid::Uuid;
 
 use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
@@ -46,7 +45,7 @@ async fn list(
 async fn delete(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(RoleIdPath { role_id }): Path<RoleIdPath<Uuid>>,
+    Path(RoleIdPath { role_id }): Path<RoleIdPath>,
 ) -> Result<NoContent, ApiError> {
     Model::delete_as(&ctx.db, &actor, role_id).await?;
     Ok(NoContent)
@@ -55,7 +54,7 @@ async fn delete(
 async fn list_attached_role_policies(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(RoleIdPath { role_id }): Path<RoleIdPath<Uuid>>,
+    Path(RoleIdPath { role_id }): Path<RoleIdPath>,
     Query(input): Query<ListIam>,
 ) -> Result<Json<Vec<AttachedPolicyRecord>>, ApiError> {
     let policies = crate::models::iam_role_policy_attachments::Model::list_as(
@@ -71,7 +70,7 @@ async fn list_attached_role_policies(
 async fn attach_role_policy(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(RoleIdPolicyIdPath { role_id, policy_id }): Path<RoleIdPolicyIdPath<Uuid, Uuid>>,
+    Path(RoleIdPolicyIdPath { role_id, policy_id }): Path<RoleIdPolicyIdPath>,
 ) -> Result<NoContent, ApiError> {
     crate::models::iam_role_policy_attachments::Model::add_as(&ctx.db, &actor, role_id, policy_id)
         .await?;
@@ -81,7 +80,7 @@ async fn attach_role_policy(
 async fn detach_role_policy(
     State(ctx): State<AppContext>,
     AuthContext(actor): AuthContext,
-    Path(RoleIdPolicyIdPath { role_id, policy_id }): Path<RoleIdPolicyIdPath<Uuid, Uuid>>,
+    Path(RoleIdPolicyIdPath { role_id, policy_id }): Path<RoleIdPolicyIdPath>,
 ) -> Result<NoContent, ApiError> {
     crate::models::iam_role_policy_attachments::Model::remove_as(
         &ctx.db, &actor, role_id, policy_id,

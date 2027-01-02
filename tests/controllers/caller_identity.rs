@@ -1,6 +1,6 @@
 use crate::controllers::mcp::{call_tool, initialize, mcp_call, tool_inventory, tool_result_json};
 use crate::requests::boot_request;
-use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
+use crate::requests::fixtures::{TestTenant, issue_access_key};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -9,7 +9,7 @@ use yorishiro::App;
 #[tokio::test]
 async fn mcp_caller_identity_matches_rest_without_secrets() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let key = issue_access_key(&ctx, tenant.workspace_id, tenant.owner_id).await;
         let session = initialize(&request, &tenant.api_key).await;
         let rest = request
@@ -51,7 +51,7 @@ async fn mcp_caller_identity_matches_rest_without_secrets() {
 #[tokio::test]
 async fn viewer_discovery_agrees_across_login_rest_and_mcp() {
     boot_request::<App, _, _>(|request, ctx| async move {
-        let tenant = TestTenant::create(&request, &ctx, TenantArgs::default()).await;
+        let tenant = TestTenant::new(&request, &ctx).await;
         let administrator_key = crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id).await;
         let sibling = request
             .post("/api/workspaces")

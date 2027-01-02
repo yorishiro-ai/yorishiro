@@ -156,7 +156,6 @@ pub async fn try_reindex_fallback(
         return Ok(false);
     }
     stage_vectors(&txn, &chunk, current, &vectors, provider.dimensions()).await?;
-    super::super::compute_daily_token_usage::settle(&txn, chunk.tenant_id, chunk.id).await?;
     txn.commit().await.internal()?;
     tracing::info!(
         event = "compute_chunk_fallback",

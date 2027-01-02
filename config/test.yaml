@@ -1,222 +1,26 @@
-# An unconfigured start uses local SQLite files and serves a single-tenant trial instance.
-# Set DATABASE_URL to PostgreSQL to use it for application data and the default queue.
-# Set `YORISHIRO_QUEUE_KIND=Redis` and a `redis://` or `rediss://` `QUEUE_URL` to use the Redis-compatible provider independently of the application database.
+# Only what differs from `development.yaml`, which this file is merged over.
+# A `test.local.yaml` beside it is merged over the result.
 
 logger:
-  enable: true
-  pretty_backtrace: true
   level: '<%= get_env(name="LOG_LEVEL", default="debug") | replace(from="'", to="''") %>'
-  format: compact
 
-server:
-  port: <%= get_env(name="PORT", default="5150") %>
-  # Explicit 0.0.0.0 or :: enables network access and accepts any MCP Host.
-  binding: '<%= get_env(name="BINDING", default="localhost") | replace(from="'", to="''") %>'
-  # Defaults to localhost for an unconfigured trial instance.
-  host: '<%= get_env(name="HOST", default="http://localhost") | replace(from="'", to="''") %>'
-  middlewares:
-    cors:
-      enable: true
-      # JSON array of exact browser origins, shared by REST and MCP.
-      allow_origins: <%= get_env(name="YORISHIRO_ALLOWED_ORIGINS", default="[]") %>
-      allow_headers: [Authorization, Content-Type, Accept, X-Workspace-Id, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID]
-      allow_methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
-      expose_headers: [Mcp-Session-Id, MCP-Protocol-Version, X-Request-Id]
-      max_age: 600
-    # Bytes. The import and compute-chunk routes set their own 8 MiB limit.
-    limit_payload:
-      enable: true
-      body_limit: '<%= get_env(name="YORISHIRO_BODY_LIMIT", default="2000000") %>'
-    # gzip for REST responses of 32 bytes or more, when the client sends Accept-Encoding.
-    compression:
-      enable: <%= get_env(name="YORISHIRO_COMPRESSION", default="false") %>
-    request_id:
-      enable: true
-    logger:
-      enable: true
-
-# Run `cargo loco scheduler` in a dedicated process to recover durable dispatch records and interrupted reindexes.
-scheduler:
-  output: stdout
-  jobs:
-    reindex_scheduler:
-      run: "reindex_scheduler"
-      schedule: "0 * * * * *"
-      run_on_start: true
-    recover_worker_dispatches:
-      run: "recover_worker_dispatches"
-      schedule: "0 * * * * *"
-      run_on_start: true
-    embedding_index_maintenance:
-      run: "embedding_index_maintenance"
-      schedule: "0 */10 * * * *"
-      run_on_start: true
-    delete_due_tenants:
-      run: "delete_due_tenants"
-      schedule: "0 0 * * * *"
-      run_on_start: true
-    purge_audit_events:
-      run: "purge_audit_events"
-      schedule: "0 30 3 * * *"
-      run_on_start: false
-    purge_expired_sessions:
-      run: "purge_expired_sessions"
-      schedule: "0 */10 * * * *"
-      run_on_start: true
-    purge_oauth_clients:
-      run: "purge_oauth_clients"
-      schedule: "0 15 4 * * *"
-      run_on_start: false
-    purge_queue_lifecycles:
-      run: "purge_queue_lifecycles"
-      schedule: "0 30 4 * * *"
-      run_on_start: false
-    purge_query_embeddings:
-      run: "purge_query_embeddings"
-      schedule: "0 * * * * *"
-      run_on_start: true
-
-# Run HTTP and worker processes separately. Start a worker with an explicit target, such as
-# --worker=worker-target:shared. Official and tenant workers need their own selected targets.
-# Bare --worker, --server-and-worker, and --all are rejected.
-
-# Select a provider and URI; share settings supported by the selected provider.
-# External providers require an explicit URI; SQLite defaults to a separate local file.
 <% set database_uri = get_env(name="DATABASE_URL", default="sqlite:///tmp/yorishiro.sqlite3?mode=rwc") %>
 <% set database_scheme = database_uri | split(pat=":") | first %>
-<% set inferred_kind = "Postgres" %>
-<% if database_scheme == "sqlite" %>
-<% set_global inferred_kind = "Sqlite" %>
-<% endif %>
-<% set queue_kind = get_env(name="YORISHIRO_QUEUE_KIND", default=inferred_kind) %>
-queue:
-  kind: <%= queue_kind %>
+<% set queue_kind = get_env(name="YORISHIRO_QUEUE_KIND", default="") %>
 <% if queue_kind == "Redis" %>
+# A Redis-compatible queue has no default URL in tests.
+queue:
   uri: '<%= get_env(name="QUEUE_URL") | replace(from="'", to="''") %>'
-<% elif queue_kind == "Sqlite" %>
+<% elif queue_kind == "Sqlite" or (queue_kind == "" and database_scheme == "sqlite") %>
+queue:
   uri: '<%= get_env(name="QUEUE_URL", default="sqlite:///tmp/yorishiro_queue.sqlite3?mode=rwc") | replace(from="'", to="''") %>'
-<% elif queue_kind == "Postgres" %>
-  uri: '<%= get_env(name="QUEUE_URL", default=database_uri) | replace(from="'", to="''") %>'
-<% else %>
-<%= throw(message="YORISHIRO_QUEUE_KIND must be Redis, Sqlite, or Postgres") %>
-<% endif %>
-<% if queue_kind == "Sqlite" %>
-  num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="1") %>
-<% else %>
-  num_workers: <%= get_env(name="YORISHIRO_QUEUE_WORKERS", default="2") %>
-<% endif %>
-<% if queue_kind != "Redis" %>
-  # Waiting for a pooled connection longer than connect_timeout fails the call, so it must outlast a busy moment.
-  connect_timeout: 5000
-  idle_timeout: 60000
-<% endif %>
-  reaper:
-    age_minutes: <%= get_env(name="YORISHIRO_QUEUE_REAPER_AGE_MINUTES", default="30") %>
-<% if queue_kind != "Redis" %>
-  retention:
-    completed_days: 7
-    cancelled_days: 7
-    failed_days: 30
 <% endif %>
 
-workers:
-  mode: BackgroundQueue
+database:
+  uri: '<%= database_uri | replace(from="'", to="''") %>'
 
 settings:
-  docs_enabled: <%= get_env(name="YORISHIRO_DOCS_ENABLED", default="true") %>
-  http_allowed_networks: <%= get_env(name="YORISHIRO_HTTP_ALLOWED_NETWORKS", default="[]") %>
-  trusted_proxies: <%= get_env(name="YORISHIRO_TRUSTED_PROXIES", default="[]") %>
-  provider_allowed_networks: <%= get_env(name="YORISHIRO_PROVIDER_ALLOWED_NETWORKS", default="[]") %>
-  # Deployment routing declaration, not live worker discovery.
-  worker_targets: <%= get_env(name="YORISHIRO_WORKER_TARGETS", default='["worker-target:shared"]') %>
-  timezone: '<%= get_env(name="YORISHIRO_TIMEZONE", default="UTC") | replace(from="'", to="''") %>'
-  max_tenants: <%= get_env(name="YORISHIRO_MAX_TENANTS", default="1") %>
-  mcp:
-    allowed_hosts: <%= get_env(name="YORISHIRO_MCP_ALLOWED_HOSTS", default="[]") %>
-    sse_keep_alive_seconds: <%= get_env(name="YORISHIRO_MCP_SSE_KEEP_ALIVE", default="15") %>
-    session_idle_seconds: <%= get_env(name="YORISHIRO_MCP_SESSION_IDLE", default="300") %>
-<% set mcp_oauth_origin = get_env(name="YORISHIRO_MCP_OAUTH_ORIGIN", default="") %>
-<% if mcp_oauth_origin != "" %>
-    # OAuth for MCP clients; the origin is the only required value.
-    oauth:
-      origin: '<%= mcp_oauth_origin | replace(from="'", to="''") %>'
-      resources: <%= get_env(name="YORISHIRO_MCP_OAUTH_RESOURCES", default="[]") %>
-      # Callbacks added to the built-in ones, as [{"name":"example","url":"https://example.com/callback"}].
-      # A loopback host alone, such as http://localhost, matches any port and path on it.
-      clients: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS", default="[]") %>
-      # true allows only the callbacks in clients, and none when the list is empty.
-      clients_exclusive: <%= get_env(name="YORISHIRO_MCP_OAUTH_CLIENTS_EXCLUSIVE", default="false") %>
-<% endif %>
   embedding:
     provider: '<%= get_env(name="YORISHIRO_EMBEDDING_PROVIDER", default="none") | replace(from="'", to="''") %>'
-    dimensions: <%= get_env(name="YORISHIRO_EMBEDDING_DIMENSIONS", default="768") %>
-<% set embedding_base_url = get_env(name="YORISHIRO_EMBEDDING_BASE_URL", default="") %>
-<% if embedding_base_url != "" %>
-    base_url: '<%= embedding_base_url | replace(from="'", to="''") %>'
-<% endif %>
-    api_key: '<%= get_env(name="YORISHIRO_EMBEDDING_API_KEY", default="") | replace(from="'", to="''") %>'
-<% set embedding_model = get_env(name="YORISHIRO_EMBEDDING_MODEL", default="") %>
-<% if embedding_model != "" %>
-    model: '<%= embedding_model | replace(from="'", to="''") %>'
-<% endif %>
-    query_instruction: '<%= get_env(name="YORISHIRO_EMBEDDING_QUERY_INSTRUCTION", default="") | replace(from="'", to="''") %>'
-    document_prefix: '<%= get_env(name="YORISHIRO_EMBEDDING_DOCUMENT_PREFIX", default="") | replace(from="'", to="''") %>'
-    send_dimensions_param: <%= get_env(name="YORISHIRO_EMBEDDING_SEND_DIMENSIONS_PARAM", default="false") %>
-    # Provider calls one worker process makes at once; searches and document embedding share them.
-    provider_concurrency: <%= get_env(name="YORISHIRO_EMBEDDING_PROVIDER_CONCURRENCY", default="1") %>
-    local_model: '<%= get_env(name="YORISHIRO_LOCAL_MODEL", default="multilingual-e5-base") | replace(from="'", to="''") %>'
-  limits:
-    audit_retention_days: <%= get_env(name="YORISHIRO_AUDIT_RETENTION_DAYS", default="365") %>
-    queue_retention_days: <%= get_env(name="YORISHIRO_QUEUE_RETENTION_DAYS", default="30") %>
-  rate_limit:
-    auth_max_requests: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_MAX", default="10") %>
-    auth_window_seconds: <%= get_env(name="YORISHIRO_AUTH_RATE_LIMIT_WINDOW", default="60") %>
-    search_tokens_per_minute: <%= get_env(name="YORISHIRO_SEARCH_TOKENS_PER_MINUTE", default="100000") %>
-  db_load_guard:
-    # Zero turns the guard off.
-    threshold: <%= get_env(name="YORISHIRO_DB_LOAD_GUARD_THRESHOLD", default="0") %>
   credentials:
-    # Base64 32-byte key that encrypts access key secrets and workspace embedding provider API keys at rest.
-    # Without it neither long-term access keys can sign requests nor a workspace can save a provider that needs an API key.
     secret_key: '<%= get_env(name="YORISHIRO_CREDENTIAL_SECRET_KEY", default="eW9yaXNoaXJvLXRlc3QtY3JlZGVudGlhbC1rZXktMzI=") %>'
-database:
-  # Use PostgreSQL for database-enforced tenant isolation; both backends support vector search.
-  uri: '<%= database_uri | replace(from="'", to="''") %>'
-  enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
-  connect_timeout: <%= get_env(name="DB_CONNECT_TIMEOUT", default="5000") %>
-  idle_timeout: <%= get_env(name="DB_IDLE_TIMEOUT", default="60000") %>
-  min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
-  # Maximum number of connections for a pool. SQLite has a single writer, so it defaults to 10 rather than 100.
-  # On PostgreSQL each process opens two pools (identity and tenant), each up to this size.
-<% if database_scheme == "sqlite" %>
-  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
-<% else %>
-  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="100") %>
-<% endif %>
-  # Convenient for single-instance deploys. Turn it off if you run more than
-  # one instance or migrate as a separate release step, so instances do not
-  # race to migrate the same database.
-  auto_migrate: <%= get_env(name="DB_AUTO_MIGRATE", default="true") %>
-  dangerously_truncate: false
-  dangerously_recreate: false
-
-# Deliberately absent, not merely unset.
-# Authentication uses API keys through RequestAuth, not Loco's JWT configuration.
-
-initializers:
-  compute_daily_token_limits: '<%= get_env(name="YORISHIRO_COMPUTE_DAILY_TOKEN_LIMITS", default="{}") | replace(from="'", to="''") %>'
-  plan_policy_enabled: '<%= get_env(name="YORISHIRO_PLAN_POLICY_ENABLED", default="false") | replace(from="'", to="''") %>'
-  worker_admission:
-    shared: '<%= get_env(name="YORISHIRO_WORKER_CLASS_SHARED_LIMIT", default="") | replace(from="'", to="''") %>'
-    tenant_private: '<%= get_env(name="YORISHIRO_WORKER_CLASS_TENANT_PRIVATE_LIMIT", default="") | replace(from="'", to="''") %>'
-    official: '<%= get_env(name="YORISHIRO_WORKER_OFFICIAL_LIMIT", default="") | replace(from="'", to="''") %>'
-  stripe:
-    webhook_secret: '<%= get_env(name="YORISHIRO_STRIPE_WEBHOOK_SECRET", default="") | replace(from="'", to="''") %>'
-    price_pro: '<%= get_env(name="YORISHIRO_STRIPE_PRICE_PRO", default="") | replace(from="'", to="''") %>'
-    price_team: '<%= get_env(name="YORISHIRO_STRIPE_PRICE_TEAM", default="") | replace(from="'", to="''") %>'
-  oauth:
-    issuer_url: '<%= get_env(name="YORISHIRO_OAUTH_ISSUER_URL", default="") | replace(from="'", to="''") %>'
-    client_id: '<%= get_env(name="YORISHIRO_OAUTH_CLIENT_ID", default="") | replace(from="'", to="''") %>'
-    client_secret: '<%= get_env(name="YORISHIRO_OAUTH_CLIENT_SECRET", default="") | replace(from="'", to="''") %>'
-    redirect_uri: '<%= get_env(name="YORISHIRO_OAUTH_REDIRECT_URI", default="") | replace(from="'", to="''") %>'
-  licence_key: '<%= get_env(name="YORISHIRO_LICENSE_KEY", default="") | replace(from="'", to="''") %>'

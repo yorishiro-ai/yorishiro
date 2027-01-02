@@ -8,7 +8,7 @@ use crate::data::time::Timezone;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CreateWorkspaceRequest {
+pub struct CreateWorkspaceRequest {
     /// Immutable name unique within the tenant, ignoring case. Omit to generate a name.
     pub(crate) name: Option<String>,
     /// Tags for the new workspace; `Name` is its display name.
@@ -17,27 +17,6 @@ pub(crate) struct CreateWorkspaceRequest {
     /// Explicit operational cap on entities, independent of any additional deployment policy.
     /// Omit for no explicit cap.
     pub(crate) max_entities: Option<i32>,
-}
-
-impl CreateWorkspaceRequest {
-    /// A name that cannot be a fixed name is a display name: it becomes the `Name` tag and a name is generated.
-    pub(crate) fn fold_legacy(&mut self) {
-        let Some(name) = self.name.take_if(|name| {
-            crate::models::iam::names::validate_name(
-                "workspace",
-                name,
-                crate::models::iam::names::MAX_WORKSPACE_NAME_CHARS,
-            )
-            .is_err()
-        }) else {
-            return;
-        };
-        if name.trim().is_empty() {
-            self.name = Some(name);
-            return;
-        }
-        crate::dtos::legacy::name_into_tags(&mut self.resource_tags, "name", Some(name));
-    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -96,29 +75,6 @@ pub(crate) struct UpdateWorkspaceRequest {
     /// Case-sensitive tag changes. `Name` is the display name; omission keeps a key and null removes it.
     #[serde(default)]
     pub(crate) resource_tags: BTreeMap<String, Option<String>>,
-    /// Legacy display name; sent as the `Name` tag instead.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub(crate) name: Option<String>,
-    /// Legacy flag; `max_entities` alone now replaces the cap.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub(crate) replace_max_entities: Option<bool>,
-}
-
-impl UpdateWorkspaceRequest {
-    pub(crate) fn fold_legacy(&mut self) {
-        crate::dtos::legacy::name_change_into_tags(
-            &mut self.resource_tags,
-            "name",
-            self.name.take(),
-        );
-        crate::dtos::legacy::replace_flag(
-            "replace_max_entities",
-            self.replace_max_entities.take(),
-            &mut self.max_entities,
-        );
-    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
