@@ -329,6 +329,26 @@ async fn suspension_keeps_the_versions_written_while_enabled() {
         assert_eq!(restored.json::<Value>()["version"], 4);
         assert!(listed("").await);
         assert!(!listed("?deleted=true").await);
+
+        // Resuming keeps that state as history until the next suspended write replaces it.
+        for (state, value) in [("enabled", "five"), ("suspended", "six")] {
+            request
+                .put(&versioning_path)
+                .add_header("Authorization", &auth)
+                .json(&json!({"versioning": state}))
+                .await
+                .assert_status_ok();
+            request
+                .put(&format!("/api/entities/{id}"))
+                .add_header("Authorization", &auth)
+                .json(&json!({"data":{"value":value}}))
+                .await
+                .assert_status_ok();
+        }
+        assert_eq!(
+            history().await,
+            [&[(6, "six".to_owned()), (5, "five".to_owned())], &kept[..]].concat()
+        );
     })
     .await;
 }

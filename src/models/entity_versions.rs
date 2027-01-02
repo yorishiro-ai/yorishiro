@@ -151,12 +151,20 @@ pub(crate) async fn next_number(
 
 /// Writes the live state into its own version row, used while versioning is suspended.
 ///
-/// Like the `null` version of S3, that row is replaced by the next suspended write and removed by a suspended delete.
+/// Like the `null` version of S3, an entity has at most one such state: a suspended write or delete replaces it, even after versioning was resumed in between.
 /// `created_at` moves to this write, so a reader can tell that the row no longer holds what it held before.
 pub(crate) async fn write_unversioned(
     conn: &impl ConnectionTrait,
     entity: &EntityRecord,
 ) -> Result<(), YorishiroError> {
+    Entity::delete_many()
+        .filter(Column::WorkspaceId.eq(entity.workspace_id))
+        .filter(Column::EntityId.eq(entity.id))
+        .filter(Column::Version.ne(entity.version))
+        .filter(Column::Unversioned.eq(true))
+        .exec(conn)
+        .await
+        .internal()?;
     let author = entity.updated_by.or(entity.created_by);
     let updated = Entity::update_many()
         .set(ActiveModel {
@@ -182,7 +190,7 @@ pub(crate) async fn write_unversioned(
     Ok(())
 }
 
-/// Drops the version a suspended write left for the current state, and reports whether any version remains.
+/// Drops the version a suspended write left, and reports whether any version remains.
 pub(crate) async fn discard_unversioned(
     conn: &impl ConnectionTrait,
     current: &EntityRecord,
@@ -190,7 +198,6 @@ pub(crate) async fn discard_unversioned(
     Entity::delete_many()
         .filter(Column::WorkspaceId.eq(current.workspace_id))
         .filter(Column::EntityId.eq(current.id))
-        .filter(Column::Version.eq(current.version))
         .filter(Column::Unversioned.eq(true))
         .exec(conn)
         .await
