@@ -242,12 +242,17 @@ async fn lock_existing_endpoints(
                 created.insert(entity.id);
             }
             Ok(ExportRecord::Relation(relation)) => {
-                ends.extend([relation.source_id, relation.target_id]);
+                // Only an earlier entity line is what the import loop resolves the id to.
+                ends.extend(
+                    [relation.source_id, relation.target_id]
+                        .into_iter()
+                        .filter(|id| !created.contains(id)),
+                );
             }
             _ => {}
         }
     }
-    for id in ends.into_iter().filter(|id| !created.contains(id)) {
+    for id in ends {
         crate::models::entity_versions::lock_entity(conn, workspace_id, id).await?;
     }
     Ok(())
