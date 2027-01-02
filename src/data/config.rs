@@ -329,6 +329,13 @@ fn sqlite_file(uri: &str) -> Result<Option<PathBuf>> {
     }
     let path = std::path::absolute(filename)
         .map_err(|err| Error::Message(format!("failed to resolve SQLite URI path: {err}")))?;
-    // A file that does not exist yet has no link to follow.
-    Ok(Some(fs::canonicalize(&path).unwrap_or(path)))
+    // A file that does not exist yet is resolved through its directory.
+    let resolved = fs::canonicalize(&path).ok().or_else(|| {
+        Some(
+            fs::canonicalize(path.parent()?)
+                .ok()?
+                .join(path.file_name()?),
+        )
+    });
+    Ok(Some(resolved.unwrap_or(path)))
 }

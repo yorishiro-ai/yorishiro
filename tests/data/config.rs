@@ -29,6 +29,23 @@ fn equivalent_sqlite_paths_are_rejected_but_memory_is_not() {
     assert!(validate_queue_policy(&memory).is_ok());
 }
 
+#[cfg(unix)]
+#[test]
+fn sqlite_paths_through_a_linked_directory_name_the_same_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let linked = dir.path().join("current");
+    std::fs::create_dir(&data).unwrap();
+    std::os::unix::fs::symlink(&data, &linked).unwrap();
+    let uri = |parent: &std::path::Path| {
+        format!("sqlite://{}?mode=rwc", parent.join("app.sqlite3").display())
+    };
+
+    let error = validate_queue_policy(&config(&uri(&data), &uri(&linked))).unwrap_err();
+
+    assert!(error.to_string().contains("same file"), "{error}");
+}
+
 fn redis_config(queues: &str) -> loco_rs::config::Config {
     serde_yaml::from_str(&format!(
         "logger: {{ enable: true, pretty_backtrace: false, level: info, format: compact }}\nserver: {{ port: 5150, binding: localhost, host: http://localhost }}\ndatabase: {{ uri: 'sqlite::memory:', enable_logging: false, connect_timeout: 500, idle_timeout: 500, min_connections: 1, max_connections: 2, auto_migrate: false }}\nqueue: {{ kind: Redis, uri: 'redis://localhost:6379', num_workers: 1{queues} }}\nworkers: {{ mode: BackgroundQueue }}\n"
