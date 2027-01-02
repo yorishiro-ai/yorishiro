@@ -7,6 +7,7 @@ use yorishiro::App;
 #[cfg(feature = "enterprise")]
 mod embedding_metadata;
 mod mcp;
+mod resource_policy;
 
 #[tokio::test]
 async fn an_unresolvable_deployment_provider_does_not_fail_a_committed_workspace_write() {

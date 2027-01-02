@@ -142,19 +142,26 @@ pub(crate) async fn delete_as(
 }
 
 /// Sets a user's password.
+/// The tenant root's password is changed only by the root, who proves the current one.
 pub(crate) async fn update_login_profile_as(
     db: &sea_orm::DatabaseConnection,
     actor: &AuthContext,
     user_id: Uuid,
     password: &str,
+    current_password: Option<&str>,
 ) -> Result<(), YorishiroError> {
     crate::models::iam::access::run_tenant(db, actor, Action::UpdateLoginProfile, async |txn| {
         if crate::models::iam_tenant_roots::Model::contains(txn, actor.tenant_id, user_id).await? {
-            return Err(YorishiroError::Conflict {
-                message: "tenant root password recovery requires the administrator CLI".into(),
-            });
+            if actor.user_id != Some(user_id) {
+                return Err(YorishiroError::AccessDenied {
+                    message: "only the tenant root can change the root password".into(),
+                    hint: "sign in as the tenant root".into(),
+                });
+            }
+            user_users::change_root_password(txn, user_id, current_password, password).await?;
+        } else {
+            user_users::reset_tenant_password(txn, actor.tenant_id, user_id, password).await?;
         }
-        user_users::reset_tenant_password(txn, actor.tenant_id, user_id, password).await?;
         crate::models::api_events::record(
             actor,
             Action::UpdateLoginProfile,

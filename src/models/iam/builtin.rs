@@ -39,7 +39,7 @@ const MANAGED_POLICY_IDS: [(&str, Uuid, Uuid); 12] = [
     (
         READ_ONLY_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0003),
-        uuid::uuid!("478c19b8-aecb-4c88-a745-4e5dd4004a0d"),
+        uuid::uuid!("eb34bdff-b444-41de-b5a9-1e2511042fbf"),
     ),
     (
         VIEW_ONLY_ACCESS,
@@ -59,17 +59,17 @@ const MANAGED_POLICY_IDS: [(&str, Uuid, Uuid); 12] = [
     (
         WORKSPACE_ADMIN_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0009),
-        uuid::uuid!("7a9e219e-7f27-47a7-a008-e64a687fe44a"),
+        uuid::uuid!("4142303c-36dd-4e2e-89ab-d33f795a5a5b"),
     ),
     (
         WORKSPACE_VIEWER_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0004),
-        uuid::uuid!("838b8d41-fb4c-4951-a616-354c8049618f"),
+        uuid::uuid!("5c7bddc7-6e22-4bdc-94bc-3b3f41cf92ad"),
     ),
     (
         WORKSPACE_CONTRIBUTOR_ACCESS,
         Uuid::from_u128(0x0000_0000_0000_7000_8000_0000_0000_0005),
-        uuid::uuid!("97c26999-a397-43df-a538-eb4f2757cb3d"),
+        uuid::uuid!("081ba01a-e975-4669-bb21-db1e727b7d60"),
     ),
     (
         TEMPLATE_AUTHOR_ACCESS,

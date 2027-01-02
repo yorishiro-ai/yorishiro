@@ -37,6 +37,11 @@ pub(crate) fn user_yrn(tenant_id: Uuid, user_name: &str) -> String {
     format!("yrn:iam:{tenant_id}:user/{user_name}")
 }
 
+/// What precedes the user ID in a resource policy's principal, which binds the user rather than a name someone else can take later.
+pub(crate) fn user_id_yrn_prefix(tenant_id: Uuid) -> String {
+    format!("yrn:iam:{tenant_id}:user-id/")
+}
+
 /// The YRN of a tenant's root user, which has no name.
 pub(crate) fn root_yrn(tenant_id: Uuid) -> String {
     format!("yrn:iam:{tenant_id}:root")

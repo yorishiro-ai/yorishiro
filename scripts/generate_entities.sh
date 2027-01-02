@@ -65,6 +65,8 @@ export LOCO_ENV=test
 
 cli="${CARGO_TARGET_DIR:-target}/debug/yorishiro"
 "$cli" db migrate
+# Without statistics, schema discovery over the partitioned tables runs for many minutes.
+docker exec "$container" psql -qU yorishiro -d yorishiro -c ANALYZE
 cli=$(realpath "$cli")
 # Loco runs post-processing relative to its working directory and may create model extensions.
 staging=$(mktemp -d src/models/.entities.XXXXXXXX)

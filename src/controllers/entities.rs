@@ -472,7 +472,7 @@ pub fn routes() -> Routes {
         .add(
             "/{entity_id}/versions/{version}/restore",
             aide::axum::routing::post_with(restore_entity_version, |op| {
-                super::mcp::document_tool(op.id("RestoreEntityVersion"), "restore_entity_version", "Write a stored version back as the current state, also restoring a deleted entity. Fails when versioning is disabled. While versioning is suspended, a live entity's current state is lost. Restoring different data drops provenance.upstream, and deleted relations do not come back.")
+                super::mcp::document_tool(op.id("RestoreEntityVersion"), "restore_entity_version", "Write a stored version back as the current state, also restoring a deleted entity. Fails when versioning is disabled. While versioning is suspended, a live entity's current state is lost if it was written while suspended. Restoring different data drops provenance.upstream, and deleted relations do not come back.")
             }),
         )
 }

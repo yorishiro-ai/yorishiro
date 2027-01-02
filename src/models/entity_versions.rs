@@ -77,6 +77,7 @@ fn version_row(entity: &EntityRecord, created_by: Option<Uuid>) -> ActiveModel {
         data: ActiveValue::Set(entity.data.clone()),
         created_by: ActiveValue::Set(created_by),
         created_at: ActiveValue::Set(crate::data::time::now().into()),
+        unversioned: ActiveValue::Set(false),
     }
 }
 
@@ -118,20 +119,61 @@ pub(crate) async fn record_new(
     Ok(())
 }
 
+/// Whether the current state is stored as a version that a write must keep: one written while versioning was enabled.
+async fn keeps_current(
+    conn: &impl ConnectionTrait,
+    entity: &EntityRecord,
+) -> Result<bool, YorishiroError> {
+    let kept = Entity::find()
+        .filter(Column::WorkspaceId.eq(entity.workspace_id))
+        .filter(Column::EntityId.eq(entity.id))
+        .filter(Column::Version.eq(entity.version))
+        .filter(Column::Unversioned.eq(false))
+        .count(conn)
+        .await
+        .internal()?;
+    Ok(kept > 0)
+}
+
+/// The number a write over `current` is saved under.
+pub(crate) async fn next_number(
+    conn: &impl ConnectionTrait,
+    versioning: WorkspaceVersioning,
+    current: &EntityRecord,
+) -> Result<i32, YorishiroError> {
+    let new = match versioning {
+        WorkspaceVersioning::Enabled => true,
+        WorkspaceVersioning::Suspended => keeps_current(conn, current).await?,
+        WorkspaceVersioning::Disabled => false,
+    };
+    Ok(current.version + i32::from(new))
+}
+
 /// Writes the live state into its own version row, used while versioning is suspended.
 ///
-/// The number stays the same, so the newest row always describes the entity as it is now.
+/// Like the `null` version of S3, an entity has at most one such state: a suspended write or delete replaces it, even after versioning was resumed in between.
 /// `created_at` moves to this write, so a reader can tell that the row no longer holds what it held before.
-pub(crate) async fn overwrite_current(
+pub(crate) async fn write_unversioned(
     conn: &impl ConnectionTrait,
     entity: &EntityRecord,
 ) -> Result<(), YorishiroError> {
+    Entity::delete_many()
+        .filter(Column::WorkspaceId.eq(entity.workspace_id))
+        .filter(Column::EntityId.eq(entity.id))
+        .filter(Column::Version.ne(entity.version))
+        .filter(Column::Unversioned.eq(true))
+        .exec(conn)
+        .await
+        .internal()?;
+    let author = entity.updated_by.or(entity.created_by);
     let updated = Entity::update_many()
         .set(ActiveModel {
             schema_id: ActiveValue::Set(entity.schema_id),
             schema_version: ActiveValue::Set(entity.schema_version),
             data: ActiveValue::Set(entity.data.clone()),
             created_at: ActiveValue::Set(crate::data::time::now().into()),
+            unversioned: ActiveValue::Set(true),
+            created_by: ActiveValue::Set(author),
             ..Default::default()
         })
         .filter(Column::WorkspaceId.eq(entity.workspace_id))
@@ -141,9 +183,32 @@ pub(crate) async fn overwrite_current(
         .await
         .internal()?;
     if updated.rows_affected == 0 {
-        record(conn, entity, None).await?;
+        let mut row = version_row(entity, author);
+        row.unversioned = ActiveValue::Set(true);
+        Entity::insert(row).exec(conn).await.internal()?;
     }
     Ok(())
+}
+
+/// Drops the version a suspended write left, and reports whether any version remains.
+pub(crate) async fn discard_unversioned(
+    conn: &impl ConnectionTrait,
+    current: &EntityRecord,
+) -> Result<bool, YorishiroError> {
+    Entity::delete_many()
+        .filter(Column::WorkspaceId.eq(current.workspace_id))
+        .filter(Column::EntityId.eq(current.id))
+        .filter(Column::Unversioned.eq(true))
+        .exec(conn)
+        .await
+        .internal()?;
+    let remaining = Entity::find()
+        .filter(Column::WorkspaceId.eq(current.workspace_id))
+        .filter(Column::EntityId.eq(current.id))
+        .count(conn)
+        .await
+        .internal()?;
+    Ok(remaining > 0)
 }
 
 async fn list(
@@ -337,15 +402,8 @@ pub(crate) async fn restore(
         .await?;
     }
     let needs_new_version = enabled
-        || (entity.deleted_at.is_some()
-            && Entity::find()
-                .filter(Column::WorkspaceId.eq(workspace_id))
-                .filter(Column::EntityId.eq(entity_id))
-                .filter(Column::Version.eq(entity.version))
-                .count(conn)
-                .await
-                .internal()?
-                == 0);
+        || entity.deleted_at.is_some()
+        || keeps_current(conn, &EntityRecord::from(entity.clone())).await?;
     if needs_new_version {
         active.version = ActiveValue::Set(entity.version + 1);
     }
@@ -377,10 +435,10 @@ pub(crate) async fn restore(
         message: format!("entity '{entity_id}' changed during restore; re-read it and retry"),
     })?;
     let saved = EntityRecord::from(saved);
-    if needs_new_version {
+    if enabled {
         record_new(conn, &saved, updated_by).await?;
     } else {
-        overwrite_current(conn, &saved).await?;
+        write_unversioned(conn, &saved).await?;
     }
     Ok(saved)
 }

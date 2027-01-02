@@ -39,6 +39,8 @@ pub struct Model {
     pub versioning: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub embedding_source: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub resource_policy: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

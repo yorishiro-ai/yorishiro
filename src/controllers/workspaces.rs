@@ -10,7 +10,8 @@ use crate::controllers::extractors::AuthContext;
 use crate::controllers::openapi::Routes;
 use crate::dtos::common::WorkspaceIdPath;
 use crate::dtos::workspaces::{
-    CreateWorkspaceRequest, PutWorkspaceVersioningRequest, WorkspaceDetail,
+    CreateWorkspaceRequest, PutWorkspacePolicyRequest, PutWorkspaceVersioningRequest,
+    WorkspaceDetail, WorkspacePolicyRecord,
 };
 use crate::models::tenancy;
 use crate::models::workspace_workspaces;
@@ -83,6 +84,43 @@ async fn put_workspace_versioning(
     ))
 }
 
+async fn get_workspace_policy(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
+) -> Result<Json<WorkspacePolicyRecord>, ApiError> {
+    let document =
+        workspace_workspaces::resource_policy_for_actor(&ctx.db, &actor, workspace_id).await?;
+    Ok(Json(WorkspacePolicyRecord {
+        workspace_id,
+        document,
+    }))
+}
+
+async fn put_workspace_policy(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
+    Json(body): Json<PutWorkspacePolicyRequest>,
+) -> Result<Json<WorkspacePolicyRecord>, ApiError> {
+    let document =
+        workspace_workspaces::put_resource_policy_as(&ctx.db, &actor, workspace_id, body.document)
+            .await?;
+    Ok(Json(WorkspacePolicyRecord {
+        workspace_id,
+        document,
+    }))
+}
+
+async fn delete_workspace_policy(
+    State(ctx): State<AppContext>,
+    AuthContext(actor): AuthContext,
+    Path(WorkspaceIdPath { workspace_id }): Path<WorkspaceIdPath>,
+) -> Result<axum::response::NoContent, ApiError> {
+    workspace_workspaces::delete_resource_policy_as(&ctx.db, &actor, workspace_id).await?;
+    Ok(axum::response::NoContent)
+}
+
 pub(crate) async fn delete_workspace(
     State(ctx): State<AppContext>,
     AuthContext(auth): AuthContext,
@@ -144,6 +182,36 @@ pub fn routes() -> Routes {
             }),
         )
         .add(
+            "/{workspace_id}/policy",
+            aide::axum::routing::get_with(get_workspace_policy, |op| {
+                super::mcp::document_tool(
+                    op.id("GetWorkspacePolicy"),
+                    "get_workspace_policy",
+                    "Get a workspace's resource policy. Not found when it has none.",
+                )
+            }),
+        )
+        .add(
+            "/{workspace_id}/policy",
+            aide::axum::routing::put_with(put_workspace_policy, |op| {
+                super::mcp::document_tool(
+                    op.id("PutWorkspacePolicy"),
+                    "put_workspace_policy",
+                    "Replace a workspace's resource policy, which grants or denies principals access to this workspace beside their identity policies. A document holds Version 2012-10-17 and Statement (Effect, Principal, Action or NotAction, Resource). Principal is * (every authenticated principal of this tenant) or a user yrn:iam:<tenant_id>:user/<name>. Resource is * or this workspace's YRN. An explicit Deny wins, except over the tenant root.",
+                )
+            }),
+        )
+        .add(
+            "/{workspace_id}/policy",
+            aide::axum::routing::delete_with(delete_workspace_policy, |op| {
+                super::mcp::document_tool(
+                    op.id("DeleteWorkspacePolicy"),
+                    "delete_workspace_policy",
+                    "Remove a workspace's resource policy, leaving identity policies alone to decide. Succeeds when it has none.",
+                )
+            }),
+        )
+        .add(
             "/{workspace_id}/versioning",
             aide::axum::routing::get_with(get_workspace_versioning, |op| {
                 super::mcp::document_tool(
@@ -159,7 +227,7 @@ pub fn routes() -> Routes {
                 super::mcp::document_tool(
                     op.id("PutWorkspaceVersioning"),
                     "put_workspace_versioning",
-                    "Enable, suspend or resume entity versioning. Once enabled it cannot be disabled. While suspended, each write overwrites the entity's newest stored version and entity deletion is permanent.",
+                    "Enable, suspend or resume entity versioning. Once enabled it cannot be disabled. While suspended, versions stored while enabled are kept: a write or deletion replaces only a state written while suspended.",
                 )
             }),
         )

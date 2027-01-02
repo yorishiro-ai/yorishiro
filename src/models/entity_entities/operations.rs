@@ -405,9 +405,9 @@ pub(super) async fn write_update(
     if let Some(provenance) = provenance {
         active.provenance = ActiveValue::Set(Some(serde_json::to_value(provenance).internal()?));
     }
-    if workspace_versioning == WorkspaceVersioning::Enabled {
-        active.version = ActiveValue::Set(existing.version + 1);
-    }
+    active.version = ActiveValue::Set(
+        crate::models::entity_versions::next_number(conn, workspace_versioning, &existing).await?,
+    );
     // Every writer of the row holds `lock_entity`, so the token read above is still current.
     let saved = update_if_token_matches(conn, workspace_id, id, current_token, active)
         .await?
@@ -476,9 +476,14 @@ pub(crate) async fn write_at_schema_version(
         stale_basis: ActiveValue::Set(None),
         ..Default::default()
     };
-    if workspace_versioning == WorkspaceVersioning::Enabled {
-        active.version = ActiveValue::Set(existing.version + 1);
-    }
+    active.version = ActiveValue::Set(
+        crate::models::entity_versions::next_number(
+            conn,
+            workspace_versioning,
+            &EntityRecord::from(existing),
+        )
+        .await?,
+    );
     let Some(saved) = update_if_token_matches(
         conn,
         workspace_id,
@@ -499,7 +504,7 @@ pub(crate) async fn write_at_schema_version(
     Ok(Some(saved))
 }
 
-/// Records the state a write just saved: a new version while enabled, an in-place overwrite while suspended.
+/// Records the state a write just saved: a kept version while enabled, a replaceable one while suspended.
 async fn record_saved(
     conn: &impl ConnectionTrait,
     versioning: WorkspaceVersioning,
@@ -515,7 +520,7 @@ async fn record_saved(
             .await
         }
         WorkspaceVersioning::Suspended => {
-            crate::models::entity_versions::overwrite_current(conn, saved).await
+            crate::models::entity_versions::write_unversioned(conn, saved).await
         }
         WorkspaceVersioning::Disabled => Ok(()),
     }
@@ -600,9 +605,16 @@ pub(crate) async fn delete_counting(
                 entity.updated_by.or(entity.created_by),
             )
             .await?;
-            let mut active: ActiveModel = entity.into();
-            active.deleted_at = ActiveValue::Set(Some(crate::data::time::now().into()));
-            active.update(conn).await.internal()?;
+            mark_deleted(conn, entity).await?;
+        }
+        WorkspaceVersioning::Suspended
+            if crate::models::entity_versions::discard_unversioned(
+                conn,
+                &EntityRecord::from(entity.clone()),
+            )
+            .await? =>
+        {
+            mark_deleted(conn, entity).await?;
         }
         WorkspaceVersioning::Suspended | WorkspaceVersioning::Disabled => {
             Entity::delete_many()
@@ -622,6 +634,17 @@ pub(crate) async fn delete_counting(
         .await
         .internal()?;
     Ok(relations.rows_affected)
+}
+
+/// Keeps the row as a delete marker, so a stored version can be restored.
+async fn mark_deleted(
+    conn: &impl ConnectionTrait,
+    entity: super::Model,
+) -> Result<(), YorishiroError> {
+    let mut active: ActiveModel = entity.into();
+    active.deleted_at = ActiveValue::Set(Some(crate::data::time::now().into()));
+    active.update(conn).await.internal()?;
+    Ok(())
 }
 
 /// Lists workspace entities with optional JSON containment filtering.
@@ -1022,7 +1045,11 @@ fn scoped_select(
 
     let mut select = Entity::find()
         .filter(Column::WorkspaceId.is_in(workspaces.iter().copied()))
-        .filter(Column::DeletedAt.is_null());
+        .filter(if query.deleted {
+            Column::DeletedAt.is_not_null()
+        } else {
+            Column::DeletedAt.is_null()
+        });
     if let Some(tenant_id) = tenant_id {
         select = select.filter(Column::WorkspaceId.in_subquery(
             crate::models::workspace_workspaces::ids_for_tenant(tenant_id),

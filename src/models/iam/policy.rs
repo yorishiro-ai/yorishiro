@@ -5,6 +5,9 @@
 //! `Action`, `NotAction` and `Resource` take one string or a list of strings.
 //! An action selector is `*`, `<service>:*`, or `<service>:<Name>` where `Name` may contain the wildcards `*` and `?`.
 //! A resource selector is `*` or a YRN: `yrn:tenant:<tenant-id>`, `yrn:workspace:<tenant-id>:<workspace-id>` or `yrn:workspace:<tenant-id>:*`.
+//!
+//! A workspace's resource policy is the same document, except that every statement also names its `Principal` and its `Resource` is that workspace or `*`.
+//! A principal is `*`, for every authenticated principal of the tenant, or a user bound by ID as `yrn:iam:<tenant-id>:user-id/<user-id>`.
 
 use std::collections::HashSet;
 
@@ -131,13 +134,12 @@ macro_rules! actions {
             }
 
             /// Whether the action changes the tenant itself (its members, keys, policies or workspaces), which must exclude every IAM evaluation of that tenant.
-            /// Managing permissions is such a change even though it is not a plain write: it grants or revokes what others may do.
+            /// Managing permissions is such a change even though it is not a plain write, and even when it targets one workspace: it grants or revokes what others may do.
             pub const fn changes_tenant(self) -> bool {
-                matches!(self.scope(), Scope::Tenant)
-                    && matches!(
-                        self.access_level(),
-                        AccessLevel::Write | AccessLevel::PermissionsManagement
-                    )
+                matches!(
+                    (self.scope(), self.access_level()),
+                    (Scope::Tenant, AccessLevel::Write) | (_, AccessLevel::PermissionsManagement)
+                )
             }
         }
     };
@@ -211,6 +213,9 @@ actions! {
     DeleteWorkspaceEntityColumns: Workspace, Write, Workspace;
     GetWorkspaceVersioning: Workspace, Read, Workspace;
     PutWorkspaceVersioning: Workspace, Write, Workspace;
+    GetWorkspacePolicy: Workspace, Read, Workspace;
+    PutWorkspacePolicy: Workspace, PermissionsManagement, Workspace;
+    DeleteWorkspacePolicy: Workspace, PermissionsManagement, Workspace;
     ListSchemas: Schema, List, Workspace;
     GetSchema: Schema, Read, Workspace;
     GetActiveSchema: Schema, Read, Workspace;
@@ -517,6 +522,10 @@ struct RawStatement {
     sid: Option<String>,
     #[serde(rename = "Effect")]
     effect: Effect,
+    /// Read only in a resource policy, which is why the identity policy schema leaves it out.
+    #[serde(rename = "Principal")]
+    #[schemars(skip)]
+    principal: Option<OneOrMany<String>>,
     #[serde(rename = "Action")]
     action: Option<OneOrMany<String>>,
     #[serde(rename = "NotAction")]
@@ -613,6 +622,9 @@ impl Policy {
         }
         let mut statements = Vec::with_capacity(raw_statements.len());
         for (index, raw) in raw_statements.into_iter().enumerate() {
+            if raw.principal.is_some() {
+                return Err(invalid("Principal is only allowed in a resource policy"));
+            }
             let statement = Self::parse_statement(raw, tenant_id, &owns_workspace, enforce_limits)
                 .map_err(|mut error| {
                     if let YorishiroError::ValidationFailed { message, .. } = &mut error {
@@ -621,6 +633,70 @@ impl Policy {
                     error
                 })?;
             statements.push(statement);
+        }
+        Ok(Self {
+            tenant_id,
+            statements,
+        })
+    }
+
+    /// Parses a workspace's resource policy into the statements that name `user_id`, to be evaluated beside the identity policies.
+    /// `None` is a principal without a user, which only `*` names.
+    pub(crate) fn parse_resource(
+        document: &str,
+        tenant_id: Uuid,
+        workspace_id: Uuid,
+        user_id: Option<Uuid>,
+    ) -> Result<Self, YorishiroError> {
+        let raw_statements = raw_document(document)?.statement.into_vec();
+        if raw_statements.is_empty() || raw_statements.len() > MAX_STATEMENTS {
+            return Err(invalid("invalid statement count"));
+        }
+        let workspace = Resource::Workspace {
+            tenant_id,
+            workspace_id,
+        };
+        let users = super::names::user_id_yrn_prefix(tenant_id);
+        let mut statements = Vec::new();
+        for mut raw in raw_statements {
+            let principals = raw
+                .principal
+                .take()
+                .ok_or_else(|| invalid("a resource policy statement needs a Principal"))?
+                .into_vec();
+            if principals.is_empty() || principals.len() > MAX_RESOURCES {
+                return Err(invalid("invalid principal count"));
+            }
+            let mut named = false;
+            for principal in &principals {
+                if principal == "*" {
+                    named = true;
+                    continue;
+                }
+                let id = principal
+                    .strip_prefix(&users)
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .ok_or_else(|| invalid("Principal must be * or a user of this tenant"))?;
+                named |= user_id == Some(id);
+            }
+            // `*` means this workspace here, so the action scopes are checked against it.
+            raw.resource = OneOrMany::Many(
+                raw.resource
+                    .into_vec()
+                    .into_iter()
+                    .map(|yrn| if yrn == "*" { workspace.yrn() } else { yrn })
+                    .collect(),
+            );
+            let statement =
+                Self::parse_statement(raw, tenant_id, |_, id| id == workspace_id, true)?;
+            if statement.resources.iter().any(
+                |selector| !matches!(selector, ResourceSelector::Exact(named) if *named == workspace),
+            ) {
+                return Err(invalid("Resource must be * or this workspace"));
+            }
+            if named {
+                statements.push(statement);
+            }
         }
         Ok(Self {
             tenant_id,
@@ -752,23 +828,41 @@ impl Policy {
         action: Action,
         target: Resource,
     ) -> Evaluation {
+        Self::simulate_with(policies, None, tenant_id, action, target)
+    }
+
+    /// [`Self::simulate`] with the target's resource policy, which is reported at the position after `policies`.
+    pub(crate) fn simulate_with(
+        policies: &[Self],
+        resource: Option<&Self>,
+        tenant_id: Uuid,
+        action: Action,
+        target: Resource,
+    ) -> Evaluation {
         if target.tenant_id() != tenant_id
             || !action.applies_to(target)
-            || policies.iter().any(|policy| policy.tenant_id != tenant_id)
+            || policies
+                .iter()
+                .chain(resource)
+                .any(|policy| policy.tenant_id != tenant_id)
         {
             return Evaluation {
                 decision: Decision::ImplicitDeny,
                 matched: Vec::new(),
             };
         }
-        Self::decide(policies, action, target)
+        Self::decide(policies.iter().chain(resource), action, target)
     }
 
     /// Deny beats allow; without a matching statement the request is denied implicitly.
-    fn decide(policies: &[Self], action: Action, target: Resource) -> Evaluation {
+    fn decide<'a>(
+        policies: impl Iterator<Item = &'a Self>,
+        action: Action,
+        target: Resource,
+    ) -> Evaluation {
         let mut allowing = Vec::new();
         let mut denying = Vec::new();
-        for (index, policy) in policies.iter().enumerate() {
+        for (index, policy) in policies.enumerate() {
             for statement in &policy.statements {
                 if statement.actions.contains(&action)
                     && statement.resources.iter().any(|r| r.matches(target))

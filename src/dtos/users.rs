@@ -70,4 +70,7 @@ pub(crate) struct UpdateUserRequest {
 pub(crate) struct UpdateLoginProfileRequest {
     /// At least 12 characters.
     pub(crate) password: String,
+    /// Required when the tenant root changes their own password, unless the account has none yet.
+    /// Ignored for other users.
+    pub(crate) current_password: Option<String>,
 }

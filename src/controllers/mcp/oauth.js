@@ -76,14 +76,24 @@ async function post(path, data) {
   return response.json();
 }
 
+// A disabled fieldset is neither validated nor submitted.
+form.addEventListener("change", () => {
+  const root = form.elements.principal.value === "root";
+  for (const [id, used] of [["#iam-fields", !root], ["#root-fields", root]]) {
+    const fields = document.querySelector(id);
+    fields.hidden = fields.disabled = !used;
+  }
+});
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   button.disabled = true;
   try {
-    const login = await post("/auth/web/tenant/login", Object.fromEntries(new FormData(form)));
+    const { principal, ...credentials } = Object.fromEntries(new FormData(form));
+    const login = await post(`/auth/web/${principal === "root" ? "root" : "tenant"}/login`, credentials);
     await approve(login.user_id);
   } catch {
-    status.textContent = "Connection failed. Check the tenant, user name and password.";
+    status.textContent = "Connection failed. Check your credentials.";
   } finally {
     form.elements.password.value = "";
     button.disabled = false;

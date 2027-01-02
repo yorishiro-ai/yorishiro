@@ -399,3 +399,38 @@ pub(crate) async fn reset_tenant_password(
         .map_err(|error| YorishiroError::not_found_on_missing(error, "user was not found"))?;
     Ok(())
 }
+
+/// Replaces the tenant root's password after checking the current one; a root without a password sets its first one.
+///
+/// # Errors
+/// Rejects a weak password and a missing or wrong current password.
+pub(crate) async fn change_root_password(
+    conn: &impl ConnectionTrait,
+    user_id: uuid::Uuid,
+    current_password: Option<&str>,
+    password: &str,
+) -> Result<(), YorishiroError> {
+    validate_password(password)?;
+    let user = Entity::find_by_id(user_id)
+        .one(conn)
+        .await
+        .internal()?
+        .or_not_found("user was not found")?;
+    if user.password_hash.is_some()
+        && check_password(Some(user.clone()), current_password.unwrap_or_default())
+            .await?
+            .is_none()
+    {
+        return Err(YorishiroError::AccessDenied {
+            message: "the current password is missing or incorrect".into(),
+            hint: "send the current password as current_password".into(),
+        });
+    }
+    let mut active: ActiveModel = user.into();
+    active.password_hash = ActiveValue::Set(Some(hash_blocking(password).await?));
+    active
+        .update(conn)
+        .await
+        .map_err(|error| YorishiroError::not_found_on_missing(error, "user was not found"))?;
+    Ok(())
+}

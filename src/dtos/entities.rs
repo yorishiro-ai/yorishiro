@@ -100,6 +100,9 @@ pub struct EntityListFilter {
     pub order_by: Option<entity_entities::EntityOrderBy>,
     /// `desc` (default, newest first) or `asc`.
     pub order: Option<entity_entities::SortDirection>,
+    /// List only deleted entities that can still be restored from a stored version, instead of the live ones.
+    #[serde(default, deserialize_with = "bool_or_text")]
+    pub deleted: bool,
 }
 
 /// A flattened query string reaches serde as text, so a boolean may arrive quoted.
@@ -203,6 +206,7 @@ impl TryFrom<ListEntitiesParams> for entity_entities::ListEntitiesQuery {
             order_by: filter.order_by.unwrap_or_default(),
             direction: filter.order.unwrap_or_default(),
             after: None,
+            deleted: filter.deleted,
         })
     }
 }

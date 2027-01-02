@@ -633,6 +633,8 @@ pub struct ListEntitiesQuery {
     pub direction: SortDirection,
     /// Resumes the listing just past this entity, in the listing's order.
     pub after: Option<EntityCursor>,
+    /// Lists delete markers instead of live entities.
+    pub deleted: bool,
 }
 
 /// One page of a listing, with where the next one starts.
