@@ -812,6 +812,17 @@ impl WorkspaceRecord {
         Ok(Self::present_many(vec![self], ctx).await?.remove(0))
     }
 
+    /// Presents the record of a committed write, which a failed embedding lookup must not report as failed.
+    pub(crate) async fn present_committed(self, ctx: &loco_rs::app::AppContext) -> Self {
+        match self.clone().present(ctx).await {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::warn!(workspace_id = %self.id, error = %error, "could not resolve the embedding of a saved workspace");
+                self.with_rendered_time(ctx)
+            }
+        }
+    }
+
     /// Presents a list: every workspace without a stored embedding resolves its identity in one lookup.
     pub(crate) async fn present_many(
         records: Vec<Self>,

@@ -31,7 +31,9 @@ async fn create_workspace(
 ) -> Result<Created<WorkspaceRecord>, ApiError> {
     let workspace = tenancy::create_workspace_in_context(&ctx, &auth, body).await?;
     Ok(Created(
-        WorkspaceRecord::try_from(workspace)?.present(&ctx).await?,
+        WorkspaceRecord::try_from(workspace)?
+            .present_committed(&ctx)
+            .await,
     ))
 }
 
@@ -54,8 +56,8 @@ async fn update_workspace(
     Ok(Json(
         workspace_workspaces::update_as(&ctx.db, &actor, workspace_id, body)
             .await?
-            .present(&ctx)
-            .await?,
+            .present_committed(&ctx)
+            .await,
     ))
 }
 

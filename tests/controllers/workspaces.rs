@@ -1,5 +1,5 @@
 use crate::requests::fixtures::{TenantArgs, TestTenant, issue_access_key};
-use crate::requests::{boot_request, boot_request_with_timezone};
+use crate::requests::{boot_request, boot_request_with, boot_request_with_timezone};
 use axum::http::StatusCode;
 use chrono::{Offset, TimeZone};
 use uuid::Uuid;
@@ -7,6 +7,31 @@ use yorishiro::App;
 #[cfg(feature = "enterprise")]
 mod embedding_metadata;
 mod mcp;
+
+#[tokio::test]
+async fn an_unresolvable_deployment_provider_does_not_fail_a_committed_workspace_write() {
+    boot_request_with::<App, _, _>(
+        &[("settings.embedding.provider", "openai".into())],
+        |request, ctx| async move {
+            let tenant = TestTenant::new(&request, &ctx).await;
+            let auth = format!("Bearer {}", tenant.api_key);
+            let created = request
+                .post("/api/workspaces")
+                .add_header("Authorization", &auth)
+                .json(&serde_json::json!({"name": "second"}))
+                .await;
+            created.assert_status(StatusCode::CREATED);
+            let id = created.json::<serde_json::Value>()["workspace_id"].clone();
+            request
+                .patch(&format!("/api/workspaces/{}", id.as_str().unwrap()))
+                .add_header("Authorization", &auth)
+                .json(&serde_json::json!({"resource_tags": {"Name": "Second"}}))
+                .await
+                .assert_status_ok();
+        },
+    )
+    .await;
+}
 
 #[tokio::test]
 #[expect(
@@ -133,7 +158,7 @@ async fn plan_workspace_quota_expires_without_erasing_manual_caps() {
     use std::sync::Arc;
     use yorishiro::edition::ee::controllers::middleware::edition::{LicenceClaims, LicenceState};
     let overrides = [("initializers.plan_policy_enabled", "true".into())];
-    crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
@@ -175,7 +200,7 @@ async fn plan_workspace_quota_expires_without_erasing_manual_caps() {
 #[cfg(feature = "enterprise")]
 async fn disabled_plan_policy_ignores_free_quota_but_keeps_manual_cap() {
     let overrides = [("initializers.plan_policy_enabled", "false".into())];
-    crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         let tenant = TestTenant::new(&request, &ctx).await;
         let tenant_key =
             crate::requests::fixtures::issue_tenant_key(&ctx, tenant.tenant_id, tenant.owner_id)
@@ -670,7 +695,7 @@ async fn a_workspace_without_vectors_reports_the_deployment_embedding() {
         ("settings.embedding.model", "default-model".into()),
         ("settings.embedding.dimensions", 768.into()),
     ];
-    crate::requests::boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
+    boot_request_with::<App, _, _>(&overrides, |request, ctx| async move {
         let tenant = TestTenant::new(&request, &ctx).await;
         let listed = request
             .get("/api/workspaces")
