@@ -1,4 +1,3 @@
-use reqwest::Client;
 use std::time::Duration;
 use yorishiro::YorishiroError;
 
@@ -15,12 +14,8 @@ pub(super) async fn start_server(
     (stub.url.clone(), stub, request)
 }
 
-fn client(timeout: Duration) -> Client {
-    Client::builder()
-        .timeout(timeout)
-        .redirect(redirect_policy())
-        .build()
-        .expect("test client configuration must be valid")
+fn client(timeout: Duration) -> ReqwestOAuthHttp {
+    ReqwestOAuthHttp::new(timeout, &["127.0.0.0/8".parse().unwrap()])
 }
 
 #[tokio::test]
@@ -37,7 +32,7 @@ async fn discovery_rejects_a_different_issuer() {
         body.len()
     ))
     .await;
-    let http = ReqwestOAuthHttp::with_client(client(Duration::from_secs(1)));
+    let http = client(Duration::from_secs(1));
     assert!(matches!(
         http.fetch_discovery_document(&issuer).await,
         Err(YorishiroError::Unauthenticated)
@@ -53,7 +48,7 @@ async fn production_transport_fetches_discovery_and_jwks_and_exchanges_code() {
         "jwks_uri":"http://127.0.0.1/jwks"
     }))
     .await;
-    let http = ReqwestOAuthHttp::with_client(client(Duration::from_secs(1)));
+    let http = client(Duration::from_secs(1));
     let discovery = http
         .fetch_discovery_document(&issuer)
         .await
@@ -115,7 +110,7 @@ async fn production_transport_fetches_discovery_and_jwks_and_exchanges_code() {
 
 #[tokio::test]
 async fn token_transport_failure_does_not_leak_client_secret() {
-    let http = ReqwestOAuthHttp::with_client(client(Duration::from_millis(100)));
+    let http = client(Duration::from_millis(100));
     let error = http
         .exchange_code_for_tokens(
             "http://127.0.0.1:1/token",
@@ -135,7 +130,7 @@ async fn token_transport_failure_does_not_leak_client_secret() {
 #[tokio::test]
 async fn timeout_maps_to_internal() {
     let server = crate::http_stub::HttpStub::stalled().await;
-    let http = ReqwestOAuthHttp::with_client(client(Duration::from_millis(10)));
+    let http = client(Duration::from_millis(10));
     let error = http
         .fetch_discovery_document(&server.url)
         .await
@@ -149,7 +144,7 @@ async fn invalid_responses_and_provider_statuses_keep_existing_mapping() {
     let (url, _task_stub, task) =
         start_server("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot-json")
             .await;
-    let http = ReqwestOAuthHttp::with_client(client(Duration::from_secs(1)));
+    let http = client(Duration::from_secs(1));
     let error = http.fetch_discovery_document(&url).await.unwrap_err();
     task.await.expect("invalid discovery server must finish");
     assert_decode_error(&error, &format!("{url}/.well-known/openid-configuration"));
@@ -199,23 +194,17 @@ async fn invalid_responses_and_provider_statuses_keep_existing_mapping() {
 }
 
 #[tokio::test]
-async fn accepted_redirect_status_error_names_the_original_endpoint() {
-    let (final_url, _final_task_stub, final_task) =
-        start_server("HTTP/1.1 418 I'm a teapot\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .await;
-    let (redirect_url, _redirect_task_stub, redirect_task) = start_server(&format!(
-        "HTTP/1.1 302 Found\r\nLocation: {final_url}/final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    ))
+async fn a_redirect_is_not_followed() {
+    let (url, _task_stub, task) = start_server(
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )
     .await;
-    let original_url = format!("{redirect_url}/start");
-    let http = ReqwestOAuthHttp::with_client(client(Duration::from_secs(1)));
-
-    let error = http.fetch_jwks(&original_url).await.unwrap_err();
-
-    redirect_task.await.expect("redirect server must finish");
-    final_task.await.expect("final server must finish");
-    assert!(error.to_string().contains(&original_url));
-    assert!(!error.to_string().contains(&format!("{final_url}/final")));
+    let error = client(Duration::from_secs(1))
+        .fetch_jwks(&url)
+        .await
+        .unwrap_err();
+    task.await.expect("redirect server must finish");
+    assert!(error.to_string().contains("302"), "{error}");
 }
 
 fn assert_decode_error(error: &YorishiroError, url: &str) {
@@ -226,19 +215,18 @@ fn assert_decode_error(error: &YorishiroError, url: &str) {
 }
 
 #[tokio::test]
-async fn rejects_non_https_public_urls_and_redirect_targets() {
-    let http = ReqwestOAuthHttp::with_client(client(Duration::from_secs(1)));
+async fn rejects_plaintext_and_private_destinations() {
+    let http = ReqwestOAuthHttp::new(Duration::from_secs(1), &[]);
+    // The host resolves nowhere, so the reason shows the request was refused before any lookup.
     let error = http
         .fetch_jwks("http://idp.example.invalid/jwks")
         .await
         .unwrap_err();
-    assert!(matches!(error, YorishiroError::Internal(_)));
-
-    let (url, _task_stub, task) = start_server(
-        "HTTP/1.1 302 Found\r\nLocation: http://idp.example.invalid/jwks\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-    )
-    .await;
-    let error = http.fetch_jwks(&url).await.unwrap_err();
-    task.await.expect("redirect server must finish");
-    assert!(matches!(error, YorishiroError::Internal(_)));
+    assert!(error.to_string().contains("plaintext"), "{error}");
+    for url in ["https://10.0.0.1/jwks", "http://127.0.0.1:1/jwks"] {
+        assert!(matches!(
+            http.fetch_jwks(url).await,
+            Err(YorishiroError::ValidationFailed { .. })
+        ));
+    }
 }

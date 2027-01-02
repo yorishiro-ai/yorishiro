@@ -128,13 +128,13 @@ async fn shipped_configs_reject_queue_typos_and_preserve_quoted_strings() {
         "QUEUE_URL",
         "YORISHIRO_QUEUE_KIND",
         "YORISHIRO_EMBEDDING_API_KEY",
-        "YORISHIRO_OAUTH_CLIENT_SECRET",
+        "YORISHIRO_OAUTH_REDIRECT_URI",
     ]);
     guard.set("DATABASE_URL", "postgres://db/app");
     guard.remove("QUEUE_URL");
     let quoted = "o'brien: \"test\" # value";
     guard.set("YORISHIRO_EMBEDDING_API_KEY", quoted);
-    guard.set("YORISHIRO_OAUTH_CLIENT_SECRET", quoted);
+    guard.set("YORISHIRO_OAUTH_REDIRECT_URI", quoted);
     for environment in [
         Environment::Development,
         Environment::Test,
@@ -152,7 +152,7 @@ async fn shipped_configs_reject_queue_typos_and_preserve_quoted_strings() {
             quoted
         );
         assert_eq!(
-            config.initializers.unwrap()["oauth"]["client_secret"],
+            config.initializers.unwrap()["oauth"]["redirect_uri"],
             quoted
         );
     }

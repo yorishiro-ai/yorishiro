@@ -2,11 +2,18 @@ mod discovery;
 
 use serde_json::json;
 use yorishiro::YorishiroError;
-use yorishiro::edition::ee::controllers::oauth::state_token;
-use yorishiro::edition::ee::data::oauth::OAuthConfig;
-use yorishiro::edition::ee::services::oauth::{build_authorize_redirect, handle_callback};
+use yorishiro::edition::ee::services::oauth::discovery::ReqwestOAuthHttp;
+use yorishiro::edition::ee::services::oauth::{
+    OAuthConfig, build_authorize_redirect, handle_callback,
+};
 
-const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// The client production uses, with the loopback stubs allowed as an operator would.
+fn http() -> ReqwestOAuthHttp {
+    ReqwestOAuthHttp::new(
+        std::time::Duration::from_secs(10),
+        &["127.0.0.0/8".parse().unwrap()],
+    )
+}
 
 fn config(issuer_url: String) -> OAuthConfig {
     OAuthConfig {
@@ -14,7 +21,8 @@ fn config(issuer_url: String) -> OAuthConfig {
         client_id: "client-id".into(),
         client_secret: "client-secret".into(),
         redirect_uri: "http://localhost:5150/auth/oauth/callback".into(),
-        state_signing_key: b"client-secret".to_vec(),
+        state_signing_key: b"signing key".to_vec(),
+        username_claim: "email".into(),
     }
 }
 
@@ -71,7 +79,7 @@ async fn authorize_uses_production_discovery() {
         "jwks_uri": "https://idp.example/jwks",
     }))
     .await;
-    let redirect = build_authorize_redirect(&config(issuer), TIMEOUT)
+    let redirect = build_authorize_redirect(&config(issuer), uuid::Uuid::nil(), &http())
         .await
         .unwrap();
     assert!(redirect.url.starts_with("https://idp.example/authorize?"));
@@ -99,15 +107,7 @@ async fn callback_uses_production_discovery_exchange_and_jwks_before_verifying_t
         "jwks_uri": jwks_uri,
     }))
     .await;
-    let login_state = state_token::issue(b"client-secret");
-    let result = handle_callback(
-        &config(issuer),
-        "authorization-code",
-        &login_state.state,
-        Some(&login_state.csrf_cookie_value),
-        TIMEOUT,
-    )
-    .await;
+    let result = handle_callback(&config(issuer), "authorization-code", "verifier", &http()).await;
     assert!(matches!(result, Err(YorishiroError::Unauthenticated)));
     discovery_server.await.unwrap();
     jwks_server.await.unwrap();
@@ -119,11 +119,8 @@ async fn callback_uses_production_discovery_exchange_and_jwks_before_verifying_t
     assert!(request.contains("code_verifier="));
 }
 
-/// An identity provider that answers the login started with `state`, leaving the `omit` claim out of its ID token.
-pub(crate) async fn identity_provider(
-    state: &str,
-    omit: Option<&'static str>,
-) -> crate::http_stub::HttpStub {
+/// An identity provider whose ID token carries `sso@example.com`, verified, with `changes` applied: a `null` removes a claim, anything else replaces it.
+pub(crate) async fn identity_provider(changes: serde_json::Value) -> crate::http_stub::HttpStub {
     use aws_lc_rs::digest::{SHA256, digest};
     use base64::Engine;
     use jsonwebtoken::{Algorithm, EncodingKey, Header};
@@ -136,9 +133,6 @@ pub(crate) async fn identity_provider(
     let key = EncodingKey::from_rsa_pem(&generated.stdout).unwrap();
     let mut jwk = jsonwebtoken::jwk::Jwk::from_encoding_key(&key, Algorithm::RS256).unwrap();
     jwk.common.key_id = Some("test".into());
-    let verifier = state.split('.').nth(2).unwrap();
-    let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(digest(&SHA256, verifier.as_bytes()).as_ref());
 
     let issuer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let (discovery_issuer, token_issuer) = (issuer.clone(), issuer.clone());
@@ -159,7 +153,14 @@ pub(crate) async fn identity_provider(
         )
         .route(
             "/token",
-            axum::routing::post(move || {
+            axum::routing::post(move |form: String| {
+                // The PKCE challenge of the flow's verifier is also its nonce.
+                let verifier = form
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("code_verifier="))
+                    .unwrap();
+                let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(digest(&SHA256, verifier.as_bytes()).as_ref());
                 let mut claims = json!({
                     "iss": token_issuer.lock().unwrap().clone(),
                     "aud": "client-id",
@@ -169,8 +170,13 @@ pub(crate) async fn identity_provider(
                     "email": "sso@example.com",
                     "email_verified": true,
                 });
-                if let Some(claim) = omit {
-                    claims.as_object_mut().unwrap().remove(claim);
+                let claims_map = claims.as_object_mut().unwrap();
+                for (claim, value) in changes.as_object().unwrap() {
+                    if value.is_null() {
+                        claims_map.remove(claim);
+                    } else {
+                        claims_map.insert(claim.clone(), value.clone());
+                    }
                 }
                 let mut header = Header::new(Algorithm::RS256);
                 header.kid = Some("test".into());
@@ -192,17 +198,15 @@ pub(crate) async fn identity_provider(
 
 #[tokio::test]
 async fn an_id_token_needs_both_issuer_and_audience() {
-    for (omit, accepted) in [(None, true), (Some("iss"), false), (Some("aud"), false)] {
-        let login = state_token::issue(b"client-secret");
-        let provider = identity_provider(&login.state, omit).await;
-        let result = handle_callback(
-            &config(provider.url.clone()),
-            "code",
-            &login.state,
-            Some(&login.csrf_cookie_value),
-            TIMEOUT,
-        )
-        .await;
-        assert_eq!(result.is_ok(), accepted, "omitted {omit:?}");
+    for (changes, accepted) in [
+        (json!({}), true),
+        (json!({"iss": null}), false),
+        (json!({"aud": null}), false),
+        (json!({"nonce": "another"}), false),
+    ] {
+        let provider = identity_provider(changes.clone()).await;
+        let result =
+            handle_callback(&config(provider.url.clone()), "code", "verifier", &http()).await;
+        assert_eq!(result.is_ok(), accepted, "changed {changes}");
     }
 }

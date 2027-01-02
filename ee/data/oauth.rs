@@ -1,102 +1,31 @@
-//! Configuration for OAuth2/OIDC login from resolved Loco initializer settings.
-//!
-//! A bad config reports `YorishiroError::Internal` rather than panicking, since a panic here would crash the task handling whichever request triggered it.
-//!
-//! `Ok(None)` (via `OAuthConfig::from_config`) means OAuth is disabled.
+//! The deployment's part of `OAuth2`/OIDC sign-in: where identity providers redirect back to.
+//! Each tenant configures its own provider, see `ee::models::tenant_identity_providers`.
 
 use loco_rs::config::{Config, Server};
 use serde::Deserialize;
 
 use crate::YorishiroError;
 
-#[derive(Clone)]
-pub struct OAuthConfig {
-    /// The identity provider's issuer URL, e.g. `https://accounts.google.com`.
-    /// OIDC discovery is fetched from this at request time, not cached at startup.
-    pub issuer_url: String,
-    pub client_id: String,
-    pub client_secret: String,
-    /// Where the provider redirects back to after the user authenticates.
-    /// Defaults to the configured server binding and port, rewriting an all-interfaces binding to `localhost` for local testing.
-    pub redirect_uri: String,
-    /// HMAC key used to sign the `state` parameter that round-trips through the provider.
-    /// An HMAC of a fixed label under `client_secret`, so no separate secret needs provisioning.
-    pub state_signing_key: Vec<u8>,
-}
-
-impl OAuthConfig {
-    /// Reads `initializers.oauth` and the resolved listener for a local callback fallback.
-    /// Returns `Ok(None)` when `YORISHIRO_OAUTH_ISSUER_URL` is unset or empty: OAuth login is opt-in, and every other variable is meaningless without an issuer to talk to.
-    /// `YORISHIRO_OAUTH_CLIENT_ID`/`YORISHIRO_OAUTH_CLIENT_SECRET` are required once the issuer is set; a deployment that sets the issuer but leaves one of these unset or empty gets `Err` naming which, rather than silently leaving OAuth half-configured or being treated the same as simply unconfigured.
-    pub(crate) fn from_config(config: &Config) -> Result<Option<Self>, YorishiroError> {
-        #[derive(Default, Deserialize)]
-        #[serde(default, deny_unknown_fields)]
-        struct Settings {
-            issuer_url: Option<String>,
-            client_id: Option<String>,
-            client_secret: Option<String>,
-            redirect_uri: Option<String>,
-        }
-        let settings: Settings = config
-            .initializers
-            .as_ref()
-            .and_then(|values| values.get("oauth"))
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|_| {
-                YorishiroError::Internal("invalid initializers.oauth configuration".into())
-            })?
-            .unwrap_or_default();
-        let Some(issuer_url) = settings.issuer_url.filter(|value| !value.is_empty()) else {
-            return Ok(None);
-        };
-        let client_id =
-            require_non_empty("YORISHIRO_OAUTH_CLIENT_ID", settings.client_id.as_deref())?;
-        let client_secret = require_non_empty(
-            "YORISHIRO_OAUTH_CLIENT_SECRET",
-            settings.client_secret.as_deref(),
-        )?;
-        let redirect_uri = settings
-            .redirect_uri
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| default_redirect_uri(&config.server));
-
-        // Keyed by the secret but for this one purpose, so the value the provider also receives is never the signing key itself.
-        let state_signing_key = super::hmac_sign::sign(
-            client_secret.as_bytes(),
-            b"yorishiro oauth state signing key v1",
-        )
-        .into_bytes();
-
-        Ok(Some(Self {
-            issuer_url: issuer_url.trim_end_matches('/').to_string(),
-            client_id,
-            client_secret,
-            redirect_uri,
-            state_signing_key,
-        }))
+/// `initializers.oauth.redirect_uri`, defaulting to the resolved listener for local testing.
+pub(crate) fn redirect_uri(config: &Config) -> Result<String, YorishiroError> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    struct Settings {
+        redirect_uri: Option<String>,
     }
-
-    /// Whether the CSRF cookie `authorize` sets should carry the `Secure` attribute.
-    /// Tied to `redirect_uri`'s scheme rather than a separate variable.
-    pub(crate) fn cookies_require_secure(&self) -> bool {
-        self.redirect_uri.starts_with("https://")
-    }
-}
-
-/// Validates a required OAuth credential without exposing its value.
-pub fn require_non_empty(key: &str, raw: Option<&str>) -> Result<String, YorishiroError> {
-    raw.filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            YorishiroError::Internal(
-                format!(
-                    "{key} must be set to a non-empty value when YORISHIRO_OAUTH_ISSUER_URL is"
-                )
-                .into(),
-            )
-        })
+    let settings: Settings = config
+        .initializers
+        .as_ref()
+        .and_then(|values| values.get("oauth"))
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| YorishiroError::Internal("invalid initializers.oauth configuration".into()))?
+        .unwrap_or_default();
+    Ok(settings
+        .redirect_uri
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| default_redirect_uri(&config.server)))
 }
 
 /// `http://{host}/auth/oauth/callback`, using the server's actual binding and port using the resolved listener.

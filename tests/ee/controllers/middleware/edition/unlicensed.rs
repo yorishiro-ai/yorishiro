@@ -85,7 +85,7 @@ async fn assert_enterprise_surface(request: &TestServer, served: bool) {
         "/api/compute/nodes",
         "/api/marketplace",
         "/api/stripe/webhook",
-        "/auth/oauth/status",
+        "/api/tenants/current/identity-provider",
     ] {
         assert_eq!(!document["paths"][path].is_null(), served, "{path}");
     }

@@ -215,8 +215,5 @@ initializers:
     price_pro: '<%= get_env(name="YORISHIRO_STRIPE_PRICE_PRO", default="") | replace(from="'", to="''") %>'
     price_team: '<%= get_env(name="YORISHIRO_STRIPE_PRICE_TEAM", default="") | replace(from="'", to="''") %>'
   oauth:
-    issuer_url: '<%= get_env(name="YORISHIRO_OAUTH_ISSUER_URL", default="") | replace(from="'", to="''") %>'
-    client_id: '<%= get_env(name="YORISHIRO_OAUTH_CLIENT_ID", default="") | replace(from="'", to="''") %>'
-    client_secret: '<%= get_env(name="YORISHIRO_OAUTH_CLIENT_SECRET", default="") | replace(from="'", to="''") %>'
     redirect_uri: '<%= get_env(name="YORISHIRO_OAUTH_REDIRECT_URI", default="") | replace(from="'", to="''") %>'
   licence_key: '<%= get_env(name="YORISHIRO_LICENSE_KEY", default="") | replace(from="'", to="''") %>'

@@ -222,7 +222,7 @@ fn dimension_count(dimensions: i32) -> Result<usize, YorishiroError> {
 }
 
 /// The key a stored value holds.
-fn open_api_key(stored: String) -> Result<String, YorishiroError> {
+pub(crate) fn open_api_key(stored: String) -> Result<String, YorishiroError> {
     let Some(sealed) = stored.strip_prefix(crate::models::workspace_embedding_keys::SEALED) else {
         return Ok(stored);
     };

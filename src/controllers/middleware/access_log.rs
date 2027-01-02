@@ -272,10 +272,23 @@ pub fn request_is_read_only(method: &str, path: &str, writes_on_read: &[String])
     if path == "/mcp" {
         return true;
     }
-    if writes_on_read.iter().any(|write| write == path) {
+    if writes_on_read
+        .iter()
+        .any(|write| route_matches(write, path))
+    {
         return false;
     }
     matches!(method, "GET" | "HEAD" | "OPTIONS") || is_read_only_post(path)
+}
+
+/// Whether `path` is the declared route, whose last segment may be a `{parameter}`.
+pub(crate) fn route_matches(route: &str, path: &str) -> bool {
+    match route.rsplit_once('/') {
+        Some((prefix, last)) if last.starts_with('{') => path
+            .rsplit_once('/')
+            .is_some_and(|(parent, segment)| parent == prefix && !segment.is_empty()),
+        _ => route == path,
+    }
 }
 
 pub(crate) fn source_ip(extensions: &axum::http::Extensions) -> Option<std::net::IpAddr> {

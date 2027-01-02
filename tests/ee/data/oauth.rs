@@ -28,29 +28,6 @@ fn default_redirect_uses_the_resolved_listener() {
 }
 
 #[test]
-fn require_non_empty_accepts_a_present_value() {
-    assert_eq!(require_non_empty("KEY", Some("value")).unwrap(), "value");
-}
-
-#[test]
-fn require_non_empty_rejects_an_unset_value() {
-    let err = require_non_empty("KEY", None).unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("KEY must be set to a non-empty value")
-    );
-}
-
-#[test]
-fn require_non_empty_rejects_a_set_but_empty_value() {
-    let err = require_non_empty("KEY", Some("")).unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("KEY must be set to a non-empty value")
-    );
-}
-
-#[test]
 fn rewrite_unspecified_host_rewrites_all_interfaces_addresses() {
     assert_eq!(rewrite_unspecified_host("0.0.0.0:8080"), "localhost:8080");
     assert_eq!(rewrite_unspecified_host("[::]:8080"), "localhost:8080");

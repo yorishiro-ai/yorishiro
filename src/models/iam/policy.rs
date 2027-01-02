@@ -187,6 +187,9 @@ actions! {
     DetachRolePolicy: Iam, PermissionsManagement, Tenant;
     ListAttachedRolePolicies: Iam, List, Tenant;
     SimulatePrincipalPolicy: Iam, Read, Tenant;
+    GetIdentityProvider: Iam, Read, Tenant;
+    UpdateIdentityProvider: Iam, PermissionsManagement, Tenant;
+    DeleteIdentityProvider: Iam, PermissionsManagement, Tenant;
     ListApiEvents: Audit, List, Tenant;
     GetTenant: Tenant, Read, Tenant;
     UpdateTenant: Tenant, Write, Tenant;

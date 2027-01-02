@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use ipnet::IpNet;
 use jsonwebtoken::jwk::JwkSet;
 use reqwest::Client;
 use serde::Deserialize;
@@ -12,7 +13,7 @@ use crate::YorishiroError;
 use crate::error::ResultExt;
 
 /// `true` for a host that only ever means "this machine": the one case an `http://` OIDC endpoint is legitimate.
-/// Every other host must be reached over `https://`, see `redirect_policy`.
+/// Every other host must be reached over `https://`.
 fn is_loopback_host(host: &str) -> bool {
     host == "localhost"
         || host
@@ -21,46 +22,23 @@ fn is_loopback_host(host: &str) -> bool {
 }
 
 /// `true` for a URL this crate is willing to send an OIDC discovery/JWKS/token request to: `https://`, or plain `http://` if the host is loopback (see `is_loopback_host`).
-fn is_https_or_loopback(url: &reqwest::Url) -> bool {
+pub(crate) fn is_https_or_loopback(url: &reqwest::Url) -> bool {
     url.scheme() == "https" || url.host_str().is_some_and(is_loopback_host)
 }
 
-/// Allows only HTTPS or loopback redirect targets.
-///
-/// `reqwest`'s default policy permits scheme changes, allowing a compromised or misconfigured hop to redirect an OIDC request to plaintext.
-///
-/// Delegates every accepted target to `Policy::default()`'s own `redirect`: a custom policy does not inherit the default policy's 10-hop limit and loop detection automatically.
-#[must_use]
-pub fn redirect_policy() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        if !is_https_or_loopback(attempt.url()) {
-            return attempt.error("refusing to follow a redirect to a non-https, non-loopback URL");
-        }
-        reqwest::redirect::Policy::default().redirect(attempt)
-    })
-}
-
-fn http_client(timeout: Duration) -> Client {
-    Client::builder()
-        .timeout(timeout)
-        .redirect(redirect_policy())
-        .build()
-        .expect("reqwest client configuration is static and always valid")
-}
-
-/// Applies `is_https_or_loopback` to the initial request URL itself: the same rule `redirect_policy` enforces for every redirect hop.
-fn require_https_or_loopback(url: &str) -> Result<(), YorishiroError> {
+/// Applies `is_https_or_loopback`, and the rule for any URL a tenant chose: a private address needs the operator's permission.
+fn require_allowed_url(url: &str, allowed: &[IpNet]) -> Result<(), YorishiroError> {
     let parsed = reqwest::Url::parse(url).internal()?;
-    if is_https_or_loopback(&parsed) {
-        return Ok(());
+    if !is_https_or_loopback(&parsed) {
+        return Err(YorishiroError::Internal(
+            format!(
+                "refusing a plaintext request to '{url}': OIDC endpoints must use https:// (loopback \
+             hosts are exempt for local development)"
+            )
+            .into(),
+        ));
     }
-    Err(YorishiroError::Internal(
-        format!(
-            "refusing a plaintext request to '{url}': OIDC endpoints must use https:// (loopback \
-         hosts are exempt for local development)"
-        )
-        .into(),
-    ))
+    crate::edition::ee::services::outbound::require_public_host(url, allowed)
 }
 
 /// The subset of an OIDC discovery document (`{issuer}/.well-known/openid-configuration`) this crate reads.
@@ -77,28 +55,26 @@ pub struct TokenResponse {
     pub id_token: String,
 }
 
+/// Every URL it is given comes from a tenant or from the provider that tenant named, so it uses the client for tenant-chosen destinations, which follows no redirect.
 pub struct ReqwestOAuthHttp {
     client: Client,
+    allowed: Vec<IpNet>,
 }
 
 impl ReqwestOAuthHttp {
-    pub(super) fn new(timeout: Duration) -> Self {
-        Self {
-            client: http_client(timeout),
-        }
-    }
-
-    /// Builds the adapter around a caller-supplied client, for callers that need their own timeouts or transport.
     #[must_use]
-    pub const fn with_client(client: Client) -> Self {
-        Self { client }
+    pub fn new(timeout: Duration, allowed: &[IpNet]) -> Self {
+        Self {
+            client: crate::edition::ee::services::outbound::tenant_client(timeout, allowed),
+            allowed: allowed.to_vec(),
+        }
     }
 
     async fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
     ) -> Result<T, YorishiroError> {
-        require_https_or_loopback(url)?;
+        require_allowed_url(url, &self.allowed)?;
         let response = self
             .client
             .get(url)
@@ -115,7 +91,10 @@ impl ReqwestOAuthHttp {
         issuer_url: &str,
     ) -> Result<DiscoveryDocument, YorishiroError> {
         let document: DiscoveryDocument = self
-            .get_json(&format!("{issuer_url}/.well-known/openid-configuration"))
+            .get_json(&format!(
+                "{}/.well-known/openid-configuration",
+                issuer_url.trim_end_matches('/')
+            ))
             .await?;
         if document.issuer != issuer_url {
             return Err(YorishiroError::Unauthenticated);
@@ -132,7 +111,7 @@ impl ReqwestOAuthHttp {
         redirect_uri: &str,
         pkce_verifier: &str,
     ) -> Result<TokenResponse, YorishiroError> {
-        require_https_or_loopback(token_endpoint)?;
+        require_allowed_url(token_endpoint, &self.allowed)?;
         let params = [
             ("grant_type", "authorization_code"),
             ("code", code),

@@ -19,6 +19,7 @@ pub(crate) mod stamped;
 
 // Tenants, users, workspaces and their memberships and keys.
 pub mod tenancy;
+pub mod tenant_identity_providers;
 pub mod tenant_memberships;
 pub mod tenant_retirement_events;
 pub mod tenant_tenants;

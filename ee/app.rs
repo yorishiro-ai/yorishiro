@@ -111,6 +111,7 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
         controllers::entity_columns::routes(),
         controllers::marketplace::routes(),
         controllers::oauth::routes(),
+        controllers::oauth::identity_provider_routes(),
         controllers::origin::routes(),
         controllers::schema_forks::routes(),
         controllers::stripe::routes(),
@@ -121,7 +122,7 @@ pub(crate) fn mount_routes(mounts: &mut RouteMounts, ctx: &AppContext) {
     mounts.mount(controllers::embedding::removal_routes());
     mounts
         .guard_credentials("/auth/oauth/authorize")
-        .guard_credentials("/auth/oauth/callback");
+        .guard_credentials("/auth/oauth/callback/{tenant_id}");
 }
 
 pub(crate) fn mcp_tools(tools: McpToolSet) -> McpToolSet {
