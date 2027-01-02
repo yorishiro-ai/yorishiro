@@ -217,10 +217,12 @@ fn assert_decode_error(error: &YorishiroError, url: &str) {
 #[tokio::test]
 async fn rejects_plaintext_and_private_destinations() {
     let http = ReqwestOAuthHttp::new(Duration::from_secs(1), &[]);
-    assert!(matches!(
-        http.fetch_jwks("http://idp.example.invalid/jwks").await,
-        Err(YorishiroError::Internal(_))
-    ));
+    // The host resolves nowhere, so the reason shows the request was refused before any lookup.
+    let error = http
+        .fetch_jwks("http://idp.example.invalid/jwks")
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("plaintext"), "{error}");
     for url in ["https://10.0.0.1/jwks", "http://127.0.0.1:1/jwks"] {
         assert!(matches!(
             http.fetch_jwks(url).await,
