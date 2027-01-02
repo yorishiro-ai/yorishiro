@@ -136,17 +136,18 @@ pub(crate) async fn import_with_quota(
     let mut entity_id_map: HashMap<Uuid, Uuid> = HashMap::new();
     let mut schema_versions = HashMap::new();
 
-    let lines = reader.lines().collect::<Result<Vec<_>, _>>().internal()?;
+    // Blank lines are dropped as they are read, so a body of newlines does not occupy memory; numbers stay the file's.
+    let lines = reader
+        .lines()
+        .zip(1..)
+        .filter(|(line, _)| !line.as_ref().is_ok_and(|line| line.trim().is_empty()))
+        .map(|(line, line_no)| line.map(|line| (line_no, line)))
+        .collect::<Result<Vec<(usize, String)>, _>>()
+        .internal()?;
     lock_existing_endpoints(conn, workspace_id, &lines).await?;
 
-    for (line_no, line) in lines.iter().enumerate() {
-        let line_no = line_no + 1;
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        let record: ExportRecord = serde_json::from_str(line).map_err(|err| {
+    for &(line_no, ref line) in &lines {
+        let record: ExportRecord = serde_json::from_str(line.trim()).map_err(|err| {
             YorishiroError::invalid_input(
                 format!("line {line_no}: invalid JSONL record: {err}"),
                 "each line must be a JSON object of the form \
@@ -232,11 +233,11 @@ pub(crate) async fn import_with_quota(
 async fn lock_existing_endpoints(
     conn: &impl ConnectionTrait,
     workspace_id: Uuid,
-    lines: &[String],
+    lines: &[(usize, String)],
 ) -> Result<(), YorishiroError> {
     let mut created = HashSet::new();
     let mut ends = BTreeSet::new();
-    for line in lines {
+    for (_, line) in lines {
         match serde_json::from_str::<ExportRecord>(line.trim()) {
             Ok(ExportRecord::Entity(entity)) => {
                 created.insert(entity.id);
