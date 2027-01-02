@@ -57,6 +57,7 @@ pub(crate) async fn get_by_stripe_customer(
 ///
 /// Upserts, because a resubscribe reaches checkout with an existing row.
 /// A tenant on a paid plan keeps its customer, so a checkout naming another tenant's id cannot take over its billing.
+/// The refusal is an error, so Stripe retries: a replacement checkout can arrive before the old subscription's cancellation.
 pub async fn link_stripe_customer(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -73,9 +74,11 @@ pub async fn link_stripe_customer(
     if paid_elsewhere {
         tracing::warn!(
             %tenant_id,
-            "ignoring a Stripe customer that differs from the one paying for this tenant's plan"
+            "refusing a Stripe customer that differs from the one paying for this tenant's plan"
         );
-        return Ok(());
+        return Err(YorishiroError::BackendUnavailable {
+            message: "this tenant's plan is paid by another customer; retry after it ends".into(),
+        });
     }
     let active = ActiveModel {
         tenant_id: ActiveValue::Set(tenant_id),

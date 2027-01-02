@@ -39,9 +39,21 @@ async fn the_operator_reads_rows_no_tenant_owns() {
             .add_header("x-request-id", "owned")
             .await
             .assert_status_ok();
+        // An operator task belongs to no tenant, so it is what the "none" listing must still return.
+        let mut tasks = loco_rs::task::Tasks::default();
+        <yorishiro::App as loco_rs::app::Hooks>::register_tasks(&mut tasks);
+        tasks
+            .run(
+                &ctx,
+                "read_audit_events",
+                &Vars::from_args(vec!["tenant_id:none".into()]),
+            )
+            .await
+            .unwrap();
         let rows = yorishiro::tasks::read_audit_events::rows(&ctx.db, "none", 200, None)
             .await
             .unwrap();
+        assert_ne!(rows.len(), 0);
         assert!(rows.iter().all(|row| row.tenant_id.is_none()));
         assert!(!rows.iter().any(|row| row.request_id == "no-tenant"));
         let owned = yorishiro::tasks::read_audit_events::rows(

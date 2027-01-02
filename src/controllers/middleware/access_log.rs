@@ -89,18 +89,29 @@ pub(crate) async fn rejected_credential(
         PresentedCredential::Bearer(value)
         | PresentedCredential::WebSession(value)
         | PresentedCredential::McpOAuth(value)
-        | PresentedCredential::RestOAuth(value) => value.split_once('_').map(|(id, _)| id),
+        | PresentedCredential::RestOAuth(value) => {
+            // A `ysr_` key's public id holds an underscore itself.
+            let end = usize::from(value.starts_with("ysr_"));
+            value
+                .match_indices('_')
+                .nth(end)
+                .map(|(at, _)| &value[..at])
+        }
         PresentedCredential::Basic(pair) => pair.split_once(':').map(|(id, _)| id),
         PresentedCredential::SigV4(header) => header
             .split_once("Credential=")
             .and_then(|(_, scope)| scope.split_once('/'))
             .map(|(id, _)| id),
     };
-    let authenticated = OPERATION
-        .try_with(|operation| operation.borrow().caller.is_some())
+    // A tenant the handler already named wins over whatever else the request carried.
+    let attributed_already = OPERATION
+        .try_with(|operation| {
+            let operation = operation.borrow();
+            operation.caller.is_some() || operation.tenant_id.is_some()
+        })
         .unwrap_or(true);
     if let Some(key_id) = key_id
-        && !authenticated
+        && !attributed_already
     {
         attributed(api_events::tenant_of_key_id(db, key_id).await);
     }

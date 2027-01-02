@@ -1,6 +1,6 @@
 //! JSON Lines import that reads what `export` writes, re-creating schemas, entities and relations in the caller's tenant.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::BufRead;
 
 use sea_orm::ConnectionTrait;
@@ -136,9 +136,11 @@ pub(crate) async fn import_with_quota(
     let mut entity_id_map: HashMap<Uuid, Uuid> = HashMap::new();
     let mut schema_versions = HashMap::new();
 
-    for (line_no, line) in reader.lines().enumerate() {
+    let lines = reader.lines().collect::<Result<Vec<_>, _>>().internal()?;
+    lock_existing_endpoints(conn, workspace_id, &lines).await?;
+
+    for (line_no, line) in lines.iter().enumerate() {
         let line_no = line_no + 1;
-        let line = line.internal()?;
         let line = line.trim();
         if line.is_empty() {
             continue;
@@ -221,6 +223,34 @@ pub(crate) async fn import_with_quota(
     }
 
     Ok(result)
+}
+
+/// Locks the entities the file's relations point at but does not create, before any schema line takes the schema lock.
+///
+/// Every writer locks entities first and the schema second; taking them in the other order here would deadlock with one.
+/// A line that does not parse is left for the import loop to report.
+async fn lock_existing_endpoints(
+    conn: &impl ConnectionTrait,
+    workspace_id: Uuid,
+    lines: &[String],
+) -> Result<(), YorishiroError> {
+    let mut created = HashSet::new();
+    let mut ends = BTreeSet::new();
+    for line in lines {
+        match serde_json::from_str::<ExportRecord>(line.trim()) {
+            Ok(ExportRecord::Entity(entity)) => {
+                created.insert(entity.id);
+            }
+            Ok(ExportRecord::Relation(relation)) => {
+                ends.extend([relation.source_id, relation.target_id]);
+            }
+            _ => {}
+        }
+    }
+    for id in ends.into_iter().filter(|id| !created.contains(id)) {
+        crate::models::entity_versions::lock_entity(conn, workspace_id, id).await?;
+    }
+    Ok(())
 }
 
 fn reject_duplicate(

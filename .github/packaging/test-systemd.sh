@@ -407,6 +407,11 @@ EOF
   done
 ' sh "${original_pids[@]}" || exit 1
 docker exec "$APP" "${upgrade_package[@]}" || { dump_logs; exit 1; }
+if [ "$package_name" = yorishiro-ee ]; then
+  docker exec "$APP" test -f /etc/yorishiro/LICENSE.enterprise \
+    && ok "the enterprise licence is still installed after the upgrade" \
+    || bad "/etc/yorishiro/LICENSE.enterprise is missing after the upgrade"
+fi
 for unit in "${units[@]}"; do
   if docker exec "$APP" sh -ec '
     systemctl is-active --quiet "$1"

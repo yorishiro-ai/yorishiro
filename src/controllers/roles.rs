@@ -107,7 +107,7 @@ pub(crate) fn routes() -> Routes {
         .add(
             "/",
             aide::axum::routing::get_with(list, |op| {
-                super::mcp::document_tool(op.id("ListRoles"), "list_roles", "List IAM roles. Narrow large sets with limit.")
+                super::mcp::document_tool(op.id("ListRoles"), "list_roles", "List IAM roles.")
             }),
         )
         .add(

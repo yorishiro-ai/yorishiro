@@ -1,9 +1,15 @@
 //! Emails are unique ignoring case, and both ends of a relation belong to its workspace.
 //!
-//! Two accounts whose emails differ only in case stop this migration with a duplicate key, and nothing is changed.
+//! Stored emails are trimmed and lowercased first, as sign-in now compares them; SQLite's `lower` folds ASCII only.
+//! Two accounts whose emails then coincide stop this migration, and nothing is changed.
 //! Which of them to keep is the operator's decision, so neither is merged or renamed here.
 
-use sea_orm_migration::{prelude::*, sea_orm::DbBackend};
+use std::collections::HashMap;
+
+use sea_orm_migration::{
+    prelude::*,
+    sea_orm::{DbBackend, prelude::Uuid},
+};
 
 use super::helpers::use_transaction;
 
@@ -19,6 +25,7 @@ impl MigrationTrait for Migration {
     }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        normalize_emails(manager).await?;
         manager
             .get_connection()
             .execute_unprepared(
@@ -41,6 +48,48 @@ impl MigrationTrait for Migration {
             .await?;
         Ok(())
     }
+}
+
+async fn normalize_emails(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    let (table, id, email) = (
+        Alias::new("user_users"),
+        Alias::new("id"),
+        Alias::new("email"),
+    );
+    let rows = db
+        .query_all(
+            Query::select()
+                .columns([id.clone(), email.clone()])
+                .from(table.clone())
+                .and_where(Expr::col(email.clone()).is_not_null()),
+        )
+        .await?;
+    let mut owners = HashMap::new();
+    let mut changed = Vec::new();
+    for row in rows {
+        let user: Uuid = row.try_get("", "id")?;
+        let stored: String = row.try_get("", "email")?;
+        let normalized = stored.trim().to_lowercase();
+        if let Some(other) = owners.insert(normalized.clone(), user) {
+            return Err(DbErr::Migration(format!(
+                "users {other} and {user} have the same email ignoring case and spaces; change one first"
+            )));
+        }
+        if normalized != stored {
+            changed.push((user, normalized));
+        }
+    }
+    for (user, normalized) in changed {
+        db.execute(
+            Query::update()
+                .table(table.clone())
+                .value(email.clone(), normalized)
+                .and_where(Expr::col(id.clone()).eq(user)),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn constrain_relation_ends(

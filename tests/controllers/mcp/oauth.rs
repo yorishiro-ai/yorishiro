@@ -983,8 +983,11 @@ async fn iam_browser_client_requires_the_owner_and_secret() {
             request.delete(&format!("/api/access-keys/{key_id}"))
                 .add_header("Authorization", format!("Bearer {issuer}"))
                 .await.assert_status(StatusCode::NO_CONTENT);
-            assert_eq!(live().await.unwrap().len(), 0);
-            assert!(Keys::find_by_id(session).one(db).await.unwrap().is_some());
+            // Deleted rather than revoked, and the session is still usable.
+            assert_eq!(Keys::find().filter(Column::Kind.eq("mcp_refresh"))
+                .filter(Column::OauthKeyId.eq(key_id)).all(db).await.unwrap().len(), 0);
+            let kept = Keys::find_by_id(session).one(db).await.unwrap().unwrap();
+            assert!(kept.revoked_at.is_none() && kept.enabled);
         }
         refresh(next.json::<Value>()["refresh_token"].as_str().unwrap()).await.assert_status(StatusCode::UNAUTHORIZED);
         page(redirect).await.assert_status(StatusCode::UNAUTHORIZED);

@@ -211,6 +211,9 @@ async fn a_successful_callback_is_not_cached() {
             "response: {:?}",
             response.text()
         );
+        let location = response.header(header::LOCATION);
+        let key = location.to_str().unwrap().strip_prefix("/#access_key=");
+        assert!(key.is_some_and(|key| !key.is_empty()), "{location:?}");
         assert_eq!(response.header(header::CACHE_CONTROL), "no-store");
     })
     .await;

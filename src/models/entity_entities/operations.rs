@@ -146,7 +146,12 @@ pub(crate) async fn insert_entity(
     // An exact schema version is only used to write back data a workspace already holds (an import), so keys another version of the schema declares are not new.
     if let SchemaVersion::Exact((schema_id, _)) = version {
         let mut known = input.data.clone();
-        if let Value::Object(known) = &mut known {
+        // The history is read only when this version does not declare every key.
+        if let Value::Object(known) = &mut known
+            && known
+                .keys()
+                .any(|key| !entity_type_def.fields.contains_key(key))
+        {
             let declared =
                 schema_schemas::declared_fields(conn, workspace_id, schema_id, &input.entity_type)
                     .await?;

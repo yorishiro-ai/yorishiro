@@ -441,11 +441,7 @@ impl<'a> IamEvaluation<'a> {
     }
 
     fn allows_anywhere(&self, action: crate::models::iam::policy::Action) -> bool {
-        self.root
-            || self
-                .policies
-                .iter()
-                .any(|policy| policy.allows_somewhere(action))
+        self.root || crate::models::iam::policy::Policy::allows_somewhere(&self.policies, action)
     }
     pub(crate) async fn workspace_ids(
         &self,

@@ -285,11 +285,13 @@ pub async fn reap_due(
             .await
             .internal()?;
         let outcome = async {
+            // Read again under the lock: enabling the tenant cancels a schedule this run already picked up.
             if super::Entity::find_by_id(tenant_id)
                 .one(&txn)
                 .await
                 .internal()?
-                .is_none()
+                .and_then(|tenant| tenant.delete_scheduled_at)
+                .is_none_or(|due| due.to_utc() > now)
             {
                 return Ok(false);
             }

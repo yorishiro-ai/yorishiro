@@ -23,7 +23,11 @@ async fn a_paying_tenant_keeps_its_stripe_customer() {
         tenant_billing::set_plan(&ctx.db, tenant.tenant_id, "pro")
             .await
             .unwrap();
-        link("cus_other").await;
+        assert!(
+            tenant_billing::link_stripe_customer(&ctx.db, tenant.tenant_id, "cus_other")
+                .await
+                .is_err()
+        );
         assert_eq!(customer().await.as_deref(), Some("cus_first"));
 
         tenant_billing::set_plan(&ctx.db, tenant.tenant_id, "free")

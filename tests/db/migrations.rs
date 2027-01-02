@@ -1871,3 +1871,57 @@ async fn vector_source_backfill_takes_only_vectors_the_assignment_produced() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn stored_emails_are_normalized_unless_two_accounts_would_share_one() {
+    on_throwaway_database(async |uri| {
+        let db = migrate_through(uri, "m20261228_000040").await;
+        let now = chrono::Utc::now().fixed_offset();
+        let user = async |email: &str| {
+            let id = uuid::Uuid::now_v7();
+            db.execute(&insert(
+                "user_users",
+                &["id", "email", "password_hash", "created_at"],
+                vec![id.into(), email.into(), "hash".into(), now.into()],
+            ))
+            .await
+            .unwrap();
+            id
+        };
+        let emails = async || {
+            db.query_all(
+                &Query::select()
+                    .column(Alias::new("email"))
+                    .from(Alias::new("user_users"))
+                    .order_by(Alias::new("id"), sea_orm::Order::Asc)
+                    .to_owned(),
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.try_get::<String>("", "email").unwrap())
+            .collect::<Vec<_>>()
+        };
+
+        user(" Älice@Example.com").await;
+        let duplicate = user("älice@example.com").await;
+        let error = Migrator::up(&db, None).await.unwrap_err();
+        assert!(
+            error.to_string().contains(&duplicate.to_string()),
+            "{error}"
+        );
+        assert_eq!(emails().await[0], " Älice@Example.com");
+
+        db.execute(
+            &Query::delete()
+                .from_table(Alias::new("user_users"))
+                .and_where(Expr::col(Alias::new("id")).eq(duplicate))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+        Migrator::up(&db, None).await.unwrap();
+        assert_eq!(emails().await, ["älice@example.com"]);
+    })
+    .await;
+}

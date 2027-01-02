@@ -740,19 +740,24 @@ impl Policy {
     }
 
     /// Whether any statement allows the workspace action on some resource, and no statement denies it on every workspace.
-    pub(crate) fn allows_somewhere(&self, action: Action) -> bool {
+    pub(crate) fn allows_somewhere(policies: &[Self], action: Action) -> bool {
         let applies = |effect: Effect| {
-            self.statements.iter().filter(move |statement| {
-                statement.effect == effect && statement.actions.contains(&action)
+            policies.iter().flat_map(move |policy| {
+                policy
+                    .statements
+                    .iter()
+                    .filter(move |statement| {
+                        statement.effect == effect && statement.actions.contains(&action)
+                    })
+                    .map(move |statement| (policy.tenant_id, statement))
             })
         };
         applies(Effect::Allow).next().is_some()
-            && !applies(Effect::Deny).any(|statement| {
-                statement.resources.iter().any(|resource| {
-                    resource.matches(Resource::AllWorkspaces {
-                        tenant_id: self.tenant_id,
-                    })
-                })
+            && !applies(Effect::Deny).any(|(tenant_id, statement)| {
+                statement
+                    .resources
+                    .iter()
+                    .any(|resource| resource.matches(Resource::AllWorkspaces { tenant_id }))
             })
     }
 
