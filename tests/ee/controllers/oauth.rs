@@ -224,7 +224,8 @@ async fn a_sign_in_reaches_only_the_tenant_it_started_with() {
         configure(&request, &other.api_key, &issuer, "email").await;
         let (status, _) = sign_in(&request, other.tenant_id).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-        // A response delivered to another tenant's redirect URI is refused, even for a user the provider names.
+        // A response delivered to another tenant's redirect URI is refused, even though that tenant has the named user too.
+        create_user(&request, &other.api_key, "sso@example.com").await;
         configure(&request, &with_user.api_key, &issuer, "email").await;
         let (status, _) = sign_in_through(&request, with_user.tenant_id, other.tenant_id).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
