@@ -856,8 +856,12 @@ impl WorkspaceRecord {
         let overrides =
             crate::models::workspace_embedding_keys::configured_metadata_many(ctx, &missing)
                 .await?;
-        let deployment =
-            crate::services::embedding::deployment_embedding_metadata(&settings).internal()?;
+        // Resolved only when some workspace falls back to it, so a broken deployment setting does not fail the others.
+        let deployment = if missing.iter().all(|id| overrides.contains_key(id)) {
+            None
+        } else {
+            crate::services::embedding::deployment_embedding_metadata(&settings).internal()?
+        };
         Ok(records
             .into_iter()
             .map(|record| {

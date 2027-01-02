@@ -35,12 +35,28 @@ pub(crate) async fn find_by_oauth_identity(
 }
 
 /// Rows written before the issuer was stored carry `oidc`; the first sign-in through the configured issuer takes them over.
+///
+/// Subject ids are unique only within one issuer, so the verified email must match the row too: after a change of issuer, an equal `sub` alone must not hand over an account.
 pub(crate) async fn adopt_identity_without_issuer(
     conn: &impl ConnectionTrait,
     issuer: &str,
     subject_id: &str,
+    email: Option<&str>,
 ) -> Result<Option<Uuid>, YorishiroError> {
-    let Some(user) = find_by_oauth_identity(conn, "oidc", subject_id).await? else {
+    use crate::models::user_users::normalize_email;
+
+    let Some(email) = email.map(normalize_email) else {
+        return Ok(None);
+    };
+    let Some(user) = user_users::Entity::find()
+        .filter(user_users::Column::TenantId.is_null())
+        .filter(user_users::Column::OauthProvider.eq("oidc"))
+        .filter(user_users::Column::OauthSubjectId.eq(subject_id))
+        .one(conn)
+        .await
+        .internal()?
+        .filter(|row| row.email.as_deref().map(normalize_email).as_ref() == Some(&email))
+    else {
         return Ok(None);
     };
     let mut active = user_users::ActiveModel {

@@ -965,6 +965,7 @@ async fn a_relation_type_dropped_by_the_active_version_is_refused_for_older_enti
                 "relation_type": "references"
             }))
             .await;
+        response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
         assert!(
             response.text().contains("active schema version 2"),
             "{}",

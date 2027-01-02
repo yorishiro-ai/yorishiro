@@ -39,7 +39,8 @@ REST と MCP の呼び出し、バックグラウンドジョブ、CLI タスク
 テナントは `GET /api/api-events` か MCP の `list_api_events` ツールで自分の証跡を読みます。
 運用者は `yorishiro task read_audit_events tenant_id:<uuid|none> [limit:<n>] [before:<api_event_id>]` で、削除済みテナントの行も含めて読めます。
 行は `settings.limits.audit_retention_days`（既定 365、1 以上）の間保持され、その後 `purge_audit_events` が削除します。
-アプリケーションは追記と期限切れの削除しか行いませんが、改ざんは防げません。アプリケーションの移行ロールとデータベース管理者は行を変更できます。
+アプリケーションは追記と期限切れの削除しか行いませんが、改ざんは防げません。
+アプリケーションの移行ロールとデータベース管理者は行を変更できます。
 それに耐える証拠が必要な場合は、行を外部へ転送してください。
 
 ## このリポジトリで作業するエージェントへ

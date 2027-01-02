@@ -375,7 +375,12 @@ async fn require_in_active_schema(
     target: &EntityRecord,
     relation_type: &str,
 ) -> Result<(), YorishiroError> {
-    let active = match crate::models::schema_schemas::get_workspace_schema(conn, workspace_id).await
+    // Locked, so an activation cannot drop the type between this check and the insert.
+    let active = match crate::models::schema_schemas::get_workspace_schema_locked(
+        conn,
+        workspace_id,
+    )
+    .await
     {
         Ok(active) => active,
         Err(YorishiroError::NotFound { .. }) => return Ok(()),

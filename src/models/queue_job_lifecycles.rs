@@ -3,6 +3,7 @@
 use crate::error::{OptionExt, ResultExt, YorishiroError};
 pub use crate::models::_entities::queue_job_lifecycles::{ActiveModel, Column, Entity, Model};
 use sea_orm::ActiveValue::Set;
+use sea_orm::Condition;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::Query;
 use sea_orm::{DatabaseTransaction, ExprTrait, PaginatorTrait, QuerySelect};
@@ -627,6 +628,12 @@ impl Entity {
                 LifecycleStatus::Queued.as_db_str(),
                 LifecycleStatus::Retrying.as_db_str(),
             ]))
+            // A retry still ahead has its own delivery, which must keep its deadline.
+            .filter(
+                Condition::any()
+                    .add(Column::RetryAt.is_null())
+                    .add(Column::RetryAt.lte(now)),
+            )
             .exec(db)
             .await?;
         if result.rows_affected == 1 {

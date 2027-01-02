@@ -1,4 +1,7 @@
 //! Emails are unique ignoring case, and both ends of a relation belong to its workspace.
+//!
+//! Two accounts whose emails differ only in case stop this migration with a duplicate key, and nothing is changed.
+//! Which of them to keep is the operator's decision, so neither is merged or renamed here.
 
 use sea_orm_migration::{prelude::*, sea_orm::DbBackend};
 

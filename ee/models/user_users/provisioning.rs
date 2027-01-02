@@ -50,7 +50,7 @@ async fn provision(
     if let Some(existing) = find_by_oauth_identity(conn, provider, subject_id).await? {
         return Ok(existing.id);
     }
-    if let Some(user_id) = adopt_identity_without_issuer(conn, provider, subject_id).await? {
+    if let Some(user_id) = adopt_identity_without_issuer(conn, provider, subject_id, email).await? {
         return Ok(user_id);
     }
 

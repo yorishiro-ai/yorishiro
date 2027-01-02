@@ -382,19 +382,21 @@ async fn refuse(
 
 async fn record_refusal(db: DatabaseConnection, enqueue: Enqueue<'static>, diagnostic: String) {
     let lifecycle_id = enqueue.id;
-    if let Err(error) = Entity::record_enqueue(&db, enqueue).await {
+    // One transaction: a `queued` row with no job behind it would never be closed.
+    let written = async {
+        let txn = crate::db::begin_write(&db).await?;
+        Entity::record_enqueue(&txn, enqueue).await?;
+        Entity::finish(
+            &txn,
+            lifecycle_id,
+            None,
+            LifecycleStatus::Unavailable,
+            Some(&diagnostic),
+        )
+        .await?;
+        txn.commit().await
+    };
+    if let Err(error) = written.await {
         tracing::warn!(lifecycle_id = %lifecycle_id, error = %error, "refused job could not be recorded");
-        return;
-    }
-    if let Err(error) = Entity::finish(
-        &db,
-        lifecycle_id,
-        None,
-        LifecycleStatus::Unavailable,
-        Some(&diagnostic),
-    )
-    .await
-    {
-        tracing::warn!(lifecycle_id = %lifecycle_id, error = %error, "unavailable job could not be closed");
     }
 }
